@@ -1617,6 +1617,10 @@
       "output": "SimiGoTests/TurnDigestAssignmentTests.swift"
     },
     {
+      "path": "SimiGoTests/TurnDigestAttributionTests.swift",
+      "output": "SimiGoTests/TurnDigestAttributionTests.swift"
+    },
+    {
       "path": "SimiGoTests/TurnDigestMechanicalSchedulerTests.swift",
       "output": "SimiGoTests/TurnDigestMechanicalSchedulerTests.swift"
     },
