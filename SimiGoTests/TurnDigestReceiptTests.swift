@@ -16,6 +16,7 @@ final class TurnDigestReceiptTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
+    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)!
 
     private final class DigestStubURLProtocol: URLProtocol {
         nonisolated(unsafe) static var responder: ((URLRequest) -> (Int, String))?
@@ -96,6 +97,8 @@ final class TurnDigestReceiptTests: XCTestCase {
         previousSession = TurnDigestScheduler.completeSession
         previousIdleQuietPeriod = TurnDigestScheduler.idleQuietPeriodForTesting
         previousAdmissionLivenessForTesting = TurnDigestScheduler.admissionLivenessForTesting
+        previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
+        TurnDigestScheduler.processTopicSemantics = { _ in false }
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = { (active: 0, waiting: 0) }
         TurnDigestScheduler.resetQueueForTesting()
@@ -119,6 +122,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         DigestStubURLProtocol.resetRequestCounters()
         TurnDigestScheduler.idleQuietPeriodForTesting = previousIdleQuietPeriod
         TurnDigestScheduler.admissionLivenessForTesting = previousAdmissionLivenessForTesting
+        TurnDigestScheduler.processTopicSemantics = previousTopicSemantics
         TurnDigestScheduler.completeSession = previousSession
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)
@@ -223,5 +227,45 @@ final class TurnDigestReceiptTests: XCTestCase {
         XCTAssertEqual(receipt.failed, 0, "停止不是失败（#189 验收原文）")
         XCTAssertEqual(receipt.failures, [])
         XCTAssertEqual(receipt.stoppedAt, "s-stop#1")
+    }
+
+
+    // MARK: - 话题语义（ADR 2026-11-28）
+
+    /// 摘要落库之后触发该会话的话题语义；机械档也一样，不依赖模型调用。
+    func testDigestCompletionTriggersTopicSemanticsForItsSession() async throws {
+        try seedUndigestedTurn(session: "s-topic-success")
+        TurnDigestScheduler.processTopicSemantics = { sessionID in
+            XCTAssertEqual(sessionID, "s-topic-success")
+            return true
+        }
+        defer { TurnDigestScheduler.processTopicSemantics = { _ in true } }
+
+        let receipt = await TurnDigestScheduler.fillMissing(limit: 1) { _, _ in }
+
+        XCTAssertEqual(receipt.done, 1)
+        let db = try openDatabase()
+        defer { db.close() }
+        XCTAssertNotNil(try db.turnDigest(sessionID: "s-topic-success", turnIndex: 1))
+    }
+
+    /// 话题语义失败不回滚已落的事实摘要：缺口留着，下一轮再补。
+    func testTopicSemanticFailureDoesNotInvalidateWrittenDigest() async throws {
+        try seedUndigestedTurn(session: "s-topic-failure")
+        TurnDigestScheduler.processTopicSemantics = { _ in
+            throw NSError(domain: "topic-test", code: 1)
+        }
+        defer { TurnDigestScheduler.processTopicSemantics = { _ in true } }
+
+        TurnDigestScheduler.schedule(
+            sessionID: "s-topic-failure", turnIndex: 1,
+            question: "问：闸门什么时候开", answer: "答：汛前三天")
+        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        XCTAssertTrue(drained)
+        let db = try openDatabase()
+        defer { db.close() }
+        XCTAssertNotNil(try db.turnDigest(sessionID: "s-topic-failure", turnIndex: 1))
+        XCTAssertEqual(
+            try db.turnsNeedingTopicSemantics(sessionID: "s-topic-failure").count, 1)
     }
 }
