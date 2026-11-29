@@ -55,6 +55,8 @@ flowchart TD
 
 A request enters SimiGo's managed path. SimiGo retrieves relevant information and source context, the selected model reasons, and completed work can be settled back into the Information Space. A later execution can retrieve and re-check that work instead of assuming that the previous prompt or model state still exists.
 
+Brief is the orientation layer: a short, project-level judgement of what the space contains, how far the work has got, and what remains open. It gives a new execution the frame in which retrieved material can be understood, without replaying the history that produced it.
+
 The Information Space remains the information authority. The model remains responsible for reasoning. SimiGo does not infer that a result is valid merely because it was produced by the same model.
 
 ## The model
@@ -164,6 +166,8 @@ Agent 的上下文是临时的。模型调用会结束，会话可以关闭，�
 普通聊天历史不足以保证安全复用。后续执行还需要知道结果从哪里来、依赖哪些版本和来源、这些依据现在是否仍然有效。信息空间保存的不只是数据，而是已完成工作能够被后续执行重新理解、验证和使用的条件。
 
 SimiGo 研究并实现的是：**已完成的计算能否脱离旧模型进程与 KV Cache，在新的执行状态中重新核验并继续使用，而不重复完成过的工作？**
+
+Brief 是定位层：用一段简短的项目级判断说明这个信息空间里有什么、工作做到哪、还有什么没关。它让新的执行先得到理解检索材料的框架，而不必重放产生这些材料的历史。
 
 ### 三个不同的职责边界
 
