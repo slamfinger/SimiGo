@@ -5,7 +5,7 @@
 
 SimiGo gives local and cloud Agents a shared, verifiable **Information Space**. Completed work can be retrieved, checked against its sources and dependencies, and settled for future executions—without treating chat history, a running model process, or its KV cache as the source of truth.
 
-**SimiGo is not an inference engine.** It does not replace the model that reasons or the Agent that plans and uses tools. It manages the information and execution lifecycle around them, so work can remain useful as models, sessions, and execution processes change.
+**SimiGo is not an inference engine.** It does host local backends (MLX, llama.cpp) and exposes an OpenAI-compatible entry, but it does not replace the model that reasons or the Agent that plans and uses tools. It manages the information and execution lifecycle around them, so work can remain useful as models, sessions, and execution processes change.
 
 [Architecture](#the-model) · [How it works](#from-a-model-call-to-continuous-work) · [Research and evidence](#research-and-evidence) · [Agent integration](docs/AGENT-ACCESS.md) · [Documentation map](docs/README.md)
 
@@ -26,6 +26,10 @@ SimiGo addresses this as an information-continuity problem:
 The central question is:
 
 > Can completed computation outlive the model process and its KV cache, then be verified and used by a genuinely new execution—without repeating work that is already complete?
+
+## Origin of the research
+
+SimiGo did not start as an architecture. It started with local model execution: keeping completed work alive after a model process ends. Preserving execution state alone turned out to be insufficient — completed work also had to outlive the carrier that produced it, which is why the Information Space exists. Retrieval, Brief, and Digest then emerged to make that information usable by a new execution. Digest raised the next question: can the model-facing context itself be replaced without losing the information that reliable continuation depends on? That question is where the research stands now.
 
 ## From a model call to continuous work
 
@@ -104,10 +108,6 @@ The research has separately exercised the core path on MLX and llama.cpp: settle
 
 These are backend-specific experimental results. They do not establish that KV representations are portable between engines, nor do they imply universal backend conformance.
 
-### Cost of information recovery (N2)
-
-The N2 experiment has completed a cost comparison of the IS recovery path under the premise that semantic correctness is already established. It evaluates the additional recovery work against the context and KV-related work it can avoid. The measurements characterize the tested workload and machine; they are not a universal speedup claim or a substitute for broader workload-scale evaluation.
-
 ### Digest substitution
 
 The successor13 L3 experiment tested whether a digest plus its source carrier could preserve source selection and binding under a bounded research-isolated task.
@@ -115,7 +115,7 @@ The successor13 L3 experiment tested whether a digest plus its source carrier co
 - Digest arm: 9/9 valid cases passed the contract.
 - Raw-history arm: 7/9 passed the contract.
 - The raw arm was not a perfect control, and the result is scoped to one model, one build, one greedy run, no tools, and an ordered nine-case sequence.
-- The experiment recorded zero positive cache hits in the Digest B6 receipts. **It does not prove physical KV reuse or cache-performance gains.**
+- Across the nine digest cells the experiment issued `model_calls=117`. The Digest B6 receipts recorded zero positive cache hits. That zero is a property of the fixture, not a measurement of the substituted pipeline: the receipts predate the IR semantic layer and were produced by an Agent-direct harness that assembled the substituted prefix itself, so no stable prefix ever reached the backend as a prefix. **It does not prove physical KV reuse or cache-performance gains — and it does not show that a substituted prefix stays cold.** The raw − digest difference is not attributed to substitution alone.
 
 See the [Digest substitution contract](docs/research/es-is/DIGEST_SUBSTITUTION_CONTRACT_V0.1_20261126.md) and [experiment index](docs/experiments/README.md).
 
@@ -132,6 +132,7 @@ The full real-machine local-model + Cloud API end-to-end run, including live set
 - That every settled result is automatically reusable; integrity, validity, dependencies, contract, and applicable policy still matter.
 - That the bounded Digest semantic/structural result proves lower latency, positive KV cache hits, or universal token-cost savings.
 - That CI coverage alone proves every installed-build or real-model integration path.
+- That a recovery-cost comparison between IS recovery and repeated prefill has been measured; the paired N2 / N0 observation is still pending.
 
 ## Work with SimiGo
 
@@ -150,7 +151,11 @@ SimiGo is designed to sit alongside Agent and model systems rather than replace 
 
 SimiGo 让本地与云端 Agent 使用同一个受管信息空间。已经完成的工作可以被检索、依据来源和依赖重新验证，并结算为后续执行可以使用的信息；它不把聊天记录、正在运行的模型进程或 KV Cache 当作事实本身。
 
-**SimiGo 不是推理引擎。** 它不替代负责推理的模型，也不替代负责规划和调用工具的 Agent。它管理 Agent 周围的信息与执行生命周期，让工作能够跨模型、会话和执行进程延续。
+**SimiGo 不是推理引擎。** 它确实托管本地后端（MLX、llama.cpp）并对外提供 OpenAI 兼容入口，但它不替代负责推理的模型，也不替代负责规划和调用工具的 Agent。它管理 Agent 周围的信息与执行生命周期，让工作能够跨模型、会话和执行进程延续。
+
+### 研究是怎么走到今天的
+
+SimiGo 不是先有架构、再逐项实现。它从本地大模型执行开始：模型进程结束后，已经完成的工作还能不能继续用。很快发现只保存执行状态不够——已完成的结果还必须脱离产生它的载体独立存在，这才有了信息空间。随后检索、Brief、Digest 相继出现，让这些信息能被新的执行用起来。Digest 又引出下一步：模型看到的上下文本身能不能被替换，而不丢掉可靠续接所依赖的信息？研究现在就在这一步上。
 
 ### 它解决什么问题
 
@@ -192,9 +197,7 @@ Digest 改变模型看到的上下文呈现方式，不替代 IS，也不独立�
 
 MLX 和 llama.cpp 已分别进行载体独立性实验；这不代表两种引擎的 KV 表示可以互换，也不代表所有后端都已统一认证。
 
-N2 实验已完成：在语义正确性已经成立的前提下，比较 IS 恢复路径的额外成本与它能够避免的上下文及 KV 相关工作。当前读数刻画的是已测工作负载和机器，不是普遍的加速承诺，也不能替代更大规模的工作负载评估。
-
-Digest successor13 L3 研究隔离实验中，Digest 臂 9/9 通过合同，raw 历史臂 7/9。该结果是单模型、单 build、单次 greedy、无工具的有限范围读数；raw 不是完美控制。Digest B6 回执没有正向 cache hit，因此**不能据此宣称已证明物理 KV 复用或缓存性能收益**。
+Digest successor13 L3 研究隔离实验中，Digest 臂 9/9 通过合同，raw 历史臂 7/9。该结果是单模型、单 build、单次 greedy、无工具的有限范围读数；raw 不是完美控制。九格 digest 共发出 `model_calls=117` 次生成，B6 回执没有正向 cache hit。**那个 0 是夹具属性，不是对替换后管线的测量**：该批回执早于 IR 语义适配层，由 Agent 直连的夹具自行拼装替换后的前缀，前缀没有以稳定形态到达后端。因此它既不能证明物理 KV 复用或缓存收益，也**不能读成「替换后仍然冷」**；raw − digest 的差值也不单独归因于替换。
 
 本地与 Cloud API 共同 IS 路径已合入主线（[PR #373](https://github.com/slamfinger/SimiGo/pull/373)），但完整的真实机器双后端端到端验证仍待补齐。代码合并与 CI 通过不能替代真机证据。
 
