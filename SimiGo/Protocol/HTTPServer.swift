@@ -2817,6 +2817,11 @@ public final class HTTPServer: @unchecked Sendable {
             config.disableThinking =
                 !enableThinking
         }
+        if json.keys.contains("reasoning")
+            || json.keys.contains("reasoning_effort")
+            || json.keys.contains("thinking") {
+            config.disableThinking = true
+        }
 
         // P0-5 验收入口：请求级 KV 配置（kvFingerprint 变更 → 旧缓存失效）。
         if let kvObj = json["kvCache"] as? [String: Any] {
