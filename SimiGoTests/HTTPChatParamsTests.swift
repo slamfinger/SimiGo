@@ -194,6 +194,53 @@ final class HTTPChatParamsTests: XCTestCase {
             ["logprobs", "top_logprobs"])
     }
 
+    func testZCodeDisabledReasoningProfileRemainsAccepted() {
+        let server = makeServer()
+        let parsed = server.parseChatParams([
+            "model": "test-model",
+            "messages": [["role": "user", "content": "hello"]],
+            "thinking": ["type": "disabled"],
+            "enable_thinking": false,
+            "reasoning_effort": "none",
+            "reasoning": ["effort": "none"],
+            "max_completion_tokens": 93535,
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.5.disableThinking, true)
+        XCTAssertEqual(parsed?.5.maxTokens, 93535)
+    }
+
+    func testUnsupportedChatAdvisoryValuesAreRejected() {
+        let server = makeServer()
+        let messages: [String: Any] = [
+            "messages": [["role": "user", "content": "hello"]],
+        ]
+        let unsupportedValues: [(String, Any)] = [
+            ("reasoning", ["effort": "high"]),
+            ("reasoning", ["effort": "none", "summary": "auto"]),
+            ("reasoning_effort", "auto"),
+            ("thinking", ["type": "enabled"]),
+            ("thinking", ["type": "disabled", "budget_tokens": 0]),
+            ("reasoning", ["effort": "none", "enabled": true]),
+        ]
+        for (field, value) in unsupportedValues {
+            var request = messages
+            request[field] = value
+            XCTAssertNil(server.parseChatParams(request), field)
+        }
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "reasoning_effort": "none",
+            "enable_thinking": true,
+        ]))
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "thinking": ["type": "disabled"],
+            "disable_thinking": false,
+        ]))
+    }
+
     func testStreamOptionsAreValidated() {
         let server = makeServer()
         let messages: [String: Any] = [
@@ -355,6 +402,33 @@ final class HTTPChatParamsTests: XCTestCase {
             let (data, response) = try await URLSession.shared.data(for: request)
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
             XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("logprobs, top_logprobs"))
+        }
+        XCTAssertEqual(counter.value, 0)
+    }
+
+    func testUnsupportedChatAdvisoryValuesReturn400BeforeGeneration() async throws {
+        let counter = GenerationCounter()
+        let port = Int.random(in: 42000...58000)
+        let server = makeServer(port: port, onGenerate: { counter.bump() })
+        server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
+        try server.start()
+        defer { server.stop() }
+
+        for stream in [false, true] {
+            let body: [String: Any] = [
+                "model": "test-model",
+                "messages": [["role": "user", "content": "hello"]],
+                "stream": stream,
+                "reasoning_effort": "high",
+            ]
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("Unsupported chat advisory field values"))
         }
         XCTAssertEqual(counter.value, 0)
     }

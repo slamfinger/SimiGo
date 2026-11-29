@@ -2035,11 +2035,8 @@ extension HTTPServer {
             )
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
-            let unsupported = Self.unsupportedChatFields(in: json)
             sendError(
-                unsupported.isEmpty
-                    ? "Invalid messages payload"
-                    : "Unsupported chat fields: \(unsupported.joined(separator: ", "))",
+                Self.chatPayloadError(in: json),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -2673,11 +2670,8 @@ extension HTTPServer {
             )
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
-            let unsupported = Self.unsupportedChatFields(in: json)
             sendError(
-                unsupported.isEmpty
-                    ? "Invalid messages payload"
-                    : "Unsupported chat fields: \(unsupported.joined(separator: ", "))",
+                Self.chatPayloadError(in: json),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3365,10 +3359,53 @@ extension HTTPServer {
         "fork_from_branch", "root_id", "root_ids",
         "max_completion_tokens", "max_tokens", "temperature", "top_p", "top_k", "min_p",
         "repeat_penalty", "presence_penalty", "disable_thinking", "enable_thinking", "kvCache",
+        "reasoning", "reasoning_effort", "thinking",
     ]
 
     static func unsupportedChatFields(in json: [String: Any]) -> [String] {
         json.keys.filter { !supportedChatFields.contains($0) }.sorted()
+    }
+
+    static func chatPayloadError(in json: [String: Any]) -> String {
+        let unsupported = unsupportedChatFields(in: json)
+        if !unsupported.isEmpty {
+            return "Unsupported chat fields: \(unsupported.joined(separator: ", "))"
+        }
+        if !chatAdvisoryFieldsSupported(in: json) {
+            return "Unsupported chat advisory field values"
+        }
+        return "Invalid messages payload"
+    }
+
+    static func chatAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
+        let hasAdvisory = json.keys.contains { ["reasoning", "reasoning_effort", "thinking"].contains($0) }
+        if hasAdvisory,
+           json["enable_thinking"] as? Bool == true
+            || json["disable_thinking"] as? Bool == false {
+            return false
+        }
+        if let effort = json["reasoning_effort"] {
+            guard effort as? String == "none" else { return false }
+        }
+        if let reasoning = json["reasoning"] {
+            guard let value = reasoning as? [String: Any],
+                  value["effort"] as? String == "none",
+                  value.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
+                  value.keys.contains("summary") == false
+                    || value["summary"] as? String == "none"
+            else {
+                return false
+            }
+        }
+        if let thinking = json["thinking"] {
+            guard let value = thinking as? [String: Any],
+                  value.count == 1,
+                  value["type"] as? String == "disabled"
+            else {
+                return false
+            }
+        }
+        return true
     }
 
     static func chatUsagePayload(_ usage: GenerationUsageReport) -> [String: Any] {
@@ -3396,7 +3433,8 @@ extension HTTPServer {
         ModelConfig,
         IngressNormalization?
     )? {
-        guard Self.unsupportedChatFields(in: json).isEmpty else { return nil }
+        guard Self.unsupportedChatFields(in: json).isEmpty,
+              Self.chatAdvisoryFieldsSupported(in: json) else { return nil }
         if json["stream_options"] != nil {
             guard json["stream"] as? Bool == true,
                   let options = json["stream_options"] as? [String: Any],
