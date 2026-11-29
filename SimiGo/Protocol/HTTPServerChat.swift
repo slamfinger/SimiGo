@@ -2035,8 +2035,11 @@ extension HTTPServer {
             )
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
+            let unsupported = Self.unsupportedChatFields(in: json)
             sendError(
-                "Invalid messages payload",
+                unsupported.isEmpty
+                    ? "Invalid messages payload"
+                    : "Unsupported chat fields: \(unsupported.joined(separator: ", "))",
                 status: 400,
                 on: context.connection,
                 context: context
@@ -2511,6 +2514,20 @@ extension HTTPServer {
                 context: context
             )
 
+            if (json["stream_options"] as? [String: Any])?["include_usage"] as? Bool == true,
+               let usage = result.usage {
+                sendImmediateSSEChunk(
+                    [
+                        "id": responseId,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": requestModelID,
+                        "choices": [],
+                        "usage": Self.chatUsagePayload(usage),
+                    ],
+                    context: context)
+            }
+
             sendImmediateSSERaw(
                 Data("data: [DONE]\n\n".utf8),
                 context: context,
@@ -2656,8 +2673,11 @@ extension HTTPServer {
             )
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
+            let unsupported = Self.unsupportedChatFields(in: json)
             sendError(
-                "Invalid messages payload",
+                unsupported.isEmpty
+                    ? "Invalid messages payload"
+                    : "Unsupported chat fields: \(unsupported.joined(separator: ", "))",
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3338,6 +3358,31 @@ extension HTTPServer {
         )
     }
 
+    private static let supportedChatFields: Set<String> = [
+        "model", "messages", "tools", "tool_choice", "stream", "stream_options",
+        "agent_id", "agent", "session_id", "conversation_id", "thread_id", "threadId",
+        "branch_id", "logical_branch_id", "request_id", "metadata", "client_metadata",
+        "fork_from_branch", "root_id", "root_ids",
+        "max_completion_tokens", "max_tokens", "temperature", "top_p", "top_k", "min_p",
+        "repeat_penalty", "presence_penalty", "disable_thinking", "enable_thinking", "kvCache",
+    ]
+
+    static func unsupportedChatFields(in json: [String: Any]) -> [String] {
+        json.keys.filter { !supportedChatFields.contains($0) }.sorted()
+    }
+
+    static func chatUsagePayload(_ usage: GenerationUsageReport) -> [String: Any] {
+        var payload: [String: Any] = [
+            "prompt_tokens": usage.promptTokens,
+            "completion_tokens": usage.generationTokens,
+            "total_tokens": usage.totalTokens,
+        ]
+        if let cached = usage.cachedPromptTokens {
+            payload["prompt_tokens_details"] = ["cached_tokens": cached]
+        }
+        return payload
+    }
+
     func parseChatParams(
         _ json: [String: Any],
         headers: [String: String] = [:],
@@ -3351,6 +3396,13 @@ extension HTTPServer {
         ModelConfig,
         IngressNormalization?
     )? {
+        guard Self.unsupportedChatFields(in: json).isEmpty else { return nil }
+        if json["stream_options"] != nil {
+            guard json["stream"] as? Bool == true,
+                  let options = json["stream_options"] as? [String: Any],
+                  options.count == 1,
+                  options["include_usage"] is Bool else { return nil }
+        }
         guard requestedModelID(from: json) != nil else { return nil }
         // 与 Responses 的 input 同款零序列化转换（TypesBridge.JSONValue.any）：
         // 请求体已完整解析过一次，messages 子树不再走 data → JSONDecoder

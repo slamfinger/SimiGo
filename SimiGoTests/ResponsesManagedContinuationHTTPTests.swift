@@ -343,7 +343,7 @@ final class ResponsesManagedContinuationHTTPTests: XCTestCase {
     func testAbsentCScopeFieldsKeepOrdinaryGeneration() async throws {
         let o = try await dispatch(body: [
             "model": "http-managed-test",
-            "input": "hello",
+            "input": "hello \(UUID().uuidString)",
         ])
         XCTAssertEqual(o.status, 200, String(decoding: o.raw, as: UTF8.self))
         XCTAssertEqual(o.generate, 1)
