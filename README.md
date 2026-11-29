@@ -104,6 +104,10 @@ The research has separately exercised the core path on MLX and llama.cpp: settle
 
 These are backend-specific experimental results. They do not establish that KV representations are portable between engines, nor do they imply universal backend conformance.
 
+### Cost of information recovery (N2)
+
+The N2 experiment has completed a cost comparison of the IS recovery path under the premise that semantic correctness is already established. It evaluates the additional recovery work against the context and KV-related work it can avoid. The measurements characterize the tested workload and machine; they are not a universal speedup claim or a substitute for broader workload-scale evaluation.
+
 ### Digest substitution
 
 The successor13 L3 experiment tested whether a digest plus its source carrier could preserve source selection and binding under a bounded research-isolated task.
