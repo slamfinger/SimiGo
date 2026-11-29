@@ -170,6 +170,13 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(deepMCP["deep_verified"] as? Bool, deepHTTP["deep_verified"] as? Bool)
     }
     func testInformationSearchQueryParametersRejectMalformedFilters() throws {
+        // 表单编码把空格写成 `+`；不当作空格就会变成一个含 `+` 的假查询词。
+        let plusSpaced = try HTTPServer.informationSearchArguments(
+            body: Data(), requestTarget: "/v1/simigo/search?query=007+segment")
+        XCTAssertEqual(plusSpaced["query"] as? String, "007 segment")
+        let literalPlus = try HTTPServer.informationSearchArguments(
+            body: Data(), requestTarget: "/v1/simigo/search?query=C%2B%2B")
+        XCTAssertEqual(literalPlus["query"] as? String, "C++")
         XCTAssertThrowsError(try HTTPServer.informationSearchArguments(
             body: Data(), requestTarget: "/v1/simigo/search?q=needle&include_chat=maybe"))
         XCTAssertThrowsError(try HTTPServer.informationSearchArguments(
