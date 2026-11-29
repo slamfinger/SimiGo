@@ -54,6 +54,32 @@ final class TurnDigestAssignmentTests: XCTestCase {
         return db
     }
 
+    /// The retry monitor is process-global. A previous test may have armed its
+    /// production 30-second timer; an idempotent start(0.2) does not reschedule it.
+    /// Stop that inherited timer for deterministic coverage, then restore its
+    /// prior liveness and cadence after the test.
+    private func isolateRoomAssignmentRetryMonitor(
+        interval: TimeInterval
+    ) -> (wasRunning: Bool, previousInterval: TimeInterval) {
+        let previous = (
+            wasRunning: TurnDigestScheduler.isRoomAssignmentRetryMonitorRunning,
+            previousInterval: TurnDigestScheduler.retryMonitorInterval
+        )
+        TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
+        TurnDigestScheduler.retryMonitorInterval = interval
+        return previous
+    }
+
+    private func restoreRoomAssignmentRetryMonitor(
+        _ previous: (wasRunning: Bool, previousInterval: TimeInterval)
+    ) {
+        TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
+        TurnDigestScheduler.retryMonitorInterval = previous.previousInterval
+        if previous.wasRunning {
+            TurnDigestScheduler.startRoomAssignmentRetryMonitor()
+        }
+    }
+
     /// 监视器的 tick 是异步的：`space_turns` 写进去和欠账销掉之间隔着一个
     /// 间隔（测试里压到 0.2 s）。紧接着断言会把「正在处理」读成「丢了」。
     /// 等它排空，但给上限——唤醒真丢了，它就一直是 1，断言照样红。
@@ -140,13 +166,9 @@ final class TurnDigestAssignmentTests: XCTestCase {
         XCTAssertEqual(try db.count("space_turns"), 0, "归属还没写上")
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 1, "欠账在队列里")
 
-        let previousInterval = TurnDigestScheduler.retryMonitorInterval
-        TurnDigestScheduler.retryMonitorInterval = 0.2
+        let previousMonitor = isolateRoomAssignmentRetryMonitor(interval: 0.2)
         TurnDigestScheduler.startRoomAssignmentRetryMonitor()
-        defer {
-            TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
-            TurnDigestScheduler.retryMonitorInterval = previousInterval
-        }
+        defer { restoreRoomAssignmentRetryMonitor(previousMonitor) }
 
         let deadline = Date().addingTimeInterval(15)
         var assigned = 0
@@ -178,10 +200,9 @@ final class TurnDigestAssignmentTests: XCTestCase {
     func testMonitorDoesNotStopWhenNewRetryArrivesAtIdleBoundary() throws {
         try seedUndigestedTurn(session: "s-idle-race")
 
-        let previousInterval = TurnDigestScheduler.retryMonitorInterval
+        let previousMonitor = isolateRoomAssignmentRetryMonitor(interval: 0.2)
         let previousHook = TurnDigestScheduler.retryMonitorIdleStopHookForTesting
         let gate = OneShotGate()
-        TurnDigestScheduler.retryMonitorInterval = 0.2
         TurnDigestScheduler.retryMonitorIdleStopHookForTesting = {
             guard gate.consume() else { return }
             do {
@@ -202,9 +223,8 @@ final class TurnDigestAssignmentTests: XCTestCase {
         }
         TurnDigestScheduler.startRoomAssignmentRetryMonitor()
         defer {
-            TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
             TurnDigestScheduler.retryMonitorIdleStopHookForTesting = previousHook
-            TurnDigestScheduler.retryMonitorInterval = previousInterval
+            restoreRoomAssignmentRetryMonitor(previousMonitor)
         }
 
         let deadline = Date().addingTimeInterval(15)
