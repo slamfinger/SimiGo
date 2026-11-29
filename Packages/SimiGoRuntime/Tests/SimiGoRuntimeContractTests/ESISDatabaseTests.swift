@@ -2473,7 +2473,7 @@ extension ESISDatabaseTests {
     func testTopicChainGenesisIsIdempotentAndConflictsFailClosed() throws {
         let (url, db) = try open("topic-genesis")
         defer { db.close(); cleanup(url) }
-        XCTAssertEqual(try db.schemaVersion(), 56)
+        XCTAssertEqual(try db.schemaVersion(), 57)
 
         let genesis = try db.beginTopic(
             clientIdentityID: "owner", genesisKey: "topic-1",
@@ -2656,12 +2656,141 @@ extension ESISDatabaseTests {
         defer { migrated.close(); cleanup(url) }
         XCTAssertEqual(try migrated.schemaVersion(), 54)
         try migrated.runMigrations()
-        XCTAssertEqual(try migrated.schemaVersion(), 56)
+        XCTAssertEqual(try migrated.schemaVersion(), 57)
         XCTAssertEqual(try migrated.count("topic_chains"), 0)
         try migrated.runMigrations()
-        XCTAssertEqual(try migrated.schemaVersion(), 56)
+        XCTAssertEqual(try migrated.schemaVersion(), 57)
     }
 
+}
+
+extension ESISDatabaseTests {
+    func testServerSettlementAllocatesOneTurnForSevenConcurrentDuplicates() throws {
+        let (url, db) = try open("l63-concurrent-duplicates")
+        defer { db.close(); cleanup(url) }
+        let sessionID = "concurrent-session"
+        let question = "同一个问题"
+        let answer = "同一个回答"
+        let requests = (0..<7).map { "request-\($0)" }
+        for requestID in requests {
+            let userID = try db.appendChatMessage(
+                sessionID: sessionID, role: "user", content: question,
+                model: nil, createdAt: Date(), requestID: requestID)
+            _ = try db.commitChatTurn(
+                sessionID: sessionID, userMessageID: userID,
+                assistantText: answer, model: nil, createdAt: Date(),
+                requestID: requestID)
+        }
+
+        let lock = NSLock()
+        var decisions = [ESISDatabase.TurnSettlementDecision]()
+        var failures = [Error]()
+        DispatchQueue.concurrentPerform(iterations: requests.count) { index in
+            do {
+                let worker = try ESISDatabase(url: url, createIfNeeded: false)
+                defer { worker.close() }
+                let decision = try worker.settleLiveTurn(
+                    sessionID: sessionID, requestID: requests[index],
+                    question: question, answer: answer, declaredAux: false,
+                    transcriptAuxiliary: false)
+                lock.withLock { decisions.append(decision) }
+            } catch {
+                lock.withLock { failures.append(error) }
+            }
+        }
+        XCTAssertTrue(failures.isEmpty, "\(failures)")
+        XCTAssertEqual(decisions.filter { $0.disposition == "accepted" }.count, 1)
+        XCTAssertEqual(decisions.filter { $0.disposition == "fingerprint" }.count, 6)
+        XCTAssertEqual(decisions.compactMap(\.turnIndex), [1])
+        XCTAssertEqual(try db.count("chat_turn_ledger"), 1)
+        XCTAssertEqual(try db.count("turn_dispositions"), 6)
+        XCTAssertEqual(try db.turnLedger(sessionID: sessionID).missing, [])
+    }
+
+    func testServerSettlementKeepsDifferentAnswersAndScopesSeparate() throws {
+        let (url, db) = try open("l63-negative-controls")
+        defer { db.close(); cleanup(url) }
+        let first = try db.settleLiveTurn(
+            sessionID: "scope-a", requestID: "first", question: "same question",
+            answer: "answer A", declaredAux: false, transcriptAuxiliary: false)
+        let differentAnswer = try db.settleLiveTurn(
+            sessionID: "scope-a", requestID: "second", question: "same question",
+            answer: "answer B", declaredAux: false, transcriptAuxiliary: false)
+        let differentScope = try db.settleLiveTurn(
+            sessionID: "scope-b", requestID: "first", question: "same question",
+            answer: "answer A", declaredAux: false, transcriptAuxiliary: false)
+        XCTAssertEqual(first.turnIndex, 1)
+        XCTAssertEqual(differentAnswer.turnIndex, 2)
+        XCTAssertEqual(differentScope.turnIndex, 1)
+        XCTAssertEqual(try db.count("turn_dispositions"), 0)
+
+        let expired = try db.settleLiveTurn(
+            sessionID: "scope-a", requestID: "expired", question: "same question",
+            answer: "answer A", declaredAux: false, transcriptAuxiliary: false,
+            at: Date().addingTimeInterval(30))
+        XCTAssertEqual(expired.turnIndex, 3)
+    }
+
+    func testDeclaredAuxiliaryWinsAndNoSuggestionTranscriptFoldsWithoutAnswerOverlap() throws {
+        let (url, db) = try open("l63-auxiliary")
+        defer { db.close(); cleanup(url) }
+        _ = try db.settleLiveTurn(
+            sessionID: "aux", requestID: "primary", question: "question",
+            answer: "real answer", declaredAux: false, transcriptAuxiliary: false)
+        let declared = try db.settleLiveTurn(
+            sessionID: "aux", requestID: "declared", question: "question",
+            answer: "different answer", declaredAux: true, transcriptAuxiliary: false)
+        let fingerprint = try db.settleLiveTurn(
+            sessionID: "aux", requestID: "fingerprint", question: "question",
+            answer: "NO_SUGGESTION", declaredAux: false, transcriptAuxiliary: true)
+        XCTAssertEqual(declared.disposition, "aux_header")
+        XCTAssertEqual(declared.basis, "declared_auxiliary")
+        XCTAssertEqual(fingerprint.disposition, "fingerprint")
+        XCTAssertEqual(fingerprint.basis, "no_suggestion_transcript")
+        XCTAssertEqual(try db.turnLedger(sessionID: "aux").highest, 1)
+        XCTAssertEqual(try db.count("turn_dispositions"), 2)
+
+        let earlyAux = try db.settleLiveTurn(
+            sessionID: "early-aux", requestID: "aux-first", question: "early question",
+            answer: "NO_SUGGESTION", declaredAux: false, transcriptAuxiliary: true)
+        XCTAssertNil(earlyAux.turnIndex)
+        let latePrimary = try db.settleLiveTurn(
+            sessionID: "early-aux", requestID: "primary-later", question: "early question",
+            answer: "primary answer", declaredAux: false, transcriptAuxiliary: false)
+        XCTAssertEqual(latePrimary.turnIndex, 1)
+        XCTAssertEqual(try db.turnDispositions(sessionID: "early-aux").first?.canonicalTurnIndex, 1)
+    }
+
+    func testLegacyClientTurnIndexesArePreservedButExcludedFromLedger() throws {
+        let (url, db) = try open("l63-legacy")
+        defer { db.close(); cleanup(url) }
+        try db.rawExec("""
+            INSERT INTO chat_turn_ledger(session_id, turn_index, request_id, seen_at)
+            VALUES ('codex-01a1dbc5-feb8-7851-b8b8-9ffff000d986', 20261134,
+                    'polluted-request', '2026-11-29T00:00:00Z');
+            DELETE FROM schema_migrations WHERE version>=57;
+            DROP TABLE turn_dispositions;
+            """)
+        try db.runMigrations()
+        let ledger = try db.turnLedger(
+            sessionID: "codex-01a1dbc5-feb8-7851-b8b8-9ffff000d986")
+        XCTAssertEqual(ledger.highest, 0)
+        XCTAssertEqual(ledger.entered, 0)
+        XCTAssertEqual(ledger.missing, [])
+        XCTAssertEqual(try db.count("chat_turn_ledger"), 1)
+        let disposition = try db.scalarCount("""
+            SELECT COUNT(*) FROM turn_dispositions
+             WHERE disposition='legacy_turn_index'
+               AND session_id='codex-01a1dbc5-feb8-7851-b8b8-9ffff000d986'
+               AND source_turn_index=20261134;
+            """)
+        XCTAssertEqual(disposition, 1)
+        let allocated = try db.settleLiveTurn(
+            sessionID: "codex-01a1dbc5-feb8-7851-b8b8-9ffff000d986",
+            requestID: "clean-request", question: "new question", answer: "new answer",
+            declaredAux: false, transcriptAuxiliary: false)
+        XCTAssertEqual(allocated.turnIndex, 1)
+    }
 }
 
 // MARK: - Canonical demand-input collision regressions

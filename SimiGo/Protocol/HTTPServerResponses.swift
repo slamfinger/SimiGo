@@ -1173,7 +1173,7 @@ extension HTTPServer {
                     .init(
                         sessionID: turn.sessionID, userMessageID: turn.userMessageID,
                         assistantText: text, model: turn.modelID, createdAt: Date(),
-                        eligibility: turn.eligibility),
+                        eligibility: turn.eligibility, requestID: turn.requestID),
                     settlementID: settlementID, stateID: linkedStateID,
                     modelIdentity: turn.modelIdentity,
                     demandID: turn.renderedResolution.demandID,

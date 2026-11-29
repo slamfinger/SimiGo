@@ -615,6 +615,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                   JOIN is_objects o ON o.object_id=m.content_object_id
                  WHERE m.id=d.answer_message_id)
           FROM turn_digests d
+         WHERE \(Self.legacyDigestPredicate)
          ORDER BY d.session_id, d.turn_index;
         """)
         defer { sqlite3_finalize(stmt) }
@@ -767,8 +768,25 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// A repairable digest source has exactly one user row and one assistant
     /// row for this ledger request, with both content-addressed objects readable.
     /// Incomplete or ambiguous source pairs remain ledger evidence, not digest jobs.
+    static let legacyTurnPredicate = """
+        NOT EXISTS (
+            SELECT 1 FROM turn_dispositions x
+             WHERE x.session_id=l.session_id AND x.request_id=l.request_id
+               AND x.disposition='legacy_turn_index')
+        """
+
+    static let legacyDigestPredicate = """
+        NOT EXISTS (
+            SELECT 1 FROM chat_turn_ledger l
+              JOIN turn_dispositions x
+                ON x.session_id=l.session_id AND x.request_id=l.request_id
+               AND x.disposition='legacy_turn_index'
+             WHERE l.session_id=d.session_id AND l.turn_index=d.turn_index)
+        """
+
     static let digestableTurnSourcePredicate = """
-        (SELECT COUNT(*) FROM chat_messages m
+        \(legacyTurnPredicate)
+        AND (SELECT COUNT(*) FROM chat_messages m
           WHERE m.session_id=l.session_id AND m.request_id=l.request_id
             AND m.role='user') = 1
         AND EXISTS (
@@ -948,11 +966,16 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                                   AND d.turn_index=l.turn_index);
             """)
             if try columnExists("chat_turn_ledger", "source_time") {
-                times = try scalarCount(
-                    "SELECT COUNT(*) FROM chat_turn_ledger WHERE source_time IS NULL;")
+                times = try scalarCount("""
+                SELECT COUNT(*) FROM chat_turn_ledger l
+                 WHERE \(Self.legacyTurnPredicate) AND l.source_time IS NULL;
+                """)
             } else {
                 // 列都没有，就是一条都没回填过——这本身就是要补的那一格。
-                times = try scalarCount("SELECT COUNT(*) FROM chat_turn_ledger;")
+                times = try scalarCount("""
+                SELECT COUNT(*) FROM chat_turn_ledger l
+                 WHERE \(Self.legacyTurnPredicate);
+                """)
             }
         }
         return TurnGapCounts(
@@ -969,11 +992,15 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         // 房间表是惰性建的。它还没建出来，不等于「归属都齐了」——恰恰相反：
         // 每条带摘要的轮都还没有归属。这里数全部摘要轮，不数 0（#188）。
         guard try tableExists("space_turns") else {
-            return try scalarCount("SELECT COUNT(*) FROM turn_digests;")
+            return try scalarCount("""
+            SELECT COUNT(*) FROM turn_digests d
+             WHERE \(Self.legacyDigestPredicate);
+            """)
         }
         return try scalarCount("""
         SELECT COUNT(*) FROM turn_digests d
-         WHERE NOT EXISTS (SELECT 1 FROM space_turns st
+         WHERE \(Self.legacyDigestPredicate)
+           AND NOT EXISTS (SELECT 1 FROM space_turns st
                             WHERE st.session_id=d.session_id
                               AND st.turn_index=d.turn_index);
         """)
@@ -1816,6 +1843,234 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
+    public struct TurnSettlementDecision: Sendable, Equatable {
+        public let turnIndex: Int?
+        public let disposition: String
+        public let basis: String
+        public let evidence: String?
+
+        public init(
+            turnIndex: Int?, disposition: String, basis: String, evidence: String?
+        ) {
+            self.turnIndex = turnIndex
+            self.disposition = disposition
+            self.basis = basis
+            self.evidence = evidence
+        }
+
+        public var schedulesDigest: Bool { turnIndex != nil && disposition == "accepted" }
+    }
+
+    public struct TurnDispositionRecord: Sendable, Equatable {
+        public let requestID: String
+        public let sourceTurnIndex: Int?
+        public let canonicalTurnIndex: Int?
+        public let disposition: String
+        public let basis: String
+        public let evidence: String?
+    }
+
+    public func turnDispositions(sessionID: String) throws -> [TurnDispositionRecord] {
+        let stmt = try prepare("""
+        SELECT request_id, source_turn_index, canonical_turn_index,
+               disposition, basis, evidence
+          FROM turn_dispositions WHERE session_id=? ORDER BY created_at, request_id;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        var rows: [TurnDispositionRecord] = []
+        while try stepRowOrDone(stmt) {
+            func optionalInt(_ index: Int32) -> Int? {
+                sqlite3_column_type(stmt, index) == SQLITE_NULL
+                    ? nil : Int(sqlite3_column_int64(stmt, index))
+            }
+            func optionalText(_ index: Int32) -> String? {
+                sqlite3_column_text(stmt, index).map { String(cString: $0) }
+            }
+            rows.append(TurnDispositionRecord(
+                requestID: optionalText(0) ?? "", sourceTurnIndex: optionalInt(1),
+                canonicalTurnIndex: optionalInt(2), disposition: optionalText(3) ?? "",
+                basis: optionalText(4) ?? "", evidence: optionalText(5)))
+        }
+        return rows
+    }
+
+    /// Settle identity, auxiliary folding and index allocation under one write lock.
+    public func settleLiveTurn(
+        sessionID: String,
+        requestID: String,
+        question: String,
+        answer: String,
+        declaredAux: Bool,
+        transcriptAuxiliary: Bool,
+        at: Date = Date(),
+        window: TimeInterval = 15
+    ) throws -> TurnSettlementDecision {
+        try transactionResult {
+            let existing = try prepare("""
+            SELECT turn_index FROM chat_turn_ledger
+             WHERE session_id=? AND request_id=? LIMIT 1;
+            """)
+            defer { sqlite3_finalize(existing) }
+            try bind(existing, 1, sessionID)
+            try bind(existing, 2, requestID)
+            if try stepRowOrDone(existing) {
+                return TurnSettlementDecision(
+                    turnIndex: Int(sqlite3_column_int64(existing, 0)),
+                    disposition: "accepted", basis: "idempotent_ledger", evidence: nil)
+            }
+
+            let prior = try prepare("""
+            SELECT source_turn_index, canonical_turn_index, disposition, basis, evidence
+              FROM turn_dispositions WHERE session_id=? AND request_id=? LIMIT 1;
+            """)
+            defer { sqlite3_finalize(prior) }
+            try bind(prior, 1, sessionID)
+            try bind(prior, 2, requestID)
+            if try stepRowOrDone(prior) {
+                func optionalInt(_ index: Int32) -> Int? {
+                    sqlite3_column_type(prior, index) == SQLITE_NULL
+                        ? nil : Int(sqlite3_column_int64(prior, index))
+                }
+                func optionalText(_ index: Int32) -> String? {
+                    sqlite3_column_text(prior, index).map { String(cString: $0) }
+                }
+                let storedDisposition = optionalText(2) ?? ""
+                return TurnSettlementDecision(
+                    turnIndex: storedDisposition == "accepted" ? optionalInt(1) : nil,
+                    disposition: storedDisposition,
+                    basis: optionalText(3) ?? "", evidence: optionalText(4))
+            }
+
+            let questionHash = TurnDigestText.sourceSHA256(question)
+            let answerHash = TurnDigestText.sourceSHA256(answer)
+            let candidate = try prepare("""
+            SELECT l.turn_index, CAST(o.content AS TEXT)
+              FROM chat_turn_ledger l
+              JOIN chat_messages m
+                ON m.session_id=l.session_id AND m.request_id=l.request_id
+               AND m.role='assistant'
+              JOIN is_objects o ON o.object_id=m.content_object_id
+             WHERE l.session_id=? AND l.question_sha256=?
+               AND \(Self.legacyTurnPredicate)
+               AND l.seen_at>=?
+             ORDER BY l.seen_at DESC, l.turn_index DESC LIMIT 1;
+            """)
+            defer { sqlite3_finalize(candidate) }
+            try bind(candidate, 1, sessionID)
+            try bind(candidate, 2, questionHash)
+            try bind(candidate, 3, Self.stamp(at.addingTimeInterval(-window)))
+            var source: Int?
+            if try stepRowOrDone(candidate) {
+                source = Int(sqlite3_column_int64(candidate, 0))
+                let candidateAnswer = sqlite3_column_text(candidate, 1)
+                    .map { String(cString: $0) } ?? ""
+                if !declaredAux && !transcriptAuxiliary,
+                   TurnDigestText.sourceSHA256(candidateAnswer) != answerHash
+                {
+                    source = nil
+                }
+            } else if declaredAux || transcriptAuxiliary {
+                try writeTurnDisposition(
+                    sessionID: sessionID, requestID: requestID, sourceTurnIndex: nil,
+                    canonicalTurnIndex: nil,
+                    disposition: declaredAux ? "aux_header" : "fingerprint",
+                    basis: declaredAux ? "declared_auxiliary" : "no_suggestion_transcript",
+                    evidence: "canonical_question_sha256=\(questionHash);unmatched=1",
+                    at: at)
+                return TurnSettlementDecision(
+                    turnIndex: nil,
+                    disposition: declaredAux ? "aux_header" : "fingerprint",
+                    basis: declaredAux ? "declared_auxiliary" : "no_suggestion_transcript",
+                    evidence: "canonical_question_sha256=\(questionHash);unmatched=1")
+            }
+
+            if let source {
+                let disposition = declaredAux ? "aux_header" : "fingerprint"
+                let basis = declaredAux
+                    ? "declared_auxiliary"
+                    : (transcriptAuxiliary ? "no_suggestion_transcript" : "same_question_answer")
+                let evidence =
+                    "canonical_question_sha256=\(questionHash);answer_sha256=\(answerHash)"
+                    + ";window_seconds=\(Int(window))"
+                try writeTurnDisposition(
+                    sessionID: sessionID, requestID: requestID, sourceTurnIndex: source,
+                    canonicalTurnIndex: source, disposition: disposition, basis: basis,
+                    evidence: evidence, at: at)
+                return TurnSettlementDecision(
+                    turnIndex: nil, disposition: disposition, basis: basis, evidence: evidence)
+            }
+
+            let highest = try prepare("""
+            SELECT COALESCE(MAX(l.turn_index), 0) FROM chat_turn_ledger l
+             WHERE l.session_id=? AND \(Self.legacyTurnPredicate);
+            """)
+            defer { sqlite3_finalize(highest) }
+            try bind(highest, 1, sessionID)
+            guard try stepRowOrDone(highest) else {
+                throw DatabaseError.sql("settleLiveTurn: missing ledger maximum")
+            }
+            let turnIndex = Int(sqlite3_column_int64(highest, 0)) + 1
+            let sourceTimeColumn = try columnExists("chat_turn_ledger", "source_time")
+                ? "source_time" : "seen_at"
+            try execBinding("""
+            INSERT INTO chat_turn_ledger(
+                session_id, turn_index, request_id, seen_at, question_sha256, \(sourceTimeColumn)
+            ) VALUES(?,?,?,?,?,?);
+            """) { stmt in
+                try bind(stmt, 1, sessionID)
+                try bind(stmt, 2, Int64(turnIndex))
+                try bind(stmt, 3, requestID)
+                try bind(stmt, 4, Self.stamp(at))
+                try bind(stmt, 5, questionHash)
+                try bind(stmt, 6, Self.isoUTC(at))
+            }
+            try execBinding("""
+            UPDATE turn_dispositions
+               SET source_turn_index=?, canonical_turn_index=?,
+                   evidence='canonical_question_sha256=' || ? || ';canonical_turn_index=' || ?
+             WHERE session_id=? AND source_turn_index IS NULL
+               AND disposition IN ('aux_header', 'fingerprint')
+               AND evidence LIKE ? AND created_at>=?;
+            """) { stmt in
+                try bind(stmt, 1, Int64(turnIndex))
+                try bind(stmt, 2, Int64(turnIndex))
+                try bind(stmt, 3, questionHash)
+                try bind(stmt, 4, String(turnIndex))
+                try bind(stmt, 5, sessionID)
+                try bind(stmt, 6, "%canonical_question_sha256=\(questionHash);unmatched=1")
+                try bind(stmt, 7, Self.stamp(at.addingTimeInterval(-window)))
+            }
+            return TurnSettlementDecision(
+                turnIndex: turnIndex, disposition: "accepted",
+                basis: "server_allocated", evidence: "canonical_question_sha256=\(questionHash)")
+        }
+    }
+
+    private func writeTurnDisposition(
+        sessionID: String, requestID: String, sourceTurnIndex: Int?,
+        canonicalTurnIndex: Int?, disposition: String, basis: String,
+        evidence: String?, at: Date
+    ) throws {
+        try execBinding("""
+        INSERT INTO turn_dispositions(
+            session_id, request_id, source_turn_index, canonical_turn_index,
+            disposition, basis, evidence, created_at)
+        VALUES(?,?,?,?,?,?,?,?);
+        """) { stmt in
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, requestID)
+            if let sourceTurnIndex { try bind(stmt, 3, Int64(sourceTurnIndex)) }
+            else { try bindNull(stmt, 3) }
+            if let canonicalTurnIndex { try bind(stmt, 4, Int64(canonicalTurnIndex)) }
+            else { try bindNull(stmt, 4) }
+            try bind(stmt, 5, disposition)
+            try bind(stmt, 6, basis)
+            try bind(stmt, 7, evidence)
+            try bind(stmt, 8, Self.stamp(at))
+        }
+    }
+
     /// Record that `turnIndex` arrived for `sessionID`, then report the ledger.
     /// Re-recording the same index is a no-op; the request id is kept from the
     /// first arrival so a retry cannot rewrite the round it named.
@@ -1887,8 +2142,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         sessionID: String, turnIndex: Int = 0
     ) throws -> TurnLedgerReport {
         let stmt = try prepare("""
-        SELECT turn_index FROM chat_turn_ledger
-        WHERE session_id=? ORDER BY turn_index;
+        SELECT l.turn_index FROM chat_turn_ledger l
+         WHERE l.session_id=? AND \(Self.legacyTurnPredicate)
+         ORDER BY l.turn_index;
         """)
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, sessionID)
@@ -1898,7 +2154,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
         let highest = seen.last ?? 0
         let present = Set(seen)
-        let missing = (1...max(highest, 1)).filter { !present.contains($0) }
+        let missing = highest > 0 ? (1...highest).filter { !present.contains($0) } : []
         return TurnLedgerReport(
             sessionID: sessionID, turnIndex: turnIndex, entered: seen.count,
             highest: highest, missing: missing, conflict: nil)

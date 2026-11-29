@@ -32,6 +32,10 @@ extension HTTPServer {
         if let validation = error as? NativeMLXValidationError {
             return (500, "server_error", validation.localizedDescription)
         }
+        if let tool = error as? MCPToolError,
+           case .invalidArguments(let message) = tool {
+            return (400, "invalid_request_error", message)
+        }
         // A carrier read/write failure BEFORE generation is an unavailable
         // information space: nothing was produced, the client may retry, and
         // the sqlite text stays in the failure audit. After generation the
@@ -149,6 +153,8 @@ extension HTTPServer {
         /// (or the turn is internal bookkeeping), keeping the OFF path
         /// byte-identical to the historical write shape.
         let requestID: String?
+        let auxDeclared: Bool
+        let transcriptAuxiliary: Bool
         /// Fix 1: pre-substitution snapshot for the post-admission coverage
         /// refresh. nil when substitution is OFF or there is no genuine need.
         var presubstitution: PresubstitutionRender?
@@ -245,6 +251,52 @@ extension HTTPServer {
     /// through MCP resolve to one settlement. A partial declaration is passed
     /// through unchanged and refused by the common settlement entrance — the
     /// protocol layer never decides on its own which fields it has.
+    static func auxiliaryDeclared(
+        json: [String: Any], headers: [String: String]
+    ) throws -> Bool {
+        let header = headers.first { $0.key.lowercased() == "x-simigo-aux" }?.value
+        let candidates: [Any?] = [
+            header,
+            (json["metadata"] as? [String: Any])?["simigo_aux"],
+            (json["client_metadata"] as? [String: Any])?["simigo_aux"],
+        ]
+        for candidate in candidates {
+            guard let candidate else { continue }
+            if let value = candidate as? Bool { return value }
+            if let value = candidate as? String {
+                switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                case "1", "true", "yes": return true
+                case "0", "false", "no": return false
+                default:
+                    throw MCPToolError.invalidArguments("x-simigo-aux must be a boolean")
+                }
+            }
+            throw MCPToolError.invalidArguments("x-simigo-aux must be a boolean")
+        }
+        return false
+    }
+
+    static func embeddedPrimaryQuestion(_ text: String) -> String? {
+        let lines = text.components(separatedBy: .newlines)
+        var question: [String] = []
+        var collecting = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "Assistant:" || trimmed.hasPrefix("Assistant: ") {
+                if collecting { break }
+            } else if trimmed.hasPrefix("User:") {
+                if collecting { break }
+                collecting = true
+                question.append(String(trimmed.dropFirst("User:".count)))
+            } else if collecting {
+                question.append(line)
+            }
+        }
+        let value = question.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return collecting && !value.isEmpty ? value : nil
+    }
+
     static func settlementDeclaration(
         from json: [String: Any], headers: [String: String]
     ) -> (identity: ESISDatabase.DeclaredSourceIdentity, key: String?) {
@@ -399,6 +451,10 @@ extension HTTPServer {
             let ms = DispatchTime.now().uptimeNanoseconds &- perfT0.uptimeNanoseconds
             perfMarks.append("\(label)=\(ms / 1_000_000)ms")
         }
+        if json["turn_index"] != nil {
+            throw MCPToolError.invalidArguments(
+                "turn_index is server-owned and must not be supplied by the client")
+        }
         let selectedModelID = requestedModelID(from: json) ?? modelId
         // The information need is the genuine user question, never a continuation
         // envelope. A trailing user message that is pure envelope (system-reminder
@@ -436,7 +492,9 @@ extension HTTPServer {
         // the client's per-turn envelope. Measured 2026-10-29: the envelope owned
         // every extracted term, so 30 hits were greetings and LUA sources and the
         // answer never used the information space it had just searched.
-        let query = InformationLoop.retrievalQuery(from: rawQuery)
+        let embeddedQuestion = Self.embeddedPrimaryQuestion(rawQuery)
+        let query = InformationLoop.retrievalQuery(from: embeddedQuestion ?? rawQuery)
+        let auxDeclared = try Self.auxiliaryDeclared(json: json, headers: headers)
         let db = try ESISDatabase(
             url: ManagedPaths.databaseURL, createIfNeeded: true)
         try db.runMigrations()
@@ -669,7 +727,9 @@ extension HTTPServer {
             eligibility: eligibility,
             sourceIdentity: declaration.identity,
             operationKey: declaration.key,
-            requestID: liveRequestID)
+            requestID: liveRequestID,
+            auxDeclared: auxDeclared,
+            transcriptAuxiliary: embeddedQuestion != nil)
         turn.consumptionContractV0Requested = Self.consumptionContractV0Enabled
             && toolChoice?.mode == ToolChoiceMode.none
             && (tools?.isEmpty ?? true)
@@ -1429,12 +1489,20 @@ extension HTTPServer {
             // joins nothing can never be digested (source verification refuses
             // it), so recording it would only wedge the coverage gate shut.
             guard let requestID = turn.requestID else { return nil }
-            let ledger = try turn.db.turnLedger(sessionID: turn.sessionID)
-            let next = ledger.highest + 1
-            let report = try turn.db.recordTurnIndex(
-                sessionID: turn.sessionID, turnIndex: next,
-                requestID: requestID)
-            guard report.conflict == nil else { return nil }
+            let decision = try turn.db.settleLiveTurn(
+                sessionID: turn.sessionID, requestID: requestID,
+                question: turn.query, answer: answer,
+                declaredAux: turn.auxDeclared,
+                transcriptAuxiliary: turn.transcriptAuxiliary
+                    && answer.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_SUGGESTION")
+            guard decision.schedulesDigest, let next = decision.turnIndex else {
+                RuntimeTraceLogger.shared.trace(
+                    "[TURN_FOLDED] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                        + "request=\(RuntimeTraceLogger.short(requestID)) "
+                        + "disposition=\(decision.disposition) basis=\(decision.basis) "
+                        + "canonical=\(decision.turnIndex.map(String.init) ?? "none")")
+                return nil
+            }
             // Zero-call fold fill (backward): a reuse turn whose identical-source
             // sibling already has a digest inherits it verbatim at settle time,
             // so coverage lands now instead of after the async drain's lag

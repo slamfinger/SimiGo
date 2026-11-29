@@ -772,9 +772,8 @@ extension HTTPServer {
                     + "refused as a content conflict: the stored line is not overwritten "
                     + "and the later text is not reported as recorded. Amend a wrong "
                     + "line with `simigo_chat_correct`, which keeps the original. "
-                    + "Pass `turn_index` (1-based, consecutive) to make every round "
-                    + "accounted for: the reply carries `turn_ledger` with the count "
-                    + "entered and the indices that never arrived.",
+                    + "Turn indexes are allocated by the server: the reply carries "
+                    + "`turn_ledger` and a disposition for folded auxiliary requests.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
@@ -784,7 +783,6 @@ extension HTTPServer {
                         "assistant": ["type": "string"],
                         "model": ["type": "string"],
                         "provider": ["type": "string"],
-                        "turn_index": ["type": "integer"],
                         "boundary": ["type": "string"],
                     ],
                     "required": ["session_id", "request_id", "user", "assistant"],
@@ -2400,9 +2398,9 @@ extension HTTPServer {
             let boundary = try strictOptionalString(arguments, "boundary")
             let model = try strictOptionalString(arguments, "model")
             let declaredProvider = try strictOptionalString(arguments, "provider")
-            let turnIndex = try strictOptionalInteger(arguments, "turn_index")
-            if let turnIndex, turnIndex < 1 {
-                throw MCPToolError.invalidArguments("turn_index must be a positive integer")
+            if arguments["turn_index"] != nil {
+                throw MCPToolError.invalidArguments(
+                    "turn_index is server-owned and must not be supplied by the client")
             }
             // A boundary is not a courtesy note: a round that states no limit
             // reads as if it had none. It travels with the reply under one
@@ -2433,28 +2431,34 @@ extension HTTPServer {
                 sessionID: sessionID, requestID: requestID, verifiedAt: createdAt)
             let rows = try db.chatTurnProvenance(
                 sessionID: sessionID, requestID: requestID)
-            // The ledger is the only place that can say a round never arrived:
-            // the caller chooses the numbers, so a gap is its own statement.
-            var ledger: [String: Any]?
-            if let turnIndex {
-                let report = try db.recordTurnIndex(
-                    sessionID: sessionID, turnIndex: turnIndex,
-                    requestID: requestID, at: createdAt)
-                ledger = [
-                    "turn_index": report.turnIndex,
-                    "entered": report.entered,
-                    "highest": report.highest,
-                    "missing": report.missing,
-                    "continuous": report.isContinuous,
-                    "conflict": report.conflict ?? "",
-                ]
+            let question = InformationLoop.retrievalQuery(
+                from: HTTPServer.embeddedPrimaryQuestion(userText) ?? userText)
+            let decision = try db.settleLiveTurn(
+                sessionID: sessionID, requestID: requestID,
+                question: question, answer: storedText, declaredAux: false,
+                transcriptAuxiliary: HTTPServer.embeddedPrimaryQuestion(userText) != nil
+                    && assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == "NO_SUGGESTION",
+                at: createdAt)
+            let report = try db.turnLedger(
+                sessionID: sessionID, turnIndex: decision.turnIndex ?? 0)
+            let ledger: [String: Any] = [
+                "turn_index": decision.turnIndex.map { $0 as Any } ?? NSNull(),
+                "entered": report.entered,
+                "highest": report.highest,
+                "missing": report.missing,
+                "continuous": report.isContinuous,
+                "conflict": report.conflict ?? "",
+                "disposition": decision.disposition,
+                "basis": decision.basis,
+                "evidence": decision.evidence ?? "",
+            ]
+            if decision.schedulesDigest, let turnIndex = decision.turnIndex {
                 NotificationCenter.default.post(
                     name: .simigoMCPTurnRecorded, object: nil)
-                // 摘要不在这条回复里等：轮次先落盘，摘要在后台补。补不上就
-                // 留在「缺摘要」的账上，面板看得见。
                 TurnDigestScheduler.schedule(
                     sessionID: sessionID, turnIndex: turnIndex,
-                    question: userText, answer: storedText)
+                    question: question, answer: storedText)
             }
             var response: [String: Any] = [
                 "session_id": sessionID,
@@ -2475,7 +2479,7 @@ extension HTTPServer {
                     ]
                 },
             ]
-            if let ledger { response["turn_ledger"] = ledger }
+            response["turn_ledger"] = ledger
             return response
 
         case "simigo_chat_correct":

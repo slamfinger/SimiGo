@@ -1297,6 +1297,50 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(try rawText("SELECT COUNT(*) FROM settlements;"), "1")
     }
 
+    func testChatRoundRejectsClientTurnIndexAndReturnsServerDisposition() async throws {
+        try DigestSchedulerTestGuard.install()
+        do {
+            let base: [String: Any] = [
+                "session_id": "l63-mcp-session",
+                "request_id": "l63-polluted-index",
+                "user": "question", "assistant": "answer",
+                "turn_index": 20261134,
+            ]
+            XCTAssertThrowsError(try HTTPServer.runMCPTool(
+                name: "simigo_chat_round", arguments: base, databaseURL: dbURL)) { error in
+                XCTAssertTrue("\(error)".contains("turn_index"), "\(error)")
+            }
+
+            let sessionID = "l63-mcp-fold-session"
+            var folded = 0
+            for index in 0..<7 {
+                let result = try HTTPServer.runMCPTool(
+                    name: "simigo_chat_round",
+                    arguments: [
+                        "session_id": sessionID, "request_id": "l63-round-\(index)",
+                        "user": "L63 same canonical question",
+                        "assistant": "L63 same answer",
+                        "boundary": "L63 duplicate acceptance",
+                    ], databaseURL: dbURL)
+                let ledger = try XCTUnwrap(result["turn_ledger"] as? [String: Any])
+                XCTAssertEqual(ledger["entered"] as? Int, 1)
+                XCTAssertEqual(ledger["highest"] as? Int, 1)
+                XCTAssertEqual(ledger["missing"] as? [Int], [])
+                if ledger["disposition"] as? String == "fingerprint" { folded += 1 }
+            }
+            XCTAssertEqual(folded, 6)
+            let db = try ESISDatabase(url: dbURL, createIfNeeded: false)
+            defer { db.close() }
+            XCTAssertEqual(
+                try db.turnDispositions(sessionID: sessionID)
+                    .filter { $0.disposition == "fingerprint" }.count, 6)
+        } catch {
+            try? await DigestSchedulerTestGuard.tearDown()
+            throw error
+        }
+        try await DigestSchedulerTestGuard.tearDown()
+    }
+
     func testMCPWriteSelectorsAndAuditFieldsRejectMalformedValuesBeforeDatabaseOpen() throws {
         let malformed: [(String, [String: Any])] = [
             ("simigo_roots_list", ["category": false]),

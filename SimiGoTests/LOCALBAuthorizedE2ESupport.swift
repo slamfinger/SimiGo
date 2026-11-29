@@ -346,7 +346,8 @@ enum LOCALBAuthorizedE2E {
         method: String,
         path: String,
         contentType: String? = nil,
-        body: Data = Data()
+        body: Data = Data(),
+        additionalHeaders: [String: String] = [:]
     ) async throws -> (Data, HTTPURLResponse) {
         let headers = try await proofHeaders(
             host: host,
@@ -366,6 +367,9 @@ enum LOCALBAuthorizedE2E {
                 contentType, forHTTPHeaderField: "Content-Type")
         }
         for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        for (name, value) in additionalHeaders {
             request.setValue(value, forHTTPHeaderField: name)
         }
         request.httpBody = body

@@ -2585,6 +2585,54 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 57 {
+            try transaction {
+                if try !columnExists("chat_turn_ledger", "question_sha256") {
+                    try rawExec("ALTER TABLE chat_turn_ledger ADD COLUMN question_sha256 TEXT;")
+                }
+                try rawExec("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_turn_ledger_request
+                        ON chat_turn_ledger(session_id, request_id);
+                    CREATE TABLE IF NOT EXISTS turn_dispositions (
+                        session_id TEXT NOT NULL,
+                        request_id TEXT NOT NULL,
+                        source_turn_index INTEGER,
+                        canonical_turn_index INTEGER,
+                        disposition TEXT NOT NULL,
+                        basis TEXT NOT NULL,
+                        evidence TEXT,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY(session_id, request_id)
+                    );
+                    """)
+                let polluted: [(String, Int, Int)] = [
+                    ("codex-01a1a22a-f985-7d20-b5ff-5df099f73d06", 31256, 31257),
+                    ("codex-01a1b5b1-a9a6-75a1-b47f-091f8f6daa05", 1209617, 1209689),
+                    ("codex-01a1dbc5-feb8-7851-b8b8-9ffff000d986", 20261116, 20261134),
+                ]
+                let timestamp = Self.stamp(Date())
+                for (sessionID, first, last) in polluted {
+                    try execBinding("""
+                    INSERT OR IGNORE INTO turn_dispositions(
+                        session_id, request_id, source_turn_index,
+                        disposition, basis, evidence, created_at)
+                    SELECT session_id, request_id, turn_index,
+                           'legacy_turn_index', 'client_supplied_turn_index',
+                           'v57 preserve history and exclude from active statistics',
+                           ?
+                      FROM chat_turn_ledger
+                     WHERE session_id=? AND turn_index BETWEEN ? AND ?;
+                    """) { stmt in
+                        try bind(stmt, 1, timestamp)
+                        try bind(stmt, 2, sessionID)
+                        try bind(stmt, 3, Int64(first))
+                        try bind(stmt, 4, Int64(last))
+                    }
+                }
+                try recordMigrationRow(57, "simigo-server-turn-settlement-v57")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2624,7 +2672,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 56
+    public static let currentSchemaVersion = 57
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
