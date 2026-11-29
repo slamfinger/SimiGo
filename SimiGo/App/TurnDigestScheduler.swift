@@ -84,13 +84,20 @@ enum TurnDigestScheduler {
 
     static var model = "local"
 
+    /// Test-only runtime-state overrides. Digest unit tests use HTTP generation
+    /// stubs rather than a loaded engine, so they must declare the backend they
+    /// simulate instead of inheriting unrelated process-global runtime state.
+    static var localModelAvailableForTesting: Bool?
+    static var localInferenceBusyForTesting: Bool?
+
     /// nil means a model-generated digest is safe to attempt. A cloud-only IS
     /// host has no local summarizer; cloud inference is never used for digesting.
     static func mechanicalDigestReason() -> String? {
-        digestFallbackReason(
+        let runtime = RuntimeStateReporter.shared
+        return digestFallbackReason(
             force: RuntimeTuning.digestMechanicalEnabled,
-            localModelAvailable: RuntimeStateReporter.shared.hasLocalModelBackend,
-            localInferenceBusy: RuntimeStateReporter.shared.isLocalInferenceBusy)
+            localModelAvailable: localModelAvailableForTesting ?? runtime.hasLocalModelBackend,
+            localInferenceBusy: localInferenceBusyForTesting ?? runtime.isLocalInferenceBusy)
     }
 
     static func digestFallbackReason(
