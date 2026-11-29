@@ -2187,6 +2187,7 @@ public final class HTTPServer: @unchecked Sendable {
             "x-agent-id",
             "x-simigo-session",
             "x-session-id",
+            "session-id",
             "thread-id",
             "x-thread-id",
             "x-codex-thread-id",
@@ -2750,6 +2751,7 @@ public final class HTTPServer: @unchecked Sendable {
 
         if let maxTokens =
             json["max_completion_tokens"] as? Int
+            ?? json["max_output_tokens"] as? Int
             ?? json["max_tokens"] as? Int {
 
             config.maxTokens =

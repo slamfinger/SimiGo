@@ -426,7 +426,7 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     let canonicalMessages: [JSONValue]
 
     /// L41：本轮输入（chat-form）经三面共用入口归一化后的语义面。
-    /// 形状在 IR 最小集外时为 nil，判定回落 wire（不改判请求是否接受）。
+    /// 形状在 IR 最小集外时拒绝请求，不回落 wire。
     let ingress: IngressNormalization?
 
     let tools: [JSONValue]?
@@ -806,18 +806,15 @@ extension HTTPServer {
                 context: context)
             return .refused
         }
-        // Zero-call consumption is a distinct operation. Do not silently ignore
-        // an ES anchor, settlement write, task contract or managed policy that
-        // arrived beside it; reject the whole request before consuming anything.
-        if parsed.settlementConsumptionPresent,
-            (parsed.esStateIDPresent || parsed.continuationSettle
-                || parsed.managed.policyPresent || parsed.managed.hasCScopeFields
-                || parsed.resultContract != nil || parsed.resultContractError != nil)
-        {
-            sendTerminal(.conflictingResponseOperations, context: context)
-            return .refused
-        }
         guard parsed.managed.policyPresent else {
+            if parsed.settlementConsumptionPresent,
+                (parsed.esStateIDPresent || parsed.continuationSettle
+                    || parsed.managed.hasCScopeFields
+                    || parsed.resultContract != nil || parsed.resultContractError != nil)
+            {
+                sendTerminal(.conflictingResponseOperations, context: context)
+                return .refused
+            }
             guard parsed.managed.hasCScopeFields else { return .inert }
             sendTerminal(
                 ManagedContinuationFailure.invalidRequest(
@@ -1284,7 +1281,7 @@ extension HTTPServer {
             )
         else {
             sendError(
-                "Invalid input or previous_response_id payload",
+                Self.responsesPayloadError(in: json),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -1791,7 +1788,7 @@ extension HTTPServer {
             )
         else {
             sendError(
-                "Invalid input or previous_response_id payload",
+                Self.responsesPayloadError(in: json),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -2463,11 +2460,79 @@ extension HTTPServer {
 
     // MARK: - Responses Parameters
 
+    private static let supportedResponsesFields: Set<String> = [
+        "model", "input", "instructions", "previous_response_id",
+        "tools", "tool_choice", "parallel_tool_calls", "store", "stream",
+        "temperature", "top_p", "max_output_tokens", "max_completion_tokens", "max_tokens",
+        "reasoning", "include", "prompt_cache_key",
+        "top_k", "min_p", "repeat_penalty", "presence_penalty",
+        "disable_thinking", "enable_thinking", "kvCache",
+        "agent_id", "agent", "session_id", "conversation_id", "thread_id", "threadId",
+        "branch_id", "logical_branch_id", "request_id", "metadata", "client_metadata",
+        "fork_from_branch", "root_id", "root_ids",
+        "previous_es_state_id", "accept_invalidated_dependency", "continuation_settle",
+        "result_contract", "settlement_consumption", "recompute_policy",
+        "idempotency_key", "consumer_es_state_id",
+    ]
+
+    static func unsupportedResponsesFields(in json: [String: Any]) -> [String] {
+        json.keys.filter { !supportedResponsesFields.contains($0) }.sorted()
+    }
+
+    static func responsesPayloadError(in json: [String: Any]) -> String {
+        let unsupported = unsupportedResponsesFields(in: json)
+        if !unsupported.isEmpty {
+            return "Unsupported Responses fields: \(unsupported.joined(separator: ", "))"
+        }
+        if !responsesAdvisoryFieldsSupported(in: json) {
+            return "Unsupported Responses advisory field values"
+        }
+        return "Invalid input or previous_response_id payload"
+    }
+
+    static func responsesAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
+        var reasoningDisabled = false
+        if json.keys.contains("reasoning") {
+            guard let reasoning = json["reasoning"] as? [String: Any],
+                  reasoning["effort"] as? String == "none",
+                  reasoning.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
+                  reasoning.keys.contains("summary") == false
+                    || reasoning["summary"] as? String == "none"
+            else {
+                return false
+            }
+            reasoningDisabled = true
+            if json["enable_thinking"] as? Bool == true
+                || json["disable_thinking"] as? Bool == false {
+                return false
+            }
+        }
+        if json.keys.contains("include") {
+            guard reasoningDisabled,
+                  let include = json["include"] as? [String],
+                  include.allSatisfy({ $0 == "reasoning.encrypted_content" })
+            else {
+                return false
+            }
+        }
+        // Cache keys are advisory; SimiGo's identity-bound prefix keys stay authoritative.
+        if json.keys.contains("prompt_cache_key") {
+            guard let key = json["prompt_cache_key"] as? String,
+                  !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                return false
+            }
+        }
+        return true
+    }
+
     func parseResponsesParams(
         _ json: [String: Any],
         headers: [String: String] = [:]
     ) -> ResponsesParsedRequest? {
-        guard let selectedModelID = requestedModelID(from: json),
+        guard Self.unsupportedResponsesFields(in: json).isEmpty,
+              Self.responsesAdvisoryFieldsSupported(in: json),
+              let selectedModelID = requestedModelID(from: json),
               !requestUsesLocalSnapshotFeatures(
                 json, requestedModelID: selectedModelID) else {
             return nil
@@ -2511,8 +2576,15 @@ extension HTTPServer {
 
             for item in inputItems {
 
-                let type =
-                    item["type"] as? String
+                let type: String?
+                if item.keys.contains("type") {
+                    guard let value = item["type"] as? String else {
+                        return nil
+                    }
+                    type = value
+                } else {
+                    type = nil
+                }
 
                 if type == "function_call_output" {
                     guard let callId = item["call_id"] as? String,
@@ -2563,16 +2635,29 @@ extension HTTPServer {
                     continue
                 }
 
-                let role =
-                    (item["role"] as? String) ??
-                    "user"
+                guard type == nil || type == "message" else {
+                    return nil
+                }
+
+                let role: String
+                if item.keys.contains("role") {
+                    guard let value = item["role"] as? String else {
+                        return nil
+                    }
+                    role = value
+                } else {
+                    role = "user"
+                }
+
+                guard let contentText = Self.stringifyResponsesContent(
+                    item["content"]
+                ) else {
+                    return nil
+                }
 
                 var message: [String: Any] = [
                     "role": role,
-                    "content":
-                        Self.stringifyResponsesContent(
-                            item["content"]
-                        )
+                    "content": contentText
                 ]
 
                 if let calls =
@@ -2599,14 +2684,24 @@ extension HTTPServer {
             return nil
         }
 
-        let tools =
-            parseResponsesTools(json)
+        let tools: [JSONValue]?
+        if json.keys.contains("tools"), !(json["tools"] is NSNull) {
+            guard let parsedTools = parseResponsesTools(json) else {
+                return nil
+            }
+            tools = parsedTools
+        } else {
+            tools = nil
+        }
 
         guard let toolChoice = ToolChoiceSelection.parse(json["tool_choice"]),
               isToolChoiceSelectionValid(toolChoice, tools: tools) else {
             return nil
         }
         var config = extractConfig(from: json)
+        if json.keys.contains("reasoning") {
+            config.disableThinking = true
+        }
         config.toolChoice = toolChoice
 
         guard
@@ -2633,6 +2728,12 @@ extension HTTPServer {
                     }
                 )
             }
+
+        guard let ingress = IngressNormalization.responses(
+            chatFormMessages: currentInputMessages, tools: tools)
+        else {
+            return nil
+        }
 
         let split =
             splitResponsesEnvelope(
@@ -2740,8 +2841,7 @@ extension HTTPServer {
             logicalBranchId: identity.logicalBranchId,
             currentInputMessages: currentInputMessages,
             canonicalMessages: canonicalMessages,
-            ingress: IngressNormalization.responses(
-                chatFormMessages: currentInputMessages, tools: tools),
+            ingress: ingress,
             tools: tools,
             config: config,
             responseId: responseId,
@@ -2803,62 +2903,79 @@ extension HTTPServer {
 
         guard
             let rawTools =
-                json["tools"] as? [[String: Any]],
-            !rawTools.isEmpty
+                json["tools"] as? [[String: Any]]
         else {
             return nil
         }
 
-        let mapped: [[String: Any]] =
-            rawTools.compactMap { tool in
+        var mapped: [[String: Any]] = []
+        mapped.reserveCapacity(rawTools.count)
 
-                let toolType =
-                    tool["type"] as? String
-
-                let function =
-                    (tool["function"] as? [String: Any])
-                    ?? tool
-
-                guard
-                    let name =
-                        function["name"] as? String,
-                    !name.isEmpty
-                else {
+        for tool in rawTools {
+            let toolType: String
+            if tool.keys.contains("type") {
+                guard let value = tool["type"] as? String else {
                     return nil
                 }
-
-                var functionBody: [String: Any] = [
-                    "name": name,
-                    "description":
-                        (function["description"] as? String)
-                        ?? "",
-                    "parameters":
-                        (function["parameters"]
-                            as? [String: Any])
-                        ?? [:]
-                ]
-
-                if let strict =
-                    function["strict"] as? Bool {
-                    functionBody["strict"] = strict
-                }
-
-                let outputType =
-                    (
-                        toolType == nil ||
-                        toolType == "function"
-                    )
-                    ? "function"
-                    : toolType!
-
-                return [
-                    "type": outputType,
-                    "function": functionBody
-                ]
+                toolType = value
+            } else {
+                toolType = "function"
+            }
+            guard toolType == "function" else {
+                return nil
             }
 
-        guard !mapped.isEmpty else {
-            return nil
+            let function: [String: Any]
+            if tool.keys.contains("function") {
+                guard let nested = tool["function"] as? [String: Any] else {
+                    return nil
+                }
+                function = nested
+            } else {
+                function = tool
+            }
+
+            guard
+                let name =
+                    function["name"] as? String,
+                !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                return nil
+            }
+
+            if function.keys.contains("description") {
+                guard function["description"] is String else {
+                    return nil
+                }
+            }
+            if function.keys.contains("parameters") {
+                guard function["parameters"] is [String: Any] else {
+                    return nil
+                }
+            }
+
+            var functionBody: [String: Any] = [
+                "name": name,
+                "description":
+                    (function["description"] as? String)
+                    ?? "",
+                "parameters":
+                    (function["parameters"]
+                        as? [String: Any])
+                    ?? [:]
+            ]
+
+            if function.keys.contains("strict") {
+                guard let strict = function["strict"] as? Bool else {
+                    return nil
+                }
+                functionBody["strict"] = strict
+            }
+
+            mapped.append([
+                "type": "function",
+                "function": functionBody
+            ])
         }
 
         guard
@@ -3168,6 +3285,13 @@ extension HTTPServer {
             return value
         }
 
+        if let value =
+            normalizedHeaderValue(
+                headers["session-id"]
+            ) {
+            return value
+        }
+
         if let metadata =
             json["client_metadata"] as? [String: Any],
            let value =
@@ -3458,7 +3582,7 @@ extension HTTPServer {
 
     private static func stringifyResponsesContent(
         _ content: Any?
-    ) -> String {
+    ) -> String? {
 
         guard let content else {
             return ""
@@ -3470,30 +3594,10 @@ extension HTTPServer {
         }
 
         if let parts =
-            content as? [[String: Any]] {
-
-            return parts.compactMap { part in
-                let type =
-                    part["type"] as? String
-
-                guard
-                    type == nil ||
-                    type == "input_text" ||
-                    type == "output_text" ||
-                    type == "text"
-                else {
-                    return nil
-                }
-
-                return part["text"] as? String
-            }.joined()
-        }
-
-        if let parts =
             content as? [Any] {
 
-            return parts.compactMap { item in
-
+            var text: [String] = []
+            for item in parts {
                 guard
                     let part =
                         item as? [String: Any]
@@ -3501,8 +3605,15 @@ extension HTTPServer {
                     return nil
                 }
 
-                let type =
-                    part["type"] as? String
+                let type: String?
+                if part.keys.contains("type") {
+                    guard let value = part["type"] as? String else {
+                        return nil
+                    }
+                    type = value
+                } else {
+                    type = nil
+                }
 
                 guard
                     type == nil ||
@@ -3513,19 +3624,42 @@ extension HTTPServer {
                     return nil
                 }
 
-                return part["text"] as? String
+                guard let value = part["text"] as? String else {
+                    return nil
+                }
+                text.append(value)
+            }
 
-            }.joined()
+            return text.joined()
         }
 
         if let dict =
             content as? [String: Any] {
 
-            return dict["text"] as? String
-                ?? ""
+            let type: String?
+            if dict.keys.contains("type") {
+                guard let value = dict["type"] as? String else {
+                    return nil
+                }
+                type = value
+            } else {
+                type = nil
+            }
+            guard
+                type == nil ||
+                type == "input_text" ||
+                type == "output_text" ||
+                type == "text"
+            else {
+                return nil
+            }
+            guard let value = dict["text"] as? String else {
+                return nil
+            }
+            return value
         }
 
-        return ""
+        return nil
     }
 
     private static func stringifyResponsesOutput(
@@ -3540,12 +3674,9 @@ extension HTTPServer {
         if let dict =
             output as? [String: Any] {
 
-            let text =
-                stringifyResponsesContent(
+            if let text = stringifyResponsesContent(
                     dict
-                )
-
-            if !text.isEmpty {
+                ), !text.isEmpty {
                 return text
             }
 
@@ -3565,12 +3696,9 @@ extension HTTPServer {
         if let parts =
             output as? [[String: Any]] {
 
-            let text =
-                stringifyResponsesContent(
+            if let text = stringifyResponsesContent(
                     parts
-                )
-
-            if !text.isEmpty {
+                ), !text.isEmpty {
                 return text
             }
 
