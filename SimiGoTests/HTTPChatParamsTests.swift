@@ -376,6 +376,188 @@ final class HTTPChatParamsTests: XCTestCase {
         }
     }
 
+    func testResponsesSupportedFieldsAndTokenAliasRemainAccepted() {
+        let server = makeServer()
+
+        let parsed = server.parseResponsesParams([
+            "model": "test-model",
+            "input": "hello",
+            "instructions": "Be precise.",
+            "previous_response_id": NSNull(),
+            "tools": NSNull(),
+            "tool_choice": "auto",
+            "parallel_tool_calls": false,
+            "store": false,
+            "stream": true,
+            "max_output_tokens": 16,
+            "temperature": 0,
+            "top_p": 0.9,
+            "session_id": "responses-session",
+            "client_metadata": ["thread_id": "responses-thread"],
+            "root_ids": ["owner:root-1"],
+            "recompute_policy": "never",
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.config.maxTokens, 16)
+        XCTAssertEqual(parsed?.sessionId, "responses-session")
+        XCTAssertEqual(parsed?.currentInputMessages.count, 2)
+    }
+
+    func testResponsesUnknownFieldsAreStableAndExplicitlyRejected() {
+        let server = makeServer()
+        let request: [String: Any] = [
+            "input": "hello",
+            "prompt_cache_key": "cache-1",
+            "reasoning": ["effort": "none"],
+            "include": ["reasoning.encrypted_content"],
+        ]
+
+        XCTAssertEqual(
+            HTTPServer.unsupportedResponsesFields(in: request),
+            ["include", "prompt_cache_key", "reasoning"])
+        XCTAssertNil(server.parseResponsesParams(request))
+    }
+
+    func testResponsesNonFunctionToolsAreRejectedInsteadOfDropped() {
+        let server = makeServer()
+        let unsupported: [[String: Any]] = [
+            ["type": "web_search"],
+            ["type": "namespace", "name": "multi_agent_v1", "description": "agents"],
+            ["type": "custom", "name": "apply_patch", "format": ["type": "grammar"]],
+        ]
+
+        for tool in unsupported {
+            XCTAssertNil(server.parseResponsesParams([
+                "input": "hello",
+                "tools": [tool],
+            ]))
+        }
+    }
+
+    func testResponsesMalformedToolsAreRejected() {
+        let server = makeServer()
+        let unsupported: [[String: Any]] = [
+            ["type": 42, "name": "f"],
+            ["type": "function", "function": "not-an-object"],
+            ["type": "function", "name": "f", "strict": "true"],
+            ["type": "function", "name": "f", "parameters": []],
+            ["type": "function", "name": "   "],
+        ]
+
+        for tool in unsupported {
+            XCTAssertNil(server.parseResponsesParams([
+                "input": "hello",
+                "tools": [tool],
+            ]))
+        }
+    }
+
+    func testResponsesFunctionToolsAndTextPartsRemainAccepted() {
+        let server = makeServer()
+        let parsed = server.parseResponsesParams([
+            "input": [[
+                "type": "message",
+                "role": "user",
+                "content": [
+                    ["type": "input_text", "text": "alpha"],
+                    ["type": "text", "text": " beta"],
+                ],
+            ]],
+            "tools": [[
+                "type": "function",
+                "function": [
+                    "name": "record_segment",
+                    "description": "Record one segment.",
+                    "parameters": ["type": "object"],
+                    "strict": true,
+                ],
+            ]],
+            "tool_choice": ["type": "function", "function": ["name": "record_segment"]],
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.currentInputMessages.first?.object?["content"]?.string, "alpha beta")
+        XCTAssertEqual(parsed?.tools?.count, 1)
+        XCTAssertNotNil(parsed?.ingress)
+    }
+
+    func testResponsesNonTextPartsAndUnknownItemsAreRejected() {
+        let server = makeServer()
+        let unsupportedContent: [Any] = [
+            [["type": "input_image", "image_url": "data:image/png;base64,AA"]],
+            [["type": "input_text"]],
+            [["type": "input_text", "text": 42]],
+            [["type": 42, "text": "hello"]],
+            [["type": "input_text", "text": "hello"], "not-an-object"],
+            ["type": "input_text"],
+            ["type": "input_text", "text": 42],
+        ]
+
+        for content in unsupportedContent {
+            XCTAssertNil(server.parseResponsesParams([
+                "input": [["type": "message", "role": "user", "content": content]],
+            ]))
+        }
+        XCTAssertNil(server.parseResponsesParams([
+            "input": [["type": "reasoning", "summary": []]],
+        ]))
+    }
+
+    func testResponsesUnsupportedShapesReturn400BeforeGeneration() async throws {
+        let counter = GenerationCounter()
+        let port = Int.random(in: 42000...58000)
+        let server = makeServer(port: port, onGenerate: { counter.bump() })
+        server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
+        try server.start()
+        defer { server.stop() }
+
+        let bodies: [[String: Any]] = [
+            [
+                "input": "hello",
+                "reasoning": ["effort": "none"],
+                "include": ["reasoning.encrypted_content"],
+                "prompt_cache_key": "cache-1",
+            ],
+            [
+                "input": "hello",
+                "tools": [["type": "custom", "name": "apply_patch"]],
+            ],
+            [
+                "input": [[
+                    "type": "message", "role": "user",
+                    "content": [["type": "input_image", "image_url": "data:image/png;base64,AA"]],
+                ]],
+            ],
+            [
+                "input": [["type": "reasoning", "summary": []]],
+            ],
+        ]
+
+        for body in bodies {
+            for stream in [false, true] {
+                var requestBody = body
+                requestBody["stream"] = stream
+                var request = URLRequest(
+                    url: URL(string: "http://127.0.0.1:\(port)/v1/responses")!)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
+
+                let (data, response) = try await URLSession.shared.data(for: request)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+            }
+        }
+        XCTAssertEqual(counter.value, 0)
+    }
+
+    func testOrdinarySessionIDHeaderIsAnUnsignedIdentitySelector() {
+        XCTAssertEqual(
+            HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "codex-session"]),
+            "session-id")
+        XCTAssertNil(HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "  "]))
+    }
+
     private func makeServer(
         port: Int = 0,
         additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },
