@@ -1,7 +1,7 @@
 # SimiGo 代码骨架入口（CODE_MAP）
 
-**快照**：main `648778e5`（schema v51）· 2026-11-23。
-**范围**：产品源码 192 个 Swift 文件 / 101,764 行（排除测试与 `Package.swift`）。
+**快照**：main `f8a6189`（schema v55）· 2026-11-29。
+**范围**：产品源码 200 个 Swift 文件 / 108,063 行（排除测试与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 
@@ -9,19 +9,19 @@
 
 | 模块 | 文件 | 行数 | 角色 |
 |---|---:|---:|---|
-| SimiGoRuntimeContract | 26 | 23,594 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
-| SimiGo2Experimental | 70 | 21,625 | MLX 载体与证据机器（探针、实验、测量） |
+| SimiGoRuntimeContract | 28 | 25,272 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
+| SimiGo2Experimental | 71 | 21,663 | MLX 载体与证据机器（探针、实验、测量） |
 | SimiGoCollection | 23 | 8,194 | 会话采集与独立导出 target |
 | LOCALBCore | 6 | 5,469 | 局域网信任域（vendored，swift-crypto） |
-| SimiGo/Protocol | 13 | 16,407 | HTTP/MCP 传输壳＋摘要前缀压实 |
-| SimiGo/Inference | 24 | 11,662 | 推理编排与生命周期门 |
-| SimiGo/App | 13 | 6,183 | macOS UI 壳 |
-| SimiGo/System | 5 | 3,708 | 系统集成与引擎身份账本 |
+| SimiGo/Protocol | 16 | 18,840 | HTTP/MCP 传输壳＋摘要前缀压实 |
+| SimiGo/Inference | 25 | 12,715 | 推理编排与生命周期门 |
+| SimiGo/App | 13 | 6,461 | macOS UI 壳 |
+| SimiGo/System | 5 | 3,873 | 系统集成与引擎身份账本 |
 | SimiGo/Headless | 3 | 1,690 | 无头入口 |
-| SimiGo/Model | 5 | 1,922 | 模型身份、配置与类型 |
-| SimiGo/Lifecycle | 2 | 980 | 运行时生命周期 |
-| SimiGo/Observability | 2 | 330 | 运行状态与 trace |
-| **合计** | **192** | **101,764** | |
+| SimiGo/Model | 6 | 2,105 | 模型身份、配置与类型 |
+| SimiGo/Lifecycle | 2 | 1,413 | 运行时生命周期 |
+| SimiGo/Observability | 2 | 368 | 运行状态与 trace |
+| **合计** | **200** | **108,063** | |
 
 ## 2. 模块依赖
 
