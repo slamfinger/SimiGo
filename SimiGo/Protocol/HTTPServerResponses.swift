@@ -3168,6 +3168,13 @@ extension HTTPServer {
             return value
         }
 
+        if let value =
+            normalizedHeaderValue(
+                headers["session-id"]
+            ) {
+            return value
+        }
+
         if let metadata =
             json["client_metadata"] as? [String: Any],
            let value =

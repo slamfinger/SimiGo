@@ -163,14 +163,230 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.3, [.string("plain")])
     }
 
+    func testUnsupportedChatFieldsAreRejected() {
+        let server = makeServer()
+        let messages: [String: Any] = [
+            "messages": [["role": "user", "content": "hello"]],
+        ]
+
+        let unsupportedFields: [(String, Any)] = [
+            ("logprobs", true),
+            ("top_logprobs", 2),
+            ("stop", ["stop"]),
+            ("future_option", NSNull()),
+        ]
+        for (field, value) in unsupportedFields {
+            var request = messages
+            request[field] = value
+            XCTAssertNil(server.parseChatParams(request), field)
+        }
+    }
+
+    func testUnsupportedChatFieldsAreReportedInStableOrder() {
+        let request: [String: Any] = [
+            "messages": [["role": "user", "content": "hello"]],
+            "top_logprobs": 2,
+            "logprobs": false,
+        ]
+
+        XCTAssertEqual(
+            HTTPServer.unsupportedChatFields(in: request),
+            ["logprobs", "top_logprobs"])
+    }
+
+    func testStreamOptionsAreValidated() {
+        let server = makeServer()
+        let messages: [String: Any] = [
+            "messages": [["role": "user", "content": "hello"]],
+        ]
+
+        XCTAssertNotNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "stream": true,
+            "stream_options": ["include_usage": true],
+        ]))
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "stream": false,
+            "stream_options": ["include_usage": true],
+        ]))
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "stream": true,
+            "stream_options": ["include_usage": "yes"],
+        ]))
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "stream": true,
+            "stream_options": ["include_usage": true, "unknown": true],
+        ]))
+    }
+
+    func testSupportedChatFieldsRemainAccepted() {
+        let server = makeServer()
+        let parsed = server.parseChatParams([
+            "model": "test-model",
+            "messages": [["role": "user", "content": "hello"]],
+            "tools": [["type": "function", "function": ["name": "record_segment"]]],
+            "tool_choice": "auto",
+            "stream": true,
+            "stream_options": ["include_usage": true],
+            "agent_id": "owner",
+            "session_id": "session-1",
+            "conversation_id": "conversation-1",
+            "thread_id": "thread-1",
+            "threadId": "thread-1",
+            "branch_id": "main",
+            "logical_branch_id": "main",
+            "request_id": "request-1",
+            "metadata": ["simigo_request_scope": "internal"],
+            "client_metadata": ["session_id": "session-1"],
+            "fork_from_branch": "main",
+            "root_id": "owner:root-1",
+            "root_ids": ["owner:root-1"],
+            "max_completion_tokens": 16,
+            "max_tokens": 16,
+            "temperature": 0,
+            "top_p": 0.9,
+            "top_k": 20,
+            "min_p": 0.05,
+            "repeat_penalty": 1.05,
+            "presence_penalty": 0,
+            "disable_thinking": false,
+            "enable_thinking": true,
+            "kvCache": ["strategy": "prefix"],
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.5.maxTokens, 16)
+        XCTAssertEqual(parsed?.5.temperature, 0)
+        XCTAssertEqual(parsed?.5.topK, 20)
+    }
+
+    func testSessionIDHeaderPreservesQoderSessionIdentity() {
+        let server = makeServer()
+        let sessionID = "6648fe5b-223e-49a4-a11b-35dd5e2b2684"
+
+        let parsed = server.parseChatParams(
+            ["messages": [["role": "user", "content": "hello"]]],
+            headers: ["session-id": sessionID])
+
+        XCTAssertEqual(parsed?.1, sessionID)
+    }
+
+    func testExplicitBodySessionTakesPrecedenceOverSessionIDHeader() {
+        let server = makeServer()
+
+        let parsed = server.parseChatParams(
+            [
+                "messages": [["role": "user", "content": "hello"]],
+                "session_id": "body-session",
+            ],
+            headers: ["session-id": "qoder-session"])
+
+        XCTAssertEqual(parsed?.1, "body-session")
+    }
+
+    func testChatUsagePayloadPreservesTokenCounts() {
+        let usage = GenerationUsageReport(
+            promptTokens: 11, generationTokens: 7, cachedPromptTokens: 3)
+        let payload = HTTPServer.chatUsagePayload(usage)
+
+        XCTAssertEqual(payload["prompt_tokens"] as? Int, 11)
+        XCTAssertEqual(payload["completion_tokens"] as? Int, 7)
+        XCTAssertEqual(payload["total_tokens"] as? Int, 18)
+        XCTAssertEqual(
+            (payload["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int,
+            3)
+    }
+
+    func testToolCallAndMultipartRequestsRemainAccepted() {
+        let server = makeServer()
+        let toolCall = server.parseChatParams([
+            "messages": [["role": "user", "content": "Record alpha-49 beta-2 gamma-21"]],
+            "tools": [[
+                "type": "function",
+                "function": [
+                    "name": "record_segment",
+                    "parameters": [
+                        "type": "object",
+                        "properties": ["segment": ["type": "string"]],
+                        "required": ["segment"],
+                    ],
+                ],
+            ]],
+            "tool_choice": ["type": "function", "function": ["name": "record_segment"]],
+        ])
+        XCTAssertEqual(toolCall?.4?.count, 1)
+
+        let multipart = server.parseChatParams([
+            "messages": [[
+                "role": "user",
+                "content": [
+                    ["type": "text", "text": "shape-ok"],
+                    ["type": "text", "text": "multipart-ok"],
+                ],
+            ]],
+        ])
+        XCTAssertEqual(multipart?.3.count, 1)
+    }
+
+    func testUnsupportedChatFieldsReturn400BeforeGeneration() async throws {
+        let counter = GenerationCounter()
+        let port = Int.random(in: 42000...58000)
+        let server = makeServer(port: port, onGenerate: { counter.bump() })
+        server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
+        try server.start()
+        defer { server.stop() }
+
+        for stream in [false, true] {
+            let body: [String: Any] = [
+                "model": "test-model",
+                "messages": [["role": "user", "content": "hello"]],
+                "stream": stream,
+                "logprobs": true,
+                "top_logprobs": 2,
+            ]
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("logprobs, top_logprobs"))
+        }
+        XCTAssertEqual(counter.value, 0)
+    }
+
+    private final class GenerationCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        func bump() {
+            lock.lock()
+            count += 1
+            lock.unlock()
+        }
+
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+    }
+
     private func makeServer(
-        additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] }
+        port: Int = 0,
+        additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },
+        onGenerate: @escaping @Sendable () -> Void = {}
     ) -> HTTPServer {
         HTTPServer(
-            port: 0,
+            port: port,
             modelId: "test-model",
             generateHandler: { _, _, _, _, _, _, _, _, _, _ in
-                GenerationResult(text: "", usage: nil, completion: .complete)
+                onGenerate()
+                return GenerationResult(text: "", usage: nil, completion: .complete)
             },
             forkBranchHandler: { _, _, _, _ in
                 SessionCacheMetadata(
