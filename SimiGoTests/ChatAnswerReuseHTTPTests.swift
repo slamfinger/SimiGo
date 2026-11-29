@@ -32,6 +32,8 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
     private var modelPath: String!
     private var host: LOCALBAuthorizedE2E.Host!
     private var stub: Stub!
+    private var previousLocalModelAvailableForTesting: Bool?
+    private var previousLocalInferenceBusyForTesting: Bool?
 
     private final class Stub: @unchecked Sendable {
         private let lock = NSLock()
@@ -85,6 +87,10 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         XCTAssertTrue(
             ManagedPaths.databaseURL.path.hasPrefix(isolationRoot.path),
             "authoritative store resolves outside the isolation root")
+        previousLocalModelAvailableForTesting = TurnDigestScheduler.localModelAvailableForTesting
+        previousLocalInferenceBusyForTesting = TurnDigestScheduler.localInferenceBusyForTesting
+        TurnDigestScheduler.localModelAvailableForTesting = true
+        TurnDigestScheduler.localInferenceBusyForTesting = false
         try DigestSchedulerTestGuard.install()
 
         let dir = FileManager.default.temporaryDirectory
@@ -103,6 +109,8 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
 
     override func tearDown() async throws {
         try await DigestSchedulerTestGuard.tearDown()
+        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailableForTesting
+        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusyForTesting
         if let modelPath { try? FileManager.default.removeItem(atPath: modelPath) }
         stub = nil
         host = nil

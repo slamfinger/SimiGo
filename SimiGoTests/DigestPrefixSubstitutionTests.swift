@@ -35,6 +35,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     private var host: LOCALBAuthorizedE2E.Host!
     private var stub: Stub!
     private var requestAdmission: RequestAdmissionScheduler?
+    private var previousLocalModelAvailableForTesting: Bool?
+    private var previousLocalInferenceBusyForTesting: Bool?
 
     /// Intercepts the digest scheduler's model transport. Installed for the
     /// whole class and NEVER restored to .shared: a drain task that outlives a
@@ -147,6 +149,12 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
         host = try LOCALBAuthorizedE2E.makeHost()
         stub = Stub()
+        // The HTTP server below stands in for a loaded local runtime. Declare
+        // that simulated backend explicitly; production eligibility remains live.
+        previousLocalModelAvailableForTesting = TurnDigestScheduler.localModelAvailableForTesting
+        previousLocalInferenceBusyForTesting = TurnDigestScheduler.localInferenceBusyForTesting
+        TurnDigestScheduler.localModelAvailableForTesting = true
+        TurnDigestScheduler.localInferenceBusyForTesting = false
         // No real engine contact, ever: the stub session refuses every digest
         // request unless a test arms a producing responder. A refused job fails
         // transiently and stays in the queue (observable), and the drain exits
@@ -190,6 +198,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 userInfo: [NSLocalizedDescriptionKey: "digest drain timed out; cleanup parked"])
         }
         XCTAssertTrue(TurnDigestScheduler.resetQueueForTesting())
+        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailableForTesting
+        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusyForTesting
 
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
