@@ -408,15 +408,64 @@ final class HTTPChatParamsTests: XCTestCase {
         let server = makeServer()
         let request: [String: Any] = [
             "input": "hello",
-            "prompt_cache_key": "cache-1",
-            "reasoning": ["effort": "none"],
-            "include": ["reasoning.encrypted_content"],
+            "unsupported_zeta": true,
+            "unsupported_alpha": 1,
         ]
 
         XCTAssertEqual(
             HTTPServer.unsupportedResponsesFields(in: request),
-            ["include", "prompt_cache_key", "reasoning"])
+            ["unsupported_alpha", "unsupported_zeta"])
         XCTAssertNil(server.parseResponsesParams(request))
+    }
+
+    func testResponsesCodexAdvisoryFieldsHaveANarrowSupportedProfile() {
+        let server = makeServer()
+        let parsed = server.parseResponsesParams([
+            "input": [[
+                "type": "message", "role": "developer",
+                "content": [["type": "input_text", "text": "Be precise."]],
+            ], [
+                "type": "message", "role": "user",
+                "content": [["type": "input_text", "text": "hello"]],
+            ]],
+            "tools": [[
+                "type": "function", "name": "exec_command",
+                "description": "Run a command.", "parameters": ["type": "object"],
+                "strict": false,
+            ]],
+            "tool_choice": "auto",
+            "parallel_tool_calls": true,
+            "client_metadata": ["session_id": "codex-session", "thread_id": "codex-thread"],
+            "reasoning": ["effort": "none"],
+            "include": ["reasoning.encrypted_content"],
+            "prompt_cache_key": "codex-cache-1",
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.config.disableThinking, true)
+        XCTAssertEqual(parsed?.sessionId, "codex-session")
+        XCTAssertEqual(parsed?.tools?.count, 1)
+        XCTAssertEqual(parsed?.ingress != nil, true)
+    }
+
+    func testResponsesUnsupportedAdvisoryValuesAreRejected() {
+        let server = makeServer()
+        let unsupported: [[String: Any]] = [
+            ["reasoning": ["effort": "high"]],
+            ["reasoning": ["effort": "none", "summary": "auto"]],
+            ["reasoning": ["effort": "none"], "enable_thinking": true],
+            ["reasoning": ["effort": "none"], "disable_thinking": false],
+            ["include": ["reasoning.encrypted_content"]],
+            ["reasoning": ["effort": "none"], "include": ["message.output_text"]],
+            ["prompt_cache_key": ""],
+            ["prompt_cache_key": 42],
+        ]
+
+        for fields in unsupported {
+            var request: [String: Any] = ["input": "hello"]
+            request.merge(fields) { _, new in new }
+            XCTAssertNil(server.parseResponsesParams(request))
+        }
     }
 
     func testResponsesNonFunctionToolsAreRejectedInsteadOfDropped() {
@@ -515,9 +564,11 @@ final class HTTPChatParamsTests: XCTestCase {
         let bodies: [[String: Any]] = [
             [
                 "input": "hello",
-                "reasoning": ["effort": "none"],
-                "include": ["reasoning.encrypted_content"],
-                "prompt_cache_key": "cache-1",
+                "unsupported_option": true,
+            ],
+            [
+                "input": "hello",
+                "reasoning": ["effort": "high"],
             ],
             [
                 "input": "hello",
@@ -549,6 +600,22 @@ final class HTTPChatParamsTests: XCTestCase {
             }
         }
         XCTAssertEqual(counter.value, 0)
+
+        let accepted = try JSONSerialization.data(withJSONObject: [
+            "input": "codex advisory \(UUID().uuidString)",
+            "stream": true,
+            "reasoning": ["effort": "none"],
+            "include": ["reasoning.encrypted_content"],
+            "prompt_cache_key": "codex-cache-http",
+        ])
+        var acceptedRequest = URLRequest(
+            url: URL(string: "http://127.0.0.1:\(port)/v1/responses")!)
+        acceptedRequest.httpMethod = "POST"
+        acceptedRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        acceptedRequest.httpBody = accepted
+        let (_, acceptedResponse) = try await URLSession.shared.data(for: acceptedRequest)
+        XCTAssertEqual((acceptedResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(counter.value, 1)
     }
 
     func testOrdinarySessionIDHeaderIsAnUnsignedIdentitySelector() {

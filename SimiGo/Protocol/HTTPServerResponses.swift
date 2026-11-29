@@ -2464,6 +2464,7 @@ extension HTTPServer {
         "model", "input", "instructions", "previous_response_id",
         "tools", "tool_choice", "parallel_tool_calls", "store", "stream",
         "temperature", "top_p", "max_output_tokens", "max_completion_tokens", "max_tokens",
+        "reasoning", "include", "prompt_cache_key",
         "top_k", "min_p", "repeat_penalty", "presence_penalty",
         "disable_thinking", "enable_thinking", "kvCache",
         "agent_id", "agent", "session_id", "conversation_id", "thread_id", "threadId",
@@ -2480,9 +2481,49 @@ extension HTTPServer {
 
     static func responsesPayloadError(in json: [String: Any]) -> String {
         let unsupported = unsupportedResponsesFields(in: json)
-        return unsupported.isEmpty
-            ? "Invalid input or previous_response_id payload"
-            : "Unsupported Responses fields: \(unsupported.joined(separator: ", "))"
+        if !unsupported.isEmpty {
+            return "Unsupported Responses fields: \(unsupported.joined(separator: ", "))"
+        }
+        if !responsesAdvisoryFieldsSupported(in: json) {
+            return "Unsupported Responses advisory field values"
+        }
+        return "Invalid input or previous_response_id payload"
+    }
+
+    static func responsesAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
+        var reasoningDisabled = false
+        if json.keys.contains("reasoning") {
+            guard let reasoning = json["reasoning"] as? [String: Any],
+                  reasoning["effort"] as? String == "none",
+                  reasoning.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
+                  reasoning.keys.contains("summary") == false
+                    || reasoning["summary"] as? String == "none"
+            else {
+                return false
+            }
+            reasoningDisabled = true
+            if json["enable_thinking"] as? Bool == true
+                || json["disable_thinking"] as? Bool == false {
+                return false
+            }
+        }
+        if json.keys.contains("include") {
+            guard reasoningDisabled,
+                  let include = json["include"] as? [String],
+                  include.allSatisfy({ $0 == "reasoning.encrypted_content" })
+            else {
+                return false
+            }
+        }
+        // Cache keys are advisory; SimiGo's identity-bound prefix keys stay authoritative.
+        if json.keys.contains("prompt_cache_key") {
+            guard let key = json["prompt_cache_key"] as? String,
+                  !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                return false
+            }
+        }
+        return true
     }
 
     func parseResponsesParams(
@@ -2490,6 +2531,7 @@ extension HTTPServer {
         headers: [String: String] = [:]
     ) -> ResponsesParsedRequest? {
         guard Self.unsupportedResponsesFields(in: json).isEmpty,
+              Self.responsesAdvisoryFieldsSupported(in: json),
               let selectedModelID = requestedModelID(from: json),
               !requestUsesLocalSnapshotFeatures(
                 json, requestedModelID: selectedModelID) else {
@@ -2657,6 +2699,9 @@ extension HTTPServer {
             return nil
         }
         var config = extractConfig(from: json)
+        if json.keys.contains("reasoning") {
+            config.disableThinking = true
+        }
         config.toolChoice = toolChoice
 
         guard
