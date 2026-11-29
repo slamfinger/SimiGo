@@ -29,15 +29,9 @@ The central question is:
 
 ## Origin of the research
 
-SimiGo began with a problem in local model execution. What emerged was that the thing which must persist is not the model's runtime state, but completed work that is still valid and can be verified and used by a later execution.
+SimiGo began with a problem in local model execution. What emerged was that the thing which must persist is not the model's runtime state, but completed work that is still valid and can be verified and used by a later execution. Execution state alone could not say how that work should remain, so the Information Space came first; retrieval, Brief, and Digest followed to make it findable, understandable, and usable again — each answering a problem the previous stage exposed.
 
-Execution state alone could not answer how that work should remain: detached from the original model process, still valid, and usable by the next execution. That question produced the Information Space. Retrieval, Brief, and Digest followed so that persisted information could be found, understood, organized, and brought back into the model's work. They were not features added to a plan; each answered a problem exposed by the previous stage.
-
-Digest Substitution then pushed the question into the physical layer of inference. If completed information can reliably replace model-facing history, can that replacement happen in the actual inference path? Can the old KV cache be released? Can a new execution continue without redoing completed work? How much context and KV cost can actually be reduced? The research thus returns to inference itself.
-
-This was not a pre-planned product route. Solving one problem made the next one visible, and every conceptual advance had to survive experiments, evidence, and real code. Progress was often not a new feature but proving that a plausible path did not hold, or turning a vague claim into a testable proposition.
-
-SimiGo is neither an information-management tool that later acquired inference, nor an inference engine that later acquired memory. Its question has remained the same: when execution ends, the process disappears, and the KV cache is released, can completed and still-valid work continue to exist and become something the next inference can genuinely rely on?
+Digest Substitution then returned the question to the physical layer of inference: can completed information replace model-facing history in the actual inference path, release the old KV cache, and let a new execution continue without redoing the work? This was not a pre-planned product route. SimiGo is neither an information-management tool that later acquired inference nor an inference engine that later acquired memory; it asks whether completed, still-valid work can outlive the execution and become something the next inference can rely on.
 
 ## From a model call to continuous work
 
@@ -165,15 +159,9 @@ SimiGo 让本地与云端 Agent 使用同一个受管信息空间。已经完成
 
 ### 研究是怎么走到今天的
 
-SimiGo 从解决本地大模型执行问题开始。逐渐发现，真正需要持续存在的不是模型的运行状态，而是已经完成、仍然有效、可以被后续执行验证和使用的信息。
+SimiGo 从解决本地大模型执行问题开始。逐渐发现，真正需要持续存在的不是模型的运行状态，而是已经完成、仍然有效、可以被后续执行验证和使用的信息。执行状态本身回答不了「工作以什么形式留下」，于是有了信息空间；检索、Brief、Digest 随后出现，让这些信息能被找到、被理解、被重新使用——每一步都在回答上一步暴露的问题。
 
-执行状态本身回答不了另一个问题：一次执行结束后，已经完成的工作究竟以什么形式留下来，才能脱离原来的模型进程，仍然有效，并被下一次执行验证和使用？于是有了信息空间。检索、Brief、Digest 随后出现，让这些持续存在的信息能够被找到、被理解、被组织，并重新进入模型的工作过程。它们不是凭空增加的功能，每一步都在回答上一步暴露的问题。
-
-Digest Substitution 又把研究带回模型推理物理层：如果已经完成的信息能够可靠地替代模型历史上下文，这种替代能否真正发生在物理推理层？旧 KV Cache 能否释放？新执行能否在不重做已完成工作的情况下继续？上下文和 KV 成本究竟能减少多少？于是，研究又回到了模型推理本身。
-
-它不是从推理研究逃离到信息管理，而是从推理过程中发现的信息问题，再最终回到推理本身。这不是一条预先规划好的产品路线：每解决一个问题，就更清楚地看到问题背后还有什么；每一次概念上的推进，都必须再经受实验、证据和真实代码的检验。很多时候，真正的进展不是新增一项功能，而是证明某种看似可行的路径其实不成立，或把一个模糊的主张收敛成可以检验的命题。
-
-SimiGo 不是一个后来附带推理能力的信息管理工具，也不是一个后来增加记忆功能的推理引擎。它的研究始终围绕一个问题：模型执行会结束、进程会消失、KV 会释放，但已经完成且仍然有效的工作，能不能继续存在，并成为下一次推理真正可以依赖的基础？
+Digest Substitution 又把问题带回模型推理物理层：已完成的信息能否在真实推理路径中替代模型历史上下文、释放旧 KV Cache，让新执行不重做已完成的工作？这不是预先规划的产品路线。SimiGo 既不是后来附带推理能力的信息管理工具，也不是后来增加记忆功能的推理引擎；它始终在问：已完成且仍然有效的工作，能否脱离执行过程，成为下一次推理真正可以依赖的基础？
 
 ### 它解决什么问题
 
