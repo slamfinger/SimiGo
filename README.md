@@ -17,7 +17,7 @@ An Agent's context is temporary. A model call ends; a session can be closed; a m
 
 Ordinary conversation history is not enough to make that work safe to reuse. A later execution needs to know what was established, where it came from, which versions and dependencies it relied on, and whether those facts are still valid.
 
-SimiGo addresses this as an information-continuity problem:
+SimiGo addresses this as an information-continuity problem. What the Information Space preserves is not merely data, but the conditions under which completed work can be understood, verified, and used again:
 
 - **Preserve completed work as verifiable information**, not merely as text in a transcript.
 - **Let a new execution re-evaluate and consume prior results** when their integrity, validity, dependencies, and declared contract still hold.
@@ -29,7 +29,7 @@ The central question is:
 
 ## Origin of the research
 
-SimiGo did not start as an architecture. It started with local model execution: keeping completed work alive after a model process ends. Preserving execution state alone turned out to be insufficient — completed work also had to outlive the carrier that produced it, which is why the Information Space exists. Retrieval, Brief, and Digest then emerged to make that information usable by a new execution. Digest raised the next question: can the model-facing context itself be replaced without losing the information that reliable continuation depends on? That question is where the research stands now.
+SimiGo did not start as an architecture. It started with local model execution: keeping completed work alive after a model process ends. Preserving execution state alone turned out to be insufficient — completed work also had to outlive the carrier that produced it, which is why the Information Space exists. Execution continuity and information continuity turned out to be two sides of the same problem. Retrieval, Brief, and Digest then emerged to make that information usable by a new execution; each answered a problem exposed by the previous stage rather than adding a feature to a plan. Digest raised the next question: can the model-facing context itself be replaced without losing the information that reliable continuation depends on? That question is where the research stands now.
 
 ## From a model call to continuous work
 
@@ -155,13 +155,13 @@ SimiGo 让本地与云端 Agent 使用同一个受管信息空间。已经完成
 
 ### 研究是怎么走到今天的
 
-SimiGo 不是先有架构、再逐项实现。它从本地大模型执行开始：模型进程结束后，已经完成的工作还能不能继续用。很快发现只保存执行状态不够——已完成的结果还必须脱离产生它的载体独立存在，这才有了信息空间。随后检索、Brief、Digest 相继出现，让这些信息能被新的执行用起来。Digest 又引出下一步：模型看到的上下文本身能不能被替换，而不丢掉可靠续接所依赖的信息？研究现在就在这一步上。
+SimiGo 不是先有架构、再逐项实现。它从本地大模型执行开始：模型进程结束后，已经完成的工作还能不能继续用。很快发现只保存执行状态不够——已完成的结果还必须脱离产生它的载体独立存在，这才有了信息空间。执行的连续性与信息的连续性，其实是同一个问题的两面。随后检索、Brief、Digest 相继出现，让这些信息能被新的执行用起来；这些不是按计划堆叠的功能，每一步都在回答上一步暴露的问题。Digest 又引出下一步：模型看到的上下文本身能不能被替换，而不丢掉可靠续接所依赖的信息？研究现在就在这一步上。
 
 ### 它解决什么问题
 
 Agent 的上下文是临时的。模型调用会结束，会话可以关闭，模型进程和 KV Cache 也可以释放。但已经完成的工作仍然可能对下一项任务有价值。
 
-普通聊天历史不足以保证安全复用。后续执行还需要知道结果从哪里来、依赖哪些版本和来源、这些依据现在是否仍然有效。
+普通聊天历史不足以保证安全复用。后续执行还需要知道结果从哪里来、依赖哪些版本和来源、这些依据现在是否仍然有效。信息空间保存的不只是数据，而是已完成工作能够被后续执行重新理解、验证和使用的条件。
 
 SimiGo 研究并实现的是：**已完成的计算能否脱离旧模型进程与 KV Cache，在新的执行状态中重新核验并继续使用，而不重复完成过的工作？**
 
