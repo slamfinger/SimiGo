@@ -1281,7 +1281,10 @@ extension HTTPServer {
             )
         else {
             sendError(
-                Self.responsesPayloadError(in: json),
+                Self.responsesPayloadError(
+                    in: json,
+                    requestedModelID: requestedModelID(from: json),
+                    primaryModelID: modelId),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -1788,7 +1791,10 @@ extension HTTPServer {
             )
         else {
             sendError(
-                Self.responsesPayloadError(in: json),
+                Self.responsesPayloadError(
+                    in: json,
+                    requestedModelID: requestedModelID(from: json),
+                    primaryModelID: modelId),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -2479,32 +2485,112 @@ extension HTTPServer {
         json.keys.filter { !supportedResponsesFields.contains($0) }.sorted()
     }
 
-    static func responsesPayloadError(in json: [String: Any]) -> String {
+    static func responsesPayloadError(
+        in json: [String: Any],
+        requestedModelID: String?,
+        primaryModelID: String
+    ) -> String {
         let unsupported = unsupportedResponsesFields(in: json)
         if !unsupported.isEmpty {
             return "Unsupported Responses fields: \(unsupported.joined(separator: ", "))"
         }
-        if !responsesAdvisoryFieldsSupported(in: json) {
-            return "Unsupported Responses advisory field values"
+        guard let requestedModelID else {
+            return "Unknown or missing model"
+        }
+        if !responsesAdvisoryFieldsSupported(
+            in: json,
+            requestedModelID: requestedModelID,
+            primaryModelID: primaryModelID) {
+            if let effort = responsesReasoningEffort(in: json) {
+                traceResponsesReasoning(
+                    requested: effort,
+                    applied: nil,
+                    disposition: .unsupported,
+                    route: requestedModelID)
+            }
+            return Self.advisoryFieldError(in: json)
         }
         return "Invalid input or previous_response_id payload"
     }
 
-    static func responsesAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
+    static func responsesReasoningEffort(in json: [String: Any]) -> String? {
+        (json["reasoning"] as? [String: Any])?["effort"] as? String
+    }
+
+    static func responsesReasoningTraceLine(
+        requested: String?,
+        applied: String?,
+        disposition: ReasoningEffortDisposition,
+        route: String
+    ) -> String {
+        "[PROTOCOL] responses_reasoning"
+            + " requested=\(requested ?? "-")"
+            + " applied=\(applied ?? "-")"
+            + " disposition=\(disposition.rawValue)"
+            + " route=\(route)"
+    }
+
+    static func traceResponsesReasoning(
+        requested: String?,
+        applied: String?,
+        disposition: ReasoningEffortDisposition,
+        route: String
+    ) {
+        RuntimeTraceLogger.shared.trace(responsesReasoningTraceLine(
+            requested: requested,
+            applied: applied,
+            disposition: disposition,
+            route: route))
+    }
+
+    enum ReasoningEffortDisposition: String {
+        case applied
+        case unsupported
+        case failed
+    }
+
+    /// Names the field that failed the advisory gate; a generic message makes
+    /// a fail-closed 400 impossible to act on.
+    static func advisoryFieldError(in json: [String: Any]) -> String {
+        if let effort = responsesReasoningEffort(in: json) {
+            return "Unsupported reasoning effort: \(effort)"
+        }
+        return "Unsupported Responses advisory field values"
+    }
+
+    /// The advisory rules are route-scoped. The local engine has only a
+    /// two-state thinking switch, so it can honour `effort: none` and nothing
+    /// else; a forwarded route (any non-primary model) keeps the client's own
+    /// tier, because the provider decides what it can honour. Evaluating this
+    /// before model resolution would block cloud forwarding with a local-only
+    /// constraint.
+    static func responsesAdvisoryFieldsSupported(
+        in json: [String: Any],
+        requestedModelID: String,
+        primaryModelID: String
+    ) -> Bool {
+        let forwardedRoute = requestedModelID != primaryModelID
         var reasoningDisabled = false
         if json.keys.contains("reasoning") {
             guard let reasoning = json["reasoning"] as? [String: Any],
-                  reasoning["effort"] as? String == "none",
+                  let effort = reasoning["effort"] as? String,
                   reasoning.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
                   reasoning.keys.contains("summary") == false
                     || reasoning["summary"] as? String == "none"
             else {
                 return false
             }
-            reasoningDisabled = true
-            if json["enable_thinking"] as? Bool == true
-                || json["disable_thinking"] as? Bool == false {
-                return false
+            if effort == "none" {
+                reasoningDisabled = true
+                if json["enable_thinking"] as? Bool == true
+                    || json["disable_thinking"] as? Bool == false {
+                    return false
+                }
+            } else {
+                guard forwardedRoute,
+                      ["low", "medium", "high"].contains(effort) else {
+                    return false
+                }
             }
         }
         if json.keys.contains("include") {
@@ -2531,8 +2617,9 @@ extension HTTPServer {
         headers: [String: String] = [:]
     ) -> ResponsesParsedRequest? {
         guard Self.unsupportedResponsesFields(in: json).isEmpty,
-              Self.responsesAdvisoryFieldsSupported(in: json),
               let selectedModelID = requestedModelID(from: json),
+              Self.responsesAdvisoryFieldsSupported(
+                in: json, requestedModelID: selectedModelID, primaryModelID: modelId),
               !requestUsesLocalSnapshotFeatures(
                 json, requestedModelID: selectedModelID) else {
             return nil
@@ -2699,8 +2786,23 @@ extension HTTPServer {
             return nil
         }
         var config = extractConfig(from: json)
-        if json.keys.contains("reasoning") {
-            config.disableThinking = true
+        config.reasoningEffort = nil
+        if let effort = Self.responsesReasoningEffort(in: json) {
+            if selectedModelID == modelId {
+                config.disableThinking = true
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "disableThinking=true",
+                    disposition: .applied,
+                    route: selectedModelID)
+            } else {
+                config.reasoningEffort = effort
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "reasoning_effort=\(effort)",
+                    disposition: .applied,
+                    route: selectedModelID)
+            }
         }
         config.toolChoice = toolChoice
 

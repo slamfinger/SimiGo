@@ -56,6 +56,56 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
     }
 
+    func testResponsesReasoningEffortIsRouteScoped() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+
+        XCTAssertNil(server.parseResponsesParams([
+            "input": "local high must fail",
+            "reasoning": ["effort": "high"],
+        ]))
+
+        let remote = try XCTUnwrap(server.parseResponsesParams([
+            "model": "cloud:reasoning-model",
+            "input": "remote high must forward",
+            "reasoning": ["effort": "high"],
+        ]))
+        XCTAssertEqual(remote.config.reasoningEffort, "high")
+
+        let invalidRemote: [String: Any] = [
+            "model": "cloud:reasoning-model",
+            "input": "remote turbo must fail",
+            "reasoning": ["effort": "turbo"],
+        ]
+        XCTAssertNil(server.parseResponsesParams(invalidRemote))
+        XCTAssertEqual(
+            HTTPServer.responsesPayloadError(
+                in: invalidRemote,
+                requestedModelID: "cloud:reasoning-model",
+                primaryModelID: "test-model"),
+            "Unsupported reasoning effort: turbo")
+
+        let localNone = try XCTUnwrap(server.parseResponsesParams([
+            "input": "local none remains local",
+            "reasoning": ["effort": "none"],
+        ]))
+        XCTAssertNil(localNone.config.reasoningEffort)
+        XCTAssertEqual(localNone.config.disableThinking, true)
+    }
+
+    func testResponsesReasoningTraceNamesRequestedAppliedAndDisposition() {
+        let line = HTTPServer.responsesReasoningTraceLine(
+            requested: "high",
+            applied: "reasoning_effort=high",
+            disposition: .applied,
+            route: "cloud:reasoning-model")
+        XCTAssertTrue(line.contains("requested=high"))
+        XCTAssertTrue(line.contains("applied=reasoning_effort=high"))
+        XCTAssertTrue(line.contains("disposition=applied"))
+        XCTAssertTrue(line.contains("route=cloud:reasoning-model"))
+    }
+
     func testCloudModelCannotClaimLocalContinuationAuthority() {
         let server = makeServer(additionalModels: {
             [["id": "cloud:reasoning-model", "object": "model"]]
@@ -630,7 +680,12 @@ final class HTTPChatParamsTests: XCTestCase {
     func testResponsesUnsupportedShapesReturn400BeforeGeneration() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
-        let server = makeServer(port: port, onGenerate: { counter.bump() })
+        let server = makeServer(
+            port: port,
+            additionalModels: {
+                [["id": "cloud:reasoning-model", "object": "model"]]
+            },
+            onGenerate: { counter.bump() })
         server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
         try server.start()
         defer { server.stop() }
@@ -643,6 +698,11 @@ final class HTTPChatParamsTests: XCTestCase {
             [
                 "input": "hello",
                 "reasoning": ["effort": "high"],
+            ],
+            [
+                "model": "cloud:reasoning-model",
+                "input": "hello",
+                "reasoning": ["effort": "turbo"],
             ],
             [
                 "input": "hello",
@@ -690,6 +750,21 @@ final class HTTPChatParamsTests: XCTestCase {
         let (_, acceptedResponse) = try await URLSession.shared.data(for: acceptedRequest)
         XCTAssertEqual((acceptedResponse as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertEqual(counter.value, 1)
+
+        let remoteAccepted = try JSONSerialization.data(withJSONObject: [
+            "model": "cloud:reasoning-model",
+            "input": "remote high \(UUID().uuidString)",
+            "stream": false,
+            "reasoning": ["effort": "high"],
+        ])
+        var remoteRequest = URLRequest(
+            url: URL(string: "http://127.0.0.1:\(port)/v1/responses")!)
+        remoteRequest.httpMethod = "POST"
+        remoteRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        remoteRequest.httpBody = remoteAccepted
+        let (_, remoteResponse) = try await URLSession.shared.data(for: remoteRequest)
+        XCTAssertEqual((remoteResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(counter.value, 2)
     }
 
     func testOrdinarySessionIDHeaderIsAnUnsignedIdentitySelector() {
