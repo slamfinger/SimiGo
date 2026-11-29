@@ -1,5 +1,5 @@
 #!/bin/bash
-# 迁移演练：证明「旧包读得开 35 → 停在 35 → 新包升到 36 且行数不变 → 旧包再开被拒」。
+# 迁移演练：证明「旧包读得开 56 → 停在 56 → 新包升到 57 且行数不变 → 旧包再开被拒」。
 #
 #   tools/migration_drill.sh --new build/drill-dd/Build/Products/Release/SimiGo.app
 #
@@ -15,7 +15,9 @@ OLD_APP="/Applications/SimiGo.app"
 NEW_APP=""
 SRC_DB="$HOME/.simigo/simigo.sqlite3"
 WORK="${TMPDIR:-/tmp}/simigo-drill-$(date +%Y%m%d-%H%M%S)"
-TABLES="chat_messages turn_digests is_objects spaces space_turns keywords settlements"
+TABLES="chat_messages chat_turn_ledger turn_digests turn_digest_sources turn_keywords is_objects spaces space_turns keywords settlements"
+OLD_HEAD=56
+NEW_HEAD=57
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -100,31 +102,32 @@ BASE_HEAD=$(head_of "$WORK/old/simigo.sqlite3")
 echo
 echo "== 0. 副本起点 =="
 echo "schema=$BASE_HEAD 行数=$BASE_ROWS"
-check "起点 schema" "35" "$BASE_HEAD"
+check "起点 schema" "$OLD_HEAD" "$BASE_HEAD"
 [ -n "$BASE_ROWS" ] && [ "$BASE_ROWS" != "$(printf '0|%.0s' 1 2 3 4 5 6)0" ] \
   || { echo "FAIL 副本行数为空"; FAILED=1; }
 
 echo
-echo "== 1. 旧包打开副本（应停在 35，不动数据）=="
+echo "== 1. 旧包打开副本（应停在 $OLD_HEAD，不动数据）=="
 run_app "$OLD_APP" "$WORK/old" 25 old-app.log
-check "旧包后 schema" "35" "$(head_of "$WORK/old/simigo.sqlite3")"
+check "旧包后 schema" "$OLD_HEAD" "$(head_of "$WORK/old/simigo.sqlite3")"
 check "旧包后行数" "$BASE_ROWS" "$(rows_of "$WORK/old/simigo.sqlite3")"
 contains "旧包确实启动并写了报告" "ok" "$(report_step "$WORK/old" "migrate-schema")"
 
 echo
-echo "== 2. 新包打开副本（应升到 36，不动数据）=="
+echo "== 2. 新包打开副本（应升到 $NEW_HEAD，不动数据）=="
 run_app "$NEW_APP" "$WORK/new" 40 new-app.log
-check "新包后 schema" "36" "$(head_of "$WORK/new/simigo.sqlite3")"
+check "新包后 schema" "$NEW_HEAD" "$(head_of "$WORK/new/simigo.sqlite3")"
 check "新包后行数" "$BASE_ROWS" "$(rows_of "$WORK/new/simigo.sqlite3")"
-contains "新包迁移步骤" "ok|schemaVersion=36" "$(report_step "$WORK/new" "migrate-schema")"
+contains "新包迁移步骤" "ok|schemaVersion=$NEW_HEAD" "$(report_step "$WORK/new" "migrate-schema")"
+check "legacy disposition 行数" "94" "$(sqlite3 "file:$WORK/new/simigo.sqlite3?mode=ro&immutable=1" "SELECT COUNT(*) FROM turn_dispositions WHERE disposition='legacy_turn_index';")"
 
 echo
 echo "== 3. 旧包再开已升级的库（应明确拒绝迁移）=="
 run_app "$OLD_APP" "$WORK/new" 25 old-reopen.log
-check "旧包重开后 schema 未被改回" "36" "$(head_of "$WORK/new/simigo.sqlite3")"
+check "旧包重开后 schema 未被改回" "$NEW_HEAD" "$(head_of "$WORK/new/simigo.sqlite3")"
 check "旧包重开后行数" "$BASE_ROWS" "$(rows_of "$WORK/new/simigo.sqlite3")"
 contains "旧包拒绝了更高的 schema" \
-  "failed|sql(\"migration head 36 != declared 35\")" \
+  "failed|sql(\"migration head $NEW_HEAD != declared $OLD_HEAD\")" \
   "$(report_step "$WORK/new" "migrate-schema")"
 
 echo

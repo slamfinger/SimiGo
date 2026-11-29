@@ -13,6 +13,8 @@ final class TurnDigestAttributionTests: XCTestCase {
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
     private var previousMechanical: String?
+    private var previousLocalModelAvailable: Bool?
+    private var previousLocalInferenceBusy: Bool?
 
     private final class Stub: URLProtocol {
         nonisolated(unsafe) static var body = ""
@@ -56,6 +58,10 @@ final class TurnDigestAttributionTests: XCTestCase {
         previousSession = TurnDigestScheduler.completeSession
         previousIdleQuietPeriod = TurnDigestScheduler.idleQuietPeriodForTesting
         previousAdmissionLivenessForTesting = TurnDigestScheduler.admissionLivenessForTesting
+        previousLocalModelAvailable = TurnDigestScheduler.localModelAvailableForTesting
+        previousLocalInferenceBusy = TurnDigestScheduler.localInferenceBusyForTesting
+        TurnDigestScheduler.localModelAvailableForTesting = true
+        TurnDigestScheduler.localInferenceBusyForTesting = false
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = { (active: 0, waiting: 0) }
         let config = URLSessionConfiguration.ephemeral
@@ -80,6 +86,8 @@ final class TurnDigestAttributionTests: XCTestCase {
         XCTAssertTrue(TurnDigestScheduler.resetQueueForTesting())
         TurnDigestScheduler.idleQuietPeriodForTesting = previousIdleQuietPeriod
         TurnDigestScheduler.admissionLivenessForTesting = previousAdmissionLivenessForTesting
+        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailable
+        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusy
         TurnDigestScheduler.completeSession = previousSession
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)

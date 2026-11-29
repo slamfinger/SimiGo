@@ -325,7 +325,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     @MainActor
     private func dispatch(
         session: String, messages: [[String: Any]], tools: [[String: Any]]? = nil,
-        toolChoice: Any? = nil, metadata: [String: Any]? = nil
+        toolChoice: Any? = nil, metadata: [String: Any]? = nil,
+        turnIndex: Int? = nil, auxiliaryHeader: String? = nil
     ) async throws -> (status: Int, body: [String: Any]) {
         var body: [String: Any] = [
             "model": "digest-prefix-http-test",
@@ -336,11 +337,14 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         if let tools { body["tools"] = tools }
         if let toolChoice { body["tool_choice"] = toolChoice }
         if let metadata { body["metadata"] = metadata }
+        if let turnIndex { body["turn_index"] = turnIndex }
         let payload = try JSONSerialization.data(withJSONObject: body)
         let result = try await LOCALBAuthorizedE2E.send(
             host: host, port: port, method: "POST",
             path: "/v1/chat/completions",
-            contentType: "application/json", body: payload)
+            contentType: "application/json",
+            body: payload,
+            additionalHeaders: auxiliaryHeader.map { ["X-SimiGo-Aux": $0] } ?? [:])
         let object = (try? JSONSerialization.jsonObject(with: result.0)) as? [String: Any] ?? [:]
         return (result.1.statusCode, object)
     }
@@ -700,6 +704,71 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 XCTAssertEqual(payload["reason"] as? String, "answer_reuse")
             }
         }
+    }
+
+    func testClientTurnIndexIsRejectedAndSevenConcurrentDuplicatesSettleOnce() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_IS_ANSWER_REUSE", "0", 1)
+        stub.digestText = "摘要：L63 并发重复请求只结算一次。\n关键词：L63 并发 重复"
+        let rejectedSession = "l63-rejected-\(UUID().uuidString)"
+        try await withServer {
+            let rejected = try await self.dispatch(
+                session: rejectedSession, messages: [self.user("must not settle")],
+                turnIndex: 20261134)
+            XCTAssertEqual(rejected.status, 400)
+            XCTAssertTrue("\(rejected.body)".contains("turn_index"))
+            XCTAssertEqual(self.stub.generate, 0)
+            XCTAssertEqual(
+                try self.queryRows("SELECT COUNT(*) FROM chat_turn_ledger WHERE session_id='\(rejectedSession)';"),
+                [["0"]])
+
+            let session = "l63-concurrent-\(UUID().uuidString)"
+            let question = "L63 concurrent same canonical question \(UUID().uuidString)"
+            try await withThrowingTaskGroup(of: (Int, [String: Any]).self) { group in
+                for _ in 0..<7 {
+                    group.addTask {
+                        let result = try await self.dispatch(
+                            session: session, messages: [self.user(question)])
+                        return (result.status, result.body)
+                    }
+                }
+                for try await (status, _) in group {
+                    XCTAssertEqual(status, 200)
+                }
+            }
+            try await self.waitUntil("one concurrent duplicate digest") {
+                try self.queryRows("SELECT COUNT(*) FROM turn_digests WHERE session_id='\(session)';") == [["1"]]
+            }
+            XCTAssertEqual(
+                try self.queryRows("SELECT COUNT(*) FROM chat_turn_ledger WHERE session_id='\(session)';"),
+                [["1"]])
+            XCTAssertEqual(
+                try self.queryRows("SELECT COUNT(*) FROM turn_dispositions WHERE session_id='\(session)' AND disposition='fingerprint';"),
+                [["6"]])
+        }
+        unsetenv("SIMIGO_IS_ANSWER_REUSE")
+    }
+
+    func testAuxiliaryDeclarationTakesPriorityOverFingerprint() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_IS_ANSWER_REUSE", "0", 1)
+        let session = "l63-aux-header-\(UUID().uuidString)"
+        let question = "L63 auxiliary header question \(UUID().uuidString)"
+        try await withServer {
+            _ = try await self.dispatch(
+                session: session, messages: [self.user(question)])
+            stub.text = "DIFFERENT-ANSWER-L63-AUX"
+            _ = try await self.dispatch(
+                session: session, messages: [self.user(question)],
+                metadata: ["simigo_aux": true])
+            XCTAssertEqual(
+                try self.queryRows("SELECT COUNT(*) FROM chat_turn_ledger WHERE session_id='\(session)';"),
+                [["1"]])
+            XCTAssertEqual(
+                try self.queryRows("SELECT disposition||':'||basis FROM turn_dispositions WHERE session_id='\(session)';"),
+                [["aux_header:declared_auxiliary"]])
+        }
+        unsetenv("SIMIGO_IS_ANSWER_REUSE")
     }
 
     func testMessageSignatureDiagnosticsPostAdmissionReuseKeepsSingleB4() async throws {
@@ -1216,12 +1285,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// Real zcode session 174f54 (2026-11-23): a retried question is served by
-    /// ES zero-call reuse (`IS_REUSE model_calls=0`), committing a SECOND ledger
-    /// turn with identical question AND answer, while the client's deduped
-    /// history shows the question only once. The gate must fold the consecutive
-    /// identical-Q+A run into one effective anchor and substitute, not wedge
-    /// shut forever on anchor_count/anchor_mismatch.
+    /// A retried question is served by ES zero-call reuse (`IS_REUSE model_calls=0`).
+    /// L63 folds that duplicate into the original ledger turn while the client's
+    /// deduped history shows the question only once. Substitution must still use
+    /// the original digest without waiting for a second ledger turn.
     func testReusedDuplicateTurnFoldsAndSubstitutes() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         let session = "reuse-\(UUID().uuidString)"
@@ -1238,10 +1305,13 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             SELECT turn_index FROM chat_turn_ledger
             WHERE session_id='\(session)' ORDER BY turn_index;
             """)
-            XCTAssertEqual(ledger, [["1"], ["2"]], "reuse commits a second ledger turn")
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-R-TWO")
-            // Client deduped the retry: Q1 appears ONCE. Before the fold fix
-            // this wedged the gate (anchored=1, ledger=2, no visible lag).
+            XCTAssertEqual(ledger, [["1"]], "the duplicate reuse request folds into turn 1")
+            let dispositions = try self.queryRows("""
+            SELECT disposition FROM turn_dispositions WHERE session_id='\(session)';
+            """)
+            XCTAssertEqual(dispositions, [["fingerprint"]])
+            // The retry remains absent from the server ledger, so the visible
+            // lag stays aligned with the single server-owned turn index.
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-R"), self.assistant(self.stub.text), self.user("Q2-R"),
             ])
@@ -1255,15 +1325,15 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// A legit repeat the client shows TWICE (identical Q+A via reuse): once a
-    /// second distinct turn anchors past both copies, the whole segment folds
-    /// to ONE digest — no duplicate digest, no wedge, no raw Q1 left behind.
+    /// A legit repeat the client shows TWICE (identical Q+A via reuse): the
+    /// duplicate has one server ledger turn, and once the next distinct turn
+    /// anchors past both copies the whole segment folds to one digest.
     func testRepeatedQuestionShownTwiceFoldsToOneDigest() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         let session = "reuse2-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-D")])
-            // Identical repeat -> ES reuse commits t2 (same Q+A).
+            // Identical repeat -> ES reuse folds into the existing server turn.
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-D"), self.assistant(self.stub.text), self.user("Q1-D"),
             ])
@@ -1275,7 +1345,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-D-ONE")
             try self.seedDigest(session: session, turn: 2, text: "DIGEST-D-TWO")
-            try self.seedDigest(session: session, turn: 3, text: "DIGEST-D-THREE")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-D"), self.assistant(self.stub.text),
                 self.user("Q1-D"), self.assistant(self.stub.text),
@@ -1285,10 +1354,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(rendered.count, 4)
             XCTAssertEqual(rendered[0], "DIGEST-SPIKE-TRUNK-SYSTEM")
             XCTAssertEqual(rendered[1], "[Earlier turn t1 digest] DIGEST-D-ONE")
-            XCTAssertEqual(rendered[2], "[Earlier turn t3 digest] DIGEST-D-THREE")
+            XCTAssertEqual(rendered[2], "[Earlier turn t2 digest] DIGEST-D-TWO")
             XCTAssertTrue(rendered[3].hasPrefix("Q3-D"), "frontier intact")
-            XCTAssertFalse(rendered.contains { $0.contains("[Earlier turn t2") },
-                           "the folded reuse turn renders no separate digest")
+            XCTAssertFalse(rendered.contains { $0.contains("[Earlier turn t3") },
+                           "no digest exists beyond the two server-owned turns")
             XCTAssertFalse(rendered.contains { $0.hasPrefix("Q1-D") },
                            "both occurrences of the folded question substitute away")
         }
@@ -2073,12 +2142,11 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    // MARK: - Fix A: folded reuse turn zero-call digest copy (build21)
+    // MARK: - L63: duplicate reuse settlement
 
-    /// Backward ordering: the source digest already exists when the reuse turn
-    /// settles. The folded turn inherits it verbatim at settle time — coverage
-    /// lands immediately, no second digest generation, no async-drain lag.
-    func testFoldedReuseTurnCopiesDigestZeroCall() async throws {
+    /// A duplicate reuse request records its disposition but never creates a
+    /// second ledger turn, digest, or digest source receipt.
+    func testDuplicateReuseTurnDoesNotCreateSecondDigest() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         stub.digestText = "摘要：复用轮零调用复制。\n关键词：复用 复制 零调用"
         let session = "copy-\(UUID().uuidString)"
@@ -2090,50 +2158,50 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 """) == [["复用轮零调用复制。"]]
             }
             XCTAssertEqual(self.stub.digestGenerate, 1)
-            // Identical repeat → ES reuse commits folded turn 2 (no generation).
             let second = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-C"), self.assistant(self.stub.text), self.user("Q1-C"),
             ])
             XCTAssertEqual(second.status, 200)
             XCTAssertEqual(self.stub.generate, 1, "the repeat reuses, not generates")
-            let copied = try self.queryRows("""
-            SELECT digest FROM turn_digests WHERE session_id='\(session)' AND turn_index=2;
-            """)
-            XCTAssertEqual(copied, [["复用轮零调用复制。"]],
-                           "the folded reuse turn inherits turn 1's digest at settle time")
-            XCTAssertEqual(self.stub.digestGenerate, 1,
-                           "the copy is zero-call: no second digest generation")
-            let src = try self.queryRows("""
-            SELECT COUNT(*) FROM turn_digest_sources WHERE session_id='\(session)' AND turn_index=2;
-            """)
-            XCTAssertEqual(src, [["1"]], "the source receipt is copied too")
+            XCTAssertEqual(try self.queryRows("""
+            SELECT turn_index FROM chat_turn_ledger WHERE session_id='\(session)';
+            """), [["1"]])
+            XCTAssertEqual(try self.queryRows("""
+            SELECT digest FROM turn_digests WHERE session_id='\(session)' ORDER BY turn_index;
+            """), [["复用轮零调用复制。"]])
+            XCTAssertEqual(try self.queryRows("""
+            SELECT COUNT(*) FROM turn_digest_sources WHERE session_id='\(session)';
+            """), [["1"]])
+            XCTAssertEqual(self.stub.digestGenerate, 1, "no second digest generation")
         }
     }
 
-    /// Forward ordering — the real build20 race: the reuse turn settles BEFORE
-    /// the source turn's warm digest lands. When that digest is written it
-    /// propagates to the already-committed folded sibling zero-call, instead of
-    /// the sibling waiting minutes for the async drain (no_coverage cold window).
-    func testFoldedReuseTurnCopiedForwardWhenSourceDigestLandsLate() async throws {
+    /// When the duplicate settles before the source digest lands, only the
+    /// source turn is scheduled and the duplicate creates no pending digest.
+    func testDuplicateReuseTurnDoesNotQueueDigestBeforeSourceLands() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         stub.digestText = "摘要：迟到源摘要前向传播。\n关键词：前向 传播 复用"
         stub.digestDelay = 0.6
         let session = "copyfwd-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-F")])
-            // Reuse turn 2 settles while turn 1's warm digest is still delayed.
             let second = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-F"), self.assistant(self.stub.text), self.user("Q1-F"),
             ])
             XCTAssertEqual(second.status, 200)
             XCTAssertEqual(self.stub.generate, 1, "the repeat reuses, not generates")
-            // Once turn 1's digest lands, turn 2 is filled forward (no 2nd gen).
-            try await self.waitUntil("forward fold fill") {
+            try await self.waitUntil("source turn digest") {
                 try self.queryRows("""
-                SELECT digest FROM turn_digests WHERE session_id='\(session)' AND turn_index=2;
+                SELECT digest FROM turn_digests WHERE session_id='\(session)' AND turn_index=1;
                 """) == [["迟到源摘要前向传播。"]]
             }
-            XCTAssertEqual(self.stub.digestGenerate, 1, "forward fill is zero-call")
+            XCTAssertEqual(try self.queryRows("""
+            SELECT turn_index FROM chat_turn_ledger WHERE session_id='\(session)';
+            """), [["1"]])
+            XCTAssertEqual(try self.queryRows("""
+            SELECT turn_index FROM turn_digests WHERE session_id='\(session)' ORDER BY turn_index;
+            """), [["1"]])
+            XCTAssertEqual(self.stub.digestGenerate, 1, "the duplicate schedules no digest")
         }
     }
 }
