@@ -1355,8 +1355,9 @@ extension HTTPServer {
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                         + "partial covered=\(covered)/\(runHeads.count)")
             }
-            return Array(messages[..<head]) + chain
-                + Array(messages[cut..<needIndex]) + Array(messages[needIndex...])
+            return renderedWithSpanTrace(
+                sessionID: sessionID, head: head, cut: cut, chain: chain,
+                needIndex: needIndex, messages: messages)
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
         let chain = (1...covered).map(digestMessage)
@@ -1366,6 +1367,46 @@ extension HTTPServer {
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "partial covered=\(covered)/\(runHeads.count)")
         }
+        return renderedWithSpanTrace(
+            sessionID: sessionID, head: head, cut: cut, chain: chain,
+            needIndex: needIndex, messages: messages)
+    }
+
+    /// The position a digest substitution occupies in the client's own array:
+    /// messages `[head, cut)` are dropped and `chain` is inserted in their
+    /// place. Traced on real traffic so the splice point is observed instead
+    /// of inferred from a hand-built prompt.
+    static func digestSpanTraceLine(
+        session: String,
+        head: Int,
+        cut: Int,
+        chainCount: Int,
+        needIndex: Int,
+        messages: [JSONValue]
+    ) -> String {
+        let prefix = messages[..<min(max(head, 0), messages.count)]
+            .compactMap { $0.object?["content"]?.messageText }
+        let chars = prefix.reduce(0) { $0 + $1.count }
+        let sha = TurnDigestText.sourceSHA256(prefix.joined(separator: "\u{1e}"))
+        return "[DIGEST_SPAN] session=\(session)"
+            + " span=[\(head),\(cut)) replaced=\(max(0, cut - head))"
+            + " chain=\(chainCount) need=\(needIndex)"
+            + " prefix_messages=\(prefix.count) prefix_chars=\(chars)"
+            + " prefix_sha=\(sha.prefix(16))"
+    }
+
+    private func renderedWithSpanTrace(
+        sessionID: String,
+        head: Int,
+        cut: Int,
+        chain: [JSONValue],
+        needIndex: Int,
+        messages: [JSONValue]
+    ) -> [JSONValue] {
+        RuntimeTraceLogger.shared.trace(Self.digestSpanTraceLine(
+            session: RuntimeTraceLogger.short(sessionID),
+            head: head, cut: cut, chainCount: chain.count,
+            needIndex: needIndex, messages: messages))
         return Array(messages[..<head]) + chain
             + Array(messages[cut..<needIndex]) + Array(messages[needIndex...])
     }

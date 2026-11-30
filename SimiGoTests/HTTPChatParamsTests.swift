@@ -699,6 +699,35 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNil(HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "  "]))
     }
 
+    /// Shape of a real codex second turn: two developer messages, the previous
+    /// env+question, this turn's env, this turn's question. The splice point is
+    /// [2,4) and everything before it is the byte-stable prefix.
+    func testDigestSpanTraceNamesTheSplicePointOnTheClientArray() {
+        func message(_ role: String, _ text: String) -> JSONValue {
+            .object(["role": .string(role), "content": .string(text)])
+        }
+        let messages = [
+            message("developer", "trunk-a"),
+            message("developer", "trunk-b"),
+            message("user", "<environment_context>prev</environment_context>"),
+            message("user", "Q1"),
+            message("user", "<environment_context>now</environment_context>"),
+            message("user", "Q2"),
+        ]
+        let line = HTTPServer.digestSpanTraceLine(
+            session: "s-1", head: 2, cut: 4, chainCount: 2,
+            needIndex: 5, messages: messages)
+        XCTAssertTrue(line.contains("span=[2,4) replaced=2"), line)
+        XCTAssertTrue(line.contains("chain=2 need=5"), line)
+        XCTAssertTrue(line.contains("prefix_messages=2"), line)
+        XCTAssertTrue(line.contains("prefix_chars=14"), line)
+        XCTAssertEqual(
+            line,
+            HTTPServer.digestSpanTraceLine(
+                session: "s-1", head: 2, cut: 4, chainCount: 2,
+                needIndex: 5, messages: messages))
+    }
+
     private func makeServer(
         port: Int = 0,
         additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },
