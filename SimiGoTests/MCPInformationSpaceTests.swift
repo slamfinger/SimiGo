@@ -169,6 +169,101 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(Set(deepMCP.keys), Set(deepHTTP.keys))
         XCTAssertEqual(deepMCP["deep_verified"] as? Bool, deepHTTP["deep_verified"] as? Bool)
     }
+
+    func testISStatusPreflightPassesOnWritableDatabaseWithBrief() throws {
+        let db = try ESISDatabase(url: dbURL)
+        try db.runMigrations()
+        try db.recordProjectNote(kind: "brief@owner", claim: "L64 preflight fixture")
+        db.close()
+
+        let mcp = try HTTPServer.runMCPTool(
+            name: "simigo_is_status", arguments: [:], databaseURL: dbURL)
+        let http = try HTTPServer.runInformationStatus(
+            arguments: [:], databaseURL: dbURL)
+        XCTAssertEqual(Set(mcp.keys), Set(http.keys))
+        for status in [mcp, http] {
+            XCTAssertEqual(status["declared_schema_version"] as? Int,
+                           ESISDatabase.currentSchemaVersion)
+            XCTAssertEqual(status["schema_match"] as? Bool, true)
+            XCTAssertEqual(status["brief_readable"] as? Bool, true)
+            XCTAssertEqual(status["db_writable"] as? Bool, true)
+            let preflight = try XCTUnwrap(status["preflight"] as? [String: Any])
+            XCTAssertEqual(preflight["ok"] as? Bool, true)
+            let items = try XCTUnwrap(preflight["items"] as? [[String: Any]])
+            XCTAssertEqual(Set(items.compactMap { $0["id"] as? String }),
+                           ["declared_schema_version", "schema_match", "brief_readable", "db_writable"])
+            XCTAssertTrue(items.allSatisfy { $0["ok"] as? Bool == true })
+        }
+    }
+
+    func testISStatusPreflightReportsSchemaMismatchWithoutThrowing() throws {
+        let db = try ESISDatabase(url: dbURL)
+        try db.runMigrations()
+        try db.recordProjectNote(kind: "brief@owner", claim: "L64 schema fixture")
+        db.close()
+
+        let status = try HTTPServer.runInformationStatus(
+            arguments: [:], databaseURL: dbURL,
+            declaredSchemaVersion: ESISDatabase.currentSchemaVersion - 1)
+        XCTAssertEqual(status["schema_match"] as? Bool, false)
+        XCTAssertEqual(status["brief_readable"] as? Bool, true)
+        XCTAssertEqual(status["db_writable"] as? Bool, true)
+        let preflight = try XCTUnwrap(status["preflight"] as? [String: Any])
+        XCTAssertEqual(preflight["ok"] as? Bool, false)
+        let items = try XCTUnwrap(preflight["items"] as? [[String: Any]])
+        let schemaItem = try XCTUnwrap(items.first { $0["id"] as? String == "schema_match" })
+        XCTAssertEqual(schemaItem["ok"] as? Bool, false)
+        XCTAssertTrue((schemaItem["detail"] as? String)?.contains("declared") == true)
+    }
+
+    func testISStatusPreflightReportsBrokenBriefObject() throws {
+        let db = try ESISDatabase(url: dbURL)
+        try db.runMigrations()
+        try db.recordProjectNote(kind: "brief@owner", claim: "L64 brief fixture")
+        db.close()
+        try rawExecute("""
+            UPDATE project_notes SET object_id='missing-brief-object'
+             WHERE kind='brief@owner';
+            """)
+
+        let status = try HTTPServer.runInformationStatus(
+            arguments: [:], databaseURL: dbURL)
+        XCTAssertEqual(status["schema_match"] as? Bool, true)
+        XCTAssertEqual(status["brief_readable"] as? Bool, false)
+        XCTAssertEqual(status["db_writable"] as? Bool, true)
+        let preflight = try XCTUnwrap(status["preflight"] as? [String: Any])
+        XCTAssertEqual(preflight["ok"] as? Bool, false)
+        let items = try XCTUnwrap(preflight["items"] as? [[String: Any]])
+        let briefItem = try XCTUnwrap(items.first { $0["id"] as? String == "brief_readable" })
+        XCTAssertEqual(briefItem["ok"] as? Bool, false)
+        XCTAssertTrue((briefItem["detail"] as? String)?.contains("missing-brief-object") == true)
+    }
+
+    func testISStatusPreflightReportsReadOnlyDatabase() throws {
+        let db = try ESISDatabase(url: dbURL)
+        try db.runMigrations()
+        try db.recordProjectNote(kind: "brief@owner", claim: "L64 readonly fixture")
+        db.close()
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o444], ofItemAtPath: dbURL.path)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: dbURL.path)
+        }
+
+        let status = try HTTPServer.runInformationStatus(
+            arguments: [:], databaseURL: dbURL)
+        XCTAssertEqual(status["schema_match"] as? Bool, true)
+        XCTAssertEqual(status["brief_readable"] as? Bool, true)
+        XCTAssertEqual(status["db_writable"] as? Bool, false)
+        let preflight = try XCTUnwrap(status["preflight"] as? [String: Any])
+        XCTAssertEqual(preflight["ok"] as? Bool, false)
+        let items = try XCTUnwrap(preflight["items"] as? [[String: Any]])
+        let writableItem = try XCTUnwrap(items.first { $0["id"] as? String == "db_writable" })
+        XCTAssertEqual(writableItem["ok"] as? Bool, false)
+        XCTAssertFalse((writableItem["detail"] as? String)?.isEmpty ?? true)
+    }
+
     func testInformationSearchQueryParametersRejectMalformedFilters() throws {
         // 表单编码把空格写成 `+`；不当作空格就会变成一个含 `+` 的假查询词。
         let plusSpaced = try HTTPServer.informationSearchArguments(

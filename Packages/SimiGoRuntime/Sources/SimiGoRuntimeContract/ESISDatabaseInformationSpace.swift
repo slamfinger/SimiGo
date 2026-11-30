@@ -2267,6 +2267,77 @@ extension ESISDatabase: ISRenderingSnapshotStore {
 
     // MARK: - Project notes
 
+    public struct InformationStatusPreflight: Equatable, Sendable {
+        public struct Item: Equatable, Sendable {
+            public let id: String
+            public let ok: Bool
+            public let detail: String
+        }
+
+        public let declaredSchemaVersion: Int
+        public let schemaVersion: Int
+        public let schemaMatch: Bool
+        public let briefReadable: Bool
+        public let dbWritable: Bool
+        public let items: [Item]
+
+        public var ok: Bool { items.allSatisfy(\.ok) }
+    }
+
+    public func informationStatusPreflight(
+        databaseURL: URL,
+        declaredSchemaVersion: Int = currentSchemaVersion,
+        busyTimeoutMS: Int32 = 250
+    ) -> InformationStatusPreflight {
+        let actualSchemaVersion: Int
+        let schemaDetail: String
+        do {
+            actualSchemaVersion = try schemaVersion()
+            schemaDetail = "database schema \(actualSchemaVersion), declared \(declaredSchemaVersion)"
+        } catch {
+            actualSchemaVersion = 0
+            schemaDetail = "schema version read failed: \(error)"
+        }
+        let schemaMatch = actualSchemaVersion == declaredSchemaVersion
+
+        let briefKind = Self.scopedKind("brief", scope: Self.ownerNamespace)
+        let briefReadable: Bool
+        let briefDetail: String
+        do {
+            if let brief = try currentProjectNote(kind: briefKind) {
+                _ = try readObject(brief.objectID)
+                briefReadable = true
+                briefDetail = "\(briefKind) object is readable"
+            } else {
+                briefReadable = false
+                briefDetail = "\(briefKind) is absent"
+            }
+        } catch {
+            briefReadable = false
+            briefDetail = "\(briefKind) read failed: \(error)"
+        }
+
+        let writable = Self.probeWritable(at: databaseURL, busyTimeoutMS: busyTimeoutMS)
+        let items = [
+            InformationStatusPreflight.Item(
+                id: "declared_schema_version", ok: declaredSchemaVersion > 0,
+                detail: "declared schema version \(declaredSchemaVersion)"),
+            InformationStatusPreflight.Item(
+                id: "schema_match", ok: schemaMatch, detail: schemaDetail),
+            InformationStatusPreflight.Item(
+                id: "brief_readable", ok: briefReadable, detail: briefDetail),
+            InformationStatusPreflight.Item(
+                id: "db_writable", ok: writable.ok, detail: writable.detail),
+        ]
+        return InformationStatusPreflight(
+            declaredSchemaVersion: declaredSchemaVersion,
+            schemaVersion: actualSchemaVersion,
+            schemaMatch: schemaMatch,
+            briefReadable: briefReadable,
+            dbWritable: writable.ok,
+            items: items)
+    }
+
     /// One recorded judgement. The row is immutable: a later note may supersede
     /// it, but nothing edits it, so the claim that was believed at a time stays
     /// readable after that time has passed.

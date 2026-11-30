@@ -265,6 +265,33 @@ public final class ESISDatabase {
     public func close() { closeHandleIfNeeded() }
     deinit { closeHandleIfNeeded() }
 
+    public static func probeWritable(
+        at url: URL, busyTimeoutMS: Int32 = 250
+    ) -> (ok: Bool, detail: String) {
+        var db: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+        let openResult = sqlite3_open_v2(canonicalLeafPath(for: url), &db, flags, nil)
+        guard openResult == SQLITE_OK, let db else {
+            let detail = db.map { String(cString: sqlite3_errmsg($0)) }
+                ?? "SQLite open failed with code \(openResult)"
+            if let db { sqlite3_close_v2(db) }
+            return (false, "write probe open failed: \(detail)")
+        }
+        defer { sqlite3_close_v2(db) }
+
+        if sqlite3_db_readonly(db, "main") != 0 {
+            return (false, "database is read-only")
+        }
+        _ = sqlite3_busy_timeout(db, busyTimeoutMS)
+        do {
+            try rawExec(db, "BEGIN IMMEDIATE;")
+            try rawExec(db, "ROLLBACK;")
+            return (true, "write lock acquired and rolled back")
+        } catch {
+            return (false, "write lock probe failed: \(error)")
+        }
+    }
+
     private static func applyPragmas(_ db: OpaquePointer) throws {
         for sql in [
             "PRAGMA foreign_keys = ON;",

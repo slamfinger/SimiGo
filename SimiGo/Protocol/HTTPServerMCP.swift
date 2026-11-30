@@ -1150,34 +1150,57 @@ extension HTTPServer {
 
     /// Carrier status is shallow by default; callers opt into object hashing with deep=true.
     static func runInformationStatus(
-        arguments: [String: Any], databaseURL: URL
+        arguments: [String: Any], databaseURL: URL,
+        declaredSchemaVersion: Int = ESISDatabase.currentSchemaVersion
     ) throws -> [String: Any] {
         let deep = try strictOptionalBoolean(arguments, "deep") ?? false
         let db = try ESISDatabase(url: databaseURL, createIfNeeded: false, readOnly: true)
-        let report = try db.carrierReport(deepVerify: deep)
-        return [
-            "schema_version": report.schemaVersion,
-            "object_count": report.objectCount, "objects": report.objectCount,
-            "object_bytes": report.objectBytes,
-            "index_entries": report.indexEntries,
-            "dependency_entries": report.dependencyEntries,
-            "unaddressed_file_contents": report.unaddressedFileContents,
-            "unaddressed_chat_messages": report.unaddressedChatMessages,
-            "unaddressed_retrieval_results": report.unaddressedRetrievalResults,
-            "unaddressed_settlements": report.unaddressedSettlements,
-            "settlement_summaries": report.settlementSummaries,
-            "dangling_references": report.danglingReferences,
-            "corrupt_objects": report.corruptObjects,
-            "inline_legacy_payloads": report.inlineLegacyPayloads,
-            "deep_verified": report.deepVerified,
-            "spaces": report.spaces,
-            "dependency_intervals_open": report.dependencyIntervalsOpen,
-            "dependency_intervals_closed": report.dependencyIntervalsClosed,
-            "dependency_interval_breaks": report.dependencyIntervalBreaks,
-            "turn_digests": report.turnDigests,
-            "turns_without_digest": report.turnsWithoutDigest,
-            "vacuum_failure": report.vacuumFailure ?? "",
+        defer { db.close() }
+        let preflight = db.informationStatusPreflight(
+            databaseURL: databaseURL, declaredSchemaVersion: declaredSchemaVersion)
+        let preflightItems: [[String: Any]] = preflight.items.map {
+            ["id": $0.id, "ok": $0.ok, "detail": $0.detail]
+        }
+        var response: [String: Any] = [
+            "schema_version": preflight.schemaVersion,
+            "declared_schema_version": preflight.declaredSchemaVersion,
+            "schema_match": preflight.schemaMatch,
+            "brief_readable": preflight.briefReadable,
+            "db_writable": preflight.dbWritable,
+            "preflight": ["ok": preflight.ok, "items": preflightItems],
         ]
+
+        do {
+            let report = try db.carrierReport(deepVerify: deep)
+            response.merge([
+                "object_count": report.objectCount, "objects": report.objectCount,
+                "object_bytes": report.objectBytes,
+                "index_entries": report.indexEntries,
+                "dependency_entries": report.dependencyEntries,
+                "unaddressed_file_contents": report.unaddressedFileContents,
+                "unaddressed_chat_messages": report.unaddressedChatMessages,
+                "unaddressed_retrieval_results": report.unaddressedRetrievalResults,
+                "unaddressed_settlements": report.unaddressedSettlements,
+                "settlement_summaries": report.settlementSummaries,
+                "dangling_references": report.danglingReferences,
+                "corrupt_objects": report.corruptObjects,
+                "inline_legacy_payloads": report.inlineLegacyPayloads,
+                "deep_verified": report.deepVerified,
+                "spaces": report.spaces,
+                "dependency_intervals_open": report.dependencyIntervalsOpen,
+                "dependency_intervals_closed": report.dependencyIntervalsClosed,
+                "dependency_interval_breaks": report.dependencyIntervalBreaks,
+                "turn_digests": report.turnDigests,
+                "turns_without_digest": report.turnsWithoutDigest,
+                "vacuum_failure": report.vacuumFailure ?? "",
+            ]) { _, new in new }
+        } catch {
+            if preflight.schemaMatch && preflight.declaredSchemaVersion > 0 {
+                throw error
+            }
+            response["carrier_error"] = String(describing: error)
+        }
+        return response
     }
 
     /// The user question of a corrected turn, for digest rescheduling. A missing
