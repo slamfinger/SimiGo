@@ -35,8 +35,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     private var host: LOCALBAuthorizedE2E.Host!
     private var stub: Stub!
     private var requestAdmission: RequestAdmissionScheduler?
-    private var previousLocalModelAvailableForTesting: Bool?
-    private var previousLocalInferenceBusyForTesting: Bool?
 
     /// Intercepts the digest scheduler's model transport. Installed for the
     /// whole class and NEVER restored to .shared: a drain task that outlives a
@@ -151,10 +149,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         stub = Stub()
         // The HTTP server below stands in for a loaded local runtime. Declare
         // that simulated backend explicitly; production eligibility remains live.
-        previousLocalModelAvailableForTesting = TurnDigestScheduler.localModelAvailableForTesting
-        previousLocalInferenceBusyForTesting = TurnDigestScheduler.localInferenceBusyForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = true
-        TurnDigestScheduler.localInferenceBusyForTesting = false
         // No real engine contact, ever: the stub session refuses every digest
         // request unless a test arms a producing responder. A refused job fails
         // transiently and stays in the queue (observable), and the drain exits
@@ -186,7 +180,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     override func tearDown() async throws {
         MessageSignatureDiagnostics.sink = nil
         requestAdmission = nil
-        HTTPServer.warmDigestTimeoutForTesting = nil
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = nil
         DigestStubURLProtocol.responder = { _ in (503, "digest-stub-teardown-guard") }
@@ -198,8 +191,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 userInfo: [NSLocalizedDescriptionKey: "digest drain timed out; cleanup parked"])
         }
         XCTAssertTrue(TurnDigestScheduler.resetQueueForTesting())
-        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailableForTesting
-        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusyForTesting
 
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
@@ -389,6 +380,20 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             digest=excluded.digest, keywords=excluded.keywords,
             model=excluded.model, created_at=excluded.created_at;
         """)
+        // 渲染侧先读进程内记忆（ISContextLedger），再自愈到库。摘要改成机械档
+        // 后 settle 时就会写一条并记住它，所以直接写库的种子也必须同步记忆，
+        // 否则种子被前一条记忆盖住——这不是产品分叉，是夹具绕过了产品写路径。
+        ISContextLedger.shared.rememberDigest(
+            scope: session, turnIndex: turn, digest: text)
+    }
+
+    /// 制造一个「轮在、摘要不在」的状态。摘要改成机械档后 settle 时就会落库，
+    /// 正常路径已经到不了这个状态；fail-open 守卫仍在，用夹具把它造出来。
+    private func forgetDigest(session: String, turn: Int) throws {
+        try executeDatabaseSQL("""
+        DELETE FROM turn_digests WHERE session_id='\(session)' AND turn_index=\(turn);
+        """)
+        ISContextLedger.shared.forgetDigest(scope: session, turnIndex: turn)
     }
 
     private func renderedTexts(_ messages: [JSONValue]) -> [String] {
@@ -948,8 +953,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     func testConsumptionContractV0SurvivesDigestRefreshWithoutDuplication() async throws {
         setenv("SIMIGO_CONSUMPTION_CONTRACT_V0", "1", 1)
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：契约指令在替换刷新后仍只出现一次。\n关键词：契约 刷新 幂等"
-        stub.digestDelay = 0.4
         let session = "v0-refresh-\(UUID().uuidString)"
         try await withServer {
             let first = try await self.dispatch(
@@ -965,7 +968,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(second.status, 200)
             let rendered = self.renderedTexts(self.stub.messages)
             XCTAssertTrue(rendered.contains {
-                $0.contains("[Earlier turn t1 digest] 契约指令在替换刷新后仍只出现一次。")
+                $0.contains("[Earlier turn t1 digest] "
+                    + TurnDigestText.mechanical(
+                        question: "Q1-V0-RF", answer: self.stub.text).digest)
             })
             XCTAssertEqual(
                 rendered.joined().components(separatedBy: self.v0SystemInstruction).count - 1, 1)
@@ -1031,7 +1036,12 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(ledger.count, 1)
             XCTAssertEqual(ledger[0][0], "1")
             XCTAssertTrue(ledger[0][1].hasPrefix("live-"))
-            XCTAssertGreaterThanOrEqual(TurnDigestScheduler.pendingDepth, 1)
+            // 摘要改成机械档后不排队：settle 时就落库。
+            XCTAssertEqual(
+                try self.queryRows("""
+                SELECT COUNT(*) FROM turn_digests
+                WHERE session_id='\(session)' AND turn_index=1;
+                """).first?.first, "1")
 
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-ONE-TEXT")
             _ = try await self.dispatch(session: session, messages: [
@@ -1130,6 +1140,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "gap-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GAP")])
+            // 摘要现在 settle 就落；把 t1 的行拿掉，才是真正的「缺摘要」。
+            try self.forgetDigest(session: session, turn: 1)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-GAP"), self.assistant("A1-GAP"), self.user("Q2-GAP"),
             ])
@@ -1175,6 +1187,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             // Turn 2's digest is lagging; only turn 1 is covered.
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-P-ONE")
+            // 摘要现在 settle 就落，要造「t2 滞后」得把它的行拿掉。
+            try self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-P"), self.assistant("A1-P"),
                 self.user("Q2-P"), self.assistant("A2-P"), self.user("Q3-P"),
@@ -1292,6 +1306,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             // Phase 1: only t1 digested — bounded fail-open with noise present.
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-N-ONE")
+            // 摘要现在 settle 就落；拿掉 t2 的，才是「只有 t1 有摘要」。
+            try self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-N"), self.assistant("A1-N"),
                 self.user("CLIENT-NOISE-ONE"), self.user("Q2-N"), self.assistant("A2-N"),
@@ -1624,6 +1640,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-NC"), self.assistant("A1-NC"), self.user("Q2-NC"),
             ])
+            // t1 的摘要 settle 就落；拿掉它，t1/t2 之间才有缺口。
+            try self.forgetDigest(session: session, turn: 1)
             try self.seedDigest(session: session, turn: 2, text: "DIGEST-NC-TWO")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-NC"), self.assistant("A1-NC"),
@@ -2077,10 +2095,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     func testLiveDigestProductionWritesThroughScheduler() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         let session = "e2e-\(UUID().uuidString)"
-        // Arm the stub: from here the real drain produces digests.
-        DigestStubURLProtocol.responder = { _ in
-            (200, Self.modelBody("摘要：LIVE-PRODUCED-DIGEST\n关键词：活轮 摘要"))
-        }
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-E2E")])
             // The fix under test: both chat rows carry the ledger request_id.
@@ -2103,15 +2117,23 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 if !produced.isEmpty { break }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            XCTAssertEqual(produced, [["LIVE-PRODUCED-DIGEST"]],
-                           "the scheduler must write through source verification, not be refused by unpaired rows")
+            XCTAssertEqual(
+                produced,
+                [[TurnDigestText.mechanical(
+                    question: "Q1-E2E", answer: self.stub.text).digest]],
+                "the producer must write through source verification, not be refused by unpaired rows")
 
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-E2E"), self.assistant("A1-E2E"), self.user("Q2-E2E"),
             ])
             let rendered = self.renderedTexts(self.stub.messages)
-            XCTAssertTrue(rendered.contains { $0.contains("[Earlier turn t1 digest] LIVE-PRODUCED-DIGEST") },
-                          "the produced digest must render without any seeded rows")
+            XCTAssertTrue(
+                rendered.contains {
+                    $0.contains("[Earlier turn t1 digest] "
+                        + TurnDigestText.mechanical(
+                            question: "Q1-E2E", answer: self.stub.text).digest)
+                },
+                "the produced digest must render without any seeded rows")
             // Let the drain finish turn 2 before teardown so no job is in
             // flight when the class-level guards go up.
             let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
@@ -2121,131 +2143,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
     // MARK: - Q2 warm digest (settle-time write + instant substitution)
 
-    /// Warm path: the digest is produced from the in-memory Q+A while the
-    /// engine is still warm, written before the handler returns (no drain
-    /// wait, no seeded rows), and the very next turn substitutes it.
-    func testWarmDigestWritesAtSettleAndSubstitutesNextTurn() async throws {
-        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：暖摘要在结算时落库。\n关键词：暖摘要 结算 落库 替换"
-        let session = "warm-\(UUID().uuidString)"
-        try await withServer {
-            let first = try await self.dispatch(
-                session: session, messages: [self.system, self.user("Q1-WARM")])
-            XCTAssertEqual(first.status, 200)
-            // Written at settle, before the permit releases — no drain, no
-            // seeded rows. Poll: the response outruns the warm write by ms.
-            try await self.waitUntil("the warm digest row") {
-                try self.queryRows("""
-                SELECT digest FROM turn_digests
-                WHERE session_id='\(session)' AND turn_index=1;
-                """) == [["暖摘要在结算时落库。"]]
-            }
-            XCTAssertEqual(self.stub.digestGenerate, 1, "one warm digest call for the settled turn")
-            XCTAssertEqual(self.stub.generate, 1, "the chat generation count is unchanged")
-            // The prompt carries the in-memory question and answer, not an IS re-read.
-            let prompt = self.renderedTexts(self.stub.digestMessages).joined()
-            XCTAssertTrue(prompt.contains("Q1-WARM"), "the warm prompt must carry the question")
-            XCTAssertTrue(prompt.contains(self.stub.text), "the warm prompt must carry the answer")
 
-            let second = try await self.dispatch(session: session, messages: [
-                self.system, self.user("Q1-WARM"), self.assistant(self.stub.text),
-                self.user("Q2-WARM"),
-            ])
-            XCTAssertEqual(second.status, 200)
-            XCTAssertTrue(
-                self.renderedTexts(self.stub.messages).contains {
-                    $0.contains("[Earlier turn t1 digest] 暖摘要在结算时落库。")
-                },
-                "the next turn must substitute the warm-written digest with no raw-tail lag")
-        }
-    }
 
-    func testWarmDigestPersistsSourceCarrier() async throws {
-        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：暖摘要保留源身份。\n关键词：暖摘要 源身份"
-        let question = """
-        source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306
-        version: 2
-        document_id: IS-NOTE-C60C1378
-        value: C fileScan 提效已实施提交 d664d12
-        note_kind: status@owner
-        status: current
-        representation: verbatim
-        supersedes: 91A72DB4-A5D9-415F-A238-9ABE1D12C8B2
-        recorded_at: 816971551.91812599
-        content:
-        新记录正文
-        """
-        let carrier = try TurnDigestText.sourceCarrier(
-            turnIndex: 1, records: TurnDigestText.sourceRecords(in: question))
-        let session = "warm-l3-\(UUID().uuidString)"
-        try await withServer {
-            let first = try await self.dispatch(
-                session: session, messages: [self.system, self.user(question)])
-            XCTAssertEqual(first.status, 200)
-            try await self.waitUntil("the warm source-carrier digest row") {
-                try self.queryRows("""
-                SELECT digest FROM turn_digests
-                WHERE session_id='\(session)' AND turn_index=1;
-                """) == [["暖摘要保留源身份。\n" + carrier!]]
-            }
-            XCTAssertEqual(self.stub.digestGenerate, 1)
-            let second = try await self.dispatch(session: session, messages: [
-                self.system, self.user(question), self.assistant(self.stub.text),
-                self.user("下一条普通消息"),
-            ])
-            XCTAssertEqual(second.status, 200)
-            // Scope the no-duplication check to the digest element: the client's
-            // own question now stays in the array and its injected IS block may
-            // legitimately quote the same carrier.
-            let folded = self.renderedTexts(self.stub.messages)
-                .first { $0.contains("[Earlier turn t1 digest]") } ?? ""
-            XCTAssertEqual(folded.components(separatedBy: carrier!).count - 1, 1,
-                           "the digest element carries the carrier exactly once")
-        }
-    }
 
-    /// Fail-open: a warm production that cannot parse writes NO row; the
-    /// ledger turn exists and the queued fallback owns the turn.
-    func testWarmDigestBadFormatFallsBackToQueue() async throws {
-        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        // Default stub.digestText is a single line: not digest format.
-        let session = "warmfb-\(UUID().uuidString)"
-        try await withServer {
-            _ = try await self.dispatch(
-                session: session, messages: [self.system, self.user("Q1-WFB")])
-            try await self.waitUntil("the warm attempt") { self.stub.digestGenerate == 1 }
-            let rows = try self.queryRows("""
-            SELECT digest FROM turn_digests
-            WHERE session_id='\(session)' AND turn_index=1;
-            """)
-            XCTAssertTrue(rows.isEmpty, "bad format must not write; the queued fallback owns the turn")
-            let ledger = try self.queryRows("""
-            SELECT turn_index FROM chat_turn_ledger WHERE session_id='\(session)';
-            """)
-            XCTAssertEqual(ledger, [["1"]], "the durable gap ledger can still recover the turn")
-        }
-    }
-
-    /// Bounded: a warm production that exceeds the timeout is cancelled, the
-    /// late result is discarded, and the fallback queue owns the turn.
-    func testWarmDigestTimeoutFallsBack() async throws {
-        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：迟到但格式正确的摘要。\n关键词：超时 兜底 有界"
-        stub.digestDelay = 0.5
-        HTTPServer.warmDigestTimeoutForTesting = 0.05
-        let session = "warmto-\(UUID().uuidString)"
-        try await withServer {
-            _ = try await self.dispatch(
-                session: session, messages: [self.system, self.user("Q1-WTO")])
-            try await self.waitUntil("the warm attempt") { self.stub.digestGenerate == 1 }
-            let rows = try self.queryRows("""
-            SELECT digest FROM turn_digests
-            WHERE session_id='\(session)' AND turn_index=1;
-            """)
-            XCTAssertTrue(rows.isEmpty, "the timeout must win; the late digest must not be written")
-        }
-    }
 
     /// Fix 1: the rendering gate freezes before admission, so a fast feed can
     /// freeze turn N+1's render before turn N's warm write lands (covered =
@@ -2253,26 +2153,27 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     /// is held (warm write landed by then) so GENERATION uses covered==anchored,
     /// not a lagging raw tail. A warm delay widens the race window; the assertion
     /// holds whether prepare or refresh supplied the coverage.
-    func testPostAdmissionRefreshCoversLaggingTurn() async throws {
+    /// 摘要改成机械档后不再有「预热没赶上」的滞后轮：settle 时摘要已经落库。
+    /// 这里守的是同一件事的另一面——第二轮的准备工作仍然从库里取到 t1 的摘要
+    /// 并完成替换，而不是把上一轮当原始对话再喂一遍。
+    func testSecondTurnSubstitutesTheDigestWrittenAtSettle() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：准入后刷新补上滞后轮。\n关键词：刷新 准入 滞后 覆盖"
-        stub.digestDelay = 0.4
         let session = "refresh-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(
                 session: session, messages: [self.system, self.user("Q1-RF")])
-            // Immediately dispatch turn 2: its prepare may freeze before turn 1's
-            // warm write lands; the refresh after admission must still substitute.
             let second = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-RF"), self.assistant(self.stub.text),
                 self.user("Q2-RF"),
             ])
             XCTAssertEqual(second.status, 200)
+            let expected = TurnDigestText.mechanical(
+                question: "Q1-RF", answer: self.stub.text).digest
             XCTAssertTrue(
                 self.renderedTexts(self.stub.messages).contains {
-                    $0.contains("[Earlier turn t1 digest] 准入后刷新补上滞后轮。")
+                    $0.contains("[Earlier turn t1 digest] " + expected)
                 },
-                "generation must use refreshed coverage, not a lagging raw tail")
+                "generation must use the settled digest, not the raw turn")
         }
     }
 
@@ -2282,16 +2183,17 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     /// second ledger turn, digest, or digest source receipt.
     func testDuplicateReuseTurnDoesNotCreateSecondDigest() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：复用轮零调用复制。\n关键词：复用 复制 零调用"
         let session = "copy-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-C")])
-            try await self.waitUntil("turn 1 warm digest") {
+            let expected = TurnDigestText.mechanical(
+                question: "Q1-C", answer: self.stub.text).digest
+            try await self.waitUntil("turn 1 digest at settle") {
                 try self.queryRows("""
                 SELECT digest FROM turn_digests WHERE session_id='\(session)' AND turn_index=1;
-                """) == [["复用轮零调用复制。"]]
+                """) == [[expected]]
             }
-            XCTAssertEqual(self.stub.digestGenerate, 1)
+            XCTAssertEqual(self.stub.digestGenerate, 0, "摘要是机械档，不调模型")
             let second = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-C"), self.assistant(self.stub.text), self.user("Q1-C"),
             ])
@@ -2302,11 +2204,11 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             """), [["1"]])
             XCTAssertEqual(try self.queryRows("""
             SELECT digest FROM turn_digests WHERE session_id='\(session)' ORDER BY turn_index;
-            """), [["复用轮零调用复制。"]])
+            """), [[expected]])
             XCTAssertEqual(try self.queryRows("""
             SELECT COUNT(*) FROM turn_digest_sources WHERE session_id='\(session)';
             """), [["1"]])
-            XCTAssertEqual(self.stub.digestGenerate, 1, "no second digest generation")
+            XCTAssertEqual(self.stub.digestGenerate, 0, "no digest generation at all")
         }
     }
 
@@ -2314,8 +2216,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     /// source turn is scheduled and the duplicate creates no pending digest.
     func testDuplicateReuseTurnDoesNotQueueDigestBeforeSourceLands() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        stub.digestText = "摘要：迟到源摘要前向传播。\n关键词：前向 传播 复用"
-        stub.digestDelay = 0.6
         let session = "copyfwd-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-F")])
@@ -2325,9 +2225,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(second.status, 200)
             XCTAssertEqual(self.stub.generate, 1, "the repeat reuses, not generates")
             try await self.waitUntil("source turn digest") {
-                try self.queryRows("""
+                try !self.queryRows("""
                 SELECT digest FROM turn_digests WHERE session_id='\(session)' AND turn_index=1;
-                """) == [["迟到源摘要前向传播。"]]
+                """).isEmpty
             }
             XCTAssertEqual(try self.queryRows("""
             SELECT turn_index FROM chat_turn_ledger WHERE session_id='\(session)';
@@ -2335,7 +2235,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(try self.queryRows("""
             SELECT turn_index FROM turn_digests WHERE session_id='\(session)' ORDER BY turn_index;
             """), [["1"]])
-            XCTAssertEqual(self.stub.digestGenerate, 1, "the duplicate schedules no digest")
+            XCTAssertEqual(self.stub.digestGenerate, 0, "the duplicate schedules no digest")
         }
     }
 }

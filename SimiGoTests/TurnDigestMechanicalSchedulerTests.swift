@@ -108,19 +108,21 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
                                requestID: "r1", at: Date())
     }
 
-    func testMechanicalFlagWritesDigestWithoutModelCall() async throws {
+    /// owner 2026-12-01：摘要就是机械摘要，没有「按条件退回机械档」这回事，
+    /// 也没有模型档可退——所以这里断言的不是一条分支，而是唯一路径。
+    func testDigestIsAlwaysMechanicalWithZeroModelCalls() async throws {
         let session = "mech-sched-1"
         try seedUndigestedTurn(
             session: session,
             question: "机械摘要档落库要满足什么条件",
-            answer: "旗标开启即零模型调用，摘要与关键词确定性产出，模型未装载也照常落库。")
+            answer: "摘要一律零模型调用，机械产出确定性与关键词一并落库。")
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 1,
             question: "机械摘要档落库要满足什么条件",
-            answer: "旗标开启即零模型调用，摘要与关键词确定性产出，模型未装载也照常落库。")
+            answer: "摘要一律零模型调用，机械产出确定性与关键词一并落库。")
         let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        XCTAssertTrue(drained, "机械档 drain 必须自行排空（不等模型）")
-        XCTAssertEqual(Stub.hits, 0, "机械档不得发起任何模型调用")
+        XCTAssertTrue(drained, "drain 必须自行排空（不等模型）")
+        XCTAssertEqual(Stub.hits, 0, "摘要不得发起任何模型调用")
         let db = try openDatabase()
         defer { db.close() }
         let record = try db.turnDigest(sessionID: session, turnIndex: 1)
@@ -129,17 +131,6 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
         XCTAssertTrue(record?.digest.contains("回答要点") ?? false,
                       "机械档摘要形态：\(record?.digest.prefix(80) ?? "")")
         XCTAssertFalse(record?.keywords.isEmpty ?? true, "机械档关键词必须落库")
-    }
-
-    func testAdaptiveFallbackUsesMechanicalWhenBusyOrNoLocalModel() {
-        XCTAssertNil(TurnDigestScheduler.digestFallbackReason(
-            force: false, localModelAvailable: true, localInferenceBusy: false))
-        XCTAssertEqual(TurnDigestScheduler.digestFallbackReason(
-            force: false, localModelAvailable: true, localInferenceBusy: true), "local_busy")
-        XCTAssertEqual(TurnDigestScheduler.digestFallbackReason(
-            force: false, localModelAvailable: false, localInferenceBusy: false), "local_unavailable")
-        XCTAssertEqual(TurnDigestScheduler.digestFallbackReason(
-            force: true, localModelAvailable: true, localInferenceBusy: false), "forced")
     }
 
 }

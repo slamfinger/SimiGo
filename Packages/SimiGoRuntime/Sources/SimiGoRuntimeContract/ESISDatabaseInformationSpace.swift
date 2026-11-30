@@ -407,7 +407,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         expectedAnswerSHA256: String? = nil,
         /// The empty digest is the honest stand-in for a round that got no
         /// reply (see `recordNoReplyTurn`); every other caller stays strict.
-        allowEmptyDigest: Bool = false
+        allowEmptyDigest: Bool = false,
+        /// First writer wins: a digest already on disk is returned untouched
+        /// instead of being overwritten. The automatic producers (settle-time
+        /// warm write, async drain, gap backfill) all emit the same mechanical
+        /// text, so a second write is a no-op — but it must not clobber a row
+        /// another writer put there (a correction's rewrite, a seeded row).
+        insertIfAbsent: Bool = false
     ) throws -> TurnDigestRecord {
         let text = digest.trimmingCharacters(in: .whitespacesAndNewlines)
         guard allowEmptyDigest || !text.isEmpty else {
@@ -426,6 +432,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         if requestSpaceAssignment { try ensureRoomSchema() }
 
         let stored: TurnDigestRecord = try transactionResult {
+            if insertIfAbsent,
+               let existing = try turnDigest(
+                sessionID: sessionID, turnIndex: turnIndex) {
+                return existing
+            }
             // Validate the exact source snapshot in the same write transaction as
             // the UPSERT. A correction either commits first and makes this stale,
             // or runs after this write and deletes the derived digest itself.

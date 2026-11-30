@@ -1798,9 +1798,6 @@ extension HTTPServer {
         ProcessInfo.processInfo.environment["SIMIGO_DIGEST_WARM"] != "0"
     }
 
-    /// Test-only timeout override; nil preserves the production bound.
-    static var warmDigestTimeoutForTesting: TimeInterval?
-
     /// Q2 warm digest (owner 2026-11-23): the answer was just generated and the
     /// engine is still warm, so summarize the in-memory Q+A NOW instead of
     /// waiting for the idle async drain. The old loopback design produced
@@ -1827,122 +1824,36 @@ extension HTTPServer {
                 return
             }
         }
-        if let mechanicalReason = TurnDigestScheduler.mechanicalDigestReason() {
-            // Busy/unavailable local model: settle immediately using the
-            // deterministic, zero-model-call form. Keep the queued job as the
-            // fail-open repair path if this transaction itself fails.
-            let t0 = Date()
-            do {
-                let base = TurnDigestText.mechanical(
-                    question: job.question, answer: job.answer)
-                let digest = try TurnDigestText.digestWithSourceCarrier(
-                    base.digest, turnIndex: job.turnIndex, question: job.question)
-                try TurnDigestScheduler.recordDigestAndAssign(
-                    sessionID: job.sessionID, turnIndex: job.turnIndex,
-                    digest: digest, keywords: base.keywords,
-                    lane: "mechanical",
-                    expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
-                    expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer))
-                let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
-                RuntimeTraceLogger.shared.trace(
-                    "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
-                        + "turn=\(job.turnIndex) mode=mechanical reason=\(mechanicalReason) wrote=1 elapsed_ms=\(elapsed)")
-            } catch {
-                let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
-                RuntimeTraceLogger.shared.trace(
-                    "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
-                        + "turn=\(job.turnIndex) mode=mechanical reason=\(mechanicalReason) wrote=0 elapsed_ms=\(elapsed) "
-                        + "fallback=queued reason=\"\(error)\"")
-            }
-            return
+        // 摘要就是机械摘要（owner 2026-12-01）。与我们过去用大模型合成的那版
+        // 相比，差别只是优美，不改变正确性；本机大模型上机械档更是必需——
+        // 零模型调用、ms 级、不占 backend，所以不再和推理抢卡。也因此没有
+        // 「先机械落、模型后到再升级」的候补：升级只会把已折好的前缀打断。
+        //
+        // 写失败仍留在 IS 缺口里，由异步 drain 的 fail-open 路径重来。
+        let t0 = Date()
+        do {
+            let base = TurnDigestText.mechanical(
+                question: job.question, answer: job.answer)
+            let digest = try TurnDigestText.digestWithSourceCarrier(
+                base.digest, turnIndex: job.turnIndex, question: job.question)
+            try TurnDigestScheduler.recordDigestAndAssign(
+                sessionID: job.sessionID, turnIndex: job.turnIndex,
+                digest: digest, keywords: base.keywords,
+                lane: "mechanical",
+                expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
+                expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer),
+                insertIfAbsent: true)
+            let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
+                    + "turn=\(job.turnIndex) mode=mechanical wrote=1 elapsed_ms=\(elapsed)")
+        } catch {
+            let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
+                    + "turn=\(job.turnIndex) mode=mechanical wrote=0 elapsed_ms=\(elapsed) "
+                    + "fallback=queued reason=\"\(error)\"")
         }
-        let requestID = "digest-warm-\(UUID().uuidString.lowercased())"
-        // One constant digest lane: separate from every chat session's KV,
-        // shared by all warm digests so the template+brief prefix stays
-        // reusable across turns. Never touches the chat prefix.
-        let sessionKey = "simigo-turn-digest"
-        // Mirror the loopback producer's three overrides on the model's own
-        // base config; everything else (ctx, KV policy, thinking) stays as
-        // the engine is configured.
-        var config = baseConfigProvider()
-        config.temperature = 0.2
-        config.maxTokens = 600
-        config.repeatPenalty = 1.15
-        let prompt = TurnDigestText.prompt(
-            question: job.question, answer: job.answer,
-            background: TurnDigestScheduler.briefBackground())
-        let messages: [JSONValue] = [
-            .object(["role": .string("user"), "content": .string(prompt)])
-        ]
-        // Same lifecycle contract as every generation entry (G1G3 precedent):
-        // register before generate, finish after; generate transitions RUNNING.
-        await RuntimeLifecycleCoordinator.shared.register(
-            requestID: requestID, sessionID: sessionKey)
-        let timeout = Self.warmDigestTimeoutForTesting ?? 30
-        let started = Date()
-        let handler = generateHandler
-        enum Outcome: Sendable {
-            case generated(GenerationResult)
-            case timedOut
-            case failed(String)
-        }
-        let outcome = await withTaskGroup(of: Outcome.self) { group in
-            group.addTask {
-                do {
-                    let result = try await handler(
-                        requestID, nil, sessionKey, "main", messages, nil, config,
-                        { _ in }, { _ in }, { _ in })
-                    return .generated(result)
-                } catch is CancellationError {
-                    return .failed("cancelled")
-                } catch {
-                    return .failed("\(error)")
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return .timedOut
-            }
-            let first = await group.next()!
-            group.cancelAll()
-            return first
-        }
-        var wrote = false
-        var detail = ""
-        switch outcome {
-        case .generated(let result):
-            if let parsed = TurnDigestText.parse(result.text, onReject: { reason in
-                TurnDigestScheduler.traceParseRejection(
-                    sessionID: job.sessionID, turnIndex: job.turnIndex,
-                    raw: result.text, reason: reason)
-            }) {
-                do {
-                    let digest = try TurnDigestText.digestWithSourceCarrier(
-                        parsed.digest, turnIndex: job.turnIndex, question: job.question)
-                    try TurnDigestScheduler.recordDigestAndAssign(
-                        sessionID: job.sessionID, turnIndex: job.turnIndex,
-                        digest: digest, keywords: parsed.keywords,
-                        expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
-                        expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer))
-                    wrote = true
-                } catch {
-                    detail = "reason=write_failed \"\(error)\""
-                }
-            } else {
-                detail = "reason=bad_format"
-            }
-        case .timedOut:
-            detail = "reason=timeout"
-        case .failed(let reason):
-            detail = "reason=\"\(reason)\""
-        }
-        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-        RuntimeTraceLogger.shared.trace(
-            "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
-                + "turn=\(job.turnIndex) wrote=\(wrote ? 1 : 0) elapsed_ms=\(elapsed) "
-                + (wrote ? "fallback=queued_noop" : "fallback=queued \(detail)"))
-        await RuntimeLifecycleCoordinator.shared.finish(
-            requestID: requestID, success: wrote, reason: "warm-digest")
     }
 
     /// The chat wire has no incomplete status, so `finish_reason: length` is all

@@ -33,8 +33,6 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
     private var otherModelPath: String!
     private var host: LOCALBAuthorizedE2E.Host!
     private var stub: Stub!
-    private var previousLocalModelAvailableForTesting: Bool?
-    private var previousLocalInferenceBusyForTesting: Bool?
 
     private final class Stub: @unchecked Sendable {
         private let lock = NSLock()
@@ -81,10 +79,6 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
         XCTAssertTrue(
             ManagedPaths.databaseURL.path.hasPrefix(isolationRoot.path),
             "authoritative store resolves outside the isolation root")
-        previousLocalModelAvailableForTesting = TurnDigestScheduler.localModelAvailableForTesting
-        previousLocalInferenceBusyForTesting = TurnDigestScheduler.localInferenceBusyForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = true
-        TurnDigestScheduler.localInferenceBusyForTesting = false
         try DigestSchedulerTestGuard.install()
 
         let dir = FileManager.default.temporaryDirectory
@@ -111,8 +105,6 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
 
     override func tearDown() async throws {
         try await DigestSchedulerTestGuard.tearDown()
-        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailableForTesting
-        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusyForTesting
         if let modelPath { try? FileManager.default.removeItem(atPath: modelPath) }
         if let otherModelPath { try? FileManager.default.removeItem(atPath: otherModelPath) }
         stub = nil
@@ -245,16 +237,19 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
     /// counter. The response handler awaits the digest lane after putting the
     /// completed wire response on the socket/send queue.
     @MainActor
-    private func waitForWarmDigest(session: String) async throws {
+    private func waitForWarmDigest(
+        session: String
+    ) async throws -> ESISDatabase.TurnDigestRecord {
         let db = try XCTUnwrap(ExecutionStateGraphStore().esis)
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline {
-            if try db.turnDigest(sessionID: session, turnIndex: 1) != nil {
-                return
+            if let digest = try db.turnDigest(sessionID: session, turnIndex: 1) {
+                return digest
             }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTFail("Responses did not persist warm Digest for \(session)")
+        throw XCTSkip("warm Digest missing")
     }
 
 
@@ -280,6 +275,8 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
 
         let nonStreamingSession = "responses-digest-json-\(UUID().uuidString)"
         let streamingSession = "responses-digest-sse-\(UUID().uuidString)"
+        let expectedDigest = TurnDigestText.mechanical(
+            question: "what was decided", answer: "SETTLED-ANSWER-7F3").digest
 
         try await withServer {
             let json = try await dispatch(requestBody(
@@ -287,18 +284,24 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
             XCTAssertEqual(json.status, 200, String(decoding: json.raw, as: UTF8.self))
             XCTAssertEqual(json.outputText, "SETTLED-ANSWER-7F3")
             XCTAssertEqual(json.generate, 1)
-            try await waitForWarmDigest(session: nonStreamingSession)
-            XCTAssertEqual(self.stub.warmDigest, 1,
-                           "non-streaming Responses must execute the warm digest lane")
+            let jsonDigest = try await waitForWarmDigest(session: nonStreamingSession)
+            XCTAssertEqual(jsonDigest.lane, "mechanical",
+                           "the settle-time digest is mechanical, not model-generated")
+            XCTAssertEqual(jsonDigest.digest, expectedDigest)
+            XCTAssertEqual(self.stub.warmDigest, 0,
+                           "digest production must not call the model")
 
             let stream = try await dispatch(requestBody(
                 session: streamingSession, input: "what was decided", stream: true))
             XCTAssertEqual(stream.status, 200, String(decoding: stream.raw, as: UTF8.self))
             XCTAssertTrue(String(decoding: stream.raw, as: UTF8.self).contains("response.completed"))
             XCTAssertEqual(stream.generate, 2)
-            try await waitForWarmDigest(session: streamingSession)
-            XCTAssertEqual(self.stub.warmDigest, 2,
-                           "streaming Responses must execute the same warm digest lane")
+            let streamDigest = try await waitForWarmDigest(session: streamingSession)
+            XCTAssertEqual(streamDigest.lane, "mechanical")
+            XCTAssertEqual(streamDigest.digest, expectedDigest,
+                           "both Responses wires write the same mechanical digest")
+            XCTAssertEqual(self.stub.warmDigest, 0,
+                           "streaming Responses digest production must not call the model")
         }
     }
 
