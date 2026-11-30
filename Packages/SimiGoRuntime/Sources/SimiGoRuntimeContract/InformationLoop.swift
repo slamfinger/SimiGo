@@ -163,6 +163,7 @@ public struct InformationLoop {
 
     private struct StoredResult: Codable {
         let schema: String
+        let rankingSchema: String?
         let query: String
         let inputDigest: String
         let hitCount: Int
@@ -178,6 +179,7 @@ public struct InformationLoop {
     }
 
     private static let resultSchema = "simigo.information-demand/v3"
+    static let rankingSchema = "source-tier-v1"
 
     /// Resolve a demand against the current information space.
     ///
@@ -265,8 +267,8 @@ public struct InformationLoop {
             _ lhs: (item: Item, score: Int),
             _ rhs: (item: Item, score: Int)
         ) -> Bool {
-            let lhsTier = Self.sourceTier(lhs.item.kind)
-            let rhsTier = Self.sourceTier(rhs.item.kind)
+            let lhsTier = Self.sourceTier(lhs.item)
+            let rhsTier = Self.sourceTier(rhs.item)
             if lhsTier != rhsTier { return lhsTier < rhsTier }
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             if lhs.item.itemID != rhs.item.itemID {
@@ -666,7 +668,8 @@ public struct InformationLoop {
 
         let evaluatedAt = Self.utcStamp(Date())
         let payload = try JSONEncoder.sorted.encode(StoredResult(
-            schema: Self.resultSchema, query: query, inputDigest: demandID,
+            schema: Self.resultSchema, rankingSchema: Self.rankingSchema,
+            query: query, inputDigest: demandID,
             hitCount: items.count, items: items, staleItemIDs: [],
             includeChat: demand.includeChat, evaluatedAtUTC: evaluatedAt,
             unindexedTerms: unindexedTerms, emptyReason: emptyReason,
@@ -860,11 +863,17 @@ public struct InformationLoop {
               decoded.schema == Self.resultSchema,
               decoded.inputDigest == demandID,
               decoded.query == query,
-              decoded.hitCount == items.count,
-              decoded.items == items,
               decoded.staleItemIDs.isEmpty,
               decoded.includeChat == includeChat,
               (decoded.unindexedTerms ?? unindexedTerms) == unindexedTerms else {
+            throw ESISDatabase.DatabaseError.sql(
+                "information-loop: cached retrieval result diverges from current"
+                    + " evaluation for demand \(demandID)")
+        }
+        guard Self.cachedRankingMatches(
+            storedRankingSchema: decoded.rankingSchema,
+            stored: decoded.items, evaluated: items),
+            decoded.hitCount == decoded.items.count else {
             throw ESISDatabase.DatabaseError.sql(
                 "information-loop: cached retrieval result diverges from current"
                     + " evaluation for demand \(demandID)")
@@ -1168,12 +1177,34 @@ public struct InformationLoop {
         return Array(out.prefix(limit))
     }
 
-    /// 来源等级：事实本体优先于结论摘要，结论摘要优先于 chat/文件行。
-    /// 只决定同一次结算内的展示次序，不改变命中集合。
-    /// 来源等级只做一件事：chat 副本永远排在已结算的事实（object/file/
-    /// settlement/turn）之后。事实之间仍按分数与 itemID 排，既有次序不变。
-    private static func sourceTier(_ kind: String) -> Int {
-        kind == "chat" ? 1 : 0
+    /// 事实正文优先于结算结论，结论优先于会话摘要。否定性结算及其
+    /// v58 事实正文投影排在肯定性事实之后，但**仍在** turn/chat 之上：
+    /// 「确实没有」本身是权威结论，把它压到会话回声之下会让正确答案
+    /// 沉底——那是本条要治的病，不是治法。
+    private static func sourceTier(_ item: Item) -> Int {
+        if (item.kind == "settlement" || item.kind == "object"),
+           isNegativeFinding(item.lineText) {
+            return 2
+        }
+        switch item.kind {
+        case "object", "file": return 0
+        case "settlement": return 1
+        case "turn": return 3
+        default: return 4
+        }
+    }
+
+    private static func isNegativeFinding(_ text: String) -> Bool {
+        let folded = text.lowercased()
+        return ["未提供", "未找到", "无法确认", "未在注入资料中给出", "没有给出"]
+            .contains { folded.contains($0) }
+    }
+
+    // Ranking versions may change top-K membership; older immutable results stay authoritative.
+    static func cachedRankingMatches(
+        storedRankingSchema: String?, stored: [Item], evaluated: [Item]
+    ) -> Bool {
+        storedRankingSchema != Self.rankingSchema || stored == evaluated
     }
 
     /// 0 命中的可解释原因。空字符串表示有命中（或没有失败）。
