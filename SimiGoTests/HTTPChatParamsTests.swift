@@ -728,6 +728,29 @@ final class HTTPChatParamsTests: XCTestCase {
                 needIndex: 5, messages: messages))
     }
 
+    /// Only a client environment block is stale enough to be replaced by the
+    /// consumption contract. An unsettled briefing turn or a retried question in
+    /// the same gap keeps its bytes and holds the head at the first anchor.
+    func testOnlyAnEnvironmentGapMovesTheHeadToTheTrunkEnd() {
+        func message(_ role: String, _ text: String) -> JSONValue {
+            .object(["role": .string(role), "content": .string(text)])
+        }
+        let env = "<environment_context>\n<cwd>/tmp/w</cwd>\n</environment_context>"
+        let codex = [
+            message("developer", "trunk"),
+            message("user", env),
+            message("user", "Q1"),
+        ]
+        XCTAssertTrue(HTTPServer.isStaleEnvironmentGap(codex, from: 1, to: 2))
+        // Same gap holding a genuine question is not stale: it must stay verbatim.
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 1, to: 3))
+        // An empty gap, or one containing a non-user message, never qualifies.
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 1, to: 1))
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(
+            [message("developer", env), message("user", "Q1")], from: 0, to: 1))
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 5, to: 9))
+    }
+
     private func makeServer(
         port: Int = 0,
         additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },

@@ -1253,14 +1253,33 @@ extension HTTPServer {
             }
         }
         guard covered > 0 else { return gateFail(covered == 0 ? "l3_source_parse" : "no_coverage") }
+        // Substitution head: everything before the first anchored turn (trunk,
+        // head noise, an unsettled briefing turn) keeps its original text — with
+        // one exception (owner 2026-12-01). The client's own <environment_context>
+        // blocks ahead of the first anchored turn are a stale copy of the block it
+        // re-injects ahead of the newest question: measured on real codex traffic,
+        // index 2 and index 4 of the same session differ only in /tmp vs
+        // /private/tmp, so their byte stability is an accident of launch spelling,
+        // not a property. Replacing exactly those blocks with the IS consumption
+        // contract pulls the invariant prefix back to the developer messages and
+        // gives the contract the only position where a constant text is not itself
+        // the changing part. Anything else in the gap (an unsettled briefing turn,
+        // a retried question) keeps its bytes: head stays at the first anchor.
+        let contractApplies = Self.isStaleEnvironmentGap(
+            original, from: trunkEnd, to: genuineStarts[0])
+        let head = contractApplies ? trunkEnd : genuineStarts[0]
+        let contractPrefix: [JSONValue] = contractApplies
+            ? [JSONValue.object([
+                "role": .string("user"),
+                "content": .string(Self.digestConsumptionContract),
+            ])]
+            : []
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                 + "gate=1 anchored=\(pastGenuine) covered=\(covered) ledger=\(ledger.highest)"
                 + (runHeads.count != ledger.highest ? " runs=\(runHeads.count)" : "")
-                + (l3Trimmed ? " l3_raw_tail=1" : ""))
-        // Substitution head: everything before the first anchored turn (trunk,
-        // head noise, an unsettled briefing turn) keeps its original text.
-        let head = genuineStarts[0]
+                + (l3Trimmed ? " l3_raw_tail=1" : "")
+                + (contractApplies ? " contract=\(contractApplies ? 1 : 0)" : ""))
         // Raw tail starts at the first genuine message AFTER the last
         // substituted turn — unanchored genuine turns there stay verbatim.
         func cutAfter(_ lastSubstitutedTurn: Int) -> Int {
@@ -1356,7 +1375,8 @@ extension HTTPServer {
                         + "partial covered=\(covered)/\(runHeads.count)")
             }
             return renderedWithSpanTrace(
-                sessionID: sessionID, head: head, cut: cut, chain: chain,
+                sessionID: sessionID, head: head, cut: cut,
+                chain: contractPrefix + chain,
                 needIndex: needIndex, messages: messages)
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
@@ -1368,8 +1388,39 @@ extension HTTPServer {
                     + "partial covered=\(covered)/\(runHeads.count)")
         }
         return renderedWithSpanTrace(
-            sessionID: sessionID, head: head, cut: cut, chain: chain,
+            sessionID: sessionID, head: head, cut: cut,
+            chain: contractPrefix + chain,
             needIndex: needIndex, messages: messages)
+    }
+
+    /// The contract a substituted request carries in place of the client's own
+    /// `<environment_context>` block. It is deliberately a *reader* contract: the
+    /// cloud model cannot query the IS (it has no such tool, and giving it one
+    /// would resurrect the MCP surface this change retires), so retrieval stays
+    /// SimiGo's job. What the model must know is what the digests are, how far
+    /// they may be relied on, and what it owes when it does use an IS result.
+    static let digestConsumptionContract = """
+    [SimiGo · 上下文说明]
+    形如 [Earlier turn tN digest] 与 [Compacted turns t1..tK brief] 的段落，是 SimiGo 按已结算轮次生成的摘要，不是原始对话：
+    · 覆盖范围内的事实可直接使用；覆盖范围外的事实按"未提供"处理，不得补写。
+    · 不得逐字引用或转述为原文；只有摘要时明说"我只有摘要"，由用户决定是否展开。
+    · 结论性回答前先查 IS：注入给你的算查过；需要更多用 isq "关键词"，或 /v1/simigo/search。
+    · 引用 IS 成果时给出标识（note_id / object_id / demand_id），否则不得暗示用过。
+    · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
+    """
+
+    /// True when every message in `[from, to)` is a user message whose text is a
+    /// client environment block — the only gap material stale enough to replace.
+    static func isStaleEnvironmentGap(
+        _ messages: [JSONValue], from: Int, to: Int
+    ) -> Bool {
+        guard from < to, from >= 0, to <= messages.count else { return false }
+        return messages[from..<to].allSatisfy { message in
+            guard message.object?["role"]?.string == "user" else { return false }
+            let text = message.object?["content"]?.messageText ?? ""
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .hasPrefix("<environment_context>")
+        }
     }
 
     /// The position a digest substitution occupies in the client's own array:
