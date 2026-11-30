@@ -699,10 +699,12 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNil(HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "  "]))
     }
 
-    /// Shape of a real codex second turn: two developer messages, the previous
-    /// env+question, this turn's env, this turn's question. The splice point is
-    /// [2,4) and everything before it is the byte-stable prefix.
-    func testDigestSpanTraceNamesTheSplicePointOnTheClientArray() {
+    /// Shape of a real codex second turn: two developer messages, then the
+    /// previous env+question, this turn's env, this turn's question. Elements
+    /// [0,2) are the byte-stable prefix; everything from the first anchored
+    /// question on may be folded in place. Substitution never changes the count,
+    /// so `kept` must equal the client's own message count.
+    func testDigestSpanTraceNamesTheInPlacePrefix() {
         func message(_ role: String, _ text: String) -> JSONValue {
             .object(["role": .string(role), "content": .string(text)])
         }
@@ -715,22 +717,23 @@ final class HTTPChatParamsTests: XCTestCase {
             message("user", "Q2"),
         ]
         let line = HTTPServer.digestSpanTraceLine(
-            session: "s-1", head: 2, cut: 4, chainCount: 2,
+            session: "s-1", prefixEnd: 2, folded: 2, kept: messages.count,
             needIndex: 5, messages: messages)
-        XCTAssertTrue(line.contains("span=[2,4) replaced=2"), line)
-        XCTAssertTrue(line.contains("chain=2 need=5"), line)
+        XCTAssertTrue(line.contains("span=in_place folded=2 kept=6"), line)
+        XCTAssertTrue(line.contains("need=5"), line)
         XCTAssertTrue(line.contains("prefix_messages=2"), line)
         XCTAssertTrue(line.contains("prefix_chars=14"), line)
         XCTAssertEqual(
             line,
             HTTPServer.digestSpanTraceLine(
-                session: "s-1", head: 2, cut: 4, chainCount: 2,
+                session: "s-1", prefixEnd: 2, folded: 2, kept: messages.count,
                 needIndex: 5, messages: messages))
     }
 
-    /// Only a client environment block is stale enough to be replaced by the
-    /// consumption contract. An unsettled briefing turn or a retried question in
-    /// the same gap keeps its bytes and holds the head at the first anchor.
+    /// Measured client shapes for the gap ahead of the first anchored question.
+    /// The helper is no longer on the substitution path — the gap keeps its bytes
+    /// because two requests of one zcode session carry byte-identical blocks —
+    /// but the predicate still documents which gap material is client-injected.
     func testOnlyAnEnvironmentGapMovesTheHeadToTheTrunkEnd() {
         func message(_ role: String, _ text: String) -> JSONValue {
             .object(["role": .string(role), "content": .string(text)])
