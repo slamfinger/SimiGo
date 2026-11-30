@@ -1710,15 +1710,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         } else {
             traceLogger.trace(budgetLine)
         }
-        if verdict.isReject, RequestBudgetController.admissionEnforcementEnabled {
-            // 独立一行、每笔拒绝都留痕：RejectBurstTracker 只服务 CONTEXT
-            // SAFETY 的 L1 压缩风暴（10s 窗口内成员笔被抑制），预算拒绝不入
-            // 该聚合——否则「请求被拒」会被读成「请求消失」。
-            // ADR 2026-10-30：准入拒绝已下线，本行只在（当前恒为假的）
-            // 强制开关打开时才写，避免把「本应被拒但已准入」记成 503。
-            traceLogger.trace(budgetRejectLogLine(
-                requestId: requestId, verdict: verdict))
-        }
         return verdict
     }
 
@@ -1788,30 +1779,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             let elapsed = verdict.priorElapsedMs {
             line += " priorAttempt=\(processed)/\(total)@\(elapsed)ms"
         }
-        if verdict.isReject, !RequestBudgetController.admissionEnforcementEnabled {
-            line += " enforced=0"
-        }
-        return line
-    }
-
-    private func budgetRejectLogLine(
-        requestId: String,
-        verdict: RequestBudgetVerdict
-    ) -> String {
-        var line =
-            "[BUDGET_REJECT] r=\(RuntimeTraceLogger.short(requestId)) verdict=\(verdict.kind.wireName)" +
-            " bucket=\(verdict.bucket) tokens=\(verdict.promptTokens)" +
-            " estMs=\(verdict.estimatedPrefillMs)" +
-            " prefillBudget=\(verdict.prefillBudgetMs)" +
-            " samples=\(verdict.samples)"
-        if verdict.cached {
-            line += " cached=1"
-        }
-        if let processed = verdict.priorProcessed, let total = verdict.priorTotal,
-            let elapsed = verdict.priorElapsedMs, let prior = verdict.priorRequestID {
-            line += " priorAttempt=\(processed)/\(total)@\(elapsed)ms prior=\(prior.prefix(8))"
-        }
-        line += " action=prefill_budget_exceeded status=503"
         return line
     }
 

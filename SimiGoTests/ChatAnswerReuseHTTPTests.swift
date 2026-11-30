@@ -937,6 +937,9 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertFalse(chatPrompt.contains("OLD-ASSISTANT-HISTORY-CHAT"), chatPrompt)
             XCTAssertFalse(chatPrompt.contains("CHAT-OLD-QUESTION-1"), chatPrompt)
             XCTAssertFalse(chatPrompt.contains("CHAT-OLD-QUESTION-2"), chatPrompt)
+            XCTAssertEqual(
+                stub!.lastMessages.count, 4,
+                "the IS-only render must keep the client's element count")
 
             for question in ["RESPONSES-OLD-QUESTION-1", "RESPONSES-OLD-QUESTION-2"] {
                 let outcome = try await dispatchResponses(

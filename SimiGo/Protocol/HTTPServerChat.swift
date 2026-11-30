@@ -910,9 +910,11 @@ extension HTTPServer {
 
     /// Build the machine transcript from IS rather than trusting the Agent's
     /// mutable history carrier. This path is used when the client transcript can
-    /// no longer be anchored (for example after Agent-side compaction). Only the
-    /// leading system/developer instructions and the current genuine user tail
-    /// survive; settled history is reconstructed exclusively from the IS ledger.
+    /// no longer be anchored (for example after Agent-side compaction). Settled
+    /// history is reconstructed exclusively from the IS ledger; the client's
+    /// array keeps its own shape — the index rides on the current question and
+    /// the unanchorable history is folded to a pointer in place, never deleted
+    /// or joined by inserted messages.
     ///
     /// The dense chain is accepted only as a contiguous prefix whose turns still
     /// have readable source rows and durable digest rows. Older covered digests
@@ -928,12 +930,31 @@ extension HTTPServer {
     ) -> [JSONValue] {
         guard messages.indices.contains(needIndex) else { return messages }
 
-        let preamble = messages[..<needIndex].filter {
-            let role = $0.object?["role"]?.string
-            return role == "system" || role == "developer"
+        // Count-preserving. This path used to emit
+        // `preamble + indexMessages + currentTail`, so it renumbered the
+        // client's own array whenever it dropped history or added an index
+        // message (measured on real qoder traffic 2026-12-01:
+        // `messages=4->5`, and `kept` would have been the renderer's count, not
+        // the client's). The array now keeps its shape: the index rides on the
+        // current question, and history this path cannot anchor is folded to a
+        // one-line pointer in place instead of being deleted.
+        func foldedInPlace(_ indexText: String) -> [JSONValue] {
+            var out = messages
+            if !indexText.isEmpty, var need = out[needIndex].object,
+               need["role"]?.string == "user" {
+                let body = need["content"]?.string ?? ""
+                need["content"] = .string(indexText + "\n\n" + body)
+                out[needIndex] = .object(need)
+            }
+            for index in 0..<needIndex {
+                guard var element = out[index].object else { continue }
+                let role = element["role"]?.string
+                guard role != "system", role != "developer" else { continue }
+                element["content"] = .string("[History folded into the IS index]")
+                out[index] = .object(element)
+            }
+            return out
         }
-        let currentTail = Array(messages[needIndex...])
-        let currentOnly = Array(preamble) + currentTail
 
         do {
             let ledger = try db.turnLedger(sessionID: sessionID)
@@ -941,7 +962,7 @@ extension HTTPServer {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                         + "mode=is_only reason=\(reason) ledger=0 covered=0 history_dropped=1")
-                return currentOnly
+                return foldedInPlace("")
             }
 
             // turnSourceHashes is read from IS-owned chat rows and content-addressed
@@ -1011,18 +1032,21 @@ extension HTTPServer {
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "mode=is_only reason=\(reason) ledger=\(ledger.highest) "
                     + "covered=\(covered) brief=\(briefCount) dense=\(max(0, covered - briefCount)) "
-                    + "history_dropped=1")
+                    + "history_folded=1")
 
             // Do not copy Agent user/assistant/tool history into the machine prompt.
             // The current user input (including its freshly rendered IS context)
             // and any immediately following tool-loop tail remain intact.
-            return Array(preamble) + indexMessages + currentTail
+            let indexText = indexMessages
+                .compactMap { $0.object?["content"]?.string }
+                .joined(separator: "\n\n")
+            return foldedInPlace(indexText)
         } catch {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "mode=is_only reason=\(reason) read_failed=1 "
-                    + "history_dropped=1 error=\(error)")
-            return currentOnly
+                    + "history_folded=1 error=\(error)")
+            return foldedInPlace("")
         }
     }
 
@@ -2357,9 +2381,9 @@ extension HTTPServer {
             }
         }
 
-        // W4/A: the verdict is taken AFTER IS injection and BEFORE the SSE head
-        // or any model work. A refusal writes its 503 here and nothing else.
-        if await rejectOnRequestBudget(
+        // The budget verdict is an OBSERVATION taken AFTER IS injection and
+        // BEFORE the SSE head or any model work. Nothing can refuse here.
+        await observeRequestBudget(
             messages: turnMessages,
             tools: tools,
             config: config,
@@ -2368,10 +2392,7 @@ extension HTTPServer {
             logicalBranchId: logicalBranchId,
             headers: headers,
             context: context
-        ) {
-            MessageSignatureDiagnostics.setTerminalReason("request_budget_rejected")
-            return
-        }
+        )
 
         var isSuccess = false
         var failureReason: String?
@@ -3015,9 +3036,9 @@ extension HTTPServer {
             }
         }
 
-        // W4/A: same gate as the streaming path; a reused/tool turn already
+        // Same observation as the streaming path; a reused/tool turn already
         // returned above and never reaches it.
-        if await rejectOnRequestBudget(
+        await observeRequestBudget(
             messages: turnMessages,
             tools: tools,
             config: config,
@@ -3026,10 +3047,7 @@ extension HTTPServer {
             logicalBranchId: logicalBranchId,
             headers: headers,
             context: context
-        ) {
-            MessageSignatureDiagnostics.setTerminalReason("request_budget_rejected")
-            return
-        }
+        )
 
         var isSuccess = false
         var failureReason: String?

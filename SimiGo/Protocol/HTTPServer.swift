@@ -3096,17 +3096,18 @@ public final class HTTPServer: @unchecked Sendable {
         return value
     }
 
-    /// Runs the pre-generation budget gate. Returns true when the turn was
-    /// REFUSED and its 503 terminal has been written — the caller must return
-    /// WITHOUT any SSE head, lifecycle start or generation. Gate-inactive
-    /// verdicts (no matched samples, estimate unavailable, disabled, …) allow
-    /// the turn; they are traced by the runtime and are never a refusal.
+    /// Takes the budget verdict as an OBSERVATION. There is no gate.
     ///
-    /// ADR 2026-10-30: the verdict is still taken here (same place, same
-    /// inputs) purely as observation. `admissionEnforcementEnabled` is false,
-    /// so a reject verdict no longer writes a 503 — the turn proceeds and the
-    /// estimate stays in the trace. This is a withdrawn route, not a fix.
-    func rejectOnRequestBudget(
+    /// The gate is gone (owner 2026-12-01: 预算门没有意义，拆掉). It used to
+    /// answer "will this prefill fit the wall-clock budget" and write a 503
+    /// `prefill_budget_exceeded` when it estimated it would not. Two things
+    /// retired it: the estimate cannot see a proven prefix-pool credit or a
+    /// restored checkpoint (so a rejection would kill a warm turn), and under
+    /// a client that retries on timeout a rejection is just a slower timeout.
+    /// What remains is the `[BUDGET]` reading in the trace — an estimate next
+    /// to the next turn's real ttft, for whoever wants the number. Nothing
+    /// can fail here, so it returns nothing.
+    func observeRequestBudget(
         messages: [JSONValue],
         tools: [JSONValue]?,
         config: ModelConfig,
@@ -3115,16 +3116,16 @@ public final class HTTPServer: @unchecked Sendable {
         logicalBranchId: String,
         headers: [String: String],
         context: ConnectionContext
-    ) async -> Bool {
+    ) async {
         guard config.requestedModelID == nil || config.requestedModelID == modelId else {
             noteBudgetGateInactive(reason: "cloud_provider_manages_budget", context: context)
-            return false
+            return
         }
         guard let requestBudget else {
             noteBudgetGateInactive(reason: "handler_unavailable", context: context)
-            return false
+            return
         }
-        let verdict = await requestBudget(
+        _ = await requestBudget(
             context.requestId,
             agentId,
             sessionId,
@@ -3134,89 +3135,13 @@ public final class HTTPServer: @unchecked Sendable {
             config,
             Self.requestBudgetDeadlineMS(headers: headers)
         )
-        guard verdict.isReject else { return false }
-        guard RequestBudgetController.admissionEnforcementEnabled else {
-            noteBudgetGateWithdrawn(verdict, context: context)
-            return false
-        }
-        sendBudgetReject(verdict, context: context)
-        return true
     }
 
-    /// 观测化后的拒绝：判定仍在，准入不再受它约束。`[BUDGET]` 行已带
-    /// verdict/estMs；这里补一行 `gate=withdrawn`，真实窗口里能区分
-    /// 「本应被拒但准入」与「本来就没超预算」。
-    func noteBudgetGateWithdrawn(
-        _ verdict: RequestBudgetVerdict,
-        context: ConnectionContext
-    ) {
-        RuntimeTraceLogger.shared.trace(
-            "[BUDGET] r=\(RuntimeTraceLogger.short(context.requestId)) gate=withdrawn"
-                + " verdict=\(verdict.kind.wireName)"
-                + " estMs=\(verdict.estimatedPrefillMs)"
-                + " prefillBudget=\(verdict.prefillBudgetMs)"
-                + " tokens=\(verdict.promptTokens)"
-                + " action=admit")
-    }
-
-    /// A wire this gate cannot honour before its transport commits (e.g. an
-    /// ES-anchored streaming continuation) records that explicitly instead of
-    /// running a verdict it cannot enforce in time.
+    /// A wire that never runs the (observation-only) budget estimate records
+    /// that instead of leaving a gap in the trace.
     func noteBudgetGateInactive(reason: String, context: ConnectionContext) {
         RuntimeTraceLogger.shared.trace(
             "[BUDGET] r=\(RuntimeTraceLogger.short(context.requestId)) gate=inactive reason=\(reason)")
-    }
-
-    /// W4/A: the single terminal for a refused turn. HTTP 503 with a
-    /// structured `prefill_budget_exceeded`; deliberately NO `Retry-After` —
-    /// a status code cannot guarantee a client stops retrying, so client
-    /// behaviour is measured in §6 rather than asserted by a header.
-    func sendBudgetReject(
-        _ verdict: RequestBudgetVerdict,
-        context: ConnectionContext
-    ) {
-        var error: [String: Any] = [
-            "message":
-                "Prefill estimated at \(verdict.estimatedPrefillMs) ms exceeds"
-                + " the \(verdict.prefillBudgetMs) ms prefill budget for"
-                + " \(verdict.promptTokens) rendered tokens.",
-            "type": "server_error",
-            "param": NSNull(),
-            "code": "prefill_budget_exceeded",
-            "error_kind": "prefill_budget_exceeded",
-            "reason_code": verdict.kind.wireName,
-            "prompt_tokens": verdict.promptTokens,
-            "estimated_prefill_ms": verdict.estimatedPrefillMs,
-            "budget_ms": verdict.budgetMs,
-            "prefill_budget_ms": verdict.prefillBudgetMs,
-            "bucket": verdict.bucket,
-            "samples": verdict.samples,
-            "cached": verdict.cached,
-        ]
-        if let rate = verdict.rateTokPerSecond {
-            error["rate_tok_per_second"] = rate
-        }
-        if let processed = verdict.priorProcessed,
-            let total = verdict.priorTotal,
-            let elapsed = verdict.priorElapsedMs
-        {
-            error["prior_attempt"] = [
-                "processed_tokens": processed,
-                "total_tokens": total,
-                "elapsed_ms": elapsed,
-                "request_id":
-                    verdict.priorRequestID.map { $0 as Any } ?? NSNull(),
-            ]
-        }
-        sendJSON(
-            ["error": error],
-            status: 503,
-            on: context.connection,
-            context: context,
-            extraHeaders: [
-                "X-Simigo-Retry-Policy": "on-input-or-budget-change"
-            ]
-        )
     }
 
     func reasonPhrase(

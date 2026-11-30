@@ -357,12 +357,11 @@ final class W4BudgetCalibrationE2ETests: XCTestCase {
         guard ProcessInfo.processInfo.environment["W4_MEASURE_ENFORCEMENT"] == "1" else {
             record([
                 "phase": "gate-retired",
-                "note": "W4 enforcement withdrawn by ADR 2026-10-30; phases B/C not run",
-                "admission_enforcement":
-                    RequestBudgetController.admissionEnforcementEnabled,
+                "note": "W4 gate removed by owner 2026-12-01; phases B/C cannot run",
+                "admission_enforcement": false,
             ])
             flush()
-            print("[W4-CAL] phases B/C retired (W4_MEASURE_ENFORCEMENT != 1)")
+            print("[W4-CAL] phases B/C retired (gate removed)")
             return
         }
 

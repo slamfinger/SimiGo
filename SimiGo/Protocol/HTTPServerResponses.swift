@@ -1501,8 +1501,9 @@ extension HTTPServer {
                 return
             }
 
-            // W4/A: verdict after IS injection, before any model work.
-            if await rejectOnRequestBudget(
+            // Budget reading after IS injection, before any model work. It can
+            // no longer refuse (owner 2026-12-01).
+            await observeRequestBudget(
                 messages: turnMessages,
                 tools: parsed.tools,
                 config: parsed.config,
@@ -1511,10 +1512,7 @@ extension HTTPServer {
                 logicalBranchId: parsed.logicalBranchId,
                 headers: headers,
                 context: context
-            ) {
-                failureReason = "prefill_budget_exceeded"
-                return
-            }
+            )
 
             // A verified continuation executes under its child ES identity.
             let executionBranchID = await continuationExecutionBranch(
@@ -1941,8 +1939,8 @@ extension HTTPServer {
                 return
             }
             let reuseWouldServe = hoistedReuse != nil
-            if !reuseWouldServe,
-                await rejectOnRequestBudget(
+            if !reuseWouldServe {
+                await observeRequestBudget(
                     messages: information.messages,
                     tools: parsed.tools,
                     config: parsed.config,
@@ -1952,9 +1950,6 @@ extension HTTPServer {
                     headers: headers,
                     context: context
                 )
-            {
-                failureReason = "prefill_budget_exceeded"
-                return
             }
         } else {
             noteBudgetGateInactive(reason: "es_anchored_stream", context: context)
