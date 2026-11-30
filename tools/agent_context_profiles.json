@@ -31,11 +31,13 @@
       "env_prefixes": [
         "<system-reminder>"
       ],
-      "shape": "system(14240) + <system-reminder> skills 块(27346) + assistant/user 交替 + tools 31 个(68KB)",
+      "shape": "system + 1 条 <system-reminder> skills 块(user) + 轮界=user 消息 + 轮内 [assistant+tool_calls][tool 结果] 成对重复 + 轮末 assistant(无 tc)",
       "prefix": "3 条 / 41670 字符（system + 注入块 + 首条 assistant）",
-      "evidence": "2026-12-01 01:08 prompt_dump_3be76b.json（8 条数组），probe: head=3 span=[3,7)",
-      "verified": "shape-measured",
-      "note": "head 不前移是正确的：缺口 [1,3) 里 index 2 是 assistant 消息，不是注入块。当前 gate 卡在 anchor_count（账本 7 行 vs 客户端 3 个问题，客户端超时重试导致重复落账），与形状无关。"
+      "elements": "39 条快照：system 14240 / user 27219（其中 27184 是注入块）/ 腿内答复 15 条 3590 / tool 读数 16 条 38959 / 最终答复 3 条 1258，合计 85266",
+      "substitutable": "只换元素 content，不删元素、不改 role、不动 tool_calls：assistant(leg/answer) 与 tool 两类。system 与 user 不换（稳定前缀）。39 条快照覆盖 3 轮可省 22.6%（19236 字）",
+      "evidence": "2026-12-01 02:17 prompt_dump_d4020b.json（39 条数组）+ tools/digest_element_compare.py；01:08 prompt_dump_3be76b.json probe: head=3 span=[3,7)",
+      "verified": "element-shape-measured",
+      "note": "工具轮的结论在数组里（15 条腿 3590 字），所以它必须能进轮次，否则没 digest 可换。删段插消息的渲染会改结构：39→22 条，当前问句 index 18→1，自动作废所有复用。"
     }
   ]
 }
