@@ -578,6 +578,91 @@ final class ESISDatabaseTests: XCTestCase {
             "superseding one kind leaves the others alone")
     }
 
+    func testInformationStatusPreflightPassesOnWritableDatabaseWithBrief() throws {
+        let (url, db) = try open("status-preflight")
+        defer { cleanup(url) }
+        defer { db.close() }
+        try db.recordProjectNote(kind: "brief@owner", claim: "preflight fixture")
+
+        let preflight = db.informationStatusPreflight(databaseURL: url)
+        XCTAssertEqual(preflight.declaredSchemaVersion, ESISDatabase.currentSchemaVersion)
+        XCTAssertEqual(preflight.schemaVersion, ESISDatabase.currentSchemaVersion)
+        XCTAssertTrue(preflight.schemaMatch)
+        XCTAssertTrue(preflight.briefReadable)
+        XCTAssertTrue(preflight.dbWritable)
+        XCTAssertTrue(preflight.ok)
+        XCTAssertEqual(preflight.items.map(\.id), [
+            "declared_schema_version", "schema_match", "brief_readable", "db_writable",
+        ])
+        XCTAssertTrue(preflight.items.allSatisfy(\.ok))
+    }
+
+    func testInformationStatusPreflightReportsSchemaMismatchIndependently() throws {
+        let (url, db) = try open("status-preflight-schema")
+        defer { cleanup(url) }
+        defer { db.close() }
+        try db.recordProjectNote(kind: "brief@owner", claim: "schema fixture")
+
+        let preflight = db.informationStatusPreflight(
+            databaseURL: url,
+            declaredSchemaVersion: ESISDatabase.currentSchemaVersion - 1)
+        XCTAssertFalse(preflight.schemaMatch)
+        XCTAssertTrue(preflight.briefReadable)
+        XCTAssertTrue(preflight.dbWritable)
+        XCTAssertFalse(preflight.ok)
+        let schemaItem = try XCTUnwrap(
+            preflight.items.first { $0.id == "schema_match" })
+        XCTAssertFalse(schemaItem.ok)
+        XCTAssertTrue(schemaItem.detail.contains("declared"))
+    }
+
+    func testInformationStatusPreflightReportsBrokenBriefObjectIndependently() throws {
+        let (url, db) = try open("status-preflight-brief")
+        defer { cleanup(url) }
+        defer { db.close() }
+        try db.recordProjectNote(kind: "brief@owner", claim: "brief fixture")
+        try db.rawExec("""
+            UPDATE project_notes SET object_id='missing-brief-object'
+             WHERE kind='brief@owner';
+            """)
+
+        let preflight = db.informationStatusPreflight(databaseURL: url)
+        XCTAssertTrue(preflight.schemaMatch)
+        XCTAssertFalse(preflight.briefReadable)
+        XCTAssertTrue(preflight.dbWritable)
+        XCTAssertFalse(preflight.ok)
+        let briefItem = try XCTUnwrap(
+            preflight.items.first { $0.id == "brief_readable" })
+        XCTAssertFalse(briefItem.ok)
+        XCTAssertTrue(briefItem.detail.contains("missing-brief-object"))
+    }
+
+    func testInformationStatusPreflightReportsReadOnlyDatabaseIndependently() throws {
+        let (url, db) = try open("status-preflight-readonly")
+        defer { cleanup(url) }
+        try db.recordProjectNote(kind: "brief@owner", claim: "readonly fixture")
+        db.close()
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o444], ofItemAtPath: url.path)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: url.path)
+        }
+
+        let readOnly = try ESISDatabase(
+            url: url, createIfNeeded: false, readOnly: true)
+        defer { readOnly.close() }
+        let preflight = readOnly.informationStatusPreflight(databaseURL: url)
+        XCTAssertTrue(preflight.schemaMatch)
+        XCTAssertTrue(preflight.briefReadable)
+        XCTAssertFalse(preflight.dbWritable)
+        XCTAssertFalse(preflight.ok)
+        let writableItem = try XCTUnwrap(
+            preflight.items.first { $0.id == "db_writable" })
+        XCTAssertFalse(writableItem.ok)
+        XCTAssertFalse(writableItem.detail.isEmpty)
+    }
+
     func testProjectNoteKindMigrationNormalizesWithoutRewritingBodies() throws {
         let url = tempURL("project-note-kind-v52")
         defer { cleanup(url) }
