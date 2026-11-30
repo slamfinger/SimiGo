@@ -2036,7 +2036,7 @@ extension HTTPServer {
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
             sendError(
-                Self.chatPayloadError(in: json),
+                Self.chatPayloadError(in: json, primaryModelID: modelId),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -2671,7 +2671,7 @@ extension HTTPServer {
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
             sendError(
-                Self.chatPayloadError(in: json),
+                Self.chatPayloadError(in: json, primaryModelID: modelId),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3366,33 +3366,48 @@ extension HTTPServer {
         json.keys.filter { !supportedChatFields.contains($0) }.sorted()
     }
 
-    static func chatPayloadError(in json: [String: Any]) -> String {
+    static func chatPayloadError(
+        in json: [String: Any],
+        primaryModelID: String
+    ) -> String {
         let unsupported = unsupportedChatFields(in: json)
         if !unsupported.isEmpty {
             return "Unsupported chat fields: \(unsupported.joined(separator: ", "))"
         }
-        if !chatAdvisoryFieldsSupported(in: json) {
+        if !chatAdvisoryFieldsSupported(in: json, primaryModelID: primaryModelID) {
             return "Unsupported chat advisory field values"
         }
         return "Invalid messages payload"
     }
 
-    static func chatAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
+    static func chatAdvisoryFieldsSupported(
+        in json: [String: Any],
+        primaryModelID: String
+    ) -> Bool {
         let hasAdvisory = json.keys.contains { ["reasoning", "reasoning_effort", "thinking"].contains($0) }
         if hasAdvisory,
            json["enable_thinking"] as? Bool == true
             || json["disable_thinking"] as? Bool == false {
             return false
         }
+        // A non-local route keeps the client's own tier; the local engine has a
+        // two-state thinking switch and can only honour `none`.
+        let forwardedRoute =
+            ((json["model"] as? String) ?? primaryModelID) != primaryModelID
         if let effort = json["reasoning_effort"] {
-            guard effort as? String == "none" else { return false }
+            guard let value = effort as? String,
+                  acceptedReasoningEfforts.contains(value),
+                  value == "none" || forwardedRoute else { return false }
         }
         if let reasoning = json["reasoning"] {
             guard let value = reasoning as? [String: Any],
-                  value["effort"] as? String == "none",
+                  let effort = value["effort"] as? String,
+                  acceptedReasoningEfforts.contains(effort),
+                  effort == "none" || forwardedRoute,
                   value.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
                   value.keys.contains("summary") == false
-                    || value["summary"] as? String == "none"
+                    || acceptedReasoningSummaries.contains(
+                        value["summary"] as? String ?? "")
             else {
                 return false
             }
@@ -3434,7 +3449,7 @@ extension HTTPServer {
         IngressNormalization?
     )? {
         guard Self.unsupportedChatFields(in: json).isEmpty,
-              Self.chatAdvisoryFieldsSupported(in: json) else { return nil }
+              Self.chatAdvisoryFieldsSupported(in: json, primaryModelID: modelId) else { return nil }
         if json["stream_options"] != nil {
             guard json["stream"] as? Bool == true,
                   let options = json["stream_options"] as? [String: Any],
@@ -3490,6 +3505,13 @@ extension HTTPServer {
             )
 
         var config = extractConfig(from: json)
+        config.reasoningEffort = nil
+        if let effort = json["reasoning_effort"] as? String {
+            config.reasoningEffort = effort == "none" ? nil : effort
+        } else if let reasoning = json["reasoning"] as? [String: Any],
+                  let effort = reasoning["effort"] as? String {
+            config.reasoningEffort = effort == "none" ? nil : effort
+        }
         config.toolChoice = toolChoice
 
         return (

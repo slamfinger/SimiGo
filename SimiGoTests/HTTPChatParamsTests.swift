@@ -268,7 +268,6 @@ final class HTTPChatParamsTests: XCTestCase {
         ]
         let unsupportedValues: [(String, Any)] = [
             ("reasoning", ["effort": "high"]),
-            ("reasoning", ["effort": "none", "summary": "auto"]),
             ("reasoning_effort", "auto"),
             ("thinking", ["type": "enabled"]),
             ("thinking", ["type": "disabled", "budget_tokens": 0]),
@@ -576,10 +575,8 @@ final class HTTPChatParamsTests: XCTestCase {
         let server = makeServer()
         let unsupported: [[String: Any]] = [
             ["reasoning": ["effort": "high"]],
-            ["reasoning": ["effort": "none", "summary": "auto"]],
             ["reasoning": ["effort": "none"], "enable_thinking": true],
             ["reasoning": ["effort": "none"], "disable_thinking": false],
-            ["include": ["reasoning.encrypted_content"]],
             ["reasoning": ["effort": "none"], "include": ["message.output_text"]],
             ["prompt_cache_key": ""],
             ["prompt_cache_key": 42],
@@ -592,20 +589,69 @@ final class HTTPChatParamsTests: XCTestCase {
         }
     }
 
-    func testResponsesNonFunctionToolsAreRejectedInsteadOfDropped() {
+    func testResponsesNonFunctionToolsAreDroppedNotFatal() {
         let server = makeServer()
-        let unsupported: [[String: Any]] = [
+        let dropped: [[String: Any]] = [
             ["type": "web_search"],
             ["type": "namespace", "name": "multi_agent_v1", "description": "agents"],
             ["type": "custom", "name": "apply_patch", "format": ["type": "grammar"]],
         ]
 
-        for tool in unsupported {
-            XCTAssertNil(server.parseResponsesParams([
+        for tool in dropped {
+            let parsed = server.parseResponsesParams([
                 "input": "hello",
                 "tools": [tool],
-            ]))
+            ])
+            XCTAssertNotNil(parsed, "\(tool["type"] ?? "?")")
+            XCTAssertEqual(parsed?.tools?.count, 0)
         }
+    }
+
+    /// The exact shape codex exec sends: a provider namespace tool, a
+    /// web_search tool, `summary: auto` and `include: encrypted_content`.
+    /// Only the advisory/tool surface is dropped; the function tools, the
+    /// effort tier and the turn itself must survive.
+    func testCodexResponsesShapeKeepsFunctionsAndEffort() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+        let parsed = try XCTUnwrap(server.parseResponsesParams([
+            "model": "cloud:reasoning-model",
+            "input": [[
+                "type": "message", "role": "user",
+                "content": [["type": "input_text", "text": "hi"]],
+            ]],
+            "tools": [
+                [
+                    "type": "function", "name": "exec_command",
+                    "description": "Run a command.",
+                    "strict": false, "parameters": ["type": "object"],
+                ],
+                [
+                    "type": "namespace", "name": "multi_agent_v1",
+                    "description": "agents", "tools": [],
+                ],
+                ["type": "web_search", "external_web_access": true],
+            ],
+            "tool_choice": "auto",
+            "parallel_tool_calls": true,
+            "reasoning": ["effort": "high", "summary": "auto"],
+            "include": ["reasoning.encrypted_content"],
+            "store": false,
+        ]))
+        XCTAssertEqual(parsed.config.reasoningEffort, "high")
+        XCTAssertEqual(parsed.tools?.count, 1)
+    }
+
+    func testLocalRouteKeepsTwoStateSwitchWithCodexAdvisoryShape() throws {
+        let server = makeServer()
+        let parsed = try XCTUnwrap(server.parseResponsesParams([
+            "input": "hello",
+            "reasoning": ["effort": "none", "summary": "auto"],
+            "include": ["reasoning.encrypted_content"],
+        ]))
+        XCTAssertEqual(parsed.config.disableThinking, true)
+        XCTAssertNil(parsed.config.reasoningEffort)
     }
 
     func testResponsesMalformedToolsAreRejected() {
@@ -704,10 +750,7 @@ final class HTTPChatParamsTests: XCTestCase {
                 "input": "hello",
                 "reasoning": ["effort": "turbo"],
             ],
-            [
-                "input": "hello",
-                "tools": [["type": "custom", "name": "apply_patch"]],
-            ],
+
             [
                 "input": [[
                     "type": "message", "role": "user",

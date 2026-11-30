@@ -2517,6 +2517,21 @@ extension HTTPServer {
         (json["reasoning"] as? [String: Any])?["effort"] as? String
     }
 
+    static func responsesReasoningSummary(in json: [String: Any]) -> String? {
+        (json["reasoning"] as? [String: Any])?["summary"] as? String
+    }
+
+    static func traceResponsesAdvisory(
+        field: String,
+        value: String,
+        disposition: ReasoningEffortDisposition,
+        route: String
+    ) {
+        RuntimeTraceLogger.shared.trace(
+            "[PROTOCOL] responses_advisory field=\(field) value=\(value)"
+                + " disposition=\(disposition.rawValue) route=\(route)")
+    }
+
     static func responsesReasoningTraceLine(
         requested: String?,
         applied: String?,
@@ -2545,9 +2560,21 @@ extension HTTPServer {
 
     enum ReasoningEffortDisposition: String {
         case applied
+        case dropped
         case unsupported
         case failed
     }
+
+    /// The Responses vocabulary as clients actually send it: OpenAI's
+    /// `minimal/low/medium/high` plus the `none`/`max` spellings used by local
+    /// model catalogs. The gate accepts the whole set and lets the route decide.
+    static let acceptedReasoningEfforts: Set<String> = [
+        "none", "minimal", "low", "medium", "high", "max",
+    ]
+    static let acceptedReasoningSummaries: Set<String> = [
+        "none", "auto", "concise", "detailed",
+    ]
+    static let acceptedIncludeFields: Set<String> = ["reasoning.encrypted_content"]
 
     /// Names the field that failed the advisory gate; a generic message makes
     /// a fail-closed 400 impossible to act on.
@@ -2570,33 +2597,35 @@ extension HTTPServer {
         primaryModelID: String
     ) -> Bool {
         let forwardedRoute = requestedModelID != primaryModelID
-        var reasoningDisabled = false
         if json.keys.contains("reasoning") {
             guard let reasoning = json["reasoning"] as? [String: Any],
                   let effort = reasoning["effort"] as? String,
                   reasoning.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
+                  acceptedReasoningEfforts.contains(effort),
                   reasoning.keys.contains("summary") == false
-                    || reasoning["summary"] as? String == "none"
+                    || acceptedReasoningSummaries.contains(
+                        reasoning["summary"] as? String ?? "")
             else {
                 return false
             }
             if effort == "none" {
-                reasoningDisabled = true
                 if json["enable_thinking"] as? Bool == true
                     || json["disable_thinking"] as? Bool == false {
                     return false
                 }
             } else {
-                guard forwardedRoute,
-                      ["low", "medium", "high"].contains(effort) else {
-                    return false
-                }
+                // The local engine has a two-state thinking switch only; a
+                // forwarded route keeps the client's tier because the provider
+                // decides what it can honour.
+                guard forwardedRoute else { return false }
             }
         }
+        // `include` and `reasoning.summary` are advisory: they can only add
+        // provider-side artefacts to a response, never change what the client
+        // asked the model to do. SimiGo records and drops what it cannot carry.
         if json.keys.contains("include") {
-            guard reasoningDisabled,
-                  let include = json["include"] as? [String],
-                  include.allSatisfy({ $0 == "reasoning.encrypted_content" })
+            guard let include = json["include"] as? [String],
+                  include.allSatisfy({ acceptedIncludeFields.contains($0) })
             else {
                 return false
             }
@@ -2803,6 +2832,16 @@ extension HTTPServer {
                     disposition: .applied,
                     route: selectedModelID)
             }
+        }
+        if let summary = Self.responsesReasoningSummary(in: json) {
+            Self.traceResponsesAdvisory(
+                field: "summary", value: summary,
+                disposition: .dropped, route: selectedModelID)
+        }
+        if json.keys.contains("include") {
+            Self.traceResponsesAdvisory(
+                field: "include", value: "reasoning.encrypted_content",
+                disposition: .dropped, route: selectedModelID)
         }
         config.toolChoice = toolChoice
 
@@ -3024,7 +3063,13 @@ extension HTTPServer {
                 toolType = "function"
             }
             guard toolType == "function" else {
-                return nil
+                // Codex ships provider tool types (`namespace`, `web_search`)
+                // this wire cannot render. Dropping one must not fail the whole
+                // turn, and the drop is recorded rather than silent.
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] responses_tool_dropped type=\(toolType)"
+                        + " name=\(tool["name"] as? String ?? "-")")
+                continue
             }
 
             let function: [String: Any]
