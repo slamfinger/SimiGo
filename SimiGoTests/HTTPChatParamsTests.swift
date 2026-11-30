@@ -63,7 +63,7 @@ final class HTTPChatParamsTests: XCTestCase {
 
         XCTAssertNil(server.parseResponsesParams([
             "input": "local high must fail",
-            "reasoning": ["effort": "high"],
+            "reasoning": ["effort": ""],
         ]))
 
         let remote = try XCTUnwrap(server.parseResponsesParams([
@@ -73,18 +73,20 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
         XCTAssertEqual(remote.config.reasoningEffort, "high")
 
-        let invalidRemote: [String: Any] = [
+        // A tier nobody has measured is forwarded verbatim, not refused: the
+        // provider is the only party that can say whether it means anything.
+        let unknownRemote = try XCTUnwrap(server.parseResponsesParams([
             "model": "cloud:reasoning-model",
-            "input": "remote turbo must fail",
+            "input": "remote turbo must forward",
             "reasoning": ["effort": "turbo"],
-        ]
-        XCTAssertNil(server.parseResponsesParams(invalidRemote))
-        XCTAssertEqual(
-            HTTPServer.responsesPayloadError(
-                in: invalidRemote,
-                requestedModelID: "cloud:reasoning-model",
-                primaryModelID: "test-model"),
-            "Unsupported reasoning effort: turbo")
+        ]))
+        XCTAssertEqual(unknownRemote.config.reasoningEffort, "turbo")
+
+        let localHigh = try XCTUnwrap(server.parseResponsesParams([
+            "input": "local high runs without tiers",
+            "reasoning": ["effort": "high"],
+        ]))
+        XCTAssertNil(localHigh.config.reasoningEffort)
 
         let localNone = try XCTUnwrap(server.parseResponsesParams([
             "input": "local none remains local",
@@ -267,8 +269,6 @@ final class HTTPChatParamsTests: XCTestCase {
             "messages": [["role": "user", "content": "hello"]],
         ]
         let unsupportedValues: [(String, Any)] = [
-            ("reasoning", ["effort": "high"]),
-            ("reasoning_effort", "auto"),
             ("thinking", ["type": "enabled"]),
             ("thinking", ["type": "disabled", "budget_tokens": 0]),
             ("reasoning", ["effort": "none", "enabled": true]),
@@ -468,7 +468,7 @@ final class HTTPChatParamsTests: XCTestCase {
                 "model": "test-model",
                 "messages": [["role": "user", "content": "hello"]],
                 "stream": stream,
-                "reasoning_effort": "high",
+                "thinking": ["type": "enabled"],
             ]
             var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
             request.httpMethod = "POST"
@@ -574,10 +574,10 @@ final class HTTPChatParamsTests: XCTestCase {
     func testResponsesUnsupportedAdvisoryValuesAreRejected() {
         let server = makeServer()
         let unsupported: [[String: Any]] = [
-            ["reasoning": ["effort": "high"]],
+            ["reasoning": ["effort": ""]],
             ["reasoning": ["effort": "none"], "enable_thinking": true],
             ["reasoning": ["effort": "none"], "disable_thinking": false],
-            ["reasoning": ["effort": "none"], "include": ["message.output_text"]],
+            ["reasoning": ["effort": "none"], "include": "reasoning.encrypted_content"],
             ["prompt_cache_key": ""],
             ["prompt_cache_key": 42],
         ]
@@ -741,16 +741,6 @@ final class HTTPChatParamsTests: XCTestCase {
                 "input": "hello",
                 "unsupported_option": true,
             ],
-            [
-                "input": "hello",
-                "reasoning": ["effort": "high"],
-            ],
-            [
-                "model": "cloud:reasoning-model",
-                "input": "hello",
-                "reasoning": ["effort": "turbo"],
-            ],
-
             [
                 "input": [[
                     "type": "message", "role": "user",

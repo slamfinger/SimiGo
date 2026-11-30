@@ -2565,46 +2565,33 @@ extension HTTPServer {
         case failed
     }
 
-    /// The Responses vocabulary as clients actually send it: OpenAI's
-    /// `minimal/low/medium/high` plus the `none`/`max` spellings used by local
-    /// model catalogs. The gate accepts the whole set and lets the route decide.
-    static let acceptedReasoningEfforts: Set<String> = [
-        "none", "minimal", "low", "medium", "high", "max",
-    ]
-    static let acceptedReasoningSummaries: Set<String> = [
-        "none", "auto", "concise", "detailed",
-    ]
-    static let acceptedIncludeFields: Set<String> = ["reasoning.encrypted_content"]
-
     /// Names the field that failed the advisory gate; a generic message makes
     /// a fail-closed 400 impossible to act on.
     static func advisoryFieldError(in json: [String: Any]) -> String {
         if let effort = responsesReasoningEffort(in: json) {
-            return "Unsupported reasoning effort: \(effort)"
+            return "Malformed reasoning effort: \(effort)"
         }
         return "Unsupported Responses advisory field values"
     }
 
-    /// The advisory rules are route-scoped. The local engine has only a
-    /// two-state thinking switch, so it can honour `effort: none` and nothing
-    /// else; a forwarded route (any non-primary model) keeps the client's own
-    /// tier, because the provider decides what it can honour. Evaluating this
-    /// before model resolution would block cloud forwarding with a local-only
-    /// constraint.
+    /// Advisory fields are checked for shape only. Their values belong to the
+    /// client's model catalogue (3, 4 or 6 tiers depending on the model) and
+    /// to the provider that finally runs them; inventing a vocabulary here
+    /// would reject tiers nobody has measured yet. What the route can honour
+    /// is recorded at apply time, not decided at parse time.
     static func responsesAdvisoryFieldsSupported(
         in json: [String: Any],
         requestedModelID: String,
         primaryModelID: String
     ) -> Bool {
-        let forwardedRoute = requestedModelID != primaryModelID
+        _ = primaryModelID
         if json.keys.contains("reasoning") {
             guard let reasoning = json["reasoning"] as? [String: Any],
                   let effort = reasoning["effort"] as? String,
+                  !effort.isEmpty,
                   reasoning.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
-                  acceptedReasoningEfforts.contains(effort),
                   reasoning.keys.contains("summary") == false
-                    || acceptedReasoningSummaries.contains(
-                        reasoning["summary"] as? String ?? "")
+                    || reasoning["summary"] is String
             else {
                 return false
             }
@@ -2613,20 +2600,13 @@ extension HTTPServer {
                     || json["disable_thinking"] as? Bool == false {
                     return false
                 }
-            } else {
-                // The local engine has a two-state thinking switch only; a
-                // forwarded route keeps the client's tier because the provider
-                // decides what it can honour.
-                guard forwardedRoute else { return false }
             }
         }
         // `include` and `reasoning.summary` are advisory: they can only add
         // provider-side artefacts to a response, never change what the client
         // asked the model to do. SimiGo records and drops what it cannot carry.
         if json.keys.contains("include") {
-            guard let include = json["include"] as? [String],
-                  include.allSatisfy({ acceptedIncludeFields.contains($0) })
-            else {
+            guard json["include"] is [String] else {
                 return false
             }
         }
@@ -2817,19 +2797,28 @@ extension HTTPServer {
         var config = extractConfig(from: json)
         config.reasoningEffort = nil
         if let effort = Self.responsesReasoningEffort(in: json) {
-            if selectedModelID == modelId {
+            if effort == "none" {
                 config.disableThinking = true
                 Self.traceResponsesReasoning(
                     requested: effort,
                     applied: "disableThinking=true",
                     disposition: .applied,
                     route: selectedModelID)
-            } else {
+            } else if selectedModelID != modelId {
                 config.reasoningEffort = effort
                 Self.traceResponsesReasoning(
                     requested: effort,
                     applied: "reasoning_effort=\(effort)",
                     disposition: .applied,
+                    route: selectedModelID)
+            } else {
+                // The local engine has no tiers: the turn runs as asked, and
+                // the unhonoured tier is recorded instead of silently dropped
+                // or turned into a 400 nobody can act on.
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "disableThinking=false",
+                    disposition: .unsupported,
                     route: selectedModelID)
             }
         }
@@ -2840,7 +2829,8 @@ extension HTTPServer {
         }
         if json.keys.contains("include") {
             Self.traceResponsesAdvisory(
-                field: "include", value: "reasoning.encrypted_content",
+                field: "include",
+                value: (json["include"] as? [String])?.joined(separator: ",") ?? "-",
                 disposition: .dropped, route: selectedModelID)
         }
         config.toolChoice = toolChoice

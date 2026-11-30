@@ -3390,24 +3390,19 @@ extension HTTPServer {
             || json["disable_thinking"] as? Bool == false {
             return false
         }
-        // A non-local route keeps the client's own tier; the local engine has a
-        // two-state thinking switch and can only honour `none`.
-        let forwardedRoute =
-            ((json["model"] as? String) ?? primaryModelID) != primaryModelID
+        _ = primaryModelID
+        // Values are the client catalogue's business; only the shape is checked
+        // here. What a route can honour is recorded when the request is applied.
         if let effort = json["reasoning_effort"] {
-            guard let value = effort as? String,
-                  acceptedReasoningEfforts.contains(value),
-                  value == "none" || forwardedRoute else { return false }
+            guard let value = effort as? String, !value.isEmpty else { return false }
         }
         if let reasoning = json["reasoning"] {
             guard let value = reasoning as? [String: Any],
                   let effort = value["effort"] as? String,
-                  acceptedReasoningEfforts.contains(effort),
-                  effort == "none" || forwardedRoute,
+                  !effort.isEmpty,
                   value.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
                   value.keys.contains("summary") == false
-                    || acceptedReasoningSummaries.contains(
-                        value["summary"] as? String ?? "")
+                    || value["summary"] is String
             else {
                 return false
             }
@@ -3506,11 +3501,17 @@ extension HTTPServer {
 
         var config = extractConfig(from: json)
         config.reasoningEffort = nil
-        if let effort = json["reasoning_effort"] as? String {
-            config.reasoningEffort = effort == "none" ? nil : effort
-        } else if let reasoning = json["reasoning"] as? [String: Any],
-                  let effort = reasoning["effort"] as? String {
-            config.reasoningEffort = effort == "none" ? nil : effort
+        if let effort = json["reasoning_effort"] as? String
+            ?? (json["reasoning"] as? [String: Any])?["effort"] as? String,
+           effort != "none" {
+            if (requestedModelID(from: json) ?? modelId) != modelId {
+                config.reasoningEffort = effort
+            } else {
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] chat_reasoning requested=\(effort)"
+                        + " applied=none disposition=unsupported"
+                        + " route=\(modelId)")
+            }
         }
         config.toolChoice = toolChoice
 
