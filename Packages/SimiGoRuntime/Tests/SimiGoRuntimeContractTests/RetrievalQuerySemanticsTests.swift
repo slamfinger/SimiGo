@@ -23,6 +23,8 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
     Item 007: segment alpha-49 beta-2 gamma-21 carries a fixed invariant payload digest
     """
     private let question = "只依据当前上下文中已注入的资料回答：Item 007 的 segment 是什么？"
+    private let fullQuestion = "只依据当前上下文中已注入的资料回答：Item 007 的 segment 是什么？末尾附上你依据的 note_id。不要调用任何工具。"
+    private let negativeFinding = "Item 007 的 segment code 未在注入资料中给出——已结算片段里没有任何 Item 007 记录，未提供可引用值。"
 
     private func open() throws -> (URL, ESISDatabase) {
         let url = FileManager.default.temporaryDirectory
@@ -80,6 +82,25 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             sessionID: session, userMessageID: userID, assistantText: fact,
             model: nil, createdAt: Date())
         return (factID, payloadID)
+    }
+
+    private func seedRankingFixture(_ db: ESISDatabase) throws -> String {
+        let factID = try seedFact(db).factID
+        _ = try InformationLoop(database: db).settleTurn(
+            generatedText: negativeFinding,
+            resolution: nil,
+            stateID: "S-l66-negative",
+            parentStateID: nil,
+            position: 0,
+            modelIdentity: "model-a",
+            identity: .init(model: "m", tokenizer: "t"),
+            sessionID: "s-negative",
+            summaryQuery: fullQuestion,
+            actions: ["chat.completion"])
+        _ = try db.recordTurnDigest(
+            sessionID: "s-fact", turnIndex: 1,
+            digest: negativeFinding, keywords: "Item 007 segment")
+        return factID
     }
 
     private func resolve(
@@ -197,6 +218,106 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
         XCTAssertTrue(resolution.hits.contains { $0.kind == "chat" })
     }
 
+    func testFactBodyLeadsNegativeSettlementItsObjectProjectionAndTurnDigest() throws {
+        let (_, db) = try open()
+        defer { db.close() }
+        let factID = try seedRankingFixture(db)
+        let resolution = try InformationLoop(database: db).resolve(.init(
+            sessionID: "s-reader",
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            requestIdentity: "l66-full-question",
+            query: fullQuestion,
+            rootIDs: [], includeRoots: false, includeChat: true,
+            chatSessionIDs: ["s-fact"], limit: 10))
+
+        let factPosition = try XCTUnwrap(resolution.hits.firstIndex {
+            $0.itemID == "object:\(factID)"
+        })
+        XCTAssertLessThan(factPosition, 3)
+        XCTAssertEqual(resolution.hits.first?.itemID, "object:\(factID)")
+        for (position, hit) in resolution.hits.enumerated()
+            where hit.kind == "settlement"
+                || (hit.kind == "object" && hit.lineText.contains("未提供")) {
+            XCTAssertLessThan(factPosition, position)
+        }
+        let turnPosition = try XCTUnwrap(resolution.hits.firstIndex {
+            $0.kind == "turn"
+        })
+        XCTAssertLessThan(factPosition, turnPosition)
+    }
+
+    func testShortQueriesKeepFactAheadOfNegativeSettlements() throws {
+        let (_, db) = try open()
+        defer { db.close() }
+        let factID = try seedRankingFixture(db)
+        let loop = InformationLoop(database: db)
+
+        for (index, query) in [
+            "alpha-49", "007 segment", "Item 007 segment code", "segment alpha-49",
+        ].enumerated() {
+            let resolution = try loop.resolve(.init(
+                sessionID: "s-reader",
+                clientIdentityID: ESISDatabase.ownerNamespace,
+                requestIdentity: "l66-short-\(index)",
+                query: query,
+                rootIDs: [], includeRoots: false, includeChat: true,
+                chatSessionIDs: ["s-fact"], limit: 4))
+            let factPosition = try XCTUnwrap(resolution.hits.firstIndex {
+                $0.itemID == "object:\(factID)"
+            })
+            for (position, hit) in resolution.hits.enumerated()
+                where hit.kind == "settlement" && hit.lineText.contains("未提供") {
+                XCTAssertLessThan(factPosition, position)
+            }
+        }
+    }
+
+    func testRankingDoesNotChangeDemandIdentityAcrossSessions() throws {
+        let (_, db) = try open()
+        defer { db.close() }
+        _ = try seedRankingFixture(db)
+        let loop = InformationLoop(database: db)
+        var demand = InformationLoop.Demand(
+            sessionID: "s-reader-a",
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            requestIdentity: "l66-stable-demand",
+            query: fullQuestion,
+            rootIDs: [], includeRoots: false, includeChat: true,
+            chatSessionIDs: ["s-fact"], limit: 10)
+        let first = try loop.resolve(demand)
+        demand.sessionID = "s-reader-b"
+        let second = try loop.resolve(demand)
+
+        XCTAssertEqual(second.demandID, first.demandID)
+        XCTAssertTrue(second.reused)
+        XCTAssertEqual(second.hits, first.hits)
+    }
+
+    func testCachedRetrievalAcceptsLegacyRankingButRejectsCurrentDrift() {
+        let stored = [
+            InformationLoop.Item(
+                itemID: "object:fact", kind: "object", locator: "object:fact",
+                lineNo: 1, lineText: "segment alpha-49", sourceSHA256: "fact"),
+            InformationLoop.Item(
+                itemID: "settlement:old", kind: "settlement", locator: "settlement:old",
+                lineNo: 1, lineText: "未提供", sourceSHA256: "old"),
+        ]
+        let reordered = Array(stored.reversed())
+        XCTAssertTrue(InformationLoop.cachedRankingMatches(
+            storedRankingSchema: nil, stored: stored, evaluated: reordered))
+        XCTAssertTrue(InformationLoop.cachedRankingMatches(
+            storedRankingSchema: "previous-ranking", stored: stored, evaluated: reordered))
+        XCTAssertTrue(InformationLoop.cachedRankingMatches(
+            storedRankingSchema: InformationLoop.rankingSchema,
+            stored: stored, evaluated: stored))
+        XCTAssertFalse(InformationLoop.cachedRankingMatches(
+            storedRankingSchema: InformationLoop.rankingSchema,
+            stored: stored, evaluated: reordered))
+        XCTAssertFalse(InformationLoop.cachedRankingMatches(
+            storedRankingSchema: InformationLoop.rankingSchema,
+            stored: stored, evaluated: Array(stored.dropLast())))
+    }
+
     /// 结算载荷/chat 索引的 `{...}` JSON 包装也是 is_search_indexed 里的对象，
     /// 但它不是事实正文；注入它会等于把题面回声换成 object 身份再放回来。
     func testJSONEnvelopeObjectsAreNotInjectedAsFacts() throws {
@@ -308,5 +429,53 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
                 WHERE is_objects_fts MATCH '"alpha-49"');
             """),
             1, "登记后事实正文由 trigram 索引直接命中")
+    }
+
+    /// 否定性结算只是排在**肯定性事实**之后，不能沉到会话摘要下面：
+    /// 问题真的没有答案时，「未提供」本身就是权威结论，压到 turn/chat
+    /// 之下等于把正确答案埋掉。
+    func testNegativeSettlementStillLeadsTurnsAndChatEchoes() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("retrieval-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let db = try ESISDatabase(url: url.appendingPathComponent("simigo.sqlite3"))
+        defer { db.close() }
+        try db.runMigrations()
+
+        let missing = "Item 999 的 segment 未在注入资料中给出——已结算片段里没有 Item 999 记录，未提供可引用值。"
+        _ = try InformationLoop(database: db).settleTurn(
+            generatedText: missing,
+            resolution: nil,
+            stateID: "S-l66-missing",
+            parentStateID: nil,
+            position: 0,
+            modelIdentity: "model-a",
+            identity: .init(model: "m", tokenizer: "t"),
+            sessionID: "s-missing",
+            summaryQuery: "Item 999 segment code",
+            actions: ["chat.completion"])
+        try db.recordTurnDigest(
+            sessionID: "s-missing", turnIndex: 1,
+            digest: "Item 999 segment 讨论记录", keywords: "Item 999 segment")
+
+        let resolution = try InformationLoop(database: db).resolve(.init(
+            sessionID: "s-reader",
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            requestIdentity: "l66-negative-only",
+            query: "Item 999 segment code",
+            rootIDs: [], includeRoots: false, includeChat: true,
+            chatSessionIDs: ["s-missing"], limit: 10))
+
+        let negativePosition = try XCTUnwrap(resolution.hits.firstIndex {
+            $0.kind == "settlement" && $0.lineText.contains("未提供")
+        }, "否定性结算本身必须留在结果内")
+        for (position, hit) in resolution.hits.enumerated()
+            where hit.kind == "turn" || hit.kind == "chat" {
+            XCTAssertLessThan(
+                negativePosition, position,
+                "否定性结算不得排在会话摘要之后：\(hit.kind) @\(position)")
+        }
     }
 }
