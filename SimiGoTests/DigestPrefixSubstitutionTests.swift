@@ -387,13 +387,62 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             scope: session, turnIndex: turn, digest: text)
     }
 
-    /// 制造一个「轮在、摘要不在」的状态。摘要改成机械档后 settle 时就会落库，
-    /// 正常路径已经到不了这个状态；fail-open 守卫仍在，用夹具把它造出来。
-    private func forgetDigest(session: String, turn: Int) throws {
-        try executeDatabaseSQL("""
-        DELETE FROM turn_digests WHERE session_id='\(session)' AND turn_index=\(turn);
-        """)
-        ISContextLedger.shared.forgetDigest(scope: session, turnIndex: turn)
+    /// 制造一个「轮在、摘要不在」的状态。
+    ///
+    /// 摘要改成机械档后，缺口会**自愈**：settle 时的 warm 写和后台 drain 都写同一段
+    /// 机械文本，后者收尾还会按缺口重新入队。所以删行必须发生在两个写者都静下来
+    /// 之后，否则删掉的行会被补回来——CI 只是把这些写者拖得更久，才把这条竞态
+    /// 暴露出来（本地快，写者先落地）。这里先等行真的到来（证明 settle 写过），
+    /// 再等队列空且 worker 空闲，删完复核一次；仍未静就再来一轮。
+    private func forgetDigest(session: String, turn: Int) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, try digestText(session: session, turn: turn) == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        for _ in 0..<50 {
+            _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            guard TurnDigestScheduler.pendingDepth == 0 else {
+                try await Task.sleep(nanoseconds: 20_000_000)
+                continue
+            }
+            try executeDatabaseSQL("""
+            DELETE FROM turn_digests
+             WHERE session_id='\(session)' AND turn_index=\(turn);
+            """)
+            ISContextLedger.shared.forgetDigest(scope: session, turnIndex: turn)
+            // 删行那一刻若 worker 正在收尾，它会把这一轮重新入队按缺口补写；
+            // 队列清空是测试专用的既有钩子，正好用来掐掉这次补写。
+            guard TurnDigestScheduler.resetQueueForTesting() else { continue }
+            try await Task.sleep(nanoseconds: 30_000_000)
+            _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            if TurnDigestScheduler.pendingDepth == 0,
+               try digestText(session: session, turn: turn) == nil {
+                return
+            }
+        }
+        XCTFail("\(session)#\(turn) 的摘要删不掉：写者一直把它补回来")
+    }
+
+    private func digestText(session: String, turn: Int) throws -> String? {
+        var handle: OpaquePointer?
+        let openRC = sqlite3_open_v2(
+            ManagedPaths.databaseURL.path, &handle, SQLITE_OPEN_READONLY, nil)
+        guard openRC == SQLITE_OK, let handle else {
+            throw NSError(domain: "DigestPrefixSubstitutionTests", code: Int(openRC))
+        }
+        defer { sqlite3_close_v2(handle) }
+        sqlite3_busy_timeout(handle, 5000)
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, """
+            SELECT digest FROM turn_digests
+             WHERE session_id=? AND turn_index=?;
+            """, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, session, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        sqlite3_bind_int64(stmt, 2, Int64(turn))
+        guard sqlite3_step(stmt) == SQLITE_ROW,
+              let raw = sqlite3_column_text(stmt, 0) else { return nil }
+        return String(cString: raw)
     }
 
     private func renderedTexts(_ messages: [JSONValue]) -> [String] {
@@ -1141,7 +1190,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GAP")])
             // 摘要现在 settle 就落；把 t1 的行拿掉，才是真正的「缺摘要」。
-            try self.forgetDigest(session: session, turn: 1)
+            try await self.forgetDigest(session: session, turn: 1)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-GAP"), self.assistant("A1-GAP"), self.user("Q2-GAP"),
             ])
@@ -1188,7 +1237,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             // Turn 2's digest is lagging; only turn 1 is covered.
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-P-ONE")
             // 摘要现在 settle 就落，要造「t2 滞后」得把它的行拿掉。
-            try self.forgetDigest(session: session, turn: 2)
+            try await self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-P"), self.assistant("A1-P"),
                 self.user("Q2-P"), self.assistant("A2-P"), self.user("Q3-P"),
@@ -1307,7 +1356,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             // Phase 1: only t1 digested — bounded fail-open with noise present.
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-N-ONE")
             // 摘要现在 settle 就落；拿掉 t2 的，才是「只有 t1 有摘要」。
-            try self.forgetDigest(session: session, turn: 2)
+            try await self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-N"), self.assistant("A1-N"),
                 self.user("CLIENT-NOISE-ONE"), self.user("Q2-N"), self.assistant("A2-N"),
@@ -1641,7 +1690,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.system, self.user("Q1-NC"), self.assistant("A1-NC"), self.user("Q2-NC"),
             ])
             // t1 的摘要 settle 就落；拿掉它，t1/t2 之间才有缺口。
-            try self.forgetDigest(session: session, turn: 1)
+            try await self.forgetDigest(session: session, turn: 1)
             try self.seedDigest(session: session, turn: 2, text: "DIGEST-NC-TWO")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-NC"), self.assistant("A1-NC"),
