@@ -2473,7 +2473,7 @@ extension ESISDatabaseTests {
     func testTopicChainGenesisIsIdempotentAndConflictsFailClosed() throws {
         let (url, db) = try open("topic-genesis")
         defer { db.close(); cleanup(url) }
-        XCTAssertEqual(try db.schemaVersion(), 57)
+        XCTAssertEqual(try db.schemaVersion(), ESISDatabase.currentSchemaVersion)
 
         let genesis = try db.beginTopic(
             clientIdentityID: "owner", genesisKey: "topic-1",
@@ -2656,10 +2656,10 @@ extension ESISDatabaseTests {
         defer { migrated.close(); cleanup(url) }
         XCTAssertEqual(try migrated.schemaVersion(), 54)
         try migrated.runMigrations()
-        XCTAssertEqual(try migrated.schemaVersion(), 57)
+        XCTAssertEqual(try migrated.schemaVersion(), ESISDatabase.currentSchemaVersion)
         XCTAssertEqual(try migrated.count("topic_chains"), 0)
         try migrated.runMigrations()
-        XCTAssertEqual(try migrated.schemaVersion(), 57)
+        XCTAssertEqual(try migrated.schemaVersion(), ESISDatabase.currentSchemaVersion)
     }
 
 }

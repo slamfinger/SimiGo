@@ -250,7 +250,6 @@ public struct InformationLoop {
         var chatScopeInputs = StreamingSHA256()
         var turnInputs = StreamingSHA256()
         var settlementInputs = StreamingSHA256()
-        var objectInputs = StreamingSHA256()
         var changedInputs = StreamingSHA256()
         var unavailableSources: [String] = []
         var changedSources: [String] = []
@@ -414,8 +413,9 @@ public struct InformationLoop {
             || demand.clientIdentityID == ESISDatabase.ownerNamespace {
             try database.forEachSearchableObjectRow(matchingAny: keywords) { row in
                 try Self.checkCancellation()
+                guard !demand.excludeItemIDs.contains("object:\(row.objectID)")
+                else { return }
                 candidatesExamined += 1
-                objectInputs.appendRecord("object:\(row.objectID)")
                 let lines = row.content.split(
                     separator: "\n", omittingEmptySubsequences: false)
                 let hits = Self.lineHits(
@@ -585,6 +585,9 @@ public struct InformationLoop {
         // a delimiter grammar. The stream digests below are independently
         // length-prefixed, so a newline or separator inside a path/session ID
         // cannot repartition two different source inventories into the same basis.
+        // 已索引事实对象（is_search_indexed）不进 basis：它是结算/聊天/文件
+        // 这些已计入来源的派生投影，把它折进身份会让「一次纯检索侧改动」
+        // 本身改变 demand 哈希（L65：结算写入后精确重复不再可复用）。
         let chatScopeMode: String
         if !demand.includeChat {
             chatScopeMode = "disabled"
@@ -628,10 +631,6 @@ public struct InformationLoop {
             "settlement_inputs": [
                 "count": settlementInputs.count,
                 "sha256": settlementInputs.finalizeHex(),
-            ],
-            "object_inputs": [
-                "count": objectInputs.count,
-                "sha256": objectInputs.finalizeHex(),
             ],
             "changed_inputs": [
                 "count": changedInputs.count,
@@ -964,6 +963,11 @@ public struct InformationLoop {
         // footprint; other sessions remain eligible and still move freshness.
         for row in try database.chatIndexRows(sessionIDs: [sessionID]) {
             excluded.insert(row.itemID)
+        }
+        // 这些消息的正文在检索投影里也是一条 object 候选；只排 chat 行会让
+        // 同一段回答换一个身份（object:）重新注入。
+        for objectID in try database.chatContentObjectIDs(sessionID: sessionID) {
+            excluded.insert("object:\(objectID)")
         }
         try database.forEachTurnDigestRow(matchingAny: nil, sessionIDs: [sessionID]) { row in
             excluded.insert("turn:\(row.sessionID)/\(row.turnIndex)")

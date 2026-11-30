@@ -3060,6 +3060,25 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return ids
     }
 
+    /// 一个会话里已落库消息的正文对象。它们也登记在检索投影里，但在
+    /// 注入排除范围（`answerReuseExclusions`）内必须和 chat 行一样被剔除，
+    /// 否则同一段回答会以 `object:` 身份重新进场。
+    func chatContentObjectIDs(sessionID: String) throws -> Set<String> {
+        let stmt = try prepare("""
+        SELECT content_object_id FROM chat_messages
+        WHERE session_id = ? AND content_object_id IS NOT NULL;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        var ids = Set<String>()
+        while try stepRowOrDone(stmt) {
+            if let raw = sqlite3_column_text(stmt, 0) {
+                ids.insert(String(cString: raw))
+            }
+        }
+        return ids
+    }
+
     /// 结算载荷是 `{"content": ...}` 的 JSON 包装；同一份事实正文按内容寻址
     /// 另有自己的 is_objects 行。把它登记进检索投影，事实本体才可被直接检索
     /// （migration v58 的触发器与回填都走这一条规则）。
