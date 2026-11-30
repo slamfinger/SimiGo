@@ -727,9 +727,25 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             try await withThrowingTaskGroup(of: (Int, [String: Any]).self) { group in
                 for _ in 0..<7 {
                     group.addTask {
-                        let result = try await self.dispatch(
-                            session: session, messages: [self.user(question)])
-                        return (result.status, result.body)
+                        // 并发等级 1 + 队列 4 只能同时容纳 5 个在途请求，7 个
+                        // 并发同问在第 6、7 个上会拿到 admission 的 503
+                        // "retry shortly"（RequestAdmissionScheduler.queueFull）。
+                        // 那条拒绝发生在去重之前，重试一次就重新进入去重路径；
+                        // 这不是在放宽本用例的门——门是「只结算一次、六条
+                        // fingerprint」，拒掉的那个请求必须重发才谈得上被去重。
+                        var attempt = 0
+                        while true {
+                            let result = try await self.dispatch(
+                                session: session, messages: [self.user(question)])
+                            let text = "\(result.body)"
+                            guard result.status == 503,
+                                  text.contains("concurrency queue is full"),
+                                  attempt < 5 else {
+                                return (result.status, result.body)
+                            }
+                            attempt += 1
+                            try await Task.sleep(nanoseconds: 100_000_000)
+                        }
                     }
                 }
                 for try await (status, _) in group {
