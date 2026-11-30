@@ -1977,7 +1977,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         declaredAux: Bool,
         transcriptAuxiliary: Bool,
         at: Date = Date(),
-        window: TimeInterval = 15
+        window: TimeInterval = 15,
+        reuseOnly: Bool = false
     ) throws -> TurnSettlementDecision {
         try transactionResult {
             let existing = try prepare("""
@@ -2032,7 +2033,14 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             defer { sqlite3_finalize(candidate) }
             try bind(candidate, 1, sessionID)
             try bind(candidate, 2, questionHash)
-            try bind(candidate, 3, Self.stamp(at.addingTimeInterval(-window)))
+            // 零调用复用没有"新旧"可言：这一轮没有生成，谁也没做新工作。
+            // 时间窗只对真生成的重试有意义（15 秒内同问答当成一次）。复用
+            // 若也按窗判，重放隔了 18 秒就变成新的一轮（实测 2026-12-01
+            // 会话 fe81aa：t2 距 t1 18.0s，落在窗外，于是落下第二条「你好」）。
+            // 所以复用走全表匹配：问句与回答都已在账上，就是重放。
+            try bind(candidate, 3, Self.stamp(
+                reuseOnly ? Date(timeIntervalSinceReferenceDate: 0)
+                    : at.addingTimeInterval(-window)))
             var source: Int?
             if try stepRowOrDone(candidate) {
                 source = Int(sqlite3_column_int64(candidate, 0))
