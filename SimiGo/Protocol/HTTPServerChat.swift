@@ -229,11 +229,37 @@ extension HTTPServer {
                 "[CHAT_TURN_TERMINAL] session="
                     + RuntimeTraceLogger.short(turn.sessionID)
                     + " state=" + reason.rawValue + " committed=0")
+            recordNoReplyTurn(turn)
         } catch {
             RuntimeTraceLogger.shared.trace(
                 "[CHAT_TURN_TERMINAL] session="
                     + RuntimeTraceLogger.short(turn.sessionID)
                     + " state=" + reason.rawValue + " persisted=0")
+        }
+    }
+
+    /// A closed pending row is a round the client asked for and got nothing
+    /// back from. It is recorded NOW, not whenever a retry happens to arrive:
+    /// the ledger must never lag the client's own history, or the digest
+    /// substitution is one round behind. What stands in for the round is the
+    /// empty digest — the cause is not distinguished, because a skipped retry,
+    /// a cancelled generation and a detached client all mean the same thing.
+    /// Nothing is settled, so a repeat of that question is inferred again.
+    func recordNoReplyTurn(_ turn: InformationTurn) {
+        guard Self.digestPrefixSubstitutionEnabled,
+              turn.eligibility == .ordinary,
+              let requestID = turn.requestID else { return }
+        let scope = RuntimeTraceLogger.short(turn.sessionID)
+        do {
+            guard let index = try turn.db.recordNoReplyTurn(
+                sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                requestID: requestID, question: turn.query, model: turn.modelID)
+            else { return }
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_NOREPLY] session=\(scope) turn=\(index) digest=empty")
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_NOREPLY] session=\(scope) recorded=0 error=\"\(error)\"")
         }
     }
 
@@ -1087,8 +1113,19 @@ extension HTTPServer {
         var runQuestion: [Int: String] = [:]  // run head -> question hash
         var prevQuestion: String?
         var prevAnswer: String?
+        // A round that got no reply is not a run. There is nothing to absorb
+        // into a digest and nothing the client can anchor: it exists only as a
+        // slot that renders as nothing. Counting it as a run would demand an
+        // anchor for a reply that never existed, and wedge the gate shut for
+        // the whole session the moment a generation was cancelled.
+        let noReplyAnswer = TurnDigestText.sourceSHA256("")
+        var noReplyTurns = 0
         for (turnIndex, hash) in try db.turnSourceHashes(sessionID: sessionID)
             .sorted(by: { $0.key < $1.key }) {
+            if hash.answer == noReplyAnswer {
+                noReplyTurns += 1
+                continue
+            }
             if hash.question == prevQuestion && hash.answer == prevAnswer,
                let head = runHeads.last {
                 runMembers[head]!.append(turnIndex)
@@ -1198,8 +1235,12 @@ extension HTTPServer {
         // guard honest.
         let anchoredLedgerCount = runHeads.prefix(pastGenuine)
             .reduce(0) { $0 + runMembers[$1]!.count }
-        guard anchoredLedgerCount == ledger.highest
-                || (anchoredLedgerCount == ledger.highest - 1 && lagVisible) else {
+        // No-reply rounds were skipped above and so belong to no run: the
+        // anchored count reconciles against the rounds that carry content, and
+        // a phantom (ledger row with no chat rows) still leaves a gap here.
+        let contentLedger = ledger.highest - noReplyTurns
+        guard anchoredLedgerCount == contentLedger
+                || (anchoredLedgerCount == contentLedger - 1 && lagVisible) else {
             return gateFail("anchor_count anchored=\(pastGenuine) ledgerCovered=\(anchoredLedgerCount)")
         }
         // Render-side memory first (ISContextLedger), self-healing from the
@@ -1277,7 +1318,8 @@ extension HTTPServer {
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                 + "gate=1 anchored=\(pastGenuine) covered=\(covered) ledger=\(ledger.highest)"
-                + (runHeads.count != ledger.highest ? " runs=\(runHeads.count)" : "")
+                + (noReplyTurns > 0 ? " no_reply=\(noReplyTurns)" : "")
+                + (runHeads.count != contentLedger ? " runs=\(runHeads.count)" : "")
                 + (l3Trimmed ? " l3_raw_tail=1" : "")
                 + (contractApplies ? " contract=\(contractApplies ? 1 : 0)" : ""))
         // Raw tail starts at the first genuine message AFTER the last
@@ -1286,9 +1328,14 @@ extension HTTPServer {
             let lastStart = genuineStarts[lastSubstitutedTurn - 1]
             return allGenuineStarts.first { $0 > lastStart } ?? needIndex
         }
-        func digestMessage(_ runIndex: Int) -> JSONValue {
+        // A round with no reply carries the empty digest (owner 2026-12-01):
+        // its slot exists so the chain stays aligned with the ledger, but an
+        // empty "[Earlier turn tN digest] " header would claim a summary that
+        // does not exist. Nothing happened, so nothing is rendered.
+        func digestMessage(_ runIndex: Int) -> JSONValue? {
             let head = runHeads[runIndex - 1]
             let text = byIndex[head]!
+            guard !text.isEmpty else { return nil }
             let carrier = sourceBlocks[head].flatMap { text.hasSuffix($0) ? nil : "\n" + $0 } ?? ""
             return JSONValue.object([
                 "role": .string("user"),
@@ -1346,24 +1393,29 @@ extension HTTPServer {
             let split = max(0, boundary - keep)
             var chain: [JSONValue] = []
             if split > 0 {
-                let old = (1...split).map {
-                    (turnIndex: runHeads[$0 - 1], digest: byIndex[runHeads[$0 - 1]]!)
+                // Only rounds that produced something are worth a brief; a
+                // no-reply round contributes an empty line to it otherwise.
+                let old = (1...split).compactMap { run -> (turnIndex: Int, digest: String)? in
+                    let digest = byIndex[runHeads[run - 1]]!
+                    return digest.isEmpty ? nil : (runHeads[run - 1], digest)
                 }
                 let blocks = (1...split).compactMap { sourceBlocks[runHeads[$0 - 1]] }
                 let budget = RuntimeTuning.digestCompactionBudgetChars
-                guard let brief = blocks.isEmpty
-                    ? DigestPrefixCompaction.brief(old, budgetChars: budget)
-                    : DigestPrefixCompaction.briefPreservingSources(
-                        old, sourceBlocks: blocks, budgetChars: budget) else {
-                    return gateFail("l3_source_budget")
+                if !old.isEmpty {
+                    guard let brief = blocks.isEmpty
+                        ? DigestPrefixCompaction.brief(old, budgetChars: budget)
+                        : DigestPrefixCompaction.briefPreservingSources(
+                            old, sourceBlocks: blocks, budgetChars: budget) else {
+                        return gateFail("l3_source_budget")
+                    }
+                    chain.append(JSONValue.object([
+                        "role": .string("user"),
+                        "content": .string("[Compacted turns t1..t\(split) brief] \(brief)"),
+                    ]))
                 }
-                chain.append(JSONValue.object([
-                    "role": .string("user"),
-                    "content": .string("[Compacted turns t1..t\(split) brief] \(brief)"),
-                ]))
             }
             if boundary > split {
-                chain += (split + 1...boundary).map(digestMessage)
+                chain += (split + 1...boundary).compactMap(digestMessage)
             }
             let cut = cutAfter(boundary)
             RuntimeTraceLogger.shared.trace(
@@ -1380,7 +1432,7 @@ extension HTTPServer {
                 needIndex: needIndex, messages: messages)
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
-        let chain = (1...covered).map(digestMessage)
+        let chain = (1...covered).compactMap(digestMessage)
         let cut = cutAfter(covered)
         if covered < runHeads.count {
             RuntimeTraceLogger.shared.trace(
