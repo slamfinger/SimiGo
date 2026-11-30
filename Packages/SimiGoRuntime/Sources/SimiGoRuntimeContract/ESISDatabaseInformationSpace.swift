@@ -3060,16 +3060,21 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return ids
     }
 
-    /// 一个会话里已落库消息的正文对象。它们也登记在检索投影里，但在
-    /// 注入排除范围（`answerReuseExclusions`）内必须和 chat 行一样被剔除，
+    /// 已落库消息的正文对象（跨会话）。它们也登记在检索投影里，但在注入
+    /// 排除范围（`answerReuseExclusions`）内必须和 chat 行一样被剔除，
     /// 否则同一段回答会以 `object:` 身份重新进场。
-    func chatContentObjectIDs(sessionID: String) throws -> Set<String> {
+    ///
+    /// 这里**故意不按会话过滤**：对象是内容寻址的，同一段正文在多个会话里
+    /// 共享同一个 id。若只排本会话，那么「别的会话早已写下这段正文」的对象
+    /// 在第一次解析时是候选、等本会话也写下同一段正文后又被排除，同一个
+    /// demand id 的候选集就会随本会话历史增长而收缩（`cachedResolution` 的
+    /// 逐项相等校验会直接 503）。排除必须是内容本身的属性，不随谁在问而变。
+    func chatContentObjectIDs() throws -> Set<String> {
         let stmt = try prepare("""
-        SELECT content_object_id FROM chat_messages
-        WHERE session_id = ? AND content_object_id IS NOT NULL;
+        SELECT DISTINCT content_object_id FROM chat_messages
+        WHERE content_object_id IS NOT NULL;
         """)
         defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, sessionID)
         var ids = Set<String>()
         while try stepRowOrDone(stmt) {
             if let raw = sqlite3_column_text(stmt, 0) {

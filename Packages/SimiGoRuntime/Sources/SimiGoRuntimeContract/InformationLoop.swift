@@ -966,7 +966,7 @@ public struct InformationLoop {
         }
         // 这些消息的正文在检索投影里也是一条 object 候选；只排 chat 行会让
         // 同一段回答换一个身份（object:）重新注入。
-        for objectID in try database.chatContentObjectIDs(sessionID: sessionID) {
+        for objectID in try database.chatContentObjectIDs() {
             excluded.insert("object:\(objectID)")
         }
         try database.forEachTurnDigestRow(matchingAny: nil, sessionIDs: [sessionID]) { row in
