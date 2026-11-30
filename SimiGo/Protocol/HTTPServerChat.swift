@@ -1409,17 +1409,42 @@ extension HTTPServer {
     · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
     """
 
+    /// Which client shapes inject their own preamble as `user` messages. This is
+    /// data, not code: adding an agent is one entry in
+    /// `~/.simigo/agent_context_profiles.json` after probing its real request
+    /// with `tools/agent_prompt_probe.py` — the substitution rule never changes.
+    /// Falls back to the two prefixes measured on real traffic (codex
+    /// `<environment_context>`, zcode `<system-reminder>`).
+    static var clientVolatilePrefixMarkers: [String] {
+        if let raw = ProcessInfo.processInfo.environment["SIMIGO_CLIENT_PREFIX_MARKERS"] {
+            let list = raw.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if !list.isEmpty { return list }
+        }
+        let path = ("~/.simigo/agent_context_profiles.json" as NSString)
+            .expandingTildeInPath
+        if let data = FileManager.default.contents(atPath: path),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let profiles = root["profiles"] as? [[String: Any]] {
+            let markers = profiles.flatMap { ($0["env_prefixes"] as? [String]) ?? [] }
+            if !markers.isEmpty { return markers }
+        }
+        return ["<environment_context>", "<system-reminder>"]
+    }
+
     /// True when every message in `[from, to)` is a user message whose text is a
-    /// client environment block — the only gap material stale enough to replace.
+    /// client-injected preamble — the only gap material stale enough to replace.
     static func isStaleEnvironmentGap(
         _ messages: [JSONValue], from: Int, to: Int
     ) -> Bool {
         guard from < to, from >= 0, to <= messages.count else { return false }
+        let markers = clientVolatilePrefixMarkers
         return messages[from..<to].allSatisfy { message in
             guard message.object?["role"]?.string == "user" else { return false }
-            let text = message.object?["content"]?.messageText ?? ""
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
-                .hasPrefix("<environment_context>")
+            let body = (message.object?["content"]?.messageText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return markers.contains { body.hasPrefix($0) }
         }
     }
 

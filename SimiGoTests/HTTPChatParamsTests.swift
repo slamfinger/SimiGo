@@ -749,6 +749,17 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(
             [message("developer", env), message("user", "Q1")], from: 0, to: 1))
         XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 5, to: 9))
+        // zcode packs its preamble as <system-reminder> user messages, including
+        // today's date — the whole block is client-injected, so the same rule and
+        // the same contract slot apply without any per-agent branch.
+        let zcode = [
+            message("system", "You are ZCode"),
+            message("user", "<system-reminder>\n# Environment\n</system-reminder>"),
+            message("user", "<system-reminder>\nToday's date is 2026-12-01.\n</system-reminder>"),
+            message("user", "只回复 OK"),
+        ]
+        XCTAssertTrue(HTTPServer.isStaleEnvironmentGap(zcode, from: 1, to: 3))
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(zcode, from: 1, to: 4))
     }
 
     private func makeServer(
