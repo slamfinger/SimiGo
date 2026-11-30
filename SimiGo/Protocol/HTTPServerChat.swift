@@ -954,9 +954,10 @@ extension HTTPServer {
 
             var covered = 0
             for index in 1...ledger.highest {
-                guard sourceHashes[index] != nil,
-                      let digest = digestByIndex[index]?.digest,
-                      !digest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                // A no-reply round's digest is empty on purpose (owner
+                // 2026-12-01) and still covers its turn; only a missing digest
+                // row ends the contiguous prefix.
+                guard sourceHashes[index] != nil, digestByIndex[index] != nil
                 else { break }
                 covered = index
             }
@@ -976,19 +977,23 @@ extension HTTPServer {
             var indexMessages: [JSONValue] = []
 
             if briefCount > 0 {
-                let older = Array(ordered.prefix(briefCount))
-                let brief = DigestPrefixCompaction.brief(
-                    older,
-                    budgetChars: max(256, RuntimeTuning.digestCompactionBudgetChars))
-                indexMessages.append(.object([
-                    "role": .string("user"),
-                    "content": .string(
-                        "[IS Brief sparse index t1..t\(briefCount)] \(brief)")
-                ]))
+                let older = Array(ordered.prefix(briefCount)).filter {
+                    !$0.digest.isEmpty
+                }
+                if !older.isEmpty {
+                    let brief = DigestPrefixCompaction.brief(
+                        older,
+                        budgetChars: max(256, RuntimeTuning.digestCompactionBudgetChars))
+                    indexMessages.append(.object([
+                        "role": .string("user"),
+                        "content": .string(
+                            "[IS Brief sparse index t1..t\(briefCount)] \(brief)")
+                    ]))
+                }
             }
 
             if covered > briefCount {
-                for item in ordered.dropFirst(briefCount) {
+                for item in ordered.dropFirst(briefCount) where !item.digest.isEmpty {
                     indexMessages.append(.object([
                         "role": .string("user"),
                         "content": .string(
