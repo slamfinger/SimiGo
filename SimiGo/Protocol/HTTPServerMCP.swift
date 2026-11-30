@@ -934,7 +934,11 @@ extension HTTPServer {
             arguments = object
         }
 
-        let queryItems = URL(string: "http://x" + requestTarget)
+        // 表单/URL 编码把空格写成 `+`（curl --data-urlencode、浏览器表单），
+        // 而 URLComponents 只解 %20：不解 `+` 的话 `?query=007+segment` 会变成
+        // 一个含 `+` 的假词，命中 0。这里只把 `+` 当空格，`%2B` 仍是字面加号。
+        let normalizedTarget = requestTarget.replacingOccurrences(of: "+", with: "%20")
+        let queryItems = URL(string: "http://x" + normalizedTarget)
             .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
 
         func scalarQueryValue(_ name: String) throws -> String? {
@@ -1114,6 +1118,11 @@ extension HTTPServer {
             "unavailable_sources": resolution.unavailableSourceIDs,
             "index": resolution.unindexedTerms.isEmpty ? "fts5-trigram" : "partial-scan",
             "unindexed_terms": resolution.unindexedTerms,
+            // 0 命中不是空结果：说得出是没有索引、全被回声排除，还是没有
+            // 一个候选行通过引用窗口。非空结果里这两项保持为 0/空串。
+            "empty_reason": resolution.emptyReason ?? "",
+            "candidates_examined": resolution.candidatesExamined ?? 0,
+            "echo_excluded": resolution.echoExcluded ?? 0,
             "items": resolution.hits.map { hit -> [String: Any] in
                 [
                     "item_id": hit.itemID, "kind": hit.kind,

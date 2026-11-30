@@ -126,6 +126,11 @@ public struct InformationLoop {
         /// 这些关键词没走索引：trigram 需要 3 个字符，1–2 字的词回落 LIKE 全扫。
         /// 空数组 = 本次全部关键词都走了索引。它是给人看的路况，不是命中质量。
         public let unindexedTerms: [String]
+        /// 0 命中时的机器可读原因；非空结果一律为空。旧快照没有这三个字段，
+        /// 因此保持可选并让解码回退到当前求值给出的读数。
+        public let emptyReason: String?
+        public let candidatesExamined: Int?
+        public let echoExcluded: Int?
 
         public var isEmpty: Bool { hits.isEmpty }
 
@@ -135,7 +140,10 @@ public struct InformationLoop {
                     unavailableSourceIDs: [String] = [],
                     changedSourceIDs: [String] = [],
                     staleItemIDs: [String]? = nil,
-                    unindexedTerms: [String] = []) {
+                    unindexedTerms: [String] = [],
+                    emptyReason: String? = nil,
+                    candidatesExamined: Int? = nil,
+                    echoExcluded: Int? = nil) {
             self.demandID = demandID
             self.stateID = stateID
             self.reused = reused
@@ -147,6 +155,9 @@ public struct InformationLoop {
             self.unavailableSourceIDs = unavailableSourceIDs
             self.changedSourceIDs = staleItemIDs ?? changedSourceIDs
             self.unindexedTerms = unindexedTerms
+            self.emptyReason = emptyReason
+            self.candidatesExamined = candidatesExamined
+            self.echoExcluded = echoExcluded
         }
     }
 
@@ -161,6 +172,9 @@ public struct InformationLoop {
         let evaluatedAtUTC: String
         /// 可选：老结果没有这个字段，解码成 nil（不改动既有结果的 digest）。
         let unindexedTerms: [String]?
+        let emptyReason: String?
+        let candidatesExamined: Int?
+        let echoExcluded: Int?
     }
 
     private static let resultSchema = "simigo.information-demand/v3"
@@ -228,7 +242,8 @@ public struct InformationLoop {
             return Resolution(
                 demandID: "", stateID: demand.stateID, reused: false, hits: [],
                 inputDigest: "", resultSHA256: "", retrievalSettlementID: "",
-                itemIDs: [], staleItemIDs: [])
+                itemIDs: [], staleItemIDs: [],
+                emptyReason: "no_query_terms", candidatesExamined: 0, echoExcluded: 0)
         }
 
         var fileInputs = StreamingSHA256()
@@ -239,6 +254,8 @@ public struct InformationLoop {
         var unavailableSources: [String] = []
         var changedSources: [String] = []
         var scored: [(item: Item, score: Int)] = []
+        var candidatesExamined = 0
+        var echoExcluded = 0
 
         // Retain only a bounded top-K set while still scanning every source for
         // the complete demand/dependency basis. Sorting the whole candidate
@@ -248,6 +265,9 @@ public struct InformationLoop {
             _ lhs: (item: Item, score: Int),
             _ rhs: (item: Item, score: Int)
         ) -> Bool {
+            let lhsTier = Self.sourceTier(lhs.item.kind)
+            let rhsTier = Self.sourceTier(rhs.item.kind)
+            if lhsTier != rhsTier { return lhsTier < rhsTier }
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             if lhs.item.itemID != rhs.item.itemID {
                 return lhs.item.itemID < rhs.item.itemID
@@ -267,6 +287,12 @@ public struct InformationLoop {
             }
         }
         let keywords = Self.keywords(in: query)
+        // 本轮问话的指纹：同一条问题已经作为 chat 行落库时，它就是回声，
+        // 不是可注入的外部事实。注入候选按内容哈希与 turn ledger 的
+        // question_sha256 双路剔除，见下方 chat 候选循环。
+        let questionSHA256 = TurnDigestText.sourceSHA256(query)
+        let echoMessageIDs = try database.chatEchoMessageIDs(
+            questionSHA256: questionSHA256)
         // 路况：哪些关键词用不上 trigram 索引（1–2 字）。它只描述这一次查询
         // 走了哪条路，不进 demand 身份——同一 query 的命中不会因为这条路而变。
         let unindexedTerms = keywords.filter { !ESISDatabase.isFTSEligible($0) }
@@ -380,6 +406,36 @@ public struct InformationLoop {
             }
         }
 
+        // 已索引事实本体。is_search_indexed 覆盖结算载荷/摘要，以及它们所
+        // 携带的同一份事实正文（见 migration v58）。按来源等级排序时这些
+        // object 条目高于 chat 副本；identity 作用域之外不开放这条读口。
+        if demand.clientIdentityID == nil
+            || demand.clientIdentityID == ESISDatabase.ownerNamespace {
+            try database.forEachSearchableObjectRow(matchingAny: keywords) { row in
+                try Self.checkCancellation()
+                guard !demand.excludeItemIDs.contains("object:\(row.objectID)")
+                else { return }
+                candidatesExamined += 1
+                let lines = row.content.split(
+                    separator: "\n", omittingEmptySubsequences: false)
+                let hits = Self.lineHits(
+                    body: row.content, lines: lines,
+                    foldedKeywords: foldedKeywords, buckets: firstByteBuckets)
+                for (idx, line) in lines.enumerated() where !line.isEmpty {
+                    guard let byteHit = hits[idx] else { continue }
+                    guard let snippet = Self.citationSnippet(
+                        in: line, folded: foldedKeywords, keywords: keywords,
+                        byteHit: byteHit)
+                    else { continue }
+                    appendScored(Item(
+                        itemID: "object:\(row.objectID)", kind: "object",
+                        locator: "object:\(row.objectID)",
+                        lineNo: idx + 1, lineText: snippet.text,
+                        sourceSHA256: row.objectID), score: snippet.score)
+                }
+            }
+        }
+
         // Chat information: stored messages are entries in the same space. The
         // scope is represented by one watermark instead of one dependency per
         // row — the personal space holds thousands of committed rows, and a
@@ -406,6 +462,19 @@ public struct InformationLoop {
             { row in
                 try Self.checkCancellation()
                 guard !demand.excludeItemIDs.contains(row.itemID) else { return }
+                candidatesExamined += 1
+                // 回声排除：本轮的提问自身已落成一条 chat；同题面的历史
+                // 副本（同内容哈希）与同 request 的 ledger 行都不是事实。
+                // 有本轮 session 时只排本 session 的同题面行——换一个 session
+                // 检索旧会话的同题面记录仍是合法资料；owner 全域检索（无
+                // session）才按题面全局排。
+                let isEcho = row.contentSHA256 == questionSHA256
+                    || echoMessageIDs.contains(row.messageID)
+                if isEcho,
+                   demand.sessionID == nil || row.sessionID == demand.sessionID {
+                    echoExcluded += 1
+                    return
+                }
                 guard NativeSHA256.hexDigest(Data(row.content.utf8)) == row.contentSHA256
                 else {
                     // A candidate whose bytes disagree with its stored digest is
@@ -449,6 +518,9 @@ public struct InformationLoop {
                 guard !demand.excludeItemIDs.contains(identity) else { return }
                 let digestSHA = NativeSHA256.hexDigest(Data(row.digest.utf8))
                 turnInputs.appendRecord("\(identity)=\(digestSHA)")
+                if Self.firstMatch(in: row.digest[...], foldedKeywords) != nil {
+                    candidatesExamined += 1
+                }
                 guard let snippet = Self.citationSnippet(
                     in: row.digest[...], folded: foldedKeywords, keywords: keywords)
                 else { return }
@@ -486,6 +558,9 @@ public struct InformationLoop {
             // evaluation into a self-refusal and serve a stale line besides.
             guard !provenanceAffected.contains(row.settlementID) else { return }
             settlementInputs.appendRecord("\(identity)=\(row.summarySHA256)")
+            if Self.firstMatch(in: row.summary[...], foldedKeywords) != nil {
+                candidatesExamined += 1
+            }
             guard let snippet = Self.citationSnippet(
                 in: row.summary[...], folded: foldedKeywords, keywords: keywords)
             else { return }
@@ -502,11 +577,17 @@ public struct InformationLoop {
         // identity order. The same inputs therefore always settle the same list.
         scored.sort(by: outranks)
         let items = Array(scored.prefix(limit).map(\.item))
+        let emptyReason = Self.emptyReason(
+            hits: items, keywords: keywords,
+            candidates: candidatesExamined, echoExcluded: echoExcluded)
 
         // Every component is represented as a JSON value, not interpolated into
         // a delimiter grammar. The stream digests below are independently
         // length-prefixed, so a newline or separator inside a path/session ID
         // cannot repartition two different source inventories into the same basis.
+        // 已索引事实对象（is_search_indexed）不进 basis：它是结算/聊天/文件
+        // 这些已计入来源的派生投影，把它折进身份会让「一次纯检索侧改动」
+        // 本身改变 demand 哈希（L65：结算写入后精确重复不再可复用）。
         let chatScopeMode: String
         if !demand.includeChat {
             chatScopeMode = "disabled"
@@ -577,7 +658,9 @@ public struct InformationLoop {
             query: query, items: items,
             unavailableSourceIDs: unavailableSources.sorted(),
             changedSourceIDs: changedSources.sorted(),
-            includeChat: demand.includeChat, unindexedTerms: unindexedTerms) {
+            includeChat: demand.includeChat, unindexedTerms: unindexedTerms,
+            emptyReason: emptyReason, candidatesExamined: candidatesExamined,
+            echoExcluded: echoExcluded) {
             return cached
         }
 
@@ -586,7 +669,8 @@ public struct InformationLoop {
             schema: Self.resultSchema, query: query, inputDigest: demandID,
             hitCount: items.count, items: items, staleItemIDs: [],
             includeChat: demand.includeChat, evaluatedAtUTC: evaluatedAt,
-            unindexedTerms: unindexedTerms))
+            unindexedTerms: unindexedTerms, emptyReason: emptyReason,
+            candidatesExamined: candidatesExamined, echoExcluded: echoExcluded))
 
         // Only a source that can change in place gets a binding. A demand
         // resolved from chat turns or from the collection bridge has nothing to
@@ -675,7 +759,10 @@ public struct InformationLoop {
                     unavailableSourceIDs: unavailableSources.sorted(),
                     changedSourceIDs: changedSources.sorted(),
                     includeChat: demand.includeChat,
-                    unindexedTerms: unindexedTerms)
+                    unindexedTerms: unindexedTerms,
+                    emptyReason: emptyReason,
+                    candidatesExamined: candidatesExamined,
+                    echoExcluded: echoExcluded)
             }
             switch error {
             case .retrievalPayloadConflict:
@@ -705,7 +792,10 @@ public struct InformationLoop {
             itemIDs: items.map(\.itemID),
             unavailableSourceIDs: unavailableSources.sorted(),
             changedSourceIDs: changedSources.sorted(),
-            unindexedTerms: unindexedTerms)
+            unindexedTerms: unindexedTerms,
+            emptyReason: emptyReason,
+            candidatesExamined: candidatesExamined,
+            echoExcluded: echoExcluded)
     }
 
     /// The cache is only usable while it still stands for *this* evaluation.
@@ -728,7 +818,10 @@ public struct InformationLoop {
         unavailableSourceIDs: [String],
         changedSourceIDs: [String],
         includeChat: Bool,
-        unindexedTerms: [String]
+        unindexedTerms: [String],
+        emptyReason: String?,
+        candidatesExamined: Int,
+        echoExcluded: Int
     ) throws -> Resolution? {
         guard let row = try database.informationDemand(demandID: demandID),
               row.state == "RESOLVED" || row.state == "ADVANCED" else {
@@ -785,7 +878,10 @@ public struct InformationLoop {
             itemIDs: decoded.items.map(\.itemID),
             unavailableSourceIDs: unavailableSourceIDs,
             changedSourceIDs: changedSourceIDs,
-            unindexedTerms: decoded.unindexedTerms ?? unindexedTerms)
+            unindexedTerms: decoded.unindexedTerms ?? unindexedTerms,
+            emptyReason: decoded.emptyReason ?? emptyReason,
+            candidatesExamined: decoded.candidatesExamined ?? candidatesExamined,
+            echoExcluded: decoded.echoExcluded ?? echoExcluded)
     }
 
     /// A bounded, citable context block. Only verified line fragments are
@@ -795,7 +891,8 @@ public struct InformationLoop {
         var lines = [
             "[Information Space]",
             "已结算并逐条校验摘要的来源片段"
-                + "（file = 注册目录定位符，chat = 已落库会话，settlement = 已结算结论）:",
+                + "（file = 注册目录定位符，object = 已索引事实本体，"
+                + "chat = 已落库会话，settlement = 已结算结论）:",
         ]
         for hit in resolution.hits {
             let provenance = hit.derivationType == "DERIVED_CONSUMPTION"
@@ -866,6 +963,11 @@ public struct InformationLoop {
         // footprint; other sessions remain eligible and still move freshness.
         for row in try database.chatIndexRows(sessionIDs: [sessionID]) {
             excluded.insert(row.itemID)
+        }
+        // 这些消息的正文在检索投影里也是一条 object 候选；只排 chat 行会让
+        // 同一段回答换一个身份（object:）重新注入。
+        for objectID in try database.chatContentObjectIDs() {
+            excluded.insert("object:\(objectID)")
         }
         try database.forEachTurnDigestRow(matchingAny: nil, sessionIDs: [sessionID]) { row in
             excluded.insert("turn:\(row.sessionID)/\(row.turnIndex)")
@@ -1022,10 +1124,11 @@ public struct InformationLoop {
             "可以", "我们", "这个", "那个", "请问", "以及", "然后", "就是",
             "the", "and", "for", "what", "how", "is", "are", "with",
         ]
-        var out: [String] = []
-        func add(_ value: String) {
-            guard !value.isEmpty, !stop.contains(value), !out.contains(value) else { return }
-            out.append(value)
+        var identifiers: [String] = []
+        var bigrams: [String] = []
+        func accept(_ value: String) -> Bool {
+            !value.isEmpty && !stop.contains(value)
+                && !identifiers.contains(value) && !bigrams.contains(value)
         }
         // Terms break on punctuation, except the three separators that make a
         // written identifier one word: `ES-IS`, `PAPER_V1`, `a/b`. Splitting on
@@ -1043,21 +1146,51 @@ public struct InformationLoop {
         where !part.isEmpty {
             let chars = Array(part)
             if part.unicodeScalars.allSatisfy({ $0.isASCII }) || chars.count <= 2 {
-                if chars.count >= 2 { add(part) }
+                if chars.count >= 2, accept(part) { identifiers.append(part) }
             } else {
-                add(part)
+                // 长中文提问从尾部倒序取词，2 字滑窗很容易把 12 个额度占满，
+                // 把 "Item 007 segment" 这样的标识符挤出去（L65 实测：整句
+                // 问话里事实条目进不了候选）。标识符/英文词先占额度，滑窗兜底。
+                if accept(part) { bigrams.append(part) }
                 var start = 0
-                while start + 2 <= chars.count, out.count < limit {
-                    add(String(chars[start..<(start + 2)]))
+                while start + 2 <= chars.count,
+                      identifiers.count + bigrams.count < limit {
+                    let pair = String(chars[start..<(start + 2)])
+                    if accept(pair) { bigrams.append(pair) }
                     start += 1
                 }
             }
-            if out.count >= limit { break }
         }
+        let out = identifiers + bigrams
         if out.isEmpty, !query.isEmpty {
-            out.append(query.trimmingCharacters(in: .whitespacesAndNewlines))
+            return [query.trimmingCharacters(in: .whitespacesAndNewlines)]
         }
         return Array(out.prefix(limit))
+    }
+
+    /// 来源等级：事实本体优先于结论摘要，结论摘要优先于 chat/文件行。
+    /// 只决定同一次结算内的展示次序，不改变命中集合。
+    /// 来源等级只做一件事：chat 副本永远排在已结算的事实（object/file/
+    /// settlement/turn）之后。事实之间仍按分数与 itemID 排，既有次序不变。
+    private static func sourceTier(_ kind: String) -> Int {
+        kind == "chat" ? 1 : 0
+    }
+
+    /// 0 命中的可解释原因。空字符串表示有命中（或没有失败）。
+    /// - no_query_terms：查询没有留下可用词。
+    /// - all_candidates_were_echoes：命中的候选全部是本轮提问自身的 chat 回声。
+    /// - no_index：作用域里没有任何可检索来源/候选。
+    /// - below_score_threshold：有候选，但没有一行通过引用窗口（分数不足）。
+    static func emptyReason(
+        hits: [Item], keywords: [String], candidates: Int, echoExcluded: Int
+    ) -> String? {
+        guard hits.isEmpty else { return nil }
+        guard !keywords.isEmpty else { return "no_query_terms" }
+        if candidates > 0, candidates == echoExcluded {
+            return "all_candidates_were_echoes"
+        }
+        if candidates == 0 { return "no_index" }
+        return "below_score_threshold"
     }
 
     /// ASCII-only case fold over raw UTF-8 bytes. Byte folding never inserts or

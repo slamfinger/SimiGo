@@ -2989,6 +2989,148 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public var itemID: String { "chat:\(sessionID)/\(messageID)" }
     }
 
+    public struct SearchableObjectRow: Equatable, Sendable {
+        public let objectID: String
+        public let content: String
+    }
+
+    /// 已登记进检索投影的事实对象。每条查询词是一个短语，短语之间 OR 合并，
+    /// 因此「007 segment」不是要求连续子串，而是任一短语命中即可进入候选；
+    /// 真正的逐行引用仍由 InformationLoop 的字节扫描决定。
+    func forEachSearchableObjectRow(
+        matchingAny terms: [String], _ body: (SearchableObjectRow) throws -> Void
+    ) throws {
+        let terms = terms.filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return }
+        var alternatives: [String] = []
+        var binds: [String] = []
+        for term in terms {
+            if Self.isFTSEligible(term) {
+                alternatives.append(
+                    "o.rowid IN (SELECT rowid FROM is_objects_fts"
+                        + " WHERE is_objects_fts MATCH ?)")
+                binds.append(Self.ftsPhrase(term))
+            } else {
+                alternatives.append(
+                    "CAST(o.content AS TEXT) LIKE ? ESCAPE '\\'")
+                binds.append("%" + Self.likeEscaped(term) + "%")
+            }
+        }
+        let sql = """
+        SELECT o.object_id, CAST(o.content AS TEXT)
+        FROM is_search_indexed s
+        JOIN is_objects o ON o.rowid = s.object_rowid
+        WHERE (\(alternatives.joined(separator: " OR ")))
+          -- 结算载荷/chat 索引这类 `{...}` JSON 文档只是包装，不是事实正文：
+          -- 引用它们等于把题面回声当资料注入（L65 护栏 1）。
+          AND ltrim(CAST(o.content AS TEXT)) NOT LIKE '{%'
+        ORDER BY o.created_order;
+        """
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        for (idx, value) in binds.enumerated() {
+            try bind(stmt, Int32(idx + 1), value)
+        }
+        while try stepRowOrDone(stmt) {
+            try checkInformationScanCancellation()
+            func text(_ i: Int32) -> String {
+                sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
+            }
+            try body(SearchableObjectRow(objectID: text(0), content: text(1)))
+        }
+    }
+
+    /// 本轮提问已落成 chat 时，它在 turn ledger 里的 question_sha256 与本轮
+    /// 相同。返回这些用户消息的 rowid，供注入候选剔除回声。没有 ledger 关联
+    /// 的旧行由调用方再用内容哈希兜底。
+    func chatEchoMessageIDs(questionSHA256: String) throws -> Set<Int64> {
+        let stmt = try prepare("""
+        SELECT m.id
+        FROM chat_messages m
+        JOIN chat_turn_ledger l
+          ON l.session_id = m.session_id AND l.request_id = m.request_id
+        WHERE l.question_sha256 = ? AND m.role = 'user';
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, questionSHA256)
+        var ids = Set<Int64>()
+        while try stepRowOrDone(stmt) {
+            ids.insert(sqlite3_column_int64(stmt, 0))
+        }
+        return ids
+    }
+
+    /// 已落库消息的正文对象（跨会话）。它们也登记在检索投影里，但在注入
+    /// 排除范围（`answerReuseExclusions`）内必须和 chat 行一样被剔除，
+    /// 否则同一段回答会以 `object:` 身份重新进场。
+    ///
+    /// 这里**故意不按会话过滤**：对象是内容寻址的，同一段正文在多个会话里
+    /// 共享同一个 id。若只排本会话，那么「别的会话早已写下这段正文」的对象
+    /// 在第一次解析时是候选、等本会话也写下同一段正文后又被排除，同一个
+    /// demand id 的候选集就会随本会话历史增长而收缩（`cachedResolution` 的
+    /// 逐项相等校验会直接 503）。排除必须是内容本身的属性，不随谁在问而变。
+    func chatContentObjectIDs() throws -> Set<String> {
+        let stmt = try prepare("""
+        SELECT DISTINCT content_object_id FROM chat_messages
+        WHERE content_object_id IS NOT NULL;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        var ids = Set<String>()
+        while try stepRowOrDone(stmt) {
+            if let raw = sqlite3_column_text(stmt, 0) {
+                ids.insert(String(cString: raw))
+            }
+        }
+        return ids
+    }
+
+    /// 结算载荷是 `{"content": ...}` 的 JSON 包装；同一份事实正文按内容寻址
+    /// 另有自己的 is_objects 行。把它登记进检索投影，事实本体才可被直接检索
+    /// （migration v58 的触发器与回填都走这一条规则）。
+    @discardableResult
+    public func registerSettlementFactBody(payloadObjectID: String) throws -> Bool {
+        guard let payload = try objectRow(payloadObjectID),
+              let object = try? JSONSerialization.jsonObject(with: payload.content)
+                as? [String: Any],
+              let content = object["content"] as? String,
+              !content.isEmpty
+        else { return false }
+        let factObjectID = NativeSHA256.hexDigest(Data(content.utf8))
+        guard try objectRow(factObjectID) != nil else { return false }
+        try execBinding("""
+        INSERT OR IGNORE INTO is_search_indexed(object_rowid, object_id)
+        SELECT rowid, object_id FROM is_objects WHERE object_id = ?;
+        """) { stmt in
+            try bind(stmt, 1, factObjectID)
+        }
+        return true
+    }
+
+    /// 一次性把既有结算载荷所携带的事实正文补进检索投影。返回登记的条数；
+    /// 只登记确实存在同字节对象的那些，不制造新对象。
+    @discardableResult
+    public func backfillSettlementFactBodies() throws -> Int {
+        let stmt = try prepare("""
+        SELECT payload_object_id FROM settlements
+        WHERE payload_object_id IS NOT NULL
+          AND ifnull(validation_status, '') <> 'IS_RETRIEVAL';
+        """)
+        var payloadIDs: [String] = []
+        while try stepRowOrDone(stmt) {
+            if let raw = sqlite3_column_text(stmt, 0) {
+                payloadIDs.append(String(cString: raw))
+            }
+        }
+        sqlite3_finalize(stmt)
+        var count = 0
+        for payloadID in payloadIDs {
+            if try registerSettlementFactBody(payloadObjectID: payloadID) {
+                count += 1
+            }
+        }
+        return count
+    }
+
     /// The same rows `chatIndexRows` selects, reduced to identity and digest.
     /// A demand fingerprint built from these is byte-identical to one built
     /// from the full rows — same WHERE, same ORDER BY, same digest column — so

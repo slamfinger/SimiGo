@@ -2633,6 +2633,17 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 58 {
+            try transaction {
+                // v58：结算载荷的 JSON 包装进了检索投影，但同一份事实正文
+                // （按内容寻址的另一个 is_objects 行）没有。回填既有结算，
+                // 新结算由 insertNativeSettlementRows 调用同一条登记规则。
+                // 投影是派生物，回填不新增也不改写任何对象字节。
+                _ = try backfillSettlementFactBodies()
+                try recordMigrationRow(58, "simigo-settlement-fact-body-v58")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2672,7 +2683,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 57
+    public static let currentSchemaVersion = 58
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -4755,6 +4766,11 @@ try apply(stmt)
             at: Self.stamp(settled.settledAt))
         _ = try appendIndexEntryInTransaction(
             identity: "settlement:\(settlementID)", objectID: payloadObject)
+        // 结算载荷是 JSON 包装；同一份事实正文按内容寻址另有对象。登记它，
+        // 事实本体才能被检索到（与 migration v58 的回填规则相同）。
+        if (validationStatusOverride ?? settled.trace.validationStatus) != "IS_RETRIEVAL" {
+            _ = try registerSettlementFactBody(payloadObjectID: payloadObject)
+        }
         for ct in settled.trace.constraintChecks {
             try execBinding("INSERT INTO settlement_bindings(settlement_id, name, value_digest, source_root_id, source_file_id) VALUES(?,?,?,?,?);") { stmt in
                 try bind(stmt, 1, settlementID)

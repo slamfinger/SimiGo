@@ -849,6 +849,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RefusalSideEffectTests.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalQuerySemanticsTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalQuerySemanticsTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementAuthorityTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementAuthorityTests.swift"
     },
