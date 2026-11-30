@@ -1395,10 +1395,13 @@ extension HTTPServer {
                 triggerChars: triggerChars,
                 triggerTurns: triggerTurns,
                 policy: triggerPolicy)
-            // No checkpoint yet: render the original append-only raw history
-            // (OFF-arm shape) so the engine reuses its prefix; the first
-            // checkpoint pays one bounded cold rebuild.
-            guard boundary > 0 else { return nil }
+            // No checkpoint yet used to mean "render the raw history and
+            // substitute nothing". That gate made digest replacement
+            // unreachable for every session shorter than one checkpoint —
+            // measured on the real device 2026-12-01: nine turns of traffic,
+            // zero DIGEST_SPAN until t10. Owner 2026-12-01: 门拆掉. Below a
+            // checkpoint we now fall through to the per-turn chain, which folds
+            // in place: same element count, same roles, stable head prefix.
             let split = max(0, boundary - keep)
             if split > 0 {
                 // Only rounds that produced something are worth a brief; a
@@ -1431,18 +1434,24 @@ extension HTTPServer {
                     foldTurn(turn, header: digestHeader(turn))
                 }
             }
-            RuntimeTraceLogger.shared.trace(
-                "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                    + "compacted t1..t\(boundary) keep=\(keep) covered=\(covered)")
+            if boundary > 0 {
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
+                        + "compacted t1..t\(boundary) keep=\(keep) covered=\(covered)")
+            }
             if covered < runHeads.count {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                         + "partial covered=\(covered)/\(runHeads.count)")
             }
-            return renderedInPlace(
-                sessionID: sessionID, prefixEnd: genuineStarts[0],
-                replacements: replacements,
-                needIndex: needIndex, messages: messages)
+            // 门拆掉: a checkpoint renders here; before one we fall through to
+            // the per-turn chain instead of returning the untouched history.
+            if boundary > 0 {
+                return renderedInPlace(
+                    sessionID: sessionID, prefixEnd: genuineStarts[0],
+                    replacements: replacements,
+                    needIndex: needIndex, messages: messages)
+            }
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
         for turn in 1...covered { foldTurn(turn, header: digestHeader(turn)) }

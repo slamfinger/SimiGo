@@ -1855,7 +1855,11 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     /// raw history (OFF-arm shape) so the engine reuses its prefix — compaction
     /// is triggered, not per-turn. keep=2, turn checkpoint=8, 4 settled turns =>
     /// eligible=2 < 8 => no checkpoint => no brief/digest substitution.
-    func testCompactionBeforeCheckpointKeepsAppendOnlyRaw() async throws {
+    /// Owner 2026-12-01: 门拆掉. Before a checkpoint there is no brief to write,
+    /// but the per-turn chain still folds in place — the old behaviour (render
+    /// the raw history, substitute nothing) made digest replacement unreachable
+    /// for any session shorter than one checkpoint.
+    func testBeforeCheckpointFoldsInPlaceWithoutBrief() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_KEEP", "2", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS", "8", 1)
@@ -1887,8 +1891,15 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             let rendered = self.renderedTexts(self.stub.messages)
             XCTAssertEqual(rendered.first, "DIGEST-SPIKE-TRUNK-SYSTEM")
             XCTAssertTrue(rendered.last?.hasPrefix("Q5-K") == true)
-            XCTAssertFalse(rendered.contains { $0.contains("[Compacted") }, "no checkpoint yet")
-            XCTAssertFalse(rendered.contains { $0.contains("[Earlier turn") }, "append-only raw")
+            // The consumption contract quotes the brief header while explaining
+            // it, so match the header as an element *start*, not as a substring.
+            XCTAssertFalse(
+                rendered.contains { $0.hasPrefix("[Compacted turns") },
+                "no checkpoint yet")
+            XCTAssertEqual(rendered.count, 10, "the client's array keeps its shape")
+            XCTAssertTrue(
+                rendered.contains { $0.contains("[Earlier turn") },
+                "below a checkpoint the per-turn chain still folds in place")
         }
     }
 
