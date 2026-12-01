@@ -3742,6 +3742,22 @@ extension HTTPServer {
             }
         }
 
+        // `thinking` is a provider-shaped hint (`{"type":"enabled"}`). A cloud
+        // route forwards `reasoning_effort`, never `thinking`, so an arriving
+        // hint is not honoured — say that out loud instead of dropping it in
+        // silence (external review 2026-12-02, note 17A7470E asks exactly
+        // this). Deliberately NOT a rejection: ZCode sends it every turn and
+        // the local managed engine has its own two-state switch; refusing it
+        // in admission is the gate that produced the 12-02 400.
+        if json["thinking"] != nil,
+           config.requestedModelID?.hasPrefix("cloud:") == true {
+            Self.traceResponsesReasoning(
+                requested: "thinking",
+                applied: nil,
+                disposition: .unsupported,
+                route: config.requestedModelID ?? "-")
+        }
+
         return (
             identity.agentId,
             identity.sessionId,

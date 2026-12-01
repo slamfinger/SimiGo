@@ -1248,6 +1248,8 @@ extension HTTPServer {
                 reason: "SIMGIO_CROSS_ORIGIN_REQUEST_DENIED")
         }
         var request = request
+        // Bind the route once, here, so any downstream rejection can name it.
+        context.bindRequestLine("\(request.method) \(request.path)")
         // Establish the shared API/MCP Client identity before LOCALB rebuilds
         // the signed request from its allowlisted headers. LOCALB remains a
         // separate request-permission check and never selects client_id.

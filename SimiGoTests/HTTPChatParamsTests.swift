@@ -519,6 +519,32 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
     }
 
+    /// `thinking` is never forwarded on a cloud route. Dropping it without a
+    /// word is what the external review called a defect (note 17A7470E item a):
+    /// the hint is admitted, not honoured, and the trace must say so instead of
+    /// staying silent.
+    func testChatThinkingHintIsAdmittedAndReportedNotForwarded() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+
+        let thinkingOnly = try XCTUnwrap(server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "thinking only"]],
+            "thinking": ["type": "enabled"],
+        ]))
+        XCTAssertNil(thinkingOnly.5.reasoningEffort)
+
+        let line = HTTPServer.responsesReasoningTraceLine(
+            requested: "thinking",
+            applied: nil,
+            disposition: .unsupported,
+            route: "cloud:reasoning-model")
+        XCTAssertTrue(line.contains("requested=thinking"))
+        XCTAssertTrue(line.contains("applied=-"))
+        XCTAssertTrue(line.contains("disposition=unsupported"))
+    }
+
     private final class GenerationCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
