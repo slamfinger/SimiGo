@@ -306,6 +306,19 @@ final class HTTPChatParamsTests: XCTestCase {
             request[field] = value
             XCTAssertNil(server.parseChatParams(request), field)
         }
+
+        // Explicit contradiction, not a value judgement: no effort but think
+        // anyway. Refused rather than resolved by a silent winner.
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "reasoning_effort": "none",
+            "enable_thinking": true,
+        ]))
+        XCTAssertNil(server.parseChatParams([
+            "messages": messages["messages"]!,
+            "reasoning": ["effort": "none"],
+            "enable_thinking": true,
+        ]))
     }
 
     func testStreamOptionsAreValidated() {

@@ -3622,6 +3622,14 @@ extension HTTPServer {
         if let thinking = json["thinking"], !(thinking is [String: Any]) {
             return false
         }
+        // One pair is not a value judgement but a contradiction: "no effort"
+        // and "think anyway" at the same time. Refuse it instead of silently
+        // picking a winner downstream (external review 2026-12-02, D28975C5).
+        let effortTier = (json["reasoning_effort"] as? String)
+            ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
+        if effortTier == "none", json["enable_thinking"] as? Bool == true {
+            return false
+        }
         return true
     }
 
