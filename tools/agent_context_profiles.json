@@ -19,11 +19,12 @@
       "env_prefixes": [
         "<system-reminder>"
       ],
-      "shape": "system, 5x system-reminder(user), q",
-      "prefix": "1 条 system / 5927 字符",
-      "evidence": "2026-11-29 /tmp/simigo_l57_zcode_request.json（单请求，probe）",
-      "verified": "probe-single-request",
-      "note": "含 Today's date 与模型名两条每日/每机变化块，替换收益大；两轮 sha 比对待做"
+      "shape": "system + 5–7 条 <system-reminder>(user，11-24 实测 7 条 ~21.8KB) + 轮界 user 问句 + 轮内 assistant(tool_calls)/tool 结果；慢 TTFT 时追加 idle nudge(user，纯 envelope)",
+      "prefix": "8 条 / 27717 字符（system 5927 + 7 条 reminder 21790），每请求重发（11-24 实测）",
+      "scaffolding": "tools 63 个 / 69535 字节，随请求固定发送",
+      "evidence": "2026-11-24 prompt_dump_6853b4.json（20 条数组 + 63 tools）；2026-12-01 01:54–02:08 build30 会话 44c093fc 三轮实证 gate=1 anchored 1→2 covered 1→2，note:status:1114388D",
+      "verified": "three-round-live",
+      "note": "7 条 reminder 在首个问句之前，属 trunk gap，保持原文不折；idle nudge 在问句之后，envelopeStripped 为空，不作锚点，下一请求随轮折成指针。digest 省的是答复与工具读数历史；固定脚手架（tools 69.5KB + reminder 21.8KB）占大头，答案省量相对小。"
     },
     {
       "agent": "qoder",
