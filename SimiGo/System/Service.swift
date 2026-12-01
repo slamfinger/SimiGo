@@ -662,20 +662,40 @@ public final class Service: ObservableObject {
             cloudAPIRoutes.install(nil)
             return
         }
-        do {
-            try profile.validate()
-            guard let apiKey = try CloudAPIKeychainStore.shared.read(
-                credentialID: profile.credentialID) else {
-                cloudAPIRoutes.install(nil)
-                Self.log("Cloud API profile has no Keychain credential; route disabled.", level: .warning)
-                return
-            }
-            let provider = try CloudAPIGenerationProvider(profile: profile, apiKey: apiKey)
-            cloudAPIRoutes.install(provider)
-            Self.log("[CLOUD_ROUTE] enabled id=\(provider.routeModelID) provider=\(provider.providerModelID)")
-        } catch {
+        // 读 Keychain 可能弹系统授权框。这一句原来在 Service.init() 的同步路径上，
+        // 于是 applicationDidFinishLaunching 会停在这里等一个人点「允许」——
+        // app 的 HTTP 服务、数据库、菜单栏全都起不来，而日志里一个字都没有。
+        // 路由装配本身是惰性的（HTTPServer 实时读 registry），晚一轮 runloop
+        // 完成结果完全相同，但启动不再依赖一个需要人干预的对话框。
+        if (try? profile.validate()) == nil {
             cloudAPIRoutes.install(nil)
-            Self.log("Cloud API route unavailable: \(error.localizedDescription)", level: .warning)
+            Self.log("Cloud API route unavailable: profile failed validation", level: .warning)
+            return
+        }
+        let credentialID = profile.credentialID
+        DispatchQueue.global(qos: .utility).async {
+            let read = Result {
+                try CloudAPIKeychainStore.shared.read(credentialID: credentialID)
+            }
+            DispatchQueue.main.async {
+                switch read {
+                case .failure(let error):
+                    self.cloudAPIRoutes.install(nil)
+                    Self.log("Cloud API route unavailable: \(error.localizedDescription)", level: .warning)
+                case .success(nil):
+                    self.cloudAPIRoutes.install(nil)
+                    Self.log("Cloud API profile has no Keychain credential; route disabled.", level: .warning)
+                case .success(let apiKey?):
+                    do {
+                        let provider = try CloudAPIGenerationProvider(profile: profile, apiKey: apiKey)
+                        self.cloudAPIRoutes.install(provider)
+                        Self.log("[CLOUD_ROUTE] enabled id=\(provider.routeModelID) provider=\(provider.providerModelID)")
+                    } catch {
+                        self.cloudAPIRoutes.install(nil)
+                        Self.log("Cloud API route unavailable: \(error.localizedDescription)", level: .warning)
+                    }
+                }
+            }
         }
     }
 

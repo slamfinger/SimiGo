@@ -158,7 +158,7 @@ extension HTTPServer {
             var arguments: [String: Any] = ["kind": kind]
             if let section { arguments["section"] = section }
             if let query { arguments["query"] = query }
-            let read = try HTTPServerMCP.runMCPTool(
+            let read = try HTTPServer.runMCPTool(
                 name: "simigo_project_brief",
                 arguments: arguments,
                 clientIdentityID: scope)
@@ -252,7 +252,7 @@ extension HTTPServer {
         }
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let result = try HTTPServerMCP.runMCPTool(
+            let result = try HTTPServer.runMCPTool(
                 name: "simigo_project_note",
                 arguments: arguments,
                 clientIdentityID: scope)
@@ -286,7 +286,7 @@ extension HTTPServer {
         }
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let result = try HTTPServerMCP.runMCPTool(
+            let result = try HTTPServer.runMCPTool(
                 name: "simigo_chat_round",
                 arguments: arguments,
                 clientIdentityID: scope)

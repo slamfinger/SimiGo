@@ -2827,7 +2827,7 @@ extension HTTPServer {
     /// 上下文——这份清单是白名单，不是 kind 全集的投影。
     /// `digest` 也在这里：它已经随每次握手交付，读不到才是怪事，而且分客户端
     /// 存了几份，只有让它可读才谈得上「看各自的那份 / 看全部的」。
-    private static let readableProjectKinds: Set<String> = [
+    static let readableProjectKinds: Set<String> = [
         "brief", "contract", "digest",
     ]
 

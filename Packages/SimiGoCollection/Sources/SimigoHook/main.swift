@@ -848,10 +848,6 @@ func runSessionEnd() {
     }
 
     var seen = loadEndSeen()
-    let seenRids = Set((seen[sid] ?? []).compactMap { $0.first })
-    let seenHashes = Set((seen[sid] ?? []).compactMap {
-        $0.count > 1 ? $0[1] : nil
-    })
     // 序号按「已完成轮」数，不能按段落数：被打断的段落没有 task_complete，
     // 也不产生交付正文，但它照样占一个 task_started。
     var ordinal: [Int: Int] = [:]
@@ -864,12 +860,13 @@ func runSessionEnd() {
     var posted: [[String]] = []
     for turn in todo {
         let hash = String(normalize(turn.assistant).prefix(200))
-        if seenHashes.contains(hash) { continue }
         guard let offset = read.turns.firstIndex(where: {
             $0.assistant == turn.assistant && $0.users == turn.users
         }), let index = ordinal[offset], index > 0
         else { continue }
-        if seenRids.contains("t\(index)") { continue }
+        // 这里不能拿「我以前写过」当证据：状态文件记的是一次自述，假绿过一次
+        // 就会永久跳过。是否已存在由 classify 对着库里的正文判断；重复提交由
+        // (session, request_id) 的幂等兜住。状态文件只用来少打日志。
         let (sent, requestID) = postRound(
             sid: sid, index: index,
             user: turn.users.joined(separator: "\n\n"),
