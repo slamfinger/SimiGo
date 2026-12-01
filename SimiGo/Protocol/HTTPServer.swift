@@ -2124,6 +2124,9 @@ public final class HTTPServer: @unchecked Sendable {
              ("POST", "/v1/simigo/roots"),
              ("POST", "/v1/simigo/is/reconcile"),
              ("POST", "/v1/simigo/is/declare-reuse"),
+             // 产品自己的钩子写 IS：笔记与轮次都是 SRS 写入，与 MCP 同一条权限。
+             ("POST", "/v1/simigo/notes"),
+             ("POST", "/v1/simigo/chats/rounds"),
              ("POST", "/mcp"), ("GET", "/mcp"):
             return .protected(permission: .srsWrite)
         case ("POST", "/v1/chat/completions"),
