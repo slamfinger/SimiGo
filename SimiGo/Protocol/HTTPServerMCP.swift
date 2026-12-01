@@ -224,12 +224,12 @@ extension HTTPServer {
         isLocalMCPEndpoint(endpoint) || isTLS
     }
 
-    private static let ownerOnlyMCPToolNames: Set<String> = [
+    private static let ownerOnlyMCPToolNames: Set<String> = Set([
         "simigo_is_status",
         "simigo_roots_list",
         "simigo_root_register",
         "simigo_is_reconcile",
-    ]
+    ]).union(reviewChannelToolNames)
 
     private static func isOwnerOnlyMCPTool(_ name: String) -> Bool {
         ownerOnlyMCPToolNames.contains(name)
@@ -446,6 +446,10 @@ extension HTTPServer {
     ]
 
     static var mcpToolDefinitions: [[String: Any]] {
+        mcpToolDefinitionsBase + reviewChannelToolDefinitions
+    }
+
+    private static var mcpToolDefinitionsBase: [[String: Any]] {
         [
             [
                 "name": "simigo_is_search",
@@ -1220,6 +1224,10 @@ extension HTTPServer {
         databaseURL: URL = ManagedPaths.databaseURL,
         clientIdentityID: String? = ESISDatabase.ownerNamespace
     ) throws -> [String: Any] {
+        if reviewChannelToolNames.contains(name) {
+            return try runReviewChannelTool(
+                name: name, arguments: arguments, databaseURL: databaseURL)
+        }
         switch name {
         case "simigo_is_search":
             return try Self.runInformationSearch(
