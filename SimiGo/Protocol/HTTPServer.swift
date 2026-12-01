@@ -3080,7 +3080,15 @@ public final class HTTPServer: @unchecked Sendable {
         errorKind: String? = nil,
         reasonCode: String? = nil
     ) {
-
+        // A rejected request used to leave no trace at all: measured
+        // 2026-12-02, ZCode's 400 was invisible in the log and the only way to
+        // find it was the client's own error string. One line, so the next
+        // rejection is diagnosable from the server side.
+        if status >= 400 {
+            RuntimeTraceLogger.shared.trace(
+                "[REJECT] status=\(status) r=\(RuntimeTraceLogger.short(context.requestId))"
+                    + " reason=\(message)")
+        }
         sendJSON(
             errorBody(
                 message: message,

@@ -486,6 +486,39 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(counter.value, 0)
     }
 
+    /// The same rule Responses already follows, now on the chat wire: a cloud
+    /// route forwards the effort tier it is given, the local engine coerces it.
+    /// ZCode sends `reasoning_effort: "max"` + `thinking` on every turn; the
+    /// chat gate refused the whole request before this (measured 2026-12-02,
+    /// 400 "Unsupported chat advisory field values").
+    func testChatReasoningEffortIsRouteScoped() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+
+        let remote = try XCTUnwrap(server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "remote max must forward"]],
+            "reasoning_effort": "max",
+            "thinking": ["type": "enabled"],
+        ]))
+        XCTAssertEqual(remote.5.reasoningEffort, "max")
+
+        // The provider owns that enum; an unknown tier still passes through.
+        let passthrough = try XCTUnwrap(server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "unknown tier"]],
+            "reasoning_effort": "turbo",
+        ]))
+        XCTAssertEqual(passthrough.5.reasoningEffort, "turbo")
+
+        // Local keeps the refusal: the managed engine has no effort knob.
+        XCTAssertNil(server.parseChatParams([
+            "messages": [["role": "user", "content": "local high"]],
+            "reasoning_effort": "high",
+        ]))
+    }
+
     private final class GenerationCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
