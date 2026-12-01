@@ -1359,8 +1359,11 @@ extension HTTPServer {
         var replacements: [Int: String] = [:]
         // Fold one turn in place: the question stays, everything after it up to
         // the next question becomes a pointer, and the last element carries the
-        // digest. A round with no reply has no header — its tool noise still
-        // folds away, but nothing claims a summary that does not exist.
+        // digest. A round with no reply has no digest, so it is NOT folded: its
+        // tool bytes stay raw. Folding it would replace a whole agent turn with
+        // a pointer that summarises nothing, which is deletion, not compaction —
+        // measured on real codex traffic 2026-12-01 (empty digest, covered, no
+        // DIGEST_SPAN, history_folded stuck at 1 while the raw tail kept growing).
         func foldTurn(_ turn: Int, header: String?) {
             let head = runHeads[turn - 1]
             let start = genuineStarts[turn - 1]
@@ -1369,6 +1372,11 @@ extension HTTPServer {
             let pointer = "[Earlier turn t\(head)]"
             for index in (start + 1)..<end { replacements[index] = pointer }
             if let header { replacements[end - 1] = header }
+        }
+        /// Empty digest = nothing to stand in for the turn. Keep it raw.
+        func hasDigest(_ turn: Int) -> Bool {
+            guard let text = byIndex[runHeads[turn - 1]] else { return false }
+            return !text.isEmpty
         }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
@@ -1447,7 +1455,9 @@ extension HTTPServer {
                 // The compacted range folds to pointers and its brief takes the
                 // last slot that range owns, so nothing is inserted or cut: the
                 // array the client sent keeps its shape at every depth.
-                for turn in 1...split { foldTurn(turn, header: nil) }
+                for turn in 1...split where hasDigest(turn) {
+                    foldTurn(turn, header: nil)
+                }
                 let end = spanEnd(after: split)
                 if let brief, end > genuineStarts[split - 1] + 1 {
                     replacements[end - 1] = "[Compacted turns t1..t\(split) brief] \(brief)"
@@ -1455,7 +1465,8 @@ extension HTTPServer {
             }
             if boundary > split {
                 for turn in (split + 1)...boundary {
-                    foldTurn(turn, header: digestHeader(turn))
+                    guard let header = digestHeader(turn) else { continue }
+                    foldTurn(turn, header: header)
                 }
             }
             if boundary > 0 {
@@ -1478,7 +1489,10 @@ extension HTTPServer {
             }
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
-        for turn in 1...covered { foldTurn(turn, header: digestHeader(turn)) }
+        for turn in 1...covered {
+            guard let header = digestHeader(turn) else { continue }
+            foldTurn(turn, header: header)
+        }
         if covered < runHeads.count {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "

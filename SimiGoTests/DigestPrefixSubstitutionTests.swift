@@ -1201,6 +1201,28 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
+    /// A round the client asked for and got nothing back from carries an EMPTY
+    /// digest row. It must not buy coverage: folding it would replace a whole
+    /// agent turn (tool reads and all) with a pointer that summarises nothing.
+    /// Measured on real codex traffic 2026-12-01 — every turn landed
+    /// `[DIGEST_NOREPLY] digest=empty`, the first turn folded to a bare pointer,
+    /// and no DIGEST_SPAN ever rendered.
+    func testEmptyDigestDoesNotFoldTheTurn() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        let session = "empty-\(UUID().uuidString)"
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-EMPTY")])
+            try self.seedDigest(session: session, turn: 1, text: "")
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-EMPTY"), self.assistant("A1-EMPTY"), self.user("Q2-EMPTY"),
+            ])
+            let rendered = self.renderedTexts(self.stub.messages)
+            XCTAssertEqual(rendered.count, 4)
+            XCTAssertEqual(rendered[2], "A1-EMPTY")
+            XCTAssertFalse(rendered.contains { $0.contains("[Earlier turn") })
+        }
+    }
+
     /// ON but the ledger knows more turns than the client history carries:
     /// the mapping is unverifiable, so the original rendering stands.
     func testLedgerHistoryMismatchFallsBack() async throws {

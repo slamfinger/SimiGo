@@ -128,6 +128,7 @@ final class CloudAPIRuntimeTests: XCTestCase {
         XCTAssertEqual(body["top_p"] as? Double, Double(config.topP))
         XCTAssertEqual(body["max_tokens"] as? Int, 321)
         XCTAssertEqual(body["tool_choice"] as? String, "required")
+        XCTAssertNil(body["reasoning_effort"])
         XCTAssertNotNil(body["messages"] as? [[String: Any]])
         XCTAssertNotNil(body["tools"] as? [[String: Any]])
 
@@ -136,6 +137,31 @@ final class CloudAPIRuntimeTests: XCTestCase {
         XCTAssertNil(body["min_p"])
         XCTAssertNil(body["repeat_penalty"])
         XCTAssertNil(body["kv_cache"])
+    }
+
+    func testRequestForwardsReasoningEffortDeterministically() throws {
+        let profile = CloudAPIProfile(
+            baseURL: "https://api.example.com/v1",
+            model: "reasoning-model")
+        var config = ModelConfig()
+        config.reasoningEffort = "high"
+        let messages = [JSONValue.any(["role": "user", "content": "hello"])]
+
+        func makeRequest() throws -> URLRequest {
+            try OpenAICompatibleClient.makeRequest(
+                profile: profile,
+                apiKey: "test-key",
+                messages: messages,
+                tools: nil,
+                config: config)
+        }
+
+        let first = try makeRequest()
+        let second = try makeRequest()
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(first.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["reasoning_effort"] as? String, "high")
+        XCTAssertEqual(first.httpBody, second.httpBody)
     }
 
     func testProfileRequiresModelName() {

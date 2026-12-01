@@ -198,6 +198,9 @@ nonisolated public struct ModelConfig: Codable, Equatable, Sendable {
     /// Request-scoped OpenAI model selector. Nil in persisted/UI model config;
     /// set by HTTPServer from the request's `model` field before dispatch.
     public var requestedModelID: String?
+    /// Request-scoped Responses reasoning tier. Forwarded to OpenAI-compatible
+    /// cloud routes as `reasoning_effort`; local runtimes ignore it.
+    public var reasoningEffort: String?
 
     nonisolated public static func fromModel(_ path: String) -> ModelConfig {
         let fm = FileManager.default
