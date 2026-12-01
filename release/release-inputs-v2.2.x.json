@@ -1293,6 +1293,10 @@
       "output": "SimiGoTests/CheckpointReconciliationEquivalenceTests.swift"
     },
     {
+      "path": "SimiGoTests/CloudAPIModelProbeTests.swift",
+      "output": "SimiGoTests/CloudAPIModelProbeTests.swift"
+    },
+    {
       "path": "SimiGoTests/CloudAPIRuntimeTests.swift",
       "output": "SimiGoTests/CloudAPIRuntimeTests.swift"
     },
@@ -1491,6 +1495,10 @@
     {
       "path": "SimiGoTests/MessagesConversionEquivalenceTests.swift",
       "output": "SimiGoTests/MessagesConversionEquivalenceTests.swift"
+    },
+    {
+      "path": "SimiGoTests/ModelHubCatalogRootsTests.swift",
+      "output": "SimiGoTests/ModelHubCatalogRootsTests.swift"
     },
     {
       "path": "SimiGoTests/ModelsBootstrapHTTPTests.swift",
