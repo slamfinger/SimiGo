@@ -66,6 +66,16 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             generateHandler: { requestId, _, _, _, messages, tools, config, onChunk, onToolCall, onReasoning in
                 guard let requestedModelID = config.requestedModelID,
                       cloudRoutes.contains(modelID: requestedModelID) else {
+                    // Name the model that was asked for and the one door that
+                    // can make it runnable: a local pick is a switch, and this
+                    // host holds no engine.
+                    if let requestedModelID = config.requestedModelID,
+                       ModelHubCatalog.plan(for: requestedModelID) != nil {
+                        throw ServiceError.backendNotAvailable(
+                            "模型 \(requestedModelID) 尚未加载："
+                                + "POST /v1/simigo/models/load {\"id\":\"\(requestedModelID)\"}，"
+                                + "等 GET /v1/models 里它变成 loaded 再重试（换引擎要一次冷 prefill）")
+                    }
                     return try await Self.unsupportedGenerate(
                         requestId: requestId, agentId: nil, sessionId: "",
                         logicalBranchId: "main", messages: messages, tools: tools,
@@ -87,7 +97,9 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             checkHealthHandler: { [weak self] in
                 await self?.checkHealth() ?? false
             },
-            additionalModelEntriesProvider: { cloudRoutes.modelEntries },
+            additionalModelEntriesProvider: {
+                cloudRoutes.modelEntries + ModelHubCatalog.entries()
+            },
             cancelGenerationHandler: { requestId in
                 cloudRoutes.cancel(requestId: requestId)
             }

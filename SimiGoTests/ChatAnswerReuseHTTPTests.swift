@@ -32,8 +32,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
     private var modelPath: String!
     private var host: LOCALBAuthorizedE2E.Host!
     private var stub: Stub!
-    private var previousLocalModelAvailableForTesting: Bool?
-    private var previousLocalInferenceBusyForTesting: Bool?
 
     private final class Stub: @unchecked Sendable {
         private let lock = NSLock()
@@ -87,10 +85,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         XCTAssertTrue(
             ManagedPaths.databaseURL.path.hasPrefix(isolationRoot.path),
             "authoritative store resolves outside the isolation root")
-        previousLocalModelAvailableForTesting = TurnDigestScheduler.localModelAvailableForTesting
-        previousLocalInferenceBusyForTesting = TurnDigestScheduler.localInferenceBusyForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = true
-        TurnDigestScheduler.localInferenceBusyForTesting = false
         try DigestSchedulerTestGuard.install()
 
         let dir = FileManager.default.temporaryDirectory
@@ -109,8 +103,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
 
     override func tearDown() async throws {
         try await DigestSchedulerTestGuard.tearDown()
-        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailableForTesting
-        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusyForTesting
         if let modelPath { try? FileManager.default.removeItem(atPath: modelPath) }
         stub = nil
         host = nil
@@ -380,15 +372,21 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertEqual(outcome.status, 500,
                            "a generated answer without its ES/IS commit must not return success")
             XCTAssertEqual(outcome.generate, 1)
-            XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 1,
-                           "only the pending user row may remain after the failed answer commit")
+            // The round is recorded now, not whenever a retry happens to arrive:
+            // the empty assistant row pairs the question and the ledger advances
+            // (owner 2026-12-01: 无回复轮照旧落账，digest 写空串). What must not
+            // be there is the generated answer — nothing settled it.
+            XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 2,
+                           "the user row plus the empty no-reply row, and nothing else")
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore + 1,
                            "only the IS retrieval settlement may remain")
             XCTAssertEqual(try db.count("information_advancements"), advancementsBefore)
-            XCTAssertFalse(try db.chatIndexRows(sessionIDs: [session]).contains {
-                $0.role == "assistant"
-            })
+            let assistantRows = try db.chatIndexRows(sessionIDs: [session])
+                .filter { $0.role == "assistant" }
+            XCTAssertEqual(assistantRows.count, 1, "the no-reply round is one row")
+            XCTAssertTrue(assistantRows.allSatisfy { $0.content.isEmpty },
+                          "the generated answer must not be persisted without its ES/IS commit")
         }
     }
 
@@ -422,13 +420,17 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertFalse(body.contains("response.completed"),
                            "a result without its ES/IS commit must not be reported as completed")
             XCTAssertEqual(outcome.generate, 1)
-            XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 1)
+            // Same rule as the chat twin above: the round is recorded with an
+            // empty answer, and the generated text is not persisted.
+            XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 2)
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore + 1)
             XCTAssertEqual(try db.count("information_advancements"), advancementsBefore)
-            XCTAssertFalse(try db.chatIndexRows(sessionIDs: [session]).contains {
-                $0.role == "assistant"
-            })
+            let assistantRows = try db.chatIndexRows(sessionIDs: [session])
+                .filter { $0.role == "assistant" }
+            XCTAssertEqual(assistantRows.count, 1, "the no-reply round is one row")
+            XCTAssertTrue(assistantRows.allSatisfy { $0.content.isEmpty },
+                          "the generated answer must not be persisted without its ES/IS commit")
         }
     }
 
@@ -937,6 +939,9 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertFalse(chatPrompt.contains("OLD-ASSISTANT-HISTORY-CHAT"), chatPrompt)
             XCTAssertFalse(chatPrompt.contains("CHAT-OLD-QUESTION-1"), chatPrompt)
             XCTAssertFalse(chatPrompt.contains("CHAT-OLD-QUESTION-2"), chatPrompt)
+            XCTAssertEqual(
+                stub!.lastMessages.count, 4,
+                "the IS-only render must keep the client's element count")
 
             for question in ["RESPONSES-OLD-QUESTION-1", "RESPONSES-OLD-QUESTION-2"] {
                 let outcome = try await dispatchResponses(

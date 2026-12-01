@@ -134,12 +134,11 @@ public final class RequestBudgetController: @unchecked Sendable {
 
     public static let shared = RequestBudgetController()
 
-    /// ADR 2026-10-30：prefill 时长不再作为准入条件。判定、estMs 与样本
-    /// 仍然计算并 trace（观测用途），但没有任何请求会因此被拒绝。
-    /// 这不代表 W4 问题「已修复」：原规格被 owner 裁定撤销（路线错误），
-    /// #138 的样本污染仍是独立未关闭项。
-    public static let admissionEnforcementEnabled = false
-
+    /// owner 2026-12-01：预算门没有意义，拆掉。prefill 时长不再是准入条件，
+    /// 也没有「撤回的拒绝」这回事——503 路径、`gate=withdrawn` 记账和
+    /// `enforced=0` 后缀都已删除。判定、estMs 与样本仍计算并 trace，只作读数。
+    /// 未关闭项：它算不出内存池已证明的前缀与检查点恢复，#138 的样本污染
+    /// 也仍在——这些是读数可信度问题，不再是准入问题。
     private struct RateKey: Hashable {
         let identity: RequestBudgetIdentity
         let bucket: String

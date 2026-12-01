@@ -788,12 +788,11 @@ final class RequestBudgetGateHTTPTests: XCTestCase {
         ]
     }
 
-    // MARK: Observation-only admission (ADR 2026-10-30)
+    // MARK: Observation only, no gate (owner 2026-12-01: 预算门没有意义)
 
     // The verdict is still taken at the same place (after IS injection, before
-    // any SSE head or model work) with the same inputs, but admission no longer
-    // consults it: `RequestBudgetController.admissionEnforcementEnabled` is
-    // false, so a reject verdict is an observation, never a 503.
+    // any SSE head or model work) with the same inputs, but nothing consults
+    // it: a reject verdict is a trace reading, never a 503.
 
     @MainActor
     func testStreamingChatRejectVerdictIsObservedAndAdmitted() async throws {

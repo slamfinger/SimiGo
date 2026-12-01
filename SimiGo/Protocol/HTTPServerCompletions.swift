@@ -112,9 +112,9 @@ extension HTTPServer {
         ) = parsed
         let requestModelID = config.requestedModelID ?? modelId
 
-        // W4/A: text completions carry no information turn, so the verdict runs
+        // Text completions carry no information turn, so the observation runs
         // straight after parsing and before any SSE head or model work.
-        if await rejectOnRequestBudget(
+        await observeRequestBudget(
             messages: messages,
             tools: nil,
             config: config,
@@ -123,9 +123,7 @@ extension HTTPServer {
             logicalBranchId: logicalBranchId,
             headers: headers,
             context: context
-        ) {
-            return
-        }
+        )
 
         var isSuccess = false
         var failureReason: String?
@@ -453,8 +451,8 @@ extension HTTPServer {
         ) = parsed
         let requestModelID = config.requestedModelID ?? modelId
 
-        // W4/A: same gate as the streaming path, before lifecycle/generation.
-        if await rejectOnRequestBudget(
+        // Same observation as the streaming path, before lifecycle/generation.
+        await observeRequestBudget(
             messages: messages,
             tools: nil,
             config: config,
@@ -463,9 +461,7 @@ extension HTTPServer {
             logicalBranchId: logicalBranchId,
             headers: headers,
             context: context
-        ) {
-            return
-        }
+        )
 
         var isSuccess = false
         var failureReason: String?

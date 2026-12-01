@@ -25,6 +25,14 @@ public enum ServiceError: LocalizedError, Sendable {
 
 // MARK: - Global Shared Process Helpers
 
+/// The one entry point to a local-model switch, callable from outside the main
+/// actor (the HTTP door runs off it). It only forwards to the owner; the
+/// arbitration itself stays in `Service.loadHubModel(id:)`.
+@MainActor
+public func loadLocalModel(id: String) async throws -> String {
+    try await Service.shared.loadHubModel(id: id)
+}
+
 nonisolated private func runShell(_ command: String) async -> String {
     await Task.detached(priority: .utility) {
         let task = Process()
@@ -640,6 +648,11 @@ public final class Service: ObservableObject {
 
         inferenceNode = InferenceNodeConfiguration.shared
         refreshCloudAPIProvider()
+        // The protocol layer asks for a load by id and never learns what an
+        // engine is; this closure is the whole of that knowledge it can reach.
+        ModelArbitration.load = { id in
+            try await loadLocalModel(id: id)
+        }
     }
 
     /// Rebuild the Cloud API provider without replacing the active listener or
@@ -865,7 +878,7 @@ public final class Service: ObservableObject {
 
     // MARK: Start
 
-    public func start(path: String) async {
+    public func start(path: String, loadingID: String? = nil) async {
         guard !isStarting, !isRestarting else {
             Self.log("⚠️ 服务正在启动或重启中，忽略重复启动请求", level: .warning)
             return
@@ -874,7 +887,42 @@ public final class Service: ObservableObject {
         isStarting = true
         defer { isStarting = false }
 
-        await internalStart(path: path)
+        await internalStart(path: path, loadingID: loadingID)
+    }
+
+    /// 按 `/v1/models` 里的 id 装载本地模型——选择、卸载旧的、起新的，只有这
+    /// 一条路径。仲裁因此不是调用方的自觉：engine 由快照决定（GGUF 只能给
+    /// llama.cpp，量化 config 只能给 MLX），旧引擎先停干净再起新的，两个引擎
+    /// 永不同时在。代价是一次冷 prefill（物理事实），`[ENGINE]` 记这笔账。
+    ///
+    /// 幂等：已经就是它在服务时直接返回，不白付一次冷 prefill。
+    @discardableResult
+    public func loadHubModel(id: String) async throws -> String {
+        guard let plan = ModelHubCatalog.plan(for: id) else {
+            throw ServiceError.backendNotAvailable(
+                "\(id)：本机 HF hub 缓存里没有可装载的快照"
+                    + "（缺权重文件，或无法判定该用哪个引擎）")
+        }
+        let kind: ModelKind = plan.engine == "llama" ? .gguf : .mlx
+        if isRunning, hostMode == .model, !isStarting,
+           modelPath == plan.path, ModelArbitration.current.loaded == id {
+            return "loaded"
+        }
+        let from = hostMode == .model ? modelName(from: modelPath) : "none"
+        Self.log(
+            "[ENGINE] switch from=\(from) to=\(id) engine=\(plan.engine) "
+                + "cold_prefill=required")
+        backendSelection = kind == .gguf ? .llamaCpp : .mlx
+        selectModel(plan.path)
+        await start(path: plan.path, loadingID: id)
+        // `start` refuses to run twice, so a second switch accepted while this
+        // one is in flight comes back here with the *other* model serving (or
+        // nothing serving). Reporting "loaded" then would be a lie; there is one
+        // switch at a time, and the caller waits for `GET /v1/models`.
+        guard isRunning, hostMode == .model, ModelArbitration.current.loaded == id else {
+            throw ServiceError.backendNotAvailable(status)
+        }
+        return "loaded"
     }
 
     public func startSelected() async {
@@ -1051,18 +1099,24 @@ public final class Service: ObservableObject {
         }
     }
 
-    private func internalStart(path: String) async {
+    /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
+    /// only thing that lets the discovery list say "loading" instead of
+    /// "on_disk" while the engines hand over — see `ModelArbitration`.
+    private func internalStart(path: String, loadingID: String? = nil) async {
         if isRunning || runtimeState.withLock({ $0 != nil }) {
             Self.log("🔄 检测到旧模型在运行，自动卸载旧模型...", level: .warning)
             await stop()
+            ModelArbitration.stopServing()
         }
 
         guard !path.isEmpty else {
+            ModelArbitration.fail()
             await fallBackToInformationSpaceHost(after: "路径为空")
             return
         }
 
         guard FileManager.default.fileExists(atPath: path) else {
+            ModelArbitration.fail()
             await fallBackToInformationSpaceHost(after: "模型文件不存在：\(path)")
             return
         }
@@ -1075,6 +1129,13 @@ public final class Service: ObservableObject {
 
         let info = ModelDetector.detect(path: path)
         backendKind = info.kind
+
+        // The switch was accepted for this id: from here on the list says
+        // `loading` until the runtime is serving or the attempt is abandoned.
+        if let loadingID {
+            ModelArbitration.begin(
+                loading: loadingID, engine: info.kind == .gguf ? "llama" : "mlx")
+        }
 
         let expectedKind: ModelKind
         switch backendSelection {
@@ -1143,6 +1204,17 @@ public final class Service: ObservableObject {
                 model: modelName(from: info.path),
                 enginePort: (runtime as? ManagedGGUFRuntime)?.enginePort)
             Self.log("[READY] \(node.apiBaseURLString)")
+            let servingEngine = info.kind == .gguf ? "llama" : "mlx"
+            ModelArbitration.settle(
+                loaded: loadingID ?? ModelHubCatalog.id(forPath: path)
+                    ?? modelName(from: info.path),
+                engine: servingEngine)
+            // 换模型 / 换引擎 = 一次冷 prefill。这是物理事实（权重换了、前缀
+            // 池清了），不是缺陷，也不进 digest 折叠的账：记在这里，好让
+            // 「这一轮的冷」与「摘要没折」永远是两件事。
+            Self.log(
+                "[ENGINE] ready engine=\(servingEngine) model=\(modelName(from: info.path)) "
+                    + "exclusive=1 cold_prefill=paid")
 
             if info.kind == .gguf {
                 let environment = ProcessInfo.processInfo.environment
@@ -1178,6 +1250,9 @@ public final class Service: ObservableObject {
     /// 模型缺席（用户停下、或启动失败）时，MCP 与 IS 读写接口都要继续可用。
     /// 状态里保留失败原因，免得"运行中"掩盖"模型没起来"。
     private func fallBackToInformationSpaceHost(after reason: String) async {
+        // Nothing is serving after this point, and the discovery list must not
+        // keep claiming one is.
+        ModelArbitration.fail()
         Self.log("↩️ 模型未启动，回落到信息空间服务：\(reason)", level: .warning)
         await internalStartInformationSpaceService()
         if hostMode == .informationSpace {
@@ -1247,6 +1322,10 @@ public final class Service: ObservableObject {
         hostMode = .idle
         backendKind = nil
         status = "已停止"
+        // No engine is serving this listener any more; the list must say so.
+        // A switch that is still in flight re-states `loading` right after this
+        // call (internalStart begins it only once the old runtime is gone).
+        ModelArbitration.forget()
         RuntimeStateReporter.shared.clearContext()
 
         if wasRunning {

@@ -122,6 +122,9 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
             "max_tokens": config.maxTokens,
             "presence_penalty": config.presencePenalty,
         ]
+        if let effort = config.reasoningEffort {
+            body["reasoning_effort"] = effort
+        }
         if let tools, !tools.isEmpty {
             body["tools"] = tools.map { $0.toAny() }
         }
@@ -168,6 +171,13 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
             throw Failure.nonHTTPResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if let effort = config.reasoningEffort {
+                HTTPServer.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "reasoning_effort=\(effort)",
+                    disposition: .failed,
+                    route: "cloud:\(profile.model)")
+            }
             throw Failure.upstreamStatus(http.statusCode)
         }
 

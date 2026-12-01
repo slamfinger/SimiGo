@@ -148,7 +148,9 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     checkHealthHandler: { [weak engine] in
                         await engine?.checkHealth() ?? false
                     },
-                    additionalModelEntriesProvider: { cloudRoutes.modelEntries },
+                    additionalModelEntriesProvider: {
+                        cloudRoutes.modelEntries + ModelHubCatalog.entries()
+                    },
                     cancelGenerationHandler: { requestId in
                         cloudRoutes.cancel(requestId: requestId)
                         client.cancel(requestId: requestId)

@@ -58,10 +58,6 @@ final class TurnDigestAttributionTests: XCTestCase {
         previousSession = TurnDigestScheduler.completeSession
         previousIdleQuietPeriod = TurnDigestScheduler.idleQuietPeriodForTesting
         previousAdmissionLivenessForTesting = TurnDigestScheduler.admissionLivenessForTesting
-        previousLocalModelAvailable = TurnDigestScheduler.localModelAvailableForTesting
-        previousLocalInferenceBusy = TurnDigestScheduler.localInferenceBusyForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = true
-        TurnDigestScheduler.localInferenceBusyForTesting = false
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = { (active: 0, waiting: 0) }
         let config = URLSessionConfiguration.ephemeral
@@ -86,8 +82,6 @@ final class TurnDigestAttributionTests: XCTestCase {
         XCTAssertTrue(TurnDigestScheduler.resetQueueForTesting())
         TurnDigestScheduler.idleQuietPeriodForTesting = previousIdleQuietPeriod
         TurnDigestScheduler.admissionLivenessForTesting = previousAdmissionLivenessForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailable
-        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusy
         TurnDigestScheduler.completeSession = previousSession
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)
@@ -129,30 +123,30 @@ final class TurnDigestAttributionTests: XCTestCase {
         return (question, answer)
     }
 
-    func testMechanicalAndModelDigestsCarryDistinctLaneAndSourceRoute() async throws {
+    /// owner 2026-12-01：摘要只有机械档。这里守的是归属仍按来源路线记，
+    /// 而 lane 恒为 mechanical——不再有「模型档 / 机械档」两条路可比。
+    func testDigestLaneIsMechanicalAndSourceRouteStillFollowsTheTurn() async throws {
         let session = "digest-attribution"
 
-        // 第一轮：机械档，本地模型。
+        // 第一轮：本地模型跑出来的轮。
         let first = try seedTurn(
             session: session, turn: 1, requestID: "r1", model: "ornith-35b")
-        setenv("SIMIGO_DIGEST_MECHANICAL", "1", 1)
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 1,
             question: first.question, answer: first.answer)
         var drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        XCTAssertTrue(drained, "机械档 drain 必须自行排空")
-        XCTAssertEqual(Stub.hits, 0, "机械档不得发起模型调用")
+        XCTAssertTrue(drained, "drain 必须自行排空")
+        XCTAssertEqual(Stub.hits, 0, "摘要不得发起模型调用")
 
-        // 第二轮：模型档，云路由。
+        // 第二轮：云端路由的轮。
         let second = try seedTurn(
             session: session, turn: 2, requestID: "r2", model: "cloud:gpt-5")
-        unsetenv("SIMIGO_DIGEST_MECHANICAL")
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 2,
             question: second.question, answer: second.answer)
         drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        XCTAssertTrue(drained, "模型档 drain 必须自行排空")
-        XCTAssertEqual(Stub.hits, 1, "模型档要走一次模型调用")
+        XCTAssertTrue(drained, "drain 必须自行排空")
+        XCTAssertEqual(Stub.hits, 0, "云路由的轮也不调模型：摘要是机械的")
 
         let db = try openDatabase()
         defer { db.close() }
@@ -160,9 +154,8 @@ final class TurnDigestAttributionTests: XCTestCase {
         let model = try XCTUnwrap(db.turnDigest(sessionID: session, turnIndex: 2))
         XCTAssertEqual(mechanical.lane, "mechanical")
         XCTAssertEqual(mechanical.sourceRoute, "local:ornith-35b")
-        XCTAssertEqual(model.lane, "model")
+        XCTAssertEqual(model.lane, "mechanical")
         XCTAssertEqual(model.sourceRoute, "cloud:gpt-5")
-        XCTAssertNotEqual(mechanical.lane, model.lane)
         XCTAssertNotEqual(mechanical.sourceRoute, model.sourceRoute)
     }
 }

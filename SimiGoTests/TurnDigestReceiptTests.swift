@@ -16,8 +16,6 @@ final class TurnDigestReceiptTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
-    private var previousLocalModelAvailableForTesting: Bool?
-    private var previousLocalInferenceBusyForTesting: Bool?
 
     private final class DigestStubURLProtocol: URLProtocol {
         nonisolated(unsafe) static var responder: ((URLRequest) -> (Int, String))?
@@ -98,10 +96,6 @@ final class TurnDigestReceiptTests: XCTestCase {
         previousSession = TurnDigestScheduler.completeSession
         previousIdleQuietPeriod = TurnDigestScheduler.idleQuietPeriodForTesting
         previousAdmissionLivenessForTesting = TurnDigestScheduler.admissionLivenessForTesting
-        previousLocalModelAvailableForTesting = TurnDigestScheduler.localModelAvailableForTesting
-        previousLocalInferenceBusyForTesting = TurnDigestScheduler.localInferenceBusyForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = true
-        TurnDigestScheduler.localInferenceBusyForTesting = false
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = { (active: 0, waiting: 0) }
         TurnDigestScheduler.resetQueueForTesting()
@@ -125,8 +119,6 @@ final class TurnDigestReceiptTests: XCTestCase {
         DigestStubURLProtocol.resetRequestCounters()
         TurnDigestScheduler.idleQuietPeriodForTesting = previousIdleQuietPeriod
         TurnDigestScheduler.admissionLivenessForTesting = previousAdmissionLivenessForTesting
-        TurnDigestScheduler.localModelAvailableForTesting = previousLocalModelAvailableForTesting
-        TurnDigestScheduler.localInferenceBusyForTesting = previousLocalInferenceBusyForTesting
         TurnDigestScheduler.completeSession = previousSession
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)
@@ -158,14 +150,6 @@ final class TurnDigestReceiptTests: XCTestCase {
                                requestID: "r1", at: Date())
     }
 
-    private static func modelBody(_ content: String) -> String {
-        let object: [String: Any] = [
-            "choices": [["message": ["role": "assistant", "content": content]]]
-        ]
-        let data = try! JSONSerialization.data(withJSONObject: object)
-        return String(data: data, encoding: .utf8)!
-    }
-
     func testGeneratedDigestPersistsCompleteSourceCarrier() async throws {
         let question = """
         source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306
@@ -181,15 +165,13 @@ final class TurnDigestReceiptTests: XCTestCase {
         新记录正文
         """
         try seedUndigestedTurn(session: "s-l3", question: question)
-        DigestStubURLProtocol.responder = { _ in
-            (200, Self.modelBody("摘要：收到源记录\n关键词：源记录"))
-        }
         let receipt = await TurnDigestScheduler.fillMissing(limit: 1) { _, _ in }
         XCTAssertEqual(receipt.done, 1)
         let db = try openDatabase()
         defer { db.close() }
         let digest = try XCTUnwrap(try db.turnDigest(sessionID: "s-l3", turnIndex: 1)).digest
-        XCTAssertTrue(digest.hasPrefix("收到源记录\n[L3 source records t1]"))
+        // 摘要本身是机械档（owner 2026-12-01），来源载体照旧附在后面。
+        XCTAssertTrue(digest.contains("[L3 source records t1]"), digest)
         XCTAssertTrue(digest.contains("source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306"))
         XCTAssertTrue(digest.contains("version: 2"))
         XCTAssertTrue(digest.contains("value: C fileScan 提效已实施提交 d664d12"))
@@ -211,9 +193,6 @@ final class TurnDigestReceiptTests: XCTestCase {
         新记录正文
         """
         try seedUndigestedTurn(session: "s-l3-drain", question: question)
-        DigestStubURLProtocol.responder = { _ in
-            (200, Self.modelBody("摘要：增量源记录\n关键词：增量 源记录"))
-        }
         TurnDigestScheduler.schedule(
             sessionID: "s-l3-drain", turnIndex: 1,
             question: question, answer: "答：汛前三天")
@@ -224,93 +203,14 @@ final class TurnDigestReceiptTests: XCTestCase {
         let digest = try XCTUnwrap(try db.turnDigest(sessionID: "s-l3-drain", turnIndex: 1)).digest
         let carrier = try TurnDigestText.sourceCarrier(
             turnIndex: 1, records: TurnDigestText.sourceRecords(in: question))
-        XCTAssertEqual(digest, "增量源记录\n" + carrier!)
-        XCTAssertEqual(DigestStubURLProtocol.requestSnapshot.total, 1)
+        XCTAssertTrue(digest.hasSuffix("\n" + carrier!), digest)
+        XCTAssertEqual(
+            DigestStubURLProtocol.requestSnapshot.total, 0,
+            "摘要不得发起模型请求")
     }
 
-    func testParseFailureLeavesNamedReasonInReceipt() async throws {
-        try seedUndigestedTurn(session: "s-parse")
-        DigestStubURLProtocol.responder = { _ in
-            (200, Self.modelBody("这不是按格式输出的模型回答"))
-        }
 
-        let receipt = await TurnDigestScheduler.fillMissing(limit: 1) { _, _ in }
 
-        XCTAssertEqual(receipt.done, 0)
-        XCTAssertEqual(receipt.failed, 1)
-        XCTAssertNil(receipt.stoppedAt)
-        XCTAssertEqual(receipt.failures.first?.key, "s-parse#1")
-        XCTAssertEqual(receipt.failures.first?.reason, "格式不合",
-                       "回执必须说得出「格式不合」，而不是只有一个失败数（#189 验收原文）")
-        // 缺口仍在账上：失败不写行。
-        let db = try openDatabase()
-        defer { db.close() }
-        XCTAssertEqual(try db.undigestedTurns().count, 1)
-    }
-
-    func testHTTPFailureNamesTheLayer() async throws {
-        try seedUndigestedTurn(session: "s-http")
-        DigestStubURLProtocol.responder = { _ in (503, "unavailable") }
-
-        let receipt = await TurnDigestScheduler.fillMissing(limit: 1) { _, _ in }
-
-        XCTAssertEqual(receipt.failed, 1)
-        XCTAssertEqual(receipt.failures.first?.key, "s-http#1")
-        XCTAssertEqual(receipt.failures.first?.reason, "HTTP：模型返回非 200")
-    }
-
-    /// Incremental drain and manual backfill arbitrate through one shared async gate.
-    /// RuntimeStateReporter is idle in this URLProtocol test, so without the app-side
-    /// gate the two background requests would overlap and cancel one another in product.
-    func testIncrementalDrainAndBackfillShareOneGenerationAdmission() async throws {
-        try seedUndigestedTurn(session: "a-fill")
-        try seedUndigestedTurn(session: "b-drain")
-        DigestStubURLProtocol.responder = { _ in
-            (200, Self.modelBody("""
-            摘要：增量与补录共用生成准入，互不取消彼此的请求
-            关键词：摘要 增量 补录 准入
-            """))
-        }
-        DigestStubURLProtocol.requestDelay = 0.25
-        DigestStubURLProtocol.resetRequestCounters()
-
-        // Incremental work must carry the exact source snapshot persisted above.
-        // Supplying synthetic text for this ledger-backed turn correctly trips #280's
-        // stale-source guard and causes an extra, intentional regeneration.
-        TurnDigestScheduler.schedule(
-            sessionID: "b-drain", turnIndex: 1,
-            question: "问：闸门什么时候开", answer: "答：汛前三天")
-        let firstDeadline = Date().addingTimeInterval(5)
-        while Date() < firstDeadline && DigestStubURLProtocol.requestSnapshot.active == 0 {
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        XCTAssertEqual(DigestStubURLProtocol.requestSnapshot.active, 1,
-                       "incremental drain should have entered the stub")
-
-        // Backfill's database snapshot contains both turns; limit=1 selects a-fill.
-        // It must wait for the same permit instead of racing b-drain's request.
-        let receipt = await TurnDigestScheduler.fillMissing(limit: 1) { _, _ in }
-        XCTAssertEqual(receipt.done, 1)
-
-        let observationDB = try openDatabase()
-        defer { observationDB.close() }
-        let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline {
-            let fillDigest = try observationDB.turnDigest(sessionID: "a-fill", turnIndex: 1)
-            let drainDigest = try observationDB.turnDigest(sessionID: "b-drain", turnIndex: 1)
-            let complete = fillDigest != nil && drainDigest != nil
-            if complete && TurnDigestScheduler.pendingDepth == 0 { break }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        let workerDrained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        XCTAssertTrue(workerDrained, "drain must exit before isolated-store teardown")
-        XCTAssertNotNil(try observationDB.turnDigest(sessionID: "a-fill", turnIndex: 1))
-        XCTAssertNotNil(try observationDB.turnDigest(sessionID: "b-drain", turnIndex: 1))
-        XCTAssertEqual(DigestStubURLProtocol.requestSnapshot.total, 2,
-                       "the two committed gaps should each be generated once")
-        XCTAssertEqual(DigestStubURLProtocol.requestSnapshot.peak, 1,
-                       "incremental drain and backfill must not overlap")
-    }
 
     func testStopIsNotCountedAsFailure() async throws {
         try seedUndigestedTurn(session: "s-stop")

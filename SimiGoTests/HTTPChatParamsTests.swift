@@ -56,6 +56,59 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
     }
 
+    func testResponsesReasoningEffortIsRouteScoped() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+
+        // A local tier is coerced, not refused. Refusing it made every real
+        // codex client unusable: codex sends `high` by default, and the local
+        // engine has one on/off thinking switch (measured 2026-12-01 14:54,
+        // "Unsupported reasoning effort: high" against a loaded local model).
+        let localHigh = try XCTUnwrap(server.parseResponsesParams([
+            "input": "local high is coerced",
+            "reasoning": ["effort": "high"],
+        ]))
+        XCTAssertTrue(localHigh.config.disableThinking)
+        XCTAssertNil(localHigh.config.reasoningEffort)
+
+        let remote = try XCTUnwrap(server.parseResponsesParams([
+            "model": "cloud:reasoning-model",
+            "input": "remote high must forward",
+            "reasoning": ["effort": "high"],
+        ]))
+        XCTAssertEqual(remote.config.reasoningEffort, "high")
+
+        // Forwarded tiers are not filtered here. The client may send a tier
+        // SimiGo has never seen (codex offers max; other clients offer three),
+        // and the provider owns that enum. SimiGo records what it forwarded.
+        let passthrough = try XCTUnwrap(server.parseResponsesParams([
+            "model": "cloud:reasoning-model",
+            "input": "unknown tier passes through",
+            "reasoning": ["effort": "turbo"],
+        ]))
+        XCTAssertEqual(passthrough.config.reasoningEffort, "turbo")
+
+        let localNone = try XCTUnwrap(server.parseResponsesParams([
+            "input": "local none remains local",
+            "reasoning": ["effort": "none"],
+        ]))
+        XCTAssertNil(localNone.config.reasoningEffort)
+        XCTAssertEqual(localNone.config.disableThinking, true)
+    }
+
+    func testResponsesReasoningTraceNamesRequestedAppliedAndDisposition() {
+        let line = HTTPServer.responsesReasoningTraceLine(
+            requested: "high",
+            applied: "reasoning_effort=high",
+            disposition: .applied,
+            route: "cloud:reasoning-model")
+        XCTAssertTrue(line.contains("requested=high"))
+        XCTAssertTrue(line.contains("applied=reasoning_effort=high"))
+        XCTAssertTrue(line.contains("disposition=applied"))
+        XCTAssertTrue(line.contains("route=cloud:reasoning-model"))
+    }
+
     func testCloudModelCannotClaimLocalContinuationAuthority() {
         let server = makeServer(additionalModels: {
             [["id": "cloud:reasoning-model", "object": "model"]]
@@ -522,39 +575,61 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.ingress != nil, true)
     }
 
-    func testResponsesUnsupportedAdvisoryValuesAreRejected() {
+    /// Only a contradiction is refused. A tier, a summary request, an `include`
+    /// list and a cache key are advisory fields SimiGo either coerces or ignores;
+    /// every one of them used to be a 400, and each 400 blocked a real client
+    /// (codex sends all four on a normal turn, measured 2026-12-01).
+    func testResponsesAdvisoryFieldsAreCoercedExceptContradictions() throws {
         let server = makeServer()
-        let unsupported: [[String: Any]] = [
-            ["reasoning": ["effort": "high"]],
-            ["reasoning": ["effort": "none", "summary": "auto"]],
+        let contradictions: [[String: Any]] = [
             ["reasoning": ["effort": "none"], "enable_thinking": true],
             ["reasoning": ["effort": "none"], "disable_thinking": false],
+            ["reasoning": "high"],
+            ["reasoning": ["effort": "none", "bogus_key": true]],
+        ]
+
+        for fields in contradictions {
+            var request: [String: Any] = ["input": "hello"]
+            request.merge(fields) { _, new in new }
+            XCTAssertNil(server.parseResponsesParams(request), "\(fields)")
+        }
+
+        let advisory: [[String: Any]] = [
+            ["reasoning": ["effort": "none", "summary": "auto"]],
+            ["reasoning": ["effort": "high", "summary": "auto"]],
+            ["reasoning": ["effort": "max"]],
             ["include": ["reasoning.encrypted_content"]],
             ["reasoning": ["effort": "none"], "include": ["message.output_text"]],
             ["prompt_cache_key": ""],
             ["prompt_cache_key": 42],
         ]
 
-        for fields in unsupported {
+        for fields in advisory {
             var request: [String: Any] = ["input": "hello"]
             request.merge(fields) { _, new in new }
-            XCTAssertNil(server.parseResponsesParams(request))
+            XCTAssertNotNil(server.parseResponsesParams(request), "\(fields)")
         }
     }
 
-    func testResponsesNonFunctionToolsAreRejectedInsteadOfDropped() {
+    /// A non-function tool has no chat-style counterpart. Dropping it narrows
+    /// what the upstream model can call; refusing the request narrows it to
+    /// nothing — and a real codex turn declares 10 namespace groups, so the
+    /// strict reading rejected every turn (measured 2026-12-01). It is skipped
+    /// and named in the trace, and the rest of the request still goes through.
+    func testResponsesNonFunctionToolsAreSkippedNotFatal() throws {
         let server = makeServer()
-        let unsupported: [[String: Any]] = [
+        let tolerated: [[String: Any]] = [
             ["type": "web_search"],
             ["type": "namespace", "name": "multi_agent_v1", "description": "agents"],
             ["type": "custom", "name": "apply_patch", "format": ["type": "grammar"]],
         ]
 
-        for tool in unsupported {
-            XCTAssertNil(server.parseResponsesParams([
+        for tool in tolerated {
+            let parsed = try XCTUnwrap(server.parseResponsesParams([
                 "input": "hello",
                 "tools": [tool],
             ]))
+            XCTAssertEqual(parsed.tools?.count, 0)
         }
     }
 
@@ -630,7 +705,12 @@ final class HTTPChatParamsTests: XCTestCase {
     func testResponsesUnsupportedShapesReturn400BeforeGeneration() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
-        let server = makeServer(port: port, onGenerate: { counter.bump() })
+        let server = makeServer(
+            port: port,
+            additionalModels: {
+                [["id": "cloud:reasoning-model", "object": "model"]]
+            },
+            onGenerate: { counter.bump() })
         server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
         try server.start()
         defer { server.stop() }
@@ -639,14 +719,6 @@ final class HTTPChatParamsTests: XCTestCase {
             [
                 "input": "hello",
                 "unsupported_option": true,
-            ],
-            [
-                "input": "hello",
-                "reasoning": ["effort": "high"],
-            ],
-            [
-                "input": "hello",
-                "tools": [["type": "custom", "name": "apply_patch"]],
             ],
             [
                 "input": [[
@@ -690,6 +762,21 @@ final class HTTPChatParamsTests: XCTestCase {
         let (_, acceptedResponse) = try await URLSession.shared.data(for: acceptedRequest)
         XCTAssertEqual((acceptedResponse as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertEqual(counter.value, 1)
+
+        let remoteAccepted = try JSONSerialization.data(withJSONObject: [
+            "model": "cloud:reasoning-model",
+            "input": "remote high \(UUID().uuidString)",
+            "stream": false,
+            "reasoning": ["effort": "high"],
+        ])
+        var remoteRequest = URLRequest(
+            url: URL(string: "http://127.0.0.1:\(port)/v1/responses")!)
+        remoteRequest.httpMethod = "POST"
+        remoteRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        remoteRequest.httpBody = remoteAccepted
+        let (_, remoteResponse) = try await URLSession.shared.data(for: remoteRequest)
+        XCTAssertEqual((remoteResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(counter.value, 2)
     }
 
     func testOrdinarySessionIDHeaderIsAnUnsignedIdentitySelector() {
@@ -697,6 +784,72 @@ final class HTTPChatParamsTests: XCTestCase {
             HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "codex-session"]),
             "session-id")
         XCTAssertNil(HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "  "]))
+    }
+
+    /// Shape of a real codex second turn: two developer messages, then the
+    /// previous env+question, this turn's env, this turn's question. Elements
+    /// [0,2) are the byte-stable prefix; everything from the first anchored
+    /// question on may be folded in place. Substitution never changes the count,
+    /// so `kept` must equal the client's own message count.
+    func testDigestSpanTraceNamesTheInPlacePrefix() {
+        func message(_ role: String, _ text: String) -> JSONValue {
+            .object(["role": .string(role), "content": .string(text)])
+        }
+        let messages = [
+            message("developer", "trunk-a"),
+            message("developer", "trunk-b"),
+            message("user", "<environment_context>prev</environment_context>"),
+            message("user", "Q1"),
+            message("user", "<environment_context>now</environment_context>"),
+            message("user", "Q2"),
+        ]
+        let line = HTTPServer.digestSpanTraceLine(
+            session: "s-1", prefixEnd: 2, folded: 2, kept: messages.count,
+            needIndex: 5, messages: messages)
+        XCTAssertTrue(line.contains("span=in_place folded=2 kept=6"), line)
+        XCTAssertTrue(line.contains("need=5"), line)
+        XCTAssertTrue(line.contains("prefix_messages=2"), line)
+        XCTAssertTrue(line.contains("prefix_chars=14"), line)
+        XCTAssertEqual(
+            line,
+            HTTPServer.digestSpanTraceLine(
+                session: "s-1", prefixEnd: 2, folded: 2, kept: messages.count,
+                needIndex: 5, messages: messages))
+    }
+
+    /// Measured client shapes for the gap ahead of the first anchored question.
+    /// The helper is no longer on the substitution path — the gap keeps its bytes
+    /// because two requests of one zcode session carry byte-identical blocks —
+    /// but the predicate still documents which gap material is client-injected.
+    func testOnlyAnEnvironmentGapMovesTheHeadToTheTrunkEnd() {
+        func message(_ role: String, _ text: String) -> JSONValue {
+            .object(["role": .string(role), "content": .string(text)])
+        }
+        let env = "<environment_context>\n<cwd>/tmp/w</cwd>\n</environment_context>"
+        let codex = [
+            message("developer", "trunk"),
+            message("user", env),
+            message("user", "Q1"),
+        ]
+        XCTAssertTrue(HTTPServer.isStaleEnvironmentGap(codex, from: 1, to: 2))
+        // Same gap holding a genuine question is not stale: it must stay verbatim.
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 1, to: 3))
+        // An empty gap, or one containing a non-user message, never qualifies.
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 1, to: 1))
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(
+            [message("developer", env), message("user", "Q1")], from: 0, to: 1))
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(codex, from: 5, to: 9))
+        // zcode packs its preamble as <system-reminder> user messages, including
+        // today's date — the whole block is client-injected, so the same rule and
+        // the same contract slot apply without any per-agent branch.
+        let zcode = [
+            message("system", "You are ZCode"),
+            message("user", "<system-reminder>\n# Environment\n</system-reminder>"),
+            message("user", "<system-reminder>\nToday's date is 2026-12-01.\n</system-reminder>"),
+            message("user", "只回复 OK"),
+        ]
+        XCTAssertTrue(HTTPServer.isStaleEnvironmentGap(zcode, from: 1, to: 3))
+        XCTAssertFalse(HTTPServer.isStaleEnvironmentGap(zcode, from: 1, to: 4))
     }
 
     private func makeServer(

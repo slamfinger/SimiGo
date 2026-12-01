@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""isq — 只读 IS 检索（无副作用、不写 demand）。
+
+用法:  isq "前缀稳定 时序"          # 先查 IS，再问 owner
+       isq --open <note_id前缀>      # 判断全文（含 supersedes / object_id）
+       isq --get <object_id前缀|rowid>  # 对象全文（ISQ_GET_MAX 默认 200000 字符）
+两路:  ① project_notes（判断/账本，取命中上下文）  ② is_objects_fts（文件/会话原文，trigram）
+只读：file:...?mode=ro；不产生 settlement。
+安装：cp tools/isq ~/.simigo/bin/isq && chmod +x ~/.simigo/bin/isq
+"""
+import os, re, sqlite3, sys
+
+DB = os.environ.get("SIMIGO_IS_DB", os.path.expanduser("~/.simigo/simigo.sqlite3"))
+LIM = int(os.environ.get("ISQ_LIMIT", "4"))
+CH = int(os.environ.get("ISQ_CHARS", "220"))
+
+def terms(q):
+    out = []
+    for t in re.split(r"[\s，。、；;,:：()（）\[\]\"'“”·?？!！]+", q):
+        t = t.strip()
+        if len(t) >= 2 and t not in out:
+            out.append(t)
+    return out[:8]
+
+def ctx(claim, ts):
+    body = " ".join(claim.split())
+    low, i = body.lower(), -1
+    for t in ts:
+        j = low.find(t.lower())
+        if j >= 0 and (i < 0 or j < i):
+            i = j
+    return body[max(0, i - 40):][:CH] if i >= 0 else body[:CH]
+
+def notes(con, ts):
+    seen, rows = set(), []
+    for t in ts:
+        for r in con.execute(
+            "select note_id, kind, recorded_at, claim from project_notes "
+            "where claim like ? order by recorded_at desc limit 20", ("%" + t + "%",)):
+            if r[0] in seen:
+                continue
+            seen.add(r[0]); rows.append(r)
+    rows.sort(key=lambda r: float(r[2]), reverse=True)
+    # 同一 kind 只留最新一条（brief 有几代全文，只报最新）
+    out, kinds = [], set()
+    seen_body = set()
+    for r in rows:
+        key = r[1].split("@")[0]
+        if key in kinds:
+            continue
+        head = " ".join(r[3].split())[:120]
+        if head in seen_body:
+            continue
+        kinds.add(key); seen_body.add(head); out.append(r)
+        if len(out) >= LIM:
+            break
+    return out
+
+def fts(con, ts):
+    hits, seen = [], set()
+    for t in ts:
+        if len(t) < 3:
+            continue
+        try:
+            rows = con.execute(
+                "select rowid, snippet(is_objects_fts, 0, '[', ']', '…', 12) "
+                "from is_objects_fts where is_objects_fts match ? limit ?",
+                ('"' + t.replace('"', " ") + '"', LIM))
+        except sqlite3.Error:
+            continue
+        for rowid, snip in rows:
+            if rowid in seen:
+                continue
+            seen.add(rowid); hits.append((rowid, snip))
+    return hits[:LIM * 2]
+
+def search(con, q):
+    if not q:
+        print('usage: isq "关键词…"'); return 2
+    ts = terms(q)
+    rows = notes(con, ts)
+    print("## project_notes（判断/账本）%d 条" % len(rows))
+    for nid, kind, at, claim in rows:
+        print("- %s  %-16s …%s" % (nid[:8], kind, ctx(claim, ts)))
+    hits = fts(con, ts)
+    print("\n## is_objects（文件/会话原文）%d 条" % len(hits))
+    for rowid, snip in hits:
+        print("- rowid=%d  %s" % (rowid, " ".join(snip.split())[:CH]))
+    if rows or hits:
+        print("\n(isq --open <note_id>、isq --get <obj_id|rowid> 取全文)")
+    return 0
+
+
+def open_note(con, prefix):
+    """A note is a judgement: the full claim IS the content — supersedes must be
+    visible or a reader cannot tell a live judgement from a retired one."""
+    if not prefix:
+        print("usage: isq --open <note_id 或前缀>"); return 2
+    rows = con.execute(
+        "select note_id, kind, recorded_at, claim, supersedes, object_id "
+        "from project_notes where note_id like ? order by recorded_at desc limit 5",
+        (prefix.upper() + "%",)).fetchall()
+    if not rows:
+        print("no note matches %s" % prefix); return 1
+    for nid, kind, at, claim, sup, obj in rows:
+        print("## %s  %s  %s" % (nid, kind, at))
+        print("supersedes: %s" % (sup or "-"))
+        print("object_id: %s" % obj)
+        print(claim.rstrip())
+        print()
+    return 0
+
+
+def get_object(con, ref):
+    """The other half of 'operate': a hit that cannot be opened is only a teaser."""
+    ref = ref.strip()
+    if not ref:
+        print("usage: isq --get <object_id 前缀|rowid>"); return 2
+    if ref.isdigit():
+        row = con.execute(
+            "select object_id, byte_size, content from is_objects where rowid=?",
+            (int(ref),)).fetchone()
+    else:
+        row = con.execute(
+            "select object_id, byte_size, content from is_objects "
+            "where object_id like ? limit 1", (ref.lower() + "%",)).fetchone()
+    if not row:
+        print("no object matches %s" % ref); return 1
+    oid, size, blob = row
+    cap = int(os.environ.get("ISQ_GET_MAX", "200000"))
+    print("## %s  %d bytes" % (oid, size))
+    try:
+        text = bytes(blob).decode("utf-8")
+    except UnicodeDecodeError:
+        print("(non-text object; bytes only)"); return 0
+    if size > cap:
+        print(text[:cap])
+        print("\n…truncated at %d of %d chars (ISQ_GET_MAX 可调)" % (cap, size))
+    else:
+        print(text)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        print('usage: isq "关键词…"\n'
+              '       isq --open <note_id前缀>      # 判断全文（含 supersedes）\n'
+              '       isq --get <object_id前缀|rowid>  # 对象全文'); return 2
+    con = sqlite3.connect("file:%s?mode=ro" % DB, uri=True, timeout=5)
+    try:
+        if args[0] in ("--open", "-o"):
+            return open_note(con, args[1] if len(args) > 1 else "")
+        if args[0] in ("--get", "-g"):
+            return get_object(con, args[1] if len(args) > 1 else "")
+        return search(con, " ".join(args).strip())
+    finally:
+        con.close()
+
+if __name__ == "__main__":
+    sys.exit(main())
