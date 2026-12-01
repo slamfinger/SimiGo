@@ -3601,32 +3601,34 @@ extension HTTPServer {
             }
             return true
         }
-        let hasAdvisory = json.keys.contains { ["reasoning", "reasoning_effort", "thinking"].contains($0) }
-        if hasAdvisory,
-           json["enable_thinking"] as? Bool == true
-            || json["disable_thinking"] as? Bool == false {
+        // The local managed engine has one on/off thinking switch and no
+        // effort tier, so a tier is COERCED at dispatch, never refused here.
+        // The value gate was a gate in admission, not a guardrail: measured
+        // 2026-12-02, `reasoning_effort:"max"` earned a 400 before generation
+        // although nothing downstream reads the tier. Responses already
+        // coerced (`disableThinking = true`, disposition=coerced); chat now
+        // matches it. Only shapes that cannot be read at all are refused.
+        for field in ["enable_thinking", "disable_thinking"] {
+            if let flag = json[field], !(flag is Bool) {
+                return false
+            }
+        }
+        if let effort = json["reasoning_effort"], !(effort is String) {
             return false
         }
-        if let effort = json["reasoning_effort"] {
-            guard effort as? String == "none" else { return false }
+        if let reasoning = json["reasoning"], !(reasoning is [String: Any]) {
+            return false
         }
-        if let reasoning = json["reasoning"] {
-            guard let value = reasoning as? [String: Any],
-                  value["effort"] as? String == "none",
-                  value.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
-                  value.keys.contains("summary") == false
-                    || value["summary"] as? String == "none"
-            else {
-                return false
-            }
+        if let thinking = json["thinking"], !(thinking is [String: Any]) {
+            return false
         }
-        if let thinking = json["thinking"] {
-            guard let value = thinking as? [String: Any],
-                  value.count == 1,
-                  value["type"] as? String == "disabled"
-            else {
-                return false
-            }
+        // One pair is not a value judgement but a contradiction: "no effort"
+        // and "think anyway" at the same time. Refuse it instead of silently
+        // picking a winner downstream (external review 2026-12-02, D28975C5).
+        let effortTier = (json["reasoning_effort"] as? String)
+            ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
+        if effortTier == "none", json["enable_thinking"] as? Bool == true {
+            return false
         }
         return true
     }
@@ -3734,12 +3736,23 @@ extension HTTPServer {
                     disposition: .applied,
                     route: config.requestedModelID ?? "-")
             } else if config.requestedModelID != nil {
+                // Say it and do it: the trace used to claim
+                // `applied=disableThinking=true` without touching the config.
+                config.disableThinking = true
                 Self.traceResponsesReasoning(
                     requested: effort,
                     applied: "disableThinking=true",
                     disposition: .coerced,
                     route: config.requestedModelID ?? "-")
             }
+        }
+
+        // A `thinking` hint the local engine can honour directly: one switch,
+        // so "disabled" means the same thing there.
+        if config.requestedModelID?.hasPrefix("cloud:") != true,
+           let thinking = json["thinking"] as? [String: Any],
+           thinking["type"] as? String == "disabled" {
+            config.disableThinking = true
         }
 
         // `thinking` is a provider-shaped hint (`{"type":"enabled"}`). A cloud

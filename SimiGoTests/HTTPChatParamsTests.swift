@@ -264,24 +264,51 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.5.maxTokens, 93535)
     }
 
-    func testUnsupportedChatAdvisoryValuesAreRejected() {
+    /// Advisory values were refused outright on the local route. That was a
+    /// gate in admission, not a guardrail: nothing downstream reads the tier
+    /// and real clients send one every turn (measured 2026-12-02, ZCode's
+    /// `reasoning_effort:"max"` got a 400 before generation). Values are
+    /// coerced now; only shapes that cannot be read at all are refused.
+    func testChatAdvisoryValuesAreCoercedNotRefused() {
         let server = makeServer()
         let messages: [String: Any] = [
             "messages": [["role": "user", "content": "hello"]],
         ]
-        let unsupportedValues: [(String, Any)] = [
-            ("reasoning", ["effort": "high"]),
-            ("reasoning", ["effort": "none", "summary": "auto"]),
-            ("reasoning_effort", "auto"),
-            ("thinking", ["type": "enabled"]),
-            ("thinking", ["type": "disabled", "budget_tokens": 0]),
-            ("reasoning", ["effort": "none", "enabled": true]),
+        // nil expectation = "admitted, switch left as the server configured it".
+        let coerced: [(String, Any, Bool?)] = [
+            ("reasoning", ["effort": "high"], true),
+            ("reasoning", ["effort": "none", "summary": "auto"], true),
+            ("reasoning_effort", "auto", true),
+            ("reasoning_effort", "max", true),
+            ("thinking", ["type": "enabled"], nil),
+            ("thinking", ["type": "disabled", "budget_tokens": 0], true),
+            ("reasoning", ["effort": "none", "enabled": true], true),
         ]
-        for (field, value) in unsupportedValues {
+        for (field, value, disableThinking) in coerced {
+            var request = messages
+            request[field] = value
+            let parsed = server.parseChatParams(request)
+            XCTAssertNotNil(parsed, field)
+            if let disableThinking {
+                XCTAssertEqual(parsed?.5.disableThinking, disableThinking, field)
+            }
+        }
+
+        // Unreadable shapes still earn a refusal.
+        let unreadable: [(String, Any)] = [
+            ("reasoning_effort", 3),
+            ("thinking", "enabled"),
+            ("reasoning", "high"),
+            ("enable_thinking", "yes"),
+        ]
+        for (field, value) in unreadable {
             var request = messages
             request[field] = value
             XCTAssertNil(server.parseChatParams(request), field)
         }
+
+        // Explicit contradiction, not a value judgement: no effort but think
+        // anyway. Refused rather than resolved by a silent winner.
         XCTAssertNil(server.parseChatParams([
             "messages": messages["messages"]!,
             "reasoning_effort": "none",
@@ -289,8 +316,8 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
         XCTAssertNil(server.parseChatParams([
             "messages": messages["messages"]!,
-            "thinking": ["type": "disabled"],
-            "disable_thinking": false,
+            "reasoning": ["effort": "none"],
+            "enable_thinking": true,
         ]))
     }
 
@@ -459,7 +486,10 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(counter.value, 0)
     }
 
-    func testUnsupportedChatAdvisoryValuesReturn400BeforeGeneration() async throws {
+    /// The local route now carries an advisory tier all the way to generation
+    /// instead of turning it into a 400 in admission. Unreadable shapes are
+    /// still refused before generation — that half stays.
+    func testChatAdvisoryValuesReachGenerationAndUnreadableShapesDoNot() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
         let server = makeServer(port: port, onGenerate: { counter.bump() })
@@ -470,20 +500,34 @@ final class HTTPChatParamsTests: XCTestCase {
         for stream in [false, true] {
             let body: [String: Any] = [
                 "model": "test-model",
-                "messages": [["role": "user", "content": "hello"]],
+                "messages": [["role": "user", "content": "advisory \(UUID().uuidString)"]],
                 "stream": stream,
                 "reasoning_effort": "high",
+                "thinking": ["type": "enabled"],
             ]
             var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
-            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("Unsupported chat advisory field values"))
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         }
-        XCTAssertEqual(counter.value, 0)
+        XCTAssertEqual(counter.value, 2)
+
+        let unreadable: [String: Any] = [
+            "model": "test-model",
+            "messages": [["role": "user", "content": "unreadable"]],
+            "reasoning_effort": 3,
+        ]
+        var badRequest = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
+        badRequest.httpMethod = "POST"
+        badRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        badRequest.httpBody = try JSONSerialization.data(withJSONObject: unreadable)
+        let (data, response) = try await URLSession.shared.data(for: badRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("Unsupported chat advisory field values"))
+        XCTAssertEqual(counter.value, 2)
     }
 
     /// The same rule Responses already follows, now on the chat wire: a cloud
@@ -512,11 +556,15 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
         XCTAssertEqual(passthrough.5.reasoningEffort, "turbo")
 
-        // Local keeps the refusal: the managed engine has no effort knob.
-        XCTAssertNil(server.parseChatParams([
+        // Local has no effort knob, so it coerces instead of refusing — the
+        // same rule Responses follows. A refusal here was the 400 that made
+        // every real client unusable against a loaded local model.
+        let localHigh = try XCTUnwrap(server.parseChatParams([
             "messages": [["role": "user", "content": "local high"]],
             "reasoning_effort": "high",
         ]))
+        XCTAssertNil(localHigh.5.reasoningEffort)
+        XCTAssertTrue(localHigh.5.disableThinking)
     }
 
     /// `thinking` is never forwarded on a cloud route. Dropping it without a
