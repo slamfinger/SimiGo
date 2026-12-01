@@ -3116,7 +3116,13 @@ final class MCPInformationSpaceTests: XCTestCase {
                 db: db, sessionID: "mcp-correct-q", requestID: "t1"))
     }
 
-    func testClientCredentialIsIssuedOutsideMCPAndLoopbackAlwaysResolvesOwner() throws {
+    /// 回环不授予权威，凭证才授予权威。
+    ///
+    /// 本机进程（转发桥、外部 agent 的本地入口）也能走 127.0.0.1。只要它带
+    /// 着一张 Client 令牌，就只能是那个 Client；把「来自本机」当成 owner 等于
+    /// 让本机任意进程借道拿到 owner 权限。不带凭证的回环仍是 owner——那是
+    /// 应用自身的 HTTP 面与本地工具。
+    func testClientCredentialIsIssuedOutsideMCPAndLoopbackDoesNotUpgradeAuthority() throws {
         let credential = try HTTPServer.issueClientCredential(databaseURL: dbURL)
         XCTAssertEqual(credential.token.count, 43)
         XCTAssertEqual(credential.digest.count, 64)
@@ -3126,7 +3132,11 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(try HTTPServer.resolveHTTPClientIdentity(
             authorizationHeader: "Bearer \(credential.token)",
             isLoopbackPeer: true, isTLS: false, databaseURL: dbURL),
-            ESISDatabase.ownerNamespace, "loopback always resolves owner")
+            credential.digest, "a presented token is that Client, even on loopback")
+        XCTAssertEqual(try HTTPServer.resolveHTTPClientIdentity(
+            authorizationHeader: nil,
+            isLoopbackPeer: true, isTLS: false, databaseURL: dbURL),
+            ESISDatabase.ownerNamespace, "a credential-free loopback peer is the owner")
         XCTAssertThrowsError(try HTTPServer.resolveHTTPClientIdentity(
             authorizationHeader: nil, isLoopbackPeer: false, isTLS: true, databaseURL: dbURL))
         XCTAssertThrowsError(try HTTPServer.resolveHTTPClientIdentity(

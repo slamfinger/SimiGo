@@ -168,6 +168,10 @@ extension HTTPServer {
         var hits: [String] = []
         var scanned = 0
         for root in scoped where hits.count < limit {
+            // 根目录常带符号链接前缀（/var 与 /private/var、临时目录都是），
+            // 枚举器给的是真实路径。按字面拼 "/" 剥前缀会剥不掉，于是调用方
+            // 拿到绝对路径，`note.txt:2:` 这种定位就没了。两边都先还原。
+            let base = root.url.standardizedFileURL.resolvingSymlinksInPath().path
             guard let walker = FileManager.default.enumerator(
                 at: root.url, includingPropertiesForKeys: [.isRegularFileKey],
                 options: [.skipsHiddenFiles], errorHandler: { _, _ in true }
@@ -184,7 +188,10 @@ extension HTTPServer {
                       let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
                 for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                     guard line.range(of: query, options: .caseInsensitive) != nil else { continue }
-                    let relative = file.path.replacingOccurrences(of: root.path + "/", with: "")
+                    let full = file.standardizedFileURL.resolvingSymlinksInPath().path
+                    let relative = full.hasPrefix(base + "/")
+                        ? String(full.dropFirst(base.count + 1))
+                        : file.lastPathComponent
                     hits.append("\(relative):\(index + 1): \(line.prefix(400))")
                     if hits.count >= limit { break }
                 }
