@@ -751,24 +751,12 @@ public final class Service: ObservableObject {
 
     public func start(_ selection: BackendSelection) async {
         if selection == .cloudAPI {
-            refreshCloudAPIProvider()
-            guard !cloudAPIRoutes.modelEntries.isEmpty else {
-                status = "❌ 请先保存有效的 Cloud API 地址、模型名和 Key"
-                return
-            }
-            let current = runtimeState.withLock { $0 }
-            if isRunning, hostMode == .model {
-                // A local model already owns the shared listener. Publish the
-                // Cloud provider beside it without stopping or reloading weights.
-                status = "● 运行中 (本地模型 + Cloud API)"
-                return
-            }
-            if current is CloudAPIRuntime { await stop() }
-            // When the App auto-started the model-free IS host, startCloudAPI
-            // upgrades that same listener to the configured local model when
-            // a checkpoint is available. Cloud stays registered on the new
-            // runtime; if no local checkpoint exists, keep the IS host and
-            // Cloud route active rather than inventing a local model.
+            // Enabling Cloud API adds a request route to the listener that is
+            // already serving (or starts the model-free IS host if none is).
+            // It must never load local weights: the button says "Cloud API",
+            // and a click that cold-loads an 18 GB MLX model is a different
+            // action than the one the operator asked for (measured 2026-12-02
+            // 01:22:21 — save+enable unloaded the old model and started MLX).
             await startCloudAPI()
             return
         }
@@ -959,52 +947,11 @@ public final class Service: ObservableObject {
     private func startCloudAPI() async {
         guard !isStarting, !isRestarting else { return }
         refreshCloudAPIProvider()
-        guard !cloudAPIRoutes.modelEntries.isEmpty else {
-            status = "❌ Cloud API 配置无效或 Key 未保存在 macOS Keychain"
-            return
-        }
-        if isRunning, hostMode == .model {
-            status = "● 运行中 (本地模型 + Cloud API)"
-            return
-        }
-
-        // If the App auto-started the model-free IS host, upgrade that listener
-        // to the preferred local runtime when its checkpoint exists. The
-        // CloudAPIRouteRegistry is Service-owned and is passed into the new
-        // runtime, so both routes remain visible on the same HTTP port.
-        // If no local model is configured, leave the running IS host in place
-        // and serve Cloud API without attempting to load nonexistent weights.
-
-        // Enabling Cloud API adds another Agent-visible model; it does not
-        // choose Cloud API as the primary runtime. Start the preferred local
-        // model first when its checkpoint exists, keeping both routes usable.
-        let localKind: ModelKind?
-        switch backendSelection {
-        case .mlx:
-            localKind = canStartLocal(.mlx) ? .mlx : nil
-        case .llamaCpp:
-            localKind = canStartLocal(.gguf) ? .gguf : nil
-        case .cloudAPI:
-            if canStartLocal(.mlx) {
-                localKind = .mlx
-            } else if canStartLocal(.gguf) {
-                localKind = .gguf
-            } else {
-                localKind = nil
+        if isRunning {
+            if hostMode == .model {
+                status = "● 运行中 (本地模型 + Cloud API)"
+                return
             }
-        }
-
-        if let localKind {
-            await startLocal(expectedKind: localKind)
-            if isRunning {
-                status = hostMode == .model
-                    ? "● 运行中 (本地模型 + Cloud API)"
-                    : status + " · Cloud API 已启用"
-            }
-            return
-        }
-
-        if isRunning, hostMode == .informationSpace {
             status = "● 运行中 (信息空间 + Cloud API)"
             RuntimeStateReporter.shared.setContext(
                 backend: "Cloud API",
@@ -1020,15 +967,10 @@ public final class Service: ObservableObject {
 
     private func internalStartCloudAPI() async {
         refreshCloudAPIProvider()
-        guard !cloudAPIRoutes.modelEntries.isEmpty else {
-            await fallBackToInformationSpaceHost(after: "Cloud API 配置无效或 Key 未保存")
-            return
-        }
         // Cloud API is a request route on the shared product HTTPServer, not
         // a competing listener. The IS host keeps it available with no local weights.
         await internalStartInformationSpaceService()
         if isRunning {
-            status = "● 运行中 (信息空间 + Cloud API)"
             RuntimeStateReporter.shared.setContext(
                 backend: "Cloud API",
                 model: cloudAPIRoutes.defaultModelID ?? "cloud-api",
