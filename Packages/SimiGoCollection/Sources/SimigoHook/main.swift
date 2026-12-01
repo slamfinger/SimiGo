@@ -891,9 +891,136 @@ func runSessionEnd() {
     FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
 }
 
+// MARK: - isq：只读检索（原 py 版的 Swift 替代）
+
+func runSearch(_ query: String) {
+    guard let response = HTTP.post(
+        "/v1/simigo/search", json: ["query": query], timeout: 30)
+    else {
+        FileHandle.standardError.write(
+            "search failed: no response\n".data(using: .utf8)!)
+        exit(1)
+    }
+    if let failure = HTTP.failure(response) {
+        FileHandle.standardError.write(
+            "search failed: \(failure)\n".data(using: .utf8)!)
+        exit(1)
+    }
+    let items = response["items"] as? [[String: Any]] ?? []
+    var notes: [(String, String, String)] = []
+    var others: [(String, String, String)] = []
+    var seenNotes = Set<String>()
+    for item in items {
+        let kind = item["kind"] as? String ?? ""
+        let locator = item["locator"] as? String ?? ""
+        let text = (item["text"] as? String ?? "")
+            .replacingOccurrences(of: "\\s+", with: " ",
+                                  options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        if kind == "note" || kind == "note-superseded" {
+            // 同一条判断可能命中多行，只报一次；非现行的标出来。
+            guard seenNotes.insert(locator).inserted else { continue }
+            notes.append((locator, kind, text))
+        } else {
+            others.append((locator, kind, text))
+        }
+    }
+    print("## 判断/账本（project_notes）\(notes.count) 条")
+    for (locator, kind, text) in notes {
+        print("- \(locator)  [\(kind)]  …\(String(text.prefix(160)))")
+    }
+    print("\n## 事实（对象/会话/文件）\(others.count) 条")
+    for (locator, kind, text) in others.prefix(20) {
+        print("- \(locator)  [\(kind)]  …\(String(text.prefix(160)))")
+    }
+    if notes.isEmpty && others.isEmpty {
+        let reason = response["empty_reason"] as? String ?? ""
+        print("\n（0 命中\(reason.isEmpty ? "" : "：\(reason)")）")
+    }
+    print("\n(open <note_id前缀> 看判断全文；get <object_id> 看对象全文)")
+}
+
+func runOpen(_ prefix: String) {
+    guard let response = HTTP.get(
+        "/v1/simigo/notes?note_id=\(prefix)", timeout: 10)
+    else {
+        FileHandle.standardError.write(
+            "open failed: no response\n".data(using: .utf8)!)
+        exit(1)
+    }
+    if let failure = HTTP.failure(response) {
+        print("no note matches \(prefix)（\(failure)）")
+        exit(1)
+    }
+    for note in response["notes"] as? [[String: Any]] ?? [] {
+        print("## \(note["note_id"] as? String ?? "?")  \(note["kind"] as? String ?? "?")  \(note["recorded_at"] as? String ?? "")")
+        let supersedes = note["supersedes"] as? String ?? ""
+        print("supersedes: \(supersedes.isEmpty ? "-" : supersedes)")
+        print("object_id: \(note["object_id"] as? String ?? "")")
+        print((note["claim"] as? String ?? "").trimmingCharacters(
+            in: .whitespacesAndNewlines))
+        print("")
+    }
+}
+
+func runGet(_ reference: String) {
+    let id = reference.trimmingCharacters(in: .whitespaces)
+    guard !id.isEmpty else {
+        FileHandle.standardError.write(
+            "usage: simigo-hook get <object_id>\n".data(using: .utf8)!)
+        exit(2)
+    }
+    guard let response = HTTP.get(
+        "/v1/simigo/is/object?id=\(id)", timeout: 20)
+    else {
+        FileHandle.standardError.write(
+            "get failed: no response\n".data(using: .utf8)!)
+        exit(1)
+    }
+    if let failure = HTTP.failure(response) {
+        print("no object matches \(id)（\(failure)）")
+        exit(1)
+    }
+    print("## \(response["object_id"] as? String ?? id)")
+    if let content = response["content"] as? String {
+        let cap = Int(ProcessInfo.processInfo
+            .environment["SIMIGO_GET_MAX"] ?? "200000") ?? 200_000
+        if content.count > cap {
+            print(String(content.prefix(cap)))
+            print("\n…truncated at \(cap) of \(content.count) chars")
+        } else {
+            print(content)
+        }
+    } else if let payload = response["payload"] {
+        print(String(describing: payload))
+    } else {
+        print(String(describing: response))
+    }
+}
+
 // MARK: - 入口
 
-let command = CommandLine.arguments.dropFirst().first ?? ""
+// `isq` 是同一支二进制的第二个名字（符号链接）：它没有子命令，`--open`/`--get`
+// 就是它的开关。一条实现，两个入口，免得再有一支脚本自己拼 SQL。
+let invokedAs = (CommandLine.arguments.first as NSString?)?.lastPathComponent ?? ""
+var command = CommandLine.arguments.dropFirst().first ?? ""
+var parameters = Array(CommandLine.arguments.dropFirst(2))
+if invokedAs == "isq" {
+    switch command {
+    case "--open", "-o":
+        command = "open"
+        parameters = Array(CommandLine.arguments.dropFirst(2))
+    case "--get", "-g":
+        command = "get"
+        parameters = Array(CommandLine.arguments.dropFirst(2))
+    case "":
+        break
+    default:
+        // isq "关键词…"：整串都是查询，第一段也不例外。
+        command = "search"
+        parameters = Array(CommandLine.arguments.dropFirst(1))
+    }
+}
 switch command {
 case "session-start":
     runSessionStart()
@@ -901,9 +1028,24 @@ case "compact-capture":
     runCompactCapture()
 case "session-end":
     runSessionEnd()
+case "search":
+    let query = parameters.joined(separator: " ")
+    guard !query.isEmpty else {
+        FileHandle.standardError.write(
+            "usage: simigo-hook search \"关键词…\"\n".data(using: .utf8)!)
+        exit(2)
+    }
+    runSearch(query)
+case "open":
+    runOpen(parameters.first ?? "")
+case "get":
+    runGet(parameters.first ?? "")
 default:
     FileHandle.standardError.write(
-        "usage: simigo-hook <session-start|compact-capture|session-end>\n"
+        ("usage: simigo-hook <session-start|compact-capture|session-end>\n"
+         + "       simigo-hook search \"关键词…\"\n"
+         + "       simigo-hook open <note_id前缀>\n"
+         + "       simigo-hook get <object_id>\n")
             .data(using: .utf8)!)
     exit(2)
 }
