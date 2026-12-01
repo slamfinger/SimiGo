@@ -1635,7 +1635,8 @@ extension HTTPServer {
         // answer the client displays); earlier runs are superseded. A question
         // shown TWICE is not deduped and keeps the conservative distinct-run
         // behavior (earliest anchors, later occurrence stays raw). Non-consecutive
-        // runs are never merged; phantom turns are in no run (count guard).
+        // question folds to the latest run when the client shows it once; phantom
+        // turns are in no run (count guard).
         var clientQCount: [String: Int] = [:]
         for index in trunkEnd..<needIndex {
             guard original[index].object?["role"]?.string == "user" else { continue }
@@ -1645,38 +1646,34 @@ extension HTTPServer {
             clientQCount[TurnDigestText.sourceSHA256(text), default: 0] += 1
         }
         var mergedHeads: [Int] = []
-        // Count consecutive groups per question first: a question with a
-        // NON-consecutive repeat has >1 group and is never merged (the later
-        // repeat must not masquerade as the earlier one).
-        var questionGroupCount: [String: Int] = [:]
-        var scan = 0
-        while scan < runHeads.count {
-            let question = runQuestion[runHeads[scan]]!
-            questionGroupCount[question, default: 0] += 1
-            scan += 1
-            while scan < runHeads.count, runQuestion[runHeads[scan]]! == question { scan += 1 }
+        // 同一问题在账本里可能有多次轮，而客户端只显示一条（qoder 超时重发
+        // 实测：`你好` 七条轮、客户端一条）。归并条件是「客户端只显示一次」，
+        // 不是「两次轮在账本里相邻」——重发会跟别的问题交错，实测 02:23 那窗
+        // 账本 1/2/4/6 同题、3/5 是别的问题，锚到 [1,3,5]，恒 anchor_mismatch。
+        // 合并到客户端显示的那一条：最新一次轮（客户端历史里被后来的回答覆盖）。
+        // 客户端显示两次则保持分轮（保守，绝不把两次真问合成一次）。
+        var runsByQuestion: [String: [Int]] = [:]
+        var questionOrder: [String] = []
+        for head in runHeads {
+            let question = runQuestion[head]!
+            if runsByQuestion[question] == nil { questionOrder.append(question) }
+            runsByQuestion[question, default: []].append(head)
         }
-        var groupStart = 0
-        while groupStart < runHeads.count {
-            let question = runQuestion[runHeads[groupStart]]!
-            var groupEnd = groupStart
-            while groupEnd + 1 < runHeads.count,
-                  runQuestion[runHeads[groupEnd + 1]]! == question { groupEnd += 1 }
-            if clientQCount[question] == 1, questionGroupCount[question] == 1,
-               groupEnd > groupStart {
-                let latest = runHeads[groupEnd]
+        for question in questionOrder {
+            let heads = runsByQuestion[question]!
+            if heads.count > 1, clientQCount[question] == 1 {
+                let latest = heads[heads.count - 1]
                 var members: [Int] = []
-                for k in groupStart...groupEnd {
-                    members += runMembers[runHeads[k]]!
-                    runMembers.removeValue(forKey: runHeads[k])
+                for head in heads {
+                    members += runMembers[head]!
+                    runMembers.removeValue(forKey: head)
                 }
                 runMembers[latest] = members
                 turnByHash[question] = latest
                 mergedHeads.append(latest)
             } else {
-                mergedHeads.append(contentsOf: runHeads[groupStart...groupEnd])
+                mergedHeads.append(contentsOf: heads)
             }
-            groupStart = groupEnd + 1
         }
         runHeads = mergedHeads
         // genuineStarts: anchored runs only (run r starts at genuineStarts[r-1]).
