@@ -1575,6 +1575,52 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
+    /// 同一问题在账本里重复落成多次轮、且与别的问题交错（qoder 超时重发：
+    /// 实测账本 turn 1/2/4/6 同题，客户端只显示一条）。锚定必须归并到客户端
+    /// 显示的「最新一次」，否则恒 anchor_mismatch —— 那一窗永远不替换。
+    func testInterleavedDuplicateQuestionFoldsToLatestRun() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        let session = "interleaved-\(UUID().uuidString)"
+        let firstAnswer = self.stub.text
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-I"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-I"), self.assistant(firstAnswer),
+                self.user("Q2-I"),
+            ])
+            let secondAnswer = self.stub.text
+            // Q1 在另一个问题之后重发：账本 t1=Q1, t2=Q2, t3=Q1。
+            setenv("SIMIGO_IS_ANSWER_REUSE", "0", 1)
+            self.stub.text = "RETRY-ANSWER-I"
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-I"), self.assistant(firstAnswer),
+                self.user("Q2-I"), self.assistant(secondAnswer),
+                self.user("Q1-I"),
+            ])
+            setenv("SIMIGO_IS_ANSWER_REUSE", "1", 1)
+            try self.seedDigest(session: session, turn: 1, text: "DIGEST-I-ONE")
+            try self.seedDigest(session: session, turn: 2, text: "DIGEST-I-TWO")
+            try self.seedDigest(session: session, turn: 3, text: "DIGEST-I-THREE")
+            // 客户端只显示 Q1 一次（带最新回答），再加一个未结算的新问题。
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-I"), self.assistant("RETRY-ANSWER-I"),
+                self.user("Q2-I"), self.assistant(secondAnswer),
+                self.user("Q3-I"),
+            ])
+            let rendered = self.renderedTexts(self.stub.messages)
+            XCTAssertEqual(rendered.count, 6)
+            XCTAssertEqual(rendered[0], "DIGEST-SPIKE-TRUNK-SYSTEM")
+            XCTAssertTrue(rendered[1].hasPrefix("Q1-I"),
+                          "question text stays; only the answer folds")
+            self.assertFolded(rendered, at: 2, "[Earlier turn t3 digest] DIGEST-I-THREE")
+            XCTAssertTrue(rendered[3].hasPrefix("Q2-I"))
+            self.assertFolded(rendered, at: 4, "[Earlier turn t2 digest] DIGEST-I-TWO")
+            XCTAssertTrue(rendered[5].hasPrefix("Q3-I"), "frontier intact")
+        }
+    }
+
     /// Unsettled head (owner Q1: 首算保持不替换): a briefing/task message that
     /// never settles has no ledger anchor. Substitution must start at the first
     /// ANCHORED turn, keeping the head's original text instead of deleting it

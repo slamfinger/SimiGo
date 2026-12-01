@@ -82,10 +82,8 @@ enum TurnDigestScheduler {
         return components.url!
     }
 
-    static var model = "local"
-
     /// 测试注入口：修词回归要拦下 HTTP 层（URLProtocol stub）。产品路径
-    /// 恒为 shared，与 `model` 同一条规矩：只有测试会写它。
+    /// 恒为 shared：只有测试会写它。
     static var completeSession: URLSession = .shared
 
     private struct Job: Equatable, Sendable {
@@ -589,14 +587,17 @@ enum TurnDigestScheduler {
     ) throws -> ESISDatabase.TurnDigestRecord {
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
-        // 归属是诊断信息，读不到就退回旧口径，绝不因为记不准而丢摘要。
+        // 归属是诊断信息：能判就写真实路由（`cloud:<model>` / `local:<model>`），
+        // 判不出就写 `unknown`。此前这里写死 `local:` + 一个从不赋值的默认值，
+        // 实测把云端轮记成了 `local:local`（info-87da1d 那一行）——正好抹掉
+        // 本地与云端的区别，而「模型身份如实记录」是硬边界。
         let route = sourceRoute
             ?? (try? db.turnDigestSourceRoute(sessionID: sessionID, turnIndex: turnIndex))
-            ?? "local:\(model)"
+            ?? "unknown"
         let record = try db.recordTurnDigest(
             sessionID: sessionID, turnIndex: turnIndex,
             digest: digest, keywords: keywords.joined(separator: " "),
-            model: "local:\(model)", lane: lane, sourceRoute: route,
+            model: route, lane: lane, sourceRoute: route,
             requestSpaceAssignment: true,
             expectedQuestionSHA256: expectedQuestionSHA256,
             expectedAnswerSHA256: expectedAnswerSHA256,

@@ -1204,39 +1204,35 @@ extension HTTPServer {
             guard !text.isEmpty else { continue }
             clientQCount[TurnDigestText.sourceSHA256(text), default: 0] += 1
         }
+        // 同一问题在账本里可能有多次轮，而客户端只显示一条（qoder/超时重发
+        // 实测：`你好` 七条轮、客户端一条）。归并条件是「客户端只显示一次」，
+        // 不是「两次轮在账本里相邻」——重发会跟别的问题交错，实测 02:23 那窗
+        // 账本 1/2/4/6 同题、3/5 是别的问题，锚到 [1,3,5]，恒 anchor_mismatch。
+        // 合并到客户端显示的那一条：最新一次轮（客户端历史里被后来的回答覆盖）。
+        // 客户端显示两次则保持分轮（保守，绝不把两次真问合成一次）。
         var mergedHeads: [Int] = []
-        // Count consecutive groups per question first: a question with a
-        // NON-consecutive repeat has >1 group and is never merged (the later
-        // repeat must not masquerade as the earlier one).
-        var questionGroupCount: [String: Int] = [:]
-        var scan = 0
-        while scan < runHeads.count {
-            let question = runQuestion[runHeads[scan]]!
-            questionGroupCount[question, default: 0] += 1
-            scan += 1
-            while scan < runHeads.count, runQuestion[runHeads[scan]]! == question { scan += 1 }
+        var runsByQuestion: [String: [Int]] = [:]
+        var questionOrder: [String] = []
+        for head in runHeads {
+            let question = runQuestion[head]!
+            if runsByQuestion[question] == nil { questionOrder.append(question) }
+            runsByQuestion[question, default: []].append(head)
         }
-        var groupStart = 0
-        while groupStart < runHeads.count {
-            let question = runQuestion[runHeads[groupStart]]!
-            var groupEnd = groupStart
-            while groupEnd + 1 < runHeads.count,
-                  runQuestion[runHeads[groupEnd + 1]]! == question { groupEnd += 1 }
-            if clientQCount[question] == 1, questionGroupCount[question] == 1,
-               groupEnd > groupStart {
-                let latest = runHeads[groupEnd]
+        for question in questionOrder {
+            let heads = runsByQuestion[question]!
+            if heads.count > 1, clientQCount[question] == 1 {
+                let latest = heads[heads.count - 1]
                 var members: [Int] = []
-                for k in groupStart...groupEnd {
-                    members += runMembers[runHeads[k]]!
-                    runMembers.removeValue(forKey: runHeads[k])
+                for head in heads {
+                    members += runMembers[head]!
+                    runMembers.removeValue(forKey: head)
                 }
                 runMembers[latest] = members
                 turnByHash[question] = latest
                 mergedHeads.append(latest)
             } else {
-                mergedHeads.append(contentsOf: runHeads[groupStart...groupEnd])
+                mergedHeads.append(contentsOf: heads)
             }
-            groupStart = groupEnd + 1
         }
         runHeads = mergedHeads
         // genuineStarts: anchored runs only (run r starts at genuineStarts[r-1]).
@@ -3584,15 +3580,18 @@ extension HTTPServer {
             || json["disable_thinking"] as? Bool == false {
             return false
         }
+        // 值属于客户端目录：只校验形状，不校验词表。哪个值能被路由兑现，
+        // 在应用时记录（requested / applied / disposition），而不是在入口 400。
         if let effort = json["reasoning_effort"] {
-            guard effort as? String == "none" else { return false }
+            guard let value = effort as? String, !value.isEmpty else { return false }
         }
         if let reasoning = json["reasoning"] {
             guard let value = reasoning as? [String: Any],
-                  value["effort"] as? String == "none",
+                  let effort = value["effort"] as? String,
+                  !effort.isEmpty,
                   value.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
                   value.keys.contains("summary") == false
-                    || value["summary"] as? String == "none"
+                    || value["summary"] is String
             else {
                 return false
             }
@@ -3691,6 +3690,21 @@ extension HTTPServer {
 
         var config = extractConfig(from: json)
         config.toolChoice = toolChoice
+        // 档位是客户端目录与 provider 的事实，不是我们的词表（codex 默认 high，
+        // qoder 给低/高/极高，别家三种）。非本地路由原样转发，本地路由只记录
+        // 它做不到——不再因为「没量过这个值」把整个请求 400 掉。
+        config.reasoningEffort = nil
+        if let effort = json["reasoning_effort"] as? String
+            ?? (json["reasoning"] as? [String: Any])?["effort"] as? String,
+           effort != "none" {
+            if config.requestedModelID != modelId {
+                config.reasoningEffort = effort
+            } else {
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] chat_reasoning requested=\(effort)"
+                        + " applied=none disposition=unsupported route=\(modelId)")
+            }
+        }
 
         return (
             identity.agentId,

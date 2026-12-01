@@ -97,6 +97,47 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(localNone.config.disableThinking, true)
     }
 
+    /// chat 面同一把尺子：档位是客户端目录与 provider 的事实。没量过的值不许
+    /// 400（codex 默认 high，qoder 只有低/高/极高），非本地路由原样转发，
+    /// 本地路由只记录它做不到。
+    func testChatReasoningTiersAreRouteScopedNotAVocabularyGate() {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+        let base: [String: Any] = [
+            "messages": [["role": "user", "content": "tier"]],
+        ]
+
+        var localHigh = base
+        localHigh["reasoning_effort"] = "high"
+        let local = server.parseChatParams(localHigh)
+        XCTAssertNotNil(local, "an unmeasured tier must not be refused")
+        XCTAssertNil(local?.5.reasoningEffort)
+        XCTAssertEqual(local?.5.disableThinking, true)
+
+        var cloudHigh = base
+        cloudHigh["model"] = "cloud:reasoning-model"
+        cloudHigh["reasoning_effort"] = "high"
+        XCTAssertEqual(
+            server.parseChatParams(cloudHigh)?.5.reasoningEffort, "high")
+
+        // 转发值不过滤：provider 拥有这个枚举。
+        var passthrough = base
+        passthrough["model"] = "cloud:reasoning-model"
+        passthrough["reasoning"] = ["effort": "turbo"]
+        XCTAssertEqual(
+            server.parseChatParams(passthrough)?.5.reasoningEffort, "turbo")
+
+        var localNone = base
+        localNone["reasoning_effort"] = "none"
+        XCTAssertNil(server.parseChatParams(localNone)?.5.reasoningEffort)
+
+        // 形状坏掉仍然要拒：档位不是「什么都收」。
+        var emptyEffort = base
+        emptyEffort["reasoning_effort"] = ""
+        XCTAssertNil(server.parseChatParams(emptyEffort))
+    }
+
     func testResponsesReasoningTraceNamesRequestedAppliedAndDisposition() {
         let line = HTTPServer.responsesReasoningTraceLine(
             requested: "high",
@@ -264,23 +305,36 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.5.maxTokens, 93535)
     }
 
-    func testUnsupportedChatAdvisoryValuesAreRejected() {
+    /// 值（档位名）不再是门：`high`/`auto`/带 summary 的写法都是协议内的形状。
+    /// 形状坏了才拒——空档位、非字符串、thinking 多字段、自相矛盾。
+    func testMalformedChatAdvisoryShapesAreRejected() {
         let server = makeServer()
         let messages: [String: Any] = [
             "messages": [["role": "user", "content": "hello"]],
         ]
-        let unsupportedValues: [(String, Any)] = [
-            ("reasoning", ["effort": "high"]),
-            ("reasoning", ["effort": "none", "summary": "auto"]),
-            ("reasoning_effort", "auto"),
+        let malformed: [(String, Any)] = [
+            ("reasoning_effort", ""),
+            ("reasoning_effort", 1),
+            ("reasoning", ["summary": "auto"]),
+            ("reasoning", ["effort": "none", "summary": 1]),
             ("thinking", ["type": "enabled"]),
             ("thinking", ["type": "disabled", "budget_tokens": 0]),
             ("reasoning", ["effort": "none", "enabled": true]),
         ]
-        for (field, value) in unsupportedValues {
+        for (field, value) in malformed {
             var request = messages
             request[field] = value
             XCTAssertNil(server.parseChatParams(request), field)
+        }
+        // 这些以前算「不支持的值」，现在只是没量过的值：必须放行。
+        for (field, value) in [
+            ("reasoning", ["effort": "high"]),
+            ("reasoning", ["effort": "none", "summary": "auto"]),
+            ("reasoning_effort", "auto"),
+        ] as [(String, Any)] {
+            var request = messages
+            request[field] = value
+            XCTAssertNotNil(server.parseChatParams(request), field)
         }
         XCTAssertNil(server.parseChatParams([
             "messages": messages["messages"]!,
@@ -459,7 +513,9 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(counter.value, 0)
     }
 
-    func testUnsupportedChatAdvisoryValuesReturn400BeforeGeneration() async throws {
+    /// 门从「值」挪到「形状」：没量过的档位照常生成（本地路由只记录它做不到），
+    /// 形状坏了才在生成前 400。
+    func testChatAdvisoryTierGeneratesAndMalformedShapeIsRejected() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
         let server = makeServer(port: port, onGenerate: { counter.bump() })
@@ -480,10 +536,25 @@ final class HTTPChatParamsTests: XCTestCase {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
             let (data, response) = try await URLSession.shared.data(for: request)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
-            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("Unsupported chat advisory field values"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200,
+                           String(decoding: data, as: UTF8.self))
         }
-        XCTAssertEqual(counter.value, 0)
+        XCTAssertGreaterThan(counter.value, 0, "an unmeasured tier still generates")
+
+        var malformed = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
+        malformed.httpMethod = "POST"
+        malformed.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        malformed.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": "test-model",
+            "messages": [["role": "user", "content": "hello"]],
+            "reasoning_effort": "",
+        ])
+        let before = counter.value
+        let (data, response) = try await URLSession.shared.data(for: malformed)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self)
+            .contains("Unsupported chat advisory field values"))
+        XCTAssertEqual(counter.value, before, "rejected before generation")
     }
 
     private final class GenerationCounter: @unchecked Sendable {
