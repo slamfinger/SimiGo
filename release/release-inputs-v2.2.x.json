@@ -89,6 +89,42 @@
       "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTransportIdentityStoreTests.swift"
     },
     {
+      "path": "Packages/SimiGoBridge/Package.swift",
+      "output": "Packages/SimiGoBridge/Package.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/README.md",
+      "output": "Packages/SimiGoBridge/README.md"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Sources/SimiGoBridge/Bridge.swift",
+      "output": "Packages/SimiGoBridge/Sources/SimiGoBridge/Bridge.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Sources/SimiGoBridge/Config.swift",
+      "output": "Packages/SimiGoBridge/Sources/SimiGoBridge/Config.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Sources/SimiGoBridge/HTTPServer.swift",
+      "output": "Packages/SimiGoBridge/Sources/SimiGoBridge/HTTPServer.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Sources/SimiGoBridge/PathPolicy.swift",
+      "output": "Packages/SimiGoBridge/Sources/SimiGoBridge/PathPolicy.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Sources/SimiGoBridge/Tools.swift",
+      "output": "Packages/SimiGoBridge/Sources/SimiGoBridge/Tools.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Sources/simigo-bridge/main.swift",
+      "output": "Packages/SimiGoBridge/Sources/simigo-bridge/main.swift"
+    },
+    {
+      "path": "Packages/SimiGoBridge/Tests/SimiGoBridgeTests/BridgeTests.swift",
+      "output": "Packages/SimiGoBridge/Tests/SimiGoBridgeTests/BridgeTests.swift"
+    },
+    {
       "path": "Packages/SimiGoCollection/Package.swift",
       "output": "Packages/SimiGoCollection/Package.swift"
     },
