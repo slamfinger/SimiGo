@@ -87,7 +87,9 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             checkHealthHandler: { [weak self] in
                 await self?.checkHealth() ?? false
             },
-            additionalModelEntriesProvider: { cloudRoutes.modelEntries },
+            additionalModelEntriesProvider: {
+                cloudRoutes.modelEntries + ModelHubCatalog.entries()
+            },
             cancelGenerationHandler: { requestId in
                 cloudRoutes.cancel(requestId: requestId)
             }

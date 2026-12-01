@@ -845,7 +845,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     checkHealthHandler: { [weak self] in
                         await self?.checkHealth() ?? false
                     },
-                    additionalModelEntriesProvider: { cloudRoutes.modelEntries },
+                    additionalModelEntriesProvider: {
+                        cloudRoutes.modelEntries + ModelHubCatalog.entries()
+                    },
                     cancelGenerationHandler: { [weak self] requestId in
                         cloudRoutes.cancel(requestId: requestId)
                         self?.cancelGeneration(requestId: requestId)
