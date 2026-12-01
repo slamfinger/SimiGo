@@ -1,6 +1,7 @@
 import Foundation
+import SimiGoRuntimeContract
 
-/// What is on disk under the Hugging Face hub cache, as a discovery list.
+/// What is on disk, as a discovery list.
 ///
 /// Discovery only, and read-only: it answers "which local checkpoints exist and
 /// which engine would serve each one" so a client can pick a model before
@@ -8,6 +9,18 @@ import Foundation
 /// that is the runtime's job, and the two engines are mutually exclusive. What
 /// it *does* carry is the honest `state` of each id while a switch is in
 /// flight, because that is the one fact a discovery list must not guess.
+///
+/// Two layouts are understood, because weights arrive two ways:
+///
+/// - a Hugging Face cache — `models--<org>--<repo>/snapshots/<rev>`, id is
+///   `org/repo`;
+/// - an ordinary folder the operator picked — any depth, id is the path
+///   relative to that root (`Qwen/Qwen3-8B-4bit`, `gguf/qwen3-8b-q4.gguf`).
+///
+/// No root is hardcoded: the cache candidates come from the runtime contract
+/// (`HF_HUB_CACHE` → `HF_HOME/hub` → `~/.cache/huggingface/hub`, plus
+/// `SIMIGO_MODEL_HUB` for tests) and the rest are the folders the operator
+/// chose in Settings.
 ///
 /// No filesystem paths are published: the bootstrap document deliberately
 /// carries none, and a client selects a model by id, not by where it sits.
@@ -21,28 +34,90 @@ enum ModelHubCatalog {
         let engine: String
     }
 
+    private struct Found {
+        let id: String
+        let path: String
+        let engine: String
+        let bits: Int?
+        let owner: String
+        let modified: Date?
+    }
+
+    private struct Scan {
+        var found: [Found]
+        var plans: [String: Plan]
+        var paths: [(id: String, path: String)]
+    }
+
     /// Rebuilt at most this often; a directory walk per request would be a
     /// needless syscall storm on a hot discovery endpoint.
     private static let ttl: TimeInterval = 15
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var cache: (at: Date, entries: [[String: Any]])?
+    /// Deep enough for `root/org/model`, shallow enough that a root pointed at
+    /// `~` cannot turn one request into a full-disk walk.
+    private static let depthLimit = 6
+    private static let skipDirectoryNames: Set<String> = [
+        "__pycache__", "node_modules", ".venv", "venv",
+    ]
+    private static let lock = NSRecursiveLock()
+    nonisolated(unsafe) private static var cache: (at: Date, scan: Scan)?
 
-    static var hubRoot: URL {
+    // MARK: - Roots
+
+    /// Every directory this machine should look in, Hugging Face caches first
+    /// (that is where a download lands), then the operator's own folders.
+    ///
+    /// `SIMIGO_MODEL_HUB` replaces the cache candidates — tests and a machine
+    /// whose cache sits somewhere the contract cannot guess both use it.
+    static var roots: [URL] {
+        var out: [URL] = []
+        var seen = Set<String>()
+        func add(_ url: URL) {
+            let path = url.standardizedFileURL.path
+            guard seen.insert(path).inserted else { return }
+            out.append(URL(fileURLWithPath: path, isDirectory: true))
+        }
         if let override = ProcessInfo.processInfo.environment["SIMIGO_MODEL_HUB"],
            !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
+            add(URL(fileURLWithPath: override, isDirectory: true))
+        } else {
+            ManagedPaths.huggingFaceCacheCandidates().forEach(add)
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".cache/huggingface/hub", isDirectory: true)
+        AppConfig.localModelRoots.forEach {
+            add(URL(fileURLWithPath: $0, isDirectory: true))
+        }
+        return out
     }
 
+    // MARK: - Discovery
+
     static func entries(now: Date = Date()) -> [[String: Any]] {
-        lock.lock()
-        defer { lock.unlock() }
-        if let cache, now.timeIntervalSince(cache.at) < ttl { return cache.entries }
-        let scanned = scan()
-        cache = (now, scanned)
-        return scanned
+        let scan = scanIfNeeded(now: now)
+        // `state` is the one thing this list must not guess, and it moves
+        // faster than the 15 s scan: `loaded` is the model actually serving
+        // this listener; `loading` is the one a switch is bringing up (nothing
+        // is serving during the gap); everything else is on disk and costs
+        // exactly one cold prefill, because the engines are exclusive and the
+        // old one is unloaded before the new one starts.
+        let arbitration = ModelArbitration.current
+        return scan.found.map { found in
+            var entry: [String: Any] = [
+                "id": found.id,
+                "object": "model",
+                "created": Int((found.modified ?? Date()).timeIntervalSince1970),
+                "owned_by": found.owner,
+                "engine": found.engine,
+            ]
+            if let bits = found.bits { entry["quantization_bits"] = bits }
+            if arbitration.loaded == found.id {
+                entry["state"] = "loaded"
+            } else if arbitration.loading == found.id {
+                entry["state"] = "loading"
+            } else {
+                entry["state"] = "on_disk"
+                entry["switch"] = "cold_prefill"
+            }
+            return entry
+        }
     }
 
     /// Test seam: forget the cached scan.
@@ -52,49 +127,183 @@ enum ModelHubCatalog {
         cache = nil
     }
 
-    private static func scan() -> [[String: Any]] {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: hubRoot.path) else {
-            return []
-        }
-        let arbitration = ModelArbitration.current
-        var out: [[String: Any]] = []
-        for name in names.sorted() where name.hasPrefix("models--") {
-            let parts = name.dropFirst("models--".count)
-                .components(separatedBy: "--")
-            guard parts.count >= 2 else { continue }
-            let id = parts.joined(separator: "/")
-            let repo = hubRoot.appendingPathComponent(name, isDirectory: true)
-            guard let snapshot = newestSnapshot(of: repo) else { continue }
-            let (engine, bits) = classify(snapshot: snapshot)
-            var entry: [String: Any] = [
-                "id": id,
-                "object": "model",
-                "created": Int(modificationTime(snapshot)?.timeIntervalSince1970
-                    ?? Date().timeIntervalSince1970),
-                "owned_by": "huggingface-hub",
-                "engine": engine,
-            ]
-            if let bits { entry["quantization_bits"] = bits }
-            // `state` is the one thing this list must not guess. `loaded` is the
-            // model actually serving this listener; `loading` is the one a
-            // switch is bringing up (nothing is serving during the gap);
-            // everything else is on disk and costs exactly one cold prefill to
-            // become the serving model, because the engines are exclusive and
-            // the old one is unloaded before the new one starts.
-            if arbitration.loaded == id {
-                entry["state"] = "loaded"
-            } else if arbitration.loading == id {
-                entry["state"] = "loading"
-            } else {
-                entry["state"] = "on_disk"
-                entry["switch"] = "cold_prefill"
-            }
-            out.append(entry)
-        }
-        return out
+    private static func scanIfNeeded(now: Date) -> Scan {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cache, now.timeIntervalSince(cache.at) < ttl { return cache.scan }
+        let scan = build(roots: roots)
+        cache = (now, scan)
+        return scan
     }
 
+    /// Test seam: one uncached walk over explicit roots, id → path + engine.
+    /// The product path never calls this; it reads the cached scan, so a test
+    /// cannot be fooled by whatever is on this machine.
+    static func discover(
+        in roots: [URL]
+    ) -> [(id: String, path: String, engine: String)] {
+        build(roots: roots).found.map { ($0.id, $0.path, $0.engine) }
+    }
+
+    private static func build(roots: [URL]) -> Scan {
+        let fm = FileManager.default
+        var found: [Found] = []
+        var ids = Set<String>()
+        var plans: [String: Plan] = [:]
+        /// 走过一次的真实路径：操作者常把模型目录做成软链（权重留在别的卷上），
+        /// 要跟，但只跟一次——否则一个环就能让一次扫描跑到天亮。
+        var visited = Set<String>()
+
+        func record(
+            id: String, path: String, engine: String, bits: Int?,
+            owner: String, modified: Date?
+        ) {
+            guard !id.isEmpty, ids.insert(id).inserted else { return }
+            found.append(
+                Found(
+                    id: id, path: path, engine: engine, bits: bits,
+                    owner: owner, modified: modified))
+            plans[id] = Plan(id: id, path: path, engine: engine)
+        }
+
+        /// A `.gguf` that can be the model itself: a projector (`mmproj`), a
+        /// draft (`dflash`) and an MTP head are siblings, not candidates.
+        func isMainGGUF(_ name: String) -> Bool {
+            let lower = name.lowercased()
+            guard lower.hasSuffix(".gguf") else { return false }
+            return !lower.contains("mmproj")
+                && !lower.contains("dflash")
+                && !lower.contains("mtp")
+        }
+
+        func walk(_ dir: URL, _ rel: String, _ depth: Int) {
+            guard visited.insert(dir.resolvingSymlinksInPath().path).inserted else {
+                return
+            }
+            let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            let mains = names.filter(isMainGGUF).sorted()
+            let children = (try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles])) ?? []
+            let subdirectories = children.filter {
+                (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?
+                    .isDirectory == true
+            }
+            if mains.count == 1, subdirectories.isEmpty {
+                // A leaf folder holding one model: the folder is the unit, and
+                // the detector pairs a main GGUF with its mmproj/draft siblings.
+                record(
+                    id: rel.isEmpty ? dir.lastPathComponent : rel,
+                    path: dir.path, engine: "llama", bits: nil,
+                    owner: "local", modified: modificationTime(dir))
+                return
+            }
+            if !mains.isEmpty {
+                // Either several quants in one folder, or weights sitting next
+                // to other folders. Each file is its own model; naming the
+                // folder would hide all but the first, or name a stash "stash".
+                for main in mains {
+                    let name = (main as NSString).deletingPathExtension
+                    record(
+                        id: rel.isEmpty ? name : rel + "/" + name,
+                        path: dir.appendingPathComponent(main).path,
+                        engine: "llama", bits: nil,
+                        owner: "local",
+                        modified: modificationTime(dir.appendingPathComponent(main)))
+                }
+            }
+            if let kind = classifyMLX(dir) {
+                record(
+                    id: rel.isEmpty ? dir.lastPathComponent : rel,
+                    path: kind.path, engine: kind.engine, bits: kind.bits,
+                    owner: "local", modified: modificationTime(dir))
+                return
+            }
+            guard depth < depthLimit else { return }
+            for child in children.sorted(by: {
+                $0.lastPathComponent < $1.lastPathComponent
+            }) {
+                let name = child.lastPathComponent
+                let values = try? child.resourceValues(forKeys: [.isDirectoryKey])
+                guard values?.isDirectory == true else { continue }
+                // 用本层目录拼路径，不用枚举器给的那个：macOS 会把
+                // `/var/...` 报成 `/private/var/...`，同一个模型因此可能有两
+                // 个写法，id 反查就永远对不上。
+                let childURL = dir.appendingPathComponent(name, isDirectory: true)
+                if name.hasPrefix("models--") {
+                    // A Hugging Face repo, wherever the cache root is nested.
+                    guard let snapshot = newestSnapshot(of: childURL) else { continue }
+                    let parts = name.dropFirst("models--".count)
+                        .components(separatedBy: "--")
+                    guard parts.count >= 2 else { continue }
+                    if let kind = classify(snapshot) {
+                        record(
+                            id: parts.joined(separator: "/"),
+                            path: kind.path, engine: kind.engine, bits: kind.bits,
+                            owner: "huggingface-hub",
+                            modified: modificationTime(snapshot))
+                    }
+                    continue
+                }
+                if skipDirectoryNames.contains(name) { continue }
+                walk(childURL, rel.isEmpty ? name : rel + "/" + name, depth + 1)
+            }
+        }
+
+        for root in roots {
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue
+            else { continue }
+            walk(root, "", 0)
+        }
+        return Scan(
+            found: found.sorted { $0.id < $1.id },
+            plans: plans,
+            paths: found.map { ($0.id, $0.path) })
+    }
+
+    /// Engine and loadable path of a directory, or nil when it is not a model.
+    /// Only the shapes the two engines actually accept are recognised.
+    private static func classify(
+        _ dir: URL
+    ) -> (engine: String, path: String, bits: Int?)? {
+        let names = (try? FileManager.default.contentsOfDirectory(
+            atPath: dir.path)) ?? []
+        let mains = names.filter {
+            let lower = $0.lowercased()
+            return lower.hasSuffix(".gguf") && !lower.contains("mmproj")
+                && !lower.contains("dflash") && !lower.contains("mtp")
+        }
+        if !mains.isEmpty { return ("llama", dir.path, nil) }
+        return classifyMLX(dir)
+    }
+
+    /// MLX only. `quantization` is MLX's own marker. A transformers config
+    /// carries `quantization_config`, and a plain full-precision repo carries
+    /// neither — those are not MLX-loadable here, and saying otherwise would
+    /// turn discovery into a failed load.
+    private static func classifyMLX(
+        _ dir: URL
+    ) -> (engine: String, path: String, bits: Int?)? {
+        let names = (try? FileManager.default.contentsOfDirectory(
+            atPath: dir.path)) ?? []
+        let config = dir.appendingPathComponent("config.json")
+        guard let data = try? Data(contentsOf: config),
+              let json = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              let quant = json["quantization"] as? [String: Any],
+              names.contains(where: {
+                  let lower = $0.lowercased()
+                  return lower.hasSuffix(".safetensors") || lower.hasSuffix(".bin")
+                      || lower.hasSuffix(".weights")
+              })
+        else { return nil }
+        return ("mlx", dir.path, quant["bits"] as? Int)
+    }
+
+    /// Newest revision of a Hugging Face repo directory.
     private static func newestSnapshot(of repo: URL) -> URL? {
         let fm = FileManager.default
         let snapshots = repo.appendingPathComponent("snapshots", isDirectory: true)
@@ -111,81 +320,28 @@ enum ModelHubCatalog {
             .contentModificationDate
     }
 
-    /// A GGUF is llama.cpp's format and nothing else loads it. A quantized
-    /// config.json is MLX's own conversion. Anything else is stated as unknown
-    /// rather than guessed — a wrong engine label is a failed load.
-    private static func classify(snapshot: URL) -> (engine: String, bits: Int?) {
-        let fm = FileManager.default
-        let files = (try? fm.contentsOfDirectory(
-            atPath: snapshot.path)) ?? []
-        if files.contains(where: { isLoadableGGUF($0) }) {
-            return ("llama", nil)
-        }
-        let config = snapshot.appendingPathComponent("config.json")
-        guard let data = try? Data(contentsOf: config),
-              let json = try? JSONSerialization.jsonObject(with: data)
-                as? [String: Any] else {
-            return ("unknown", nil)
-        }
-        if let quant = json["quantization"] as? [String: Any] {
-            // `Detector.detect` calls fatalError on a directory it cannot
-            // recognise, and a snapshot with a config but no weights is exactly
-            // that. The load door is reachable over HTTP, so the check has to
-            // live here rather than being discovered by a crash.
-            guard files.contains(where: isMLXWeights) else { return ("unknown", nil) }
-            return ("mlx", quant["bits"] as? Int)
-        }
-        return ("unknown", nil)
-    }
-
-    private static func isLoadableGGUF(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.hasSuffix(".gguf") && !lower.contains("mmproj")
-    }
-
-    private static func isMLXWeights(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.hasSuffix(".safetensors") || lower.hasSuffix(".bin")
-            || lower.hasSuffix(".weights")
-    }
-
     // MARK: - Load target
 
-    /// The id a client read from `/v1/models` → the thing to load. Fails closed
-    /// on every uncertainty: the repo or a snapshot must exist, the engine must
-    /// be decidable, and the files that engine needs must be there.
+    /// The id a client read from `/v1/models` → the thing to load. The scan is
+    /// the only authority: a path that was not discovered is not loadable, and
+    /// nothing is assembled from the id itself.
     static func plan(for id: String) -> Plan? {
-        guard !id.isEmpty, !id.contains("--"), !id.hasPrefix("/") else { return nil }
-        let repo = hubRoot.appendingPathComponent(
-            "models--" + id.replacingOccurrences(of: "/", with: "--"),
-            isDirectory: true)
-        guard let snapshot = newestSnapshot(of: repo) else { return nil }
-        switch classify(snapshot: snapshot) {
-        case ("mlx", _):
-            return Plan(id: id, path: snapshot.path, engine: "mlx")
-        case ("llama", _):
-            // The directory, not the file: the detector pairs a main GGUF with
-            // its mmproj and draft siblings, which a single path would hide.
-            return Plan(id: id, path: snapshot.path, engine: "llama")
-        default:
-            return nil
-        }
+        guard !id.isEmpty, !id.hasPrefix("/") else { return nil }
+        return scanIfNeeded(now: Date()).plans[id]
     }
 
     /// Reverse of `plan(for:)`: which id, if any, this loaded path came from.
     /// Used only to label the one entry that is actually serving, so a path
-    /// outside the hub correctly labels nothing.
+    /// outside every root correctly labels nothing.
     static func id(forPath path: String) -> String? {
-        let root = hubRoot.standardizedFileURL.path.hasSuffix("/")
-            ? hubRoot.standardizedFileURL.path
-            : hubRoot.standardizedFileURL.path + "/"
-        guard path.hasPrefix(root) else { return nil }
-        let rest = path.dropFirst(root.count)
-        guard rest.hasPrefix("models--") else { return nil }
-        let repo = rest.prefix { $0 != "/" }
-        let parts = repo.dropFirst("models--".count).components(separatedBy: "--")
-        guard parts.count >= 2 else { return nil }
-        return parts.joined(separator: "/")
+        let target = URL(fileURLWithPath: path).standardizedFileURL.path
+        let scan = scanIfNeeded(now: Date())
+        if let exact = scan.paths.first(where: { $0.path == target }) {
+            return exact.id
+        }
+        // A runtime may report a file inside a model directory (a GGUF, a
+        // shard). The nearest discovered ancestor is the model it belongs to.
+        return scan.paths.first { target.hasPrefix($0.path + "/") }?.id
     }
 }
 

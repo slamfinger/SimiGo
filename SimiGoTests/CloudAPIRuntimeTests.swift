@@ -164,9 +164,14 @@ final class CloudAPIRuntimeTests: XCTestCase {
         XCTAssertEqual(first.httpBody, second.httpBody)
     }
 
-    func testProfileRequiresModelName() {
+    /// 模型名不再是这条声明的必填项：清单由 SimiGo 拿 Key 探测。空模型只在
+    /// 「探测不可用且没兜底」时才真的建不出路由（见 CloudAPIModelProbeTests）。
+    func testProfileWithoutModelNameIsValidButBuildsNoRoute() throws {
         let profile = CloudAPIProfile(model: "  ")
-        XCTAssertThrowsError(try profile.validate()) { error in
+        XCTAssertNoThrow(try profile.validate())
+        XCTAssertThrowsError(
+            try CloudAPIGenerationProvider(profile: profile, apiKey: "test-key")
+        ) { error in
             XCTAssertEqual(error as? CloudAPIProfileError, .missingRequiredField)
         }
     }

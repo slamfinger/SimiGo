@@ -30,6 +30,12 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
     /// endpoint. The base URL is expected to include the provider's API prefix
     /// (commonly `/v1`); SimiGo appends only `/chat/completions`.
     func chatCompletionsURL() throws -> URL {
+        try endpoint(appending: "/chat/completions")
+    }
+
+    /// 同一个前缀下的另一个端点。两条地址由同一段校验拼出来，免得探测地址
+    /// 和推理地址各自漂移（之前的手写拼接会拼出 `/v1/chat/models`）。
+    private func endpoint(appending suffix: String) throws -> URL {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
@@ -51,7 +57,7 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
 
         var path = components.path
         while path.hasSuffix("/") { path.removeLast() }
-        components.path = path + "/chat/completions"
+        components.path = path + suffix
         guard let endpoint = components.url else {
             throw CloudAPIProfileError.invalidBaseURL
         }
@@ -60,12 +66,17 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
 
     func validate() throws {
         guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             throw CloudAPIProfileError.missingRequiredField
         }
         _ = try chatCompletionsURL()
+    }
+
+    /// 探测用的目录地址：`<base>/models`。模型名不再由这里决定——它是供应商
+    /// 自己报的清单，`model` 只是探测不可用时的兜底。
+    func modelsURL() throws -> URL {
+        try endpoint(appending: "/models")
     }
 }
 
@@ -81,7 +92,7 @@ nonisolated enum CloudAPIProfileError: LocalizedError, Equatable, Sendable {
         case .insecureBaseURL:
             return "云端 API 必须使用 HTTPS；仅 localhost / 127.0.0.1 / ::1 允许 HTTP"
         case .missingRequiredField:
-            return "请填写配置名称和模型名称"
+            return "请填写配置名称（模型名可留空，由探测决定；探测不可用时才需要手工兜底）"
         }
     }
 }

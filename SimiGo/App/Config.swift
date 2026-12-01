@@ -8,6 +8,9 @@ public enum AppKey: String, CaseIterable, Sendable {
     case llamaModelPath = "LLaMAModelPath"
     case backendSelection = "BackendSelection"
     case cloudAPIProfile = "CloudAPIProfile"
+    /// 云端上游的声明列表：每条一个 `cloud:<名称>` 路由。单条的老键
+    /// `cloudAPIProfile` 仍被读取（迁移），但新写入只落到这里。
+    case cloudAPIProfiles = "CloudAPIProfiles"
     case selectedEngine = "SelectedEngine"
     case llamaCppRoot = "LlamaCppRoot"
     case llamaServerBin = "LlamaServerBin"
@@ -16,6 +19,10 @@ public enum AppKey: String, CaseIterable, Sendable {
     case bonjourName = "BonjourName"
     case qoderCollectionEnabled = "QoderCollectionEnabled"
     case qoderScanRoot = "QoderScanRoot"
+    /// 操作者选过的模型目录（换行分隔的绝对路径）。空 = 只扫 Hugging Face
+    /// 缓存候选根。这里存的是"去哪些目录找"，不是"用哪个模型"——装载仍按
+    /// `/v1/models` 的 id 走一次引擎切换。
+    case localModelRoots = "LocalModelRoots"
     case sourceTimeExportDirectory = "simigo.sourceTimeExportDirectory"
     /// 人在设置里给 IS 消费契约加的一段自定义追加：跟着契约一起交付，
     /// 但不写回 note——正文一旦可编辑，就不再是同一份约定了。
@@ -30,6 +37,8 @@ public enum AppKey: String, CaseIterable, Sendable {
         case .llamaServerBin:
             return "\(NSHomeDirectory())/llama.cpp/build/bin/llama-server"
         case .cloudAPIProfile:
+            return nil
+        case .cloudAPIProfiles:
             return nil
         case .modelPath:
             return nil
@@ -54,6 +63,8 @@ public enum AppKey: String, CaseIterable, Sendable {
         case .qoderScanRoot:
             // nil = Qoder 自己的默认根（~/.qoder-cn/projects）。用户在采集桥
             // 窗口里选过的目录才落盘。
+            return nil
+        case .localModelRoots:
             return nil
         case .sourceTimeExportDirectory:
             return nil
@@ -161,6 +172,36 @@ public struct AppConfig: Sendable {
             } else {
                 set(nil, for: .cloudAPIProfile)
             }
+        }
+    }
+
+    /// 声明给 Agent 的云端上游列表。每条在 `/v1/models` 里就是一个
+    /// `cloud:<model>`；不同 Agent 可以在同一个 SimiGo 上选不同的那条。
+    ///
+    /// 老的单条键 `cloudAPIProfile` 只在列表键不存在时读一次（迁移），
+    /// 一旦有了列表，读写都只看列表——否则「删掉最后一条」会被迁移复活。
+    nonisolated public static var cloudAPIProfiles: [CloudAPIProfile] {
+        get {
+            if let raw = get(.cloudAPIProfiles),
+               let data = raw.data(using: .utf8),
+               let list = try? JSONDecoder().decode([CloudAPIProfile].self, from: data) {
+                return list
+            }
+            return cloudAPIProfile.map { [$0] } ?? []
+        }
+        set {
+            if newValue.isEmpty {
+                set(nil, for: .cloudAPIProfiles)
+                set(nil, for: .cloudAPIProfile)
+                return
+            }
+            if let data = try? JSONEncoder().encode(newValue),
+               let raw = String(data: data, encoding: .utf8) {
+                set(raw, for: .cloudAPIProfiles)
+            }
+            // 单条键跟着最后一条走：旧版本读到的仍是「一个能用的配置」，
+            // 而不是删除后残留的幽灵。
+            cloudAPIProfile = newValue.last
         }
     }
 
@@ -284,6 +325,25 @@ public struct AppConfig: Sendable {
         }
         set {
             set(newValue, for: .qoderScanRoot)
+        }
+    }
+
+    // MARK: - Local model roots
+
+    /// 模型发现用的目录列表。顺序即扫描顺序；空列表表示只扫 HF 缓存。
+    nonisolated public static var localModelRoots: [String] {
+        get {
+            (get(.localModelRoots) ?? "")
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            let cleaned = newValue
+                .map { ($0 as NSString).expandingTildeInPath }
+                .filter { !$0.isEmpty }
+            set(cleaned.isEmpty ? nil : cleaned.joined(separator: "\n"),
+                for: .localModelRoots)
         }
     }
 

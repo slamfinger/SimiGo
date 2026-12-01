@@ -562,6 +562,16 @@ public enum HostMode: Equatable, Sendable {
     case informationSpace
 }
 
+/// 一行 `/v1/models` 的本地投影。设置面板的选择器和 Agent 看到的是同一份
+/// 列表：id 是装载的唯一入口，engine/state 只用于显示。
+public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let engine: String
+    public let state: String
+    public var isCloud: Bool { id.hasPrefix("cloud:") }
+    public var isLoaded: Bool { state == "loaded" }
+}
+
 @MainActor
 public final class Service: ObservableObject {
     public static let shared = Service()
@@ -587,6 +597,19 @@ public final class Service: ObservableObject {
     /// Execution State 窗口的引擎只读投影（nil = 无进程内执行状态）。
     @Published public private(set) var executionState: EngineExecutionStateSnapshot?
 
+    /// 去哪些目录找模型（换行存的绝对路径）。与"用哪个模型"分开：这里改了
+    /// 只是重扫发现列表，不碰正在服务的引擎。
+    @Published public private(set) var modelRoots: [String] = []
+    /// `/v1/models` 的本地投影。云端路由在时它也含 `cloud:` 条目。
+    @Published public private(set) var modelChoices: [ModelCatalogChoice] = []
+    @Published public var selectedModelChoiceID = ""
+    /// 声明过的云端上游（面板里那一列）。每条在 `/v1/models` 里是一个
+    /// `cloud:<model>`；这里只是同一份声明的可观察副本。
+    @Published public private(set) var cloudAPIProfiles: [CloudAPIProfile] = []
+    /// 每条声明实际可选到的模型：探测得到的清单；探测不可用时就是手工兜底
+    /// 的那一个。面板照它显示「探测到 N 个」，Agent 只认路由表里的 id。
+    @Published public private(set) var cloudAPIDiscoveredModels: [String: [String]] = [:]
+
     private let runtimeState = Mutex<Runtime?>(nil)
     private let cloudAPIRoutes = CloudAPIRouteRegistry()
     private var healthTask: Task<Void, Never>?
@@ -595,6 +618,9 @@ public final class Service: ObservableObject {
     private var backendKind: ModelKind?
     private var isStarting = false
     private var isRestarting = false
+    /// 每轮 refresh 自增。探测是网络 I/O，回来时配置可能已经又变了——旧一轮
+    /// 的结果必须丢掉，否则面板上刚删掉的那条会在几秒后「复活」。
+    private var cloudRouteGeneration = 0
 
     // MARK: Init
 
@@ -647,7 +673,9 @@ public final class Service: ObservableObject {
         )
 
         inferenceNode = InferenceNodeConfiguration.shared
+        cloudAPIProfiles = AppConfig.cloudAPIProfiles
         refreshCloudAPIProvider()
+        modelRoots = AppConfig.localModelRoots
         // The protocol layer asks for a load by id and never learns what an
         // engine is; this closure is the whole of that knowledge it can reach.
         ModelArbitration.load = { id in
@@ -655,11 +683,17 @@ public final class Service: ObservableObject {
         }
     }
 
-    /// Rebuild the Cloud API provider without replacing the active listener or
+    /// Rebuild the Cloud API routes without replacing the active listener or
     /// unloading a local model. Runtime HTTPServers read this registry live.
+    ///
+    /// 列表里的每一条声明就是一个 `cloud:<model>`；缺 Key 的那条被跳过并记
+    /// 一条日志，其余照常上线——一份 Key 没读到不该让整张表变空。
     public func refreshCloudAPIProvider() {
-        guard let profile = AppConfig.cloudAPIProfile else {
-            cloudAPIRoutes.install(nil)
+        cloudRouteGeneration += 1
+        let generation = cloudRouteGeneration
+        let profiles = AppConfig.cloudAPIProfiles
+        guard !profiles.isEmpty else {
+            publishCloudRoutes([])
             return
         }
         // 读 Keychain 可能弹系统授权框。这一句原来在 Service.init() 的同步路径上，
@@ -667,36 +701,120 @@ public final class Service: ObservableObject {
         // app 的 HTTP 服务、数据库、菜单栏全都起不来，而日志里一个字都没有。
         // 路由装配本身是惰性的（HTTPServer 实时读 registry），晚一轮 runloop
         // 完成结果完全相同，但启动不再依赖一个需要人干预的对话框。
-        if (try? profile.validate()) == nil {
-            cloudAPIRoutes.install(nil)
-            Self.log("Cloud API route unavailable: profile failed validation", level: .warning)
+        var runnable: [CloudAPIProfile] = []
+        for profile in profiles where (try? profile.validate()) != nil {
+            runnable.append(profile)
+        }
+        if runnable.count != profiles.count {
+            Self.log(
+                "Cloud API: \(profiles.count - runnable.count) 条声明未通过校验，已跳过",
+                level: .warning)
+        }
+        guard !runnable.isEmpty else {
+            publishCloudRoutes([])
             return
         }
-        let credentialID = profile.credentialID
-        DispatchQueue.global(qos: .utility).async {
-            let read = Result {
-                try CloudAPIKeychainStore.shared.read(credentialID: credentialID)
-            }
-            DispatchQueue.main.async {
+        Task.detached(priority: .utility) {
+            var providers: [CloudAPIGenerationProvider] = []
+            var missing: [String] = []
+            for profile in runnable {
+                let read = Result {
+                    try CloudAPIKeychainStore.shared.read(
+                        credentialID: profile.credentialID)
+                }
+                let apiKey: String
                 switch read {
+                case .success(let storedKey?):
+                    apiKey = storedKey
                 case .failure(let error):
-                    self.cloudAPIRoutes.install(nil)
-                    Self.log("Cloud API route unavailable: \(error.localizedDescription)", level: .warning)
+                    missing.append("\(profile.name): \(error.localizedDescription)")
+                    continue
                 case .success(nil):
-                    self.cloudAPIRoutes.install(nil)
-                    Self.log("Cloud API profile has no Keychain credential; route disabled.", level: .warning)
-                case .success(let apiKey?):
-                    do {
-                        let provider = try CloudAPIGenerationProvider(profile: profile, apiKey: apiKey)
-                        self.cloudAPIRoutes.install(provider)
-                        Self.log("[CLOUD_ROUTE] enabled id=\(provider.routeModelID) provider=\(provider.providerModelID)")
-                    } catch {
-                        self.cloudAPIRoutes.install(nil)
-                        Self.log("Cloud API route unavailable: \(error.localizedDescription)", level: .warning)
+                    missing.append(profile.name)
+                    continue
+                }
+
+                // 供应商有哪些模型，由 SimiGo 拿自己的 Key 去问。Key 不出
+                // Keychain 一步，Agent 只认 `/v1/models` 里出来的 id。
+                var models: [ProbedCloudModel] = []
+                do {
+                    models = try await OpenAICompatibleClient.probeModels(
+                        profile: profile, apiKey: apiKey)
+                } catch {
+                    Self.log(
+                        "Cloud API: \(profile.name) 探测模型清单失败"
+                            + "（\(error.localizedDescription)）",
+                        level: .warning)
+                }
+                if models.isEmpty {
+                    let fallback = profile.model.trimmingCharacters(
+                        in: .whitespacesAndNewlines)
+                    guard !fallback.isEmpty else {
+                        Self.log(
+                            "Cloud API: \(profile.name) 没探测到模型，也没有"
+                                + "手工兜底模型名，已跳过",
+                            level: .warning)
+                        missing.append("\(profile.name): 探测不到模型")
+                        continue
+                    }
+                    Self.log(
+                        "Cloud API: \(profile.name) 没探测到模型，退回手工兜底 "
+                            + fallback,
+                        level: .warning)
+                    models = [ProbedCloudModel(id: fallback)]
+                } else {
+                    Self.log(
+                        "Cloud API: \(profile.name) 探测到 \(models.count) 个模型")
+                }
+                for model in models {
+                    if let provider = try? CloudAPIGenerationProvider(
+                        profile: profile, apiKey: apiKey, model: model.id,
+                        displayName: model.displayName,
+                        contextWindow: model.contextWindow) {
+                        providers.append(provider)
                     }
                 }
             }
+            await MainActor.run {
+                guard self.cloudRouteGeneration == generation else {
+                    Self.log(
+                        "Cloud API: 这一轮探测回来时配置已变，结果丢弃"
+                            + "（generation \(generation)）")
+                    return
+                }
+                self.publishCloudRoutes(providers, missing: missing)
+            }
         }
+    }
+
+    /// 路由表只有一个写入口：装路由、记账、再把 `/v1/models` 的本地投影刷一遍，
+    /// 免得面板里的选择器比实际路由晚一拍。
+    private func publishCloudRoutes(
+        _ providers: [CloudAPIGenerationProvider], missing: [String] = []
+    ) {
+        cloudAPIRoutes.install(providers)
+        var discovered: [String: [String]] = [:]
+        for provider in providers {
+            discovered[provider.profile.id, default: []]
+                .append(provider.providerModelID)
+            Self.log(
+                "[CLOUD_ROUTE] enabled id=\(provider.routeModelID) "
+                    + "provider=\(provider.providerModelID)")
+        }
+        cloudAPIDiscoveredModels = discovered.mapValues { $0.sorted() }
+        if !missing.isEmpty {
+            Self.log(
+                "Cloud API: 未启用 \(missing.joined(separator: ", "))"
+                    + "（缺 Keychain 凭据，或探测不到模型且无兜底）",
+                level: .warning)
+        }
+        Task { await refreshModelChoices() }
+    }
+
+    /// 声明表变了（面板增删改）之后调一次：可观察副本 + 路由一起更新。
+    public func reloadCloudProfiles() {
+        cloudAPIProfiles = AppConfig.cloudAPIProfiles
+        refreshCloudAPIProvider()
     }
 
     public var hasStartTarget: Bool {
@@ -704,11 +822,11 @@ public final class Service: ObservableObject {
         case .mlx: return canStartLocal(.mlx)
         case .llamaCpp: return canStartLocal(.gguf)
         case .cloudAPI:
-            guard let profile = AppConfig.cloudAPIProfile,
-                  (try? profile.validate()) != nil
-            else { return false }
-            return (try? CloudAPIKeychainStore.shared.read(
-                credentialID: profile.credentialID)) != nil
+            return AppConfig.cloudAPIProfiles.contains { profile in
+                (try? profile.validate()) != nil
+                    && (try? CloudAPIKeychainStore.shared.read(
+                        credentialID: profile.credentialID)) != nil
+            }
         }
     }
 
@@ -908,8 +1026,9 @@ public final class Service: ObservableObject {
     public func loadHubModel(id: String) async throws -> String {
         guard let plan = ModelHubCatalog.plan(for: id) else {
             throw ServiceError.backendNotAvailable(
-                "\(id)：本机 HF hub 缓存里没有可装载的快照"
-                    + "（缺权重文件，或无法判定该用哪个引擎）")
+                "\(id)：本机没发现这个可装载的模型"
+                    + "（不在 Hugging Face 缓存里，也不在设置面板登记的模型目录里；"
+                    + "或缺权重文件、无法判定该用哪个引擎）")
         }
         let kind: ModelKind = plan.engine == "llama" ? .gguf : .mlx
         if isRunning, hostMode == .model, !isStarting,
@@ -931,6 +1050,75 @@ public final class Service: ObservableObject {
             throw ServiceError.backendNotAvailable(status)
         }
         return "loaded"
+    }
+
+    // MARK: - Model catalog (settings panel)
+
+    /// 重读目录列表。目录本身只是发现范围，改了不会动正在服务的引擎。
+    public func reloadLocalModelRoots() {
+        modelRoots = AppConfig.localModelRoots
+    }
+
+    /// 把 `/v1/models` 的同一份列表搬到面板里。扫描在后台线程做：操作者选的
+    /// 根可能是多层目录，不能拿它卡主线程。
+    public func refreshModelChoices() async {
+        reloadLocalModelRoots()
+        let cloud = cloudAPIRoutes.modelEntries
+        let choices = await Task.detached(priority: .utility) {
+            (cloud + ModelHubCatalog.entries()).compactMap { entry -> ModelCatalogChoice? in
+                guard let id = entry["id"] as? String else { return nil }
+                return ModelCatalogChoice(
+                    id: id,
+                    engine: (entry["engine"] as? String) ?? "",
+                    state: (entry["state"] as? String) ?? "")
+            }
+        }.value
+        modelChoices = choices
+        if !choices.contains(where: { $0.id == selectedModelChoiceID }) {
+            selectedModelChoiceID = choices.first(where: \.isLoaded)?.id
+                ?? choices.first?.id
+                ?? ""
+        }
+    }
+
+    public func addLocalModelRoot(_ path: String) {
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        var roots = AppConfig.localModelRoots
+        guard !roots.contains(standardized) else { return }
+        roots.append(standardized)
+        AppConfig.localModelRoots = roots
+        ModelHubCatalog.invalidate()
+        Task { await refreshModelChoices() }
+    }
+
+    public func removeLocalModelRoot(_ path: String) {
+        AppConfig.localModelRoots = AppConfig.localModelRoots.filter { $0 != path }
+        ModelHubCatalog.invalidate()
+        Task { await refreshModelChoices() }
+    }
+
+    public func rescanModelRoots() {
+        ModelHubCatalog.invalidate()
+        Task { await refreshModelChoices() }
+    }
+
+    /// 面板里选了哪个模型就挂哪个：云端的 id 只是把请求交给已注册的转发路由，
+    /// 本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
+    public func chooseModel(id: String) async {
+        guard !id.isEmpty else { return }
+        selectedModelChoiceID = id
+        if id.hasPrefix("cloud:") {
+            backendSelection = .cloudAPI
+            if !isRunning { await startCloudAPI() }
+            await refreshModelChoices()
+            return
+        }
+        do {
+            try await loadHubModel(id: id)
+        } catch {
+            status = "❌ \(error)"
+        }
+        await refreshModelChoices()
     }
 
     public func startSelected() async {
@@ -1045,6 +1233,7 @@ public final class Service: ObservableObject {
                 : "● 运行中 (信息空间 + Cloud API)"
             Self.log("[READY] \(node.apiBaseURLString) host=informationSpace")
             startHealthCheck()
+            await refreshModelChoices()
             // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
             TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
             // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
@@ -1177,6 +1366,7 @@ public final class Service: ObservableObject {
             Self.log(
                 "[ENGINE] ready engine=\(servingEngine) model=\(modelName(from: info.path)) "
                     + "exclusive=1 cold_prefill=paid")
+            await refreshModelChoices()
 
             if info.kind == .gguf {
                 let environment = ProcessInfo.processInfo.environment

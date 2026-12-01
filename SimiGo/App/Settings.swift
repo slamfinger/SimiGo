@@ -6,6 +6,8 @@ import SimiGoRuntimeContract
 struct Settings: View {
     @State private var envMessage = ""
     @State private var cloudAPIProfileID = UUID().uuidString.lowercased()
+    /// 表单正在编辑哪一条已保存的声明（nil = 正在填一条新的）。
+    @State private var cloudAPIEditingID: String?
     @State private var cloudAPIName = "Cloud API"
     @State private var cloudAPIBaseURL = "https://api.openai.com/v1"
     @State private var cloudAPIModel = ""
@@ -634,14 +636,47 @@ struct Settings: View {
     private var settingsSection: some View {
         sectionBox("Cloud API") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Cloud API 自动接入当前 SimiGo API 入口，不会卸载也不会启动本地模型。Agent 从 /v1/models 选择本地模型或 cloud:<模型名>；本地模型 Runtime 已启动时，未指定 model 默认走本地模型；若只有信息空间 host 在运行，请明确选择 cloud:<模型名>。")
+                Text("Key 只保存在 SimiGo 的 Keychain 里，Agent 看不到它。SimiGo 用这把 Key 探测供应商的模型清单，把探测到的每一条声明成 cloud:<模型名>；Agent 只连 SimiGo、只认这里出来的 id。不同 Agent 可以各选各的（云端或本地）；这里增删不改动正在服务的本地模型。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                if svc.cloudAPIProfiles.isEmpty {
+                    Text("还没有声明云端上游。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(svc.cloudAPIProfiles, id: \.id) { profile in
+                            HStack(spacing: 6) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(profile.name).font(.caption.weight(.medium))
+                                    Text(cloudAPIDiscoveredLine(for: profile))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer()
+                                Button(cloudAPIEditingID == profile.id ? "正在编辑" : "编辑") {
+                                    beginEditing(profile)
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(cloudAPIEditingID == profile.id)
+                                Button("删除", role: .destructive) {
+                                    deleteCloudAPIProfile(profile)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                    Divider().padding(.vertical, 2)
+                }
+
                 TextField("配置名称", text: $cloudAPIName)
                     .textFieldStyle(.roundedBorder)
                 TextField("API Base URL（包含 /v1）", text: $cloudAPIBaseURL)
                     .textFieldStyle(.roundedBorder)
-                TextField("Model", text: $cloudAPIModel)
+                TextField("兜底模型名（可空；探测失败时才用）", text: $cloudAPIModel)
                     .textFieldStyle(.roundedBorder)
                 SecureField(
                     cloudAPICredentialSaved ? "已保存 API Key；输入新值可替换" : "API Key",
@@ -649,18 +684,22 @@ struct Settings: View {
                     .textFieldStyle(.roundedBorder)
 
                 HStack(spacing: 8) {
-                    Button("保存配置") {
-                        _ = saveCloudAPISettings()
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("保存并启用 Cloud API") {
+                    Button(cloudAPIEditingID == nil ? "新增并启用" : "保存并启用") {
                         guard saveCloudAPISettings() else { return }
                         Task { @MainActor in await svc.start(.cloudAPI) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(cloudAPIModel.trimmingCharacters(
-                        in: .whitespacesAndNewlines).isEmpty)
+
+                    Button("新建一条") {
+                        resetCloudAPIForm()
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("重新探测") {
+                        svc.reloadCloudProfiles()
+                        cloudAPIStatus = "正在用 Keychain 里的 Key 重新探测供应商模型…"
+                    }
+                    .buttonStyle(.bordered)
 
                     if cloudAPICredentialSaved {
                         Button("删除 Key", role: .destructive) {
@@ -691,20 +730,8 @@ struct Settings: View {
             }
         }
 
-        sectionBox("Backend 设置") {
-            localBackendRow(
-                title: "MLX",
-                path: svc.mlxModelPath,
-                selection: .mlx
-            )
-
-            Divider().padding(.vertical, 6)
-
-            localBackendRow(
-                title: "LLaMA.cpp",
-                path: svc.llamaModelPath,
-                selection: .llamaCpp
-            )
+        sectionBox("模型") {
+            modelCatalogSection
 
             Divider().padding(.vertical, 6)
 
@@ -1201,16 +1228,34 @@ struct Settings: View {
     }
 
     private func loadCloudAPISettings() {
-        guard let profile = AppConfig.cloudAPIProfile else {
-            cloudAPICredentialSaved = false
-            return
+        if let profile = AppConfig.cloudAPIProfiles.first {
+            beginEditing(profile)
+        } else {
+            resetCloudAPIForm()
         }
+    }
+
+    private func beginEditing(_ profile: CloudAPIProfile) {
+        cloudAPIEditingID = profile.id
         cloudAPIProfileID = profile.id
         cloudAPIName = profile.name
         cloudAPIBaseURL = profile.baseURL
         cloudAPIModel = profile.model
+        cloudAPIKey = ""
         cloudAPICredentialSaved = (try? CloudAPIKeychainStore.shared.read(
             credentialID: profile.credentialID)) != nil
+    }
+
+    /// 表单清空成一条新声明。ID 现在就定下来，Key 也按它存。
+    private func resetCloudAPIForm() {
+        cloudAPIEditingID = nil
+        cloudAPIProfileID = UUID().uuidString.lowercased()
+        cloudAPIName = "Cloud API"
+        cloudAPIBaseURL = "https://api.openai.com/v1"
+        cloudAPIModel = ""
+        cloudAPIKey = ""
+        cloudAPICredentialSaved = false
+        cloudAPIStatus = ""
     }
 
     @discardableResult
@@ -1235,12 +1280,19 @@ struct Settings: View {
                 cloudAPICredentialSaved = false
                 return false
             }
-            AppConfig.cloudAPIProfile = profile
-            svc.refreshCloudAPIProvider()
+            var list = AppConfig.cloudAPIProfiles
+            if let index = list.firstIndex(where: { $0.id == profile.id }) {
+                list[index] = profile
+            } else {
+                list.append(profile)
+            }
+            AppConfig.cloudAPIProfiles = list
+            svc.reloadCloudProfiles()
+            cloudAPIEditingID = profile.id
             cloudAPICredentialSaved = true
             cloudAPIStatus = svc.isRunning
-                ? "配置已保存，Cloud API 已接入当前 Agent 服务。"
-                : "配置已保存；启动 SimiGo 服务时会自动启用 Cloud API。"
+                ? "已保存；SimiGo 正在用这把 Key 探测供应商模型，探测结果会出现在模型列表里。"
+                : "已保存；启动 SimiGo 服务后 SimiGo 会用这把 Key 探测供应商模型。"
             return true
         } catch {
             cloudAPIStatus = "配置保存失败：\(error.localizedDescription)"
@@ -1248,75 +1300,131 @@ struct Settings: View {
         }
     }
 
+    /// 列表行第二行：这条声明实际可选的模型——探测到的清单（一条 Key 后面
+    /// 可能是一整个供应商目录），或者探测不可用时的那一个手工兜底。
+    private func cloudAPIDiscoveredLine(for profile: CloudAPIProfile) -> String {
+        let models = svc.cloudAPIDiscoveredModels[profile.id] ?? []
+        let list: String
+        if models.isEmpty {
+            list = profile.model.isEmpty ? "尚未探测到模型" : "兜底 \(profile.model)"
+        } else {
+            list = models.map { "cloud:\($0)" }.joined(separator: "、")
+        }
+        return "\(list) · \(profile.baseURL)"
+    }
+
+    /// 删一条声明：路由、设置、Keychain 里那把 Key 一起走。列表空了就回到
+    /// 空白表单，不留下一个"看起来还在"的旧配置。
+    private func deleteCloudAPIProfile(_ profile: CloudAPIProfile) {
+        var list = AppConfig.cloudAPIProfiles
+        list.removeAll { $0.id == profile.id }
+        AppConfig.cloudAPIProfiles = list
+        try? CloudAPIKeychainStore.shared.delete(credentialID: profile.id)
+        svc.reloadCloudProfiles()
+        if cloudAPIEditingID == profile.id {
+            if let next = list.first {
+                beginEditing(next)
+            } else {
+                resetCloudAPIForm()
+            }
+        }
+        cloudAPIStatus = "已删除 \(profile.name)（含它的 Keychain 凭据）。"
+    }
+
     private func deleteCloudAPIKey() {
         do {
             try CloudAPIKeychainStore.shared.delete(
                 credentialID: cloudAPIProfileID)
-            svc.refreshCloudAPIProvider()
+            svc.reloadCloudProfiles()
             cloudAPIKey = ""
             cloudAPICredentialSaved = false
-            cloudAPIStatus = "Key 已从 macOS Keychain 删除。"
+            cloudAPIStatus = "Key 已从 macOS Keychain 删除；这条 cloud: 路由已下线。"
         } catch {
             cloudAPIStatus = "删除 Key 失败：\(error.localizedDescription)"
         }
     }
 
-    private func localBackendRow(title: String, path: String, selection: BackendSelection) -> some View {
-        let expectedKind: ModelKind = selection == .mlx ? .mlx : .gguf
-        let isModelRunning = svc.isRunning && svc.hostMode == .model
+    /// 模型发现与装载。目录只决定"去哪找"，选中的 id 才决定"用哪个"：
+    /// 云端 id 交给已注册的转发路由，本地 id 触发一次引擎切换。
+    private var modelCatalogSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("模型目录：SimiGo 在这些目录（含子目录）里找可装载的 MLX / GGUF 模型；Hugging Face 缓存始终在列。选择本地模型会先卸载旧引擎再加载它（MLX 与 llama.cpp 互斥），选择云端模型只是把请求交给 SimiGo 转发。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
-        return HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+            ForEach(svc.modelRoots, id: \.self) { root in
                 HStack(spacing: 6) {
-                    Text(title).font(.headline)
-
-                    if svc.backendSelection == selection {
-                        Text(isModelRunning ? "运行中" : "已选择")
-                            .font(.caption)
-                            .foregroundColor(isModelRunning ? .green : .secondary)
+                    Text(root)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer()
+                    Button("移除") {
+                        svc.removeLocalModelRoot(root)
                     }
+                    .buttonStyle(.borderless)
                 }
-
-                Text(path.isEmpty ? "未选择模型" : path)
-                    .font(.caption)
-                    .foregroundColor(path.isEmpty ? .secondary : .primary)
-                    .lineLimit(2)
-                    .truncationMode(.head)
             }
 
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 8) {
-                Button("选择模型...") {
-                    chooseLocalModel(expectedKind: expectedKind, selection: selection)
+            HStack(spacing: 8) {
+                Button("打开文件夹…") {
+                    pickModelRoot()
                 }
-                .disabled(svc.hostMode == .model)
-
-                Button("启动") {
-                    Task { @MainActor in
-                        await svc.start(selection)
-                    }
+                Button("重新扫描") {
+                    svc.rescanModelRoots()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(svc.backendSelection == selection && !svc.hasStartTarget)
+                Spacer()
+                if svc.hostMode == .model, let loaded = svc.modelChoices.first(where: \.isLoaded) {
+                    Text("运行中：\(loaded.id)")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
             }
+
+            Picker("模型", selection: $svc.selectedModelChoiceID) {
+                if svc.modelChoices.isEmpty {
+                    Text("（未发现模型）").tag("")
+                }
+                ForEach(svc.modelChoices) { choice in
+                    Text(modelChoiceLabel(choice)).tag(choice.id)
+                }
+            }
+            .onChange(of: svc.selectedModelChoiceID) { _, id in
+                guard !id.isEmpty else { return }
+                Task { await svc.chooseModel(id: id) }
+            }
+        }
+        .task {
+            await svc.refreshModelChoices()
         }
     }
 
-    private func chooseLocalModel(expectedKind: ModelKind, selection: BackendSelection) {
+    private func modelChoiceLabel(_ choice: ModelCatalogChoice) -> String {
+        var parts: [String] = [choice.id]
+        if !choice.engine.isEmpty { parts.append(choice.engine) }
+        if choice.state == "loaded" {
+            parts.append("运行中")
+        } else if choice.state == "loading" {
+            parts.append("装载中")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func pickModelRoot() {
         NSApp.activate(ignoringOtherApps: true)
 
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
+        panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "加入扫描"
+        panel.message = "选择存放模型权重的文件夹（可多选）"
 
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            guard ModelDetector.detect(path: url.path).kind == expectedKind else { return }
-
-            svc.selectModel(url.path)
-            svc.backendSelection = selection
+            guard response == .OK else { return }
+            for url in panel.urls {
+                svc.addLocalModelRoot(url.path)
+            }
         }
     }
 
