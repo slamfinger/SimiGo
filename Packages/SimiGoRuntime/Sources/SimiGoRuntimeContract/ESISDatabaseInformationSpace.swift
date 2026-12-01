@@ -2525,12 +2525,75 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return notes
     }
 
+    /// 按 note_id 前缀取判断（`isq --open` 的读口）。前缀匹配是为了让人只记得
+    /// 前 8 位时也能打开原文；返回按时间倒序，最新的那条在最前。
+    public func projectNotesMatching(
+        prefix: String, limit: Int = 5
+    ) throws -> [ProjectNote] {
+        let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let stmt = try prepare("""
+        SELECT note_id, kind, claim, supersedes, object_id, recorded_at
+          FROM project_notes
+         WHERE note_id LIKE ? ESCAPE '\\'
+         ORDER BY rowid DESC LIMIT ?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, Self.likeEscaped(trimmed.uppercased()) + "%")
+        try bind(stmt, 2, Int64(max(limit, 1)))
+        var notes: [ProjectNote] = []
+        while try stepRowOrDone(stmt) { notes.append(projectNote(from: stmt)) }
+        return notes
+    }
+
     public func projectNoteCount(kind: String) throws -> Int {
         let stmt = try prepare("SELECT COUNT(*) FROM project_notes WHERE kind = ?;")
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, kind)
         guard try stepRowOrDone(stmt) else { return 0 }
         return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    /// 按关键词取判断，一个 kind 只给最新的一条。
+    ///
+    /// 判断不进对象投影的排序：一次 brief 改写会留几代全文，投影里每条都占
+    /// 一格，多词查询时会把现行判断整体挤出结果（2026-12-01 实测：查询多加
+    /// 一个高频词，判断从 10 条掉到 0 条）。历史不删，但默认视图只报现行。
+    public func projectNotesMatchingAny(
+        terms: [String], limit: Int = 6
+    ) throws -> [ProjectNote] {
+        let terms = terms.filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return [] }
+        var alternatives: [String] = []
+        var binds: [String] = []
+        for term in terms {
+            alternatives.append("p.claim LIKE ? ESCAPE '\\'")
+            binds.append("%" + Self.likeEscaped(term) + "%")
+        }
+        let sql = """
+        SELECT p.note_id, p.kind, p.claim, p.supersedes, p.object_id, p.recorded_at
+          FROM project_notes p
+         WHERE (\(alternatives.joined(separator: " OR ")))
+           -- digest 是机械滚动摘录，不是判断：它每轮重写一次，正文与轮次账本
+           -- 重复。放进判断通道就会把真正的判断和事实挤下去（2026-12-01 实测：
+           -- 一条滚动摘录排到了事实本体前面）。
+           AND substr(p.kind, 1, instr(p.kind || '@', '@') - 1) <> 'digest'
+           AND p.rowid = (
+               SELECT MAX(q.rowid) FROM project_notes q
+                WHERE substr(q.kind, 1, instr(q.kind || '@', '@') - 1)
+                    = substr(p.kind, 1, instr(p.kind || '@', '@') - 1))
+         ORDER BY p.rowid DESC
+         LIMIT ?;
+        """
+        let stmt = try prepare(sql)
+        defer { sqlite3_finalize(stmt) }
+        for (idx, value) in binds.enumerated() {
+            try bind(stmt, Int32(idx + 1), value)
+        }
+        try bind(stmt, Int32(binds.count + 1), Int64(max(limit, 1)))
+        var notes: [ProjectNote] = []
+        while try stepRowOrDone(stmt) { notes.append(projectNote(from: stmt)) }
+        return notes
     }
 
     /// 以 `prefix` 开头的那些 kind 的现行条目（`brief`、`brief@codex`…）。
@@ -3155,6 +3218,12 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     public struct SearchableObjectRow: Equatable, Sendable {
         public let objectID: String
         public let content: String
+        /// 非空表示这段正文是某条项目判断（brief / contract / status …）。
+        /// 判断不是普通事实对象：它可以被引用，但读者必须看得出它是判断，
+        /// 以及它是不是已经被后来的判断取代。
+        public let noteID: String?
+        public let noteKind: String?
+        public let noteSuperseded: Bool
     }
 
     /// 已登记进检索投影的事实对象。每条查询词是一个短语，短语之间 OR 合并，
@@ -3180,9 +3249,17 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             }
         }
         let sql = """
-        SELECT o.object_id, CAST(o.content AS TEXT)
+        SELECT o.object_id, CAST(o.content AS TEXT),
+               p.note_id, p.kind,
+               CASE WHEN p.note_id IS NOT NULL AND EXISTS (
+                   SELECT 1 FROM project_notes q WHERE q.supersedes = p.note_id)
+               THEN 1 ELSE 0 END
         FROM is_search_indexed s
         JOIN is_objects o ON o.rowid = s.object_rowid
+        LEFT JOIN project_notes p ON p.object_id = o.object_id
+                                 AND p.rowid = (
+                                     SELECT MAX(q.rowid) FROM project_notes q
+                                      WHERE q.object_id = o.object_id)
         WHERE (\(alternatives.joined(separator: " OR ")))
           -- 结算载荷/chat 索引这类 `{...}` JSON 文档只是包装，不是事实正文：
           -- 引用它们等于把题面回声当资料注入（L65 护栏 1）。
@@ -3199,7 +3276,16 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             func text(_ i: Int32) -> String {
                 sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
             }
-            try body(SearchableObjectRow(objectID: text(0), content: text(1)))
+            func optionalText(_ i: Int32) -> String? {
+                guard sqlite3_column_type(stmt, i) != SQLITE_NULL,
+                      let value = sqlite3_column_text(stmt, i)
+                else { return nil }
+                return String(cString: value)
+            }
+            try body(SearchableObjectRow(
+                objectID: text(0), content: text(1),
+                noteID: optionalText(2), noteKind: optionalText(3),
+                noteSuperseded: sqlite3_column_int(stmt, 4) != 0))
         }
     }
 

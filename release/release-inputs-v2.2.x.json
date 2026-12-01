@@ -189,6 +189,10 @@
       "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/TurnAccumulator.swift"
     },
     {
+      "path": "Packages/SimiGoCollection/Sources/SimigoHook/main.swift",
+      "output": "Packages/SimiGoCollection/Sources/SimigoHook/main.swift"
+    },
+    {
       "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/AIStudioSourceTests.swift",
       "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/AIStudioSourceTests.swift"
     },
@@ -1197,6 +1201,10 @@
       "output": "SimiGo/Protocol/HTTPServerMCP.swift"
     },
     {
+      "path": "SimiGo/Protocol/HTTPServerMCPReviewChannel.swift",
+      "output": "SimiGo/Protocol/HTTPServerMCPReviewChannel.swift"
+    },
+    {
       "path": "SimiGo/Protocol/HTTPServerManagement.swift",
       "output": "SimiGo/Protocol/HTTPServerManagement.swift"
     },
@@ -1459,6 +1467,10 @@
     {
       "path": "SimiGoTests/MCPInformationSpaceTests.swift",
       "output": "SimiGoTests/MCPInformationSpaceTests.swift"
+    },
+    {
+      "path": "SimiGoTests/MCPReviewChannelTests.swift",
+      "output": "SimiGoTests/MCPReviewChannelTests.swift"
     },
     {
       "path": "SimiGoTests/MLXErrorBoundaryTests.swift",

@@ -134,77 +134,92 @@ extension HTTPServer {
                 }
                 return value
             }
+            let kind = try single("kind") ?? "brief"
+            guard Self.readableProjectKinds.contains(kind) else {
+                throw MCPToolError.invalidArguments(
+                    "kind must be one of "
+                        + Self.readableProjectKinds.sorted().joined(separator: ", "))
+            }
             let section = try single("section")
             let query = try single("query")
             guard section == nil || query == nil else {
                 throw MCPToolError.invalidArguments("pass either section or query, not both")
             }
-            func briefISOStamp(_ stored: String) -> String {
-                guard let seconds = Double(stored) else { return stored }
-                return ISO8601DateFormatter().string(
-                    from: Date(timeIntervalSinceReferenceDate: seconds))
+            guard section == nil && query == nil || kind == "brief" else {
+                throw MCPToolError.invalidArguments("section/query apply only to kind=brief")
             }
+            let wantsFull = (try single("full"))
+                .map { $0 == "1" || $0.lowercased() == "true" } ?? false
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let db = try Self.openESISDatabase(ManagedPaths.databaseURL)
-            defer { db.close() }
-            let kind = ESISDatabase.scopedKind("brief", scope: scope)
-            guard let note = try db.currentProjectNote(kind: kind), !note.claim.isEmpty else {
+
+            // 读逻辑只留一份：直接复用 MCP 的 simigo_project_brief 实现，
+            // 不在 HTTP 侧再写一套分页、scope 与 newer-notes 判定。端点只把结果
+            // 裁成 Agent 能直读的形状。
+            var arguments: [String: Any] = ["kind": kind]
+            if let section { arguments["section"] = section }
+            if let query { arguments["query"] = query }
+            let read = try HTTPServer.runMCPTool(
+                name: "simigo_project_brief",
+                arguments: arguments,
+                clientIdentityID: scope)
+            let claim = (read["claim"] as? String) ?? ""
+            guard let noteID = read["note_id"] as? String, !noteID.isEmpty else {
                 sendJSON([
                     "error": "BRIEF_NOT_FOUND",
                     "scope": scope,
-                    "kind": "brief",
+                    "kind": kind,
                 ], status: 404, on: context.connection, context: context)
                 return
             }
-            let allSections = Self.parseBriefSections(note.claim)
-            let selected: [HTTPServer.BriefSection]
-            if let section {
-                selected = try Self.selectBriefSections(section, sections: allSections)
-            } else if let query {
-                selected = Self.briefSections(matching: query, in: note.claim, sections: allSections)
-                guard !selected.isEmpty else {
-                    throw MCPToolError.invalidArguments("query matched no brief section")
-                }
-            } else {
-                selected = allSections
+
+            var response: [String: Any] = [
+                "kind": kind,
+                "scope": read["scope"] ?? scope,
+                "note_id": noteID,
+                "recorded_at": read["recorded_at"] ?? "",
+                "recorded_at_iso": read["recorded_at_iso"] ?? "",
+                "brief_chars": read["brief_chars"] ?? claim.count,
+                "history": read["history"] ?? 0,
+                "supersedes": read["supersedes"] ?? "",
+            ]
+            for key in ["newer_notes", "stale", "newer_counts", "addendum"] {
+                if let value = read[key] { response[key] = value }
             }
             let exactRead = section != nil || query != nil
-            var sections: [[String: Any]] = []
-            var indexChars = 0
-            var indexTruncated = false
-            for item in selected {
-                let body = String(note.claim[item.textRange])
-                var value: [String: Any] = [
-                    "ordinal": item.ordinal,
-                    "label": item.label,
-                    "title": item.title,
-                    "chars": body.count,
-                ]
-                if exactRead {
-                    value["text"] = body
-                } else {
-                    value["first_line"] = item.firstLine
+            if exactRead {
+                response["read_mode"] = "exact_sections"
+                response["sections"] = read["sections"] ?? []
+                response["section_chars"] = read["section_chars"] ?? 0
+            } else {
+                // 默认仍是索引：钩子和 Agent 不该为一份二十万字的判断付整份前缀。
+                // 只有短到能整份读、或显式 full=1、或是 brief 以外的小类型时才带 claim。
+                let includeClaim = wantsFull || kind != "brief" || claim.count <= 8000
+                response["read_mode"] = includeClaim ? "full" : "section_index"
+                if includeClaim { response["claim"] = claim }
+                var sections: [[String: Any]] = []
+                var indexChars = 0
+                var indexTruncated = false
+                for item in Self.parseBriefSections(claim) {
+                    let body = String(claim[item.textRange])
                     let cost = item.label.count + item.title.count + item.firstLine.count
-                    if sections.count >= 200 || indexChars + cost > 22_000 {
+                    if !includeClaim, sections.count >= 200 || indexChars + cost > 22_000 {
                         indexTruncated = true
                         break
                     }
+                    sections.append([
+                        "ordinal": item.ordinal,
+                        "label": item.label,
+                        "title": item.title,
+                        "chars": body.count,
+                        "first_line": item.firstLine,
+                    ])
                     indexChars += cost
                 }
-                sections.append(value)
+                response["sections"] = sections
+                response["index_truncated"] = !includeClaim && indexTruncated
             }
-            sendJSON([
-                "kind": "brief",
-                "scope": scope,
-                "note_id": note.noteID,
-                "recorded_at": note.recordedAt,
-                "recorded_at_iso": briefISOStamp(note.recordedAt),
-                "brief_chars": note.claim.count,
-                "read_mode": exactRead ? "exact_sections" : "section_index",
-                "index_truncated": !exactRead && indexTruncated,
-                "sections": sections,
-                "fetch_hint": "GET /v1/simigo/brief?section=<section-number>",
-            ], status: 200, on: context.connection, context: context)
+            response["fetch_hint"] = "GET /v1/simigo/brief?section=<section-number>"
+            sendJSON(response, status: 200, on: context.connection, context: context)
         } catch let error as MCPToolError {
             sendJSON([
                 "error": "INVALID_REQUEST",
@@ -215,6 +230,137 @@ extension HTTPServer {
                 "error": "BRIEF_READ_FAILED",
                 "detail": String(describing: error),
             ], status: 500, on: context.connection, context: context)
+        }
+    }
+
+    /// GET /v1/simigo/notes?note_id=<前缀>|kind=<kind>
+    ///
+    /// 一条判断的全文就是它的内容——包括 supersedes。读者必须看得出这是
+    /// 「第几代判断」而不是一条孤立事实，否则一条作废的结论会被当成现值。
+    /// 这是 isq --open 的原生替代：本地工具不必再直连 sqlite。
+    private func handleSimigoNotesReadRequest(
+        _ request: HTTPRequest, context: ConnectionContext
+    ) async throws {
+        let prefix = (simigoQueryItem(request, "note_id") ?? "").uppercased()
+        let kind = simigoQueryItem(request, "kind") ?? ""
+        guard !prefix.isEmpty || !kind.isEmpty else {
+            sendJSON(
+                ["error": "INVALID_REQUEST",
+                 "detail": "expected note_id=<prefix> or kind=<kind>"],
+                status: 400, on: context.connection, context: context)
+            return
+        }
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: false, readOnly: true)
+        else {
+            sendJSON(["error": "DATABASE_UNAVAILABLE"],
+                     status: 503, on: context.connection, context: context)
+            return
+        }
+        do {
+            var notes: [[String: Any]] = []
+            if !prefix.isEmpty {
+                for note in try db.projectNotesMatching(prefix: prefix, limit: 5) {
+                    notes.append(Self.projectNoteBody(note))
+                }
+            } else {
+                let scoped = ESISDatabase.scopedKind(
+                    kind, scope: context.clientIdentityID ?? ESISDatabase.ownerNamespace)
+                if let note = try db.currentProjectNote(kind: scoped) {
+                    notes.append(Self.projectNoteBody(note))
+                }
+            }
+            guard !notes.isEmpty else {
+                sendJSON(["error": "NOTE_NOT_FOUND",
+                          "detail": prefix.isEmpty ? kind : prefix],
+                         status: 404, on: context.connection, context: context)
+                return
+            }
+            sendJSON(["notes": notes], status: 200,
+                     on: context.connection, context: context)
+        } catch {
+            sendJSON(["error": "NOTE_READ_FAILED", "detail": String(describing: error)],
+                     status: 500, on: context.connection, context: context)
+        }
+    }
+
+    static func projectNoteBody(_ note: ESISDatabase.ProjectNote) -> [String: Any] {
+        [
+            "note_id": note.noteID,
+            "kind": note.kind,
+            "claim": note.claim,
+            "supersedes": note.supersedes ?? "",
+            "object_id": note.objectID,
+            "recorded_at": note.recordedAt,
+        ]
+    }
+
+    /// POST /v1/simigo/notes — append a project note.
+    ///
+    /// 写入逻辑只有一份：直接调 MCP 的 simigo_project_note 实现。端点存在的理由
+    /// 是产品自己的钩子不该依赖 MCP 兼容层——MCP 是给旧 Agent 的入口，不是内部
+    /// 组件之间的话路。
+    private func handleSimigoNotesRequest(
+        _ request: HTTPRequest, context: ConnectionContext
+    ) async throws {
+        guard !request.body.isEmpty,
+            let arguments = try? JSONSerialization.jsonObject(with: request.body)
+                as? [String: Any]
+        else {
+            sendJSON(
+                ["error": "INVALID_BODY", "detail": "a JSON object is required"],
+                status: 400, on: context.connection, context: context)
+            return
+        }
+        do {
+            let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
+            let result = try HTTPServer.runMCPTool(
+                name: "simigo_project_note",
+                arguments: arguments,
+                clientIdentityID: scope)
+            sendJSON(result, status: 200, on: context.connection, context: context)
+        } catch let error as MCPToolError {
+            sendJSON(
+                ["error": "NOTE_WRITE_FAILED", "detail": String(describing: error)],
+                status: 400, on: context.connection, context: context)
+        } catch {
+            sendJSON(
+                ["error": "NOTE_WRITE_FAILED", "detail": String(describing: error)],
+                status: 500, on: context.connection, context: context)
+        }
+    }
+
+    /// POST /v1/simigo/chats/rounds — record one externally produced round.
+    ///
+    /// 和 notes 同理：复用 simigo_chat_round，不重写结算与校验。turn_index 由
+    /// 服务端分配，调用方给不了也给不得。
+    private func handleSimigoChatRoundRequest(
+        _ request: HTTPRequest, context: ConnectionContext
+    ) async throws {
+        guard !request.body.isEmpty,
+            let arguments = try? JSONSerialization.jsonObject(with: request.body)
+                as? [String: Any]
+        else {
+            sendJSON(
+                ["error": "INVALID_BODY", "detail": "a JSON object is required"],
+                status: 400, on: context.connection, context: context)
+            return
+        }
+        do {
+            let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
+            let result = try HTTPServer.runMCPTool(
+                name: "simigo_chat_round",
+                arguments: arguments,
+                clientIdentityID: scope)
+            sendJSON(result, status: 200, on: context.connection, context: context)
+        } catch let error as MCPToolError {
+            sendJSON(
+                ["error": "ROUND_WRITE_FAILED", "detail": String(describing: error)],
+                status: 400, on: context.connection, context: context)
+        } catch {
+            sendJSON(
+                ["error": "ROUND_WRITE_FAILED", "detail": String(describing: error)],
+                status: 500, on: context.connection, context: context)
         }
     }
 
@@ -1184,6 +1330,15 @@ extension HTTPServer {
 
         case ("GET", "/v1/simigo/brief"):
             try await handleSimigoBriefRequest(request, context: context)
+
+        case ("POST", "/v1/simigo/notes"):
+            try await handleSimigoNotesRequest(request, context: context)
+
+        case ("GET", "/v1/simigo/notes"):
+            try await handleSimigoNotesReadRequest(request, context: context)
+
+        case ("POST", "/v1/simigo/chats/rounds"):
+            try await handleSimigoChatRoundRequest(request, context: context)
 
         case ("GET", "/v1/simigo/env"):
             try await handleSimigoEnvRequest(request, context: context)

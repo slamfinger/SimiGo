@@ -272,6 +272,7 @@ jobs:
               Path("SimiGoTests/GGUFManagedEntryHTTPTests.swift"),
               Path("SimiGoTests/HTTPServerLOCALBRoutePolicyTests.swift"),
               Path("SimiGoTests/LOCALBTransportWiringTests.swift"),
+              Path("SimiGoTests/MCPReviewChannelTests.swift"),
           ]
           localb_file = Path("SimiGoTests/LOCALBRequestAuthWiringTests.swift")
           missing = [str(p) for p in [*core_files, localb_file] if not p.is_file()]
@@ -339,7 +340,8 @@ jobs:
             -only-testing:SimiGoTests/GGUFEngineClientTests \
             -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
             -only-testing:SimiGoTests/HTTPServerLOCALBRoutePolicyTests \
-            -only-testing:SimiGoTests/LOCALBTransportWiringTests
+            -only-testing:SimiGoTests/LOCALBTransportWiringTests \
+            -only-testing:SimiGoTests/MCPReviewChannelTests
       - name: Generate isolated App test xctestrun
         run: |
           set -euo pipefail
@@ -401,6 +403,7 @@ jobs:
             -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
             -only-testing:SimiGoTests/HTTPServerLOCALBRoutePolicyTests \
             -only-testing:SimiGoTests/LOCALBTransportWiringTests \
+            -only-testing:SimiGoTests/MCPReviewChannelTests \
             2>&1 | tee "$RUNNER_TEMP/p0-p1-core.log"
       - name: Generate isolated secure LOCALB App test xctestrun
         run: |

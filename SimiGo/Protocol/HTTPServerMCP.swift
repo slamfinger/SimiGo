@@ -74,16 +74,24 @@ extension HTTPServer {
         isTLS: Bool,
         databaseURL: URL = ManagedPaths.databaseURL
     ) throws -> String {
-        if isLoopbackPeer { return ESISDatabase.ownerNamespace }
-        guard isTLS else { throw HTTPServerError.clientTransportNotTrusted }
-        guard let header = authorizationHeader,
-              let separator = header.firstIndex(of: " ")
+        // The peer address does not decide authority; the credential does.
+        // A loopback caller that presents no credential is the owner (local
+        // tools, the app's own HTTP surface). A loopback caller that presents
+        // a Client token is that Client: a relay — the bridge forwarding for an
+        // external agent — must not inherit owner authority by being local.
+        let presented: (scheme: String, token: String)? = {
+            guard let header = authorizationHeader,
+                  let separator = header.firstIndex(of: " ")
+            else { return nil }
+            return (String(header[..<separator]), String(header[header.index(after: separator)...]))
+        }()
+        if isLoopbackPeer, presented == nil { return ESISDatabase.ownerNamespace }
+        guard isTLS || isLoopbackPeer else { throw HTTPServerError.clientTransportNotTrusted }
+        guard let presented,
+              presented.scheme.caseInsensitiveCompare("Bearer") == .orderedSame,
+              presented.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
         else { throw HTTPServerError.clientAuthenticationRequired }
-        let scheme = String(header[..<separator])
-        let token = String(header[header.index(after: separator)...])
-        guard scheme.caseInsensitiveCompare("Bearer") == .orderedSame,
-              token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
-        else { throw HTTPServerError.clientAuthenticationRequired }
+        let token = presented.token
         let clientID = SettlementIdentityBinding.digest(token)
         let db = try openESISDatabase(databaseURL)
         defer { db.close() }
@@ -224,12 +232,12 @@ extension HTTPServer {
         isLocalMCPEndpoint(endpoint) || isTLS
     }
 
-    private static let ownerOnlyMCPToolNames: Set<String> = [
+    private static let ownerOnlyMCPToolNames: Set<String> = Set([
         "simigo_is_status",
         "simigo_roots_list",
         "simigo_root_register",
         "simigo_is_reconcile",
-    ]
+    ]).union(reviewChannelToolNames)
 
     private static func isOwnerOnlyMCPTool(_ name: String) -> Bool {
         ownerOnlyMCPToolNames.contains(name)
@@ -446,6 +454,10 @@ extension HTTPServer {
     ]
 
     static var mcpToolDefinitions: [[String: Any]] {
+        mcpToolDefinitionsBase + reviewChannelToolDefinitions
+    }
+
+    private static var mcpToolDefinitionsBase: [[String: Any]] {
         [
             [
                 "name": "simigo_is_search",
@@ -1220,6 +1232,10 @@ extension HTTPServer {
         databaseURL: URL = ManagedPaths.databaseURL,
         clientIdentityID: String? = ESISDatabase.ownerNamespace
     ) throws -> [String: Any] {
+        if reviewChannelToolNames.contains(name) {
+            return try runReviewChannelTool(
+                name: name, arguments: arguments, databaseURL: databaseURL)
+        }
         switch name {
         case "simigo_is_search":
             return try Self.runInformationSearch(
@@ -2811,7 +2827,7 @@ extension HTTPServer {
     /// 上下文——这份清单是白名单，不是 kind 全集的投影。
     /// `digest` 也在这里：它已经随每次握手交付，读不到才是怪事，而且分客户端
     /// 存了几份，只有让它可读才谈得上「看各自的那份 / 看全部的」。
-    private static let readableProjectKinds: Set<String> = [
+    static let readableProjectKinds: Set<String> = [
         "brief", "contract", "digest",
     ]
 
