@@ -1077,6 +1077,10 @@
       "output": "SimiGo/Inference/ManagedGGUFRuntime.swift"
     },
     {
+      "path": "SimiGo/Inference/ModelHubCatalog.swift",
+      "output": "SimiGo/Inference/ModelHubCatalog.swift"
+    },
+    {
       "path": "SimiGo/Inference/NativeMLX.swift",
       "output": "SimiGo/Inference/NativeMLX.swift"
     },
