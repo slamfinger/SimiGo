@@ -2130,6 +2130,9 @@ public final class HTTPServer: @unchecked Sendable {
              ("POST", "/chat/completions"),
              ("POST", "/v1/completions"),
              ("POST", "/completions"),
+             // 选哪个本地模型跑 = 推理的一部分，但它会拆掉别人的执行状态，
+             // 所以不走 open：明文回环按 P-INFERENCE 放行，TLS 侧照常要证明。
+             ("POST", "/v1/simigo/models/load"),
              ("POST", "/v1/responses"):
             return .protected(permission: .inference)
         case ("POST", "/v1/branches/fork"),

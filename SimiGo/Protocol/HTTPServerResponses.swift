@@ -2556,14 +2556,15 @@ extension HTTPServer {
             RuntimeTraceLogger.shared.trace(
                 "[PROTOCOL] responses_advisory rejected=\(violation) "
                     + "route=\(requestedModelID)")
-            if let effort = responsesReasoningEffort(in: json) {
+            if violation.hasPrefix("reasoning"),
+               let effort = responsesReasoningEffort(in: json) {
                 traceResponsesReasoning(
                     requested: effort,
                     applied: nil,
                     disposition: .unsupported,
                     route: requestedModelID)
             }
-            return Self.advisoryFieldError(in: json)
+            return Self.advisoryFieldError(violation: violation)
         }
         return "Invalid input or previous_response_id payload"
     }
@@ -2600,29 +2601,30 @@ extension HTTPServer {
 
     enum ReasoningEffortDisposition: String {
         case applied
+        /// Accepted, but not honourable as asked: the local engine has a
+        /// two-state thinking switch, so every tier lands on the same one. Said
+        /// out loud rather than reported as `applied`, which would read as "high
+        /// was honoured" (owner 2026-12-01: 不是明确降级，是把机制弄清楚).
+        case coerced
         case unsupported
         case failed
     }
 
-    /// Names the field that failed the advisory gate; a generic message makes
-    /// a fail-closed 400 impossible to act on.
-    static func advisoryFieldError(in json: [String: Any]) -> String {
-        if let effort = responsesReasoningEffort(in: json) {
-            return "Unsupported reasoning effort: \(effort)"
-        }
-        return "Unsupported Responses advisory field values"
+    /// Names the clause that failed the advisory gate; a generic message makes
+    /// a fail-closed 400 impossible to act on. It reports the violation itself:
+    /// naming `reasoning effort` for a rejection that came from `summary` or
+    /// `include` sent the operator to the wrong field (2026-12-01).
+    static func advisoryFieldError(violation: String) -> String {
+        "Unsupported Responses advisory field: \(violation)"
     }
 
-    /// The advisory rules are route-scoped. The local engine has only a
-    /// two-state thinking switch, so it can honour `effort: none` and nothing
-    /// else; a forwarded route keeps the client's own tier, because the
-    /// provider decides what it can honour. Evaluating this before model
-    /// resolution would block cloud forwarding with a local-only constraint.
-    ///
-    /// Route kind is the `cloud:` prefix, not "requested != primary": when the
-    /// cloud route IS the configured primary (measured 2026-12-01 12:19,
-    /// `[CLOUD_ROUTE] enabled id=cloud:…`), id comparison calls a forwarded
-    /// request local and rejects `effort: high` with 400.
+    /// What is refused here is a *contradiction*, not a value SimiGo merely
+    /// cannot honour. A tier, a summary request or an `include` list is
+    /// advisory: the provider decides what to honour, and SimiGo records what
+    /// it actually did. Refusing those refused real clients — codex sends
+    /// `effort: high`, `summary: auto` and `include: reasoning.encrypted_content`
+    /// on every turn (measured 2026-12-01 12:27 / 14:54 / 15:05), so each such
+    /// rule was one more gate that made a local model unusable.
     static func responsesAdvisoryFieldsSupported(
         in json: [String: Any],
         requestedModelID: String,
@@ -2642,9 +2644,6 @@ extension HTTPServer {
         requestedModelID: String,
         primaryModelID: String
     ) -> String? {
-        let forwardedRoute = requestedModelID.hasPrefix("cloud:")
-            || requestedModelID != primaryModelID
-        var reasoningDisabled = false
         if let raw = json["reasoning"] {
             guard let reasoning = raw as? [String: Any],
                   let effort = reasoning["effort"] as? String
@@ -2652,42 +2651,43 @@ extension HTTPServer {
             let extra = reasoning.keys
                 .filter { $0 != "effort" && $0 != "summary" }.sorted()
             if !extra.isEmpty { return "reasoning.keys=\(extra)" }
-            // `summary` is what the provider reports back about its reasoning;
-            // it is not a local switch. A forwarded route keeps whatever the
-            // client asked for (codex sends `auto` even when its own config says
-            // none — measured 2026-12-01 12:27); the local engine has no summary
-            // channel at all, so only `none` is honest there.
+            // `summary` asks the provider to report its reasoning back. It is
+            // not a switch; the response simply carries no summary field here.
             if let rawSummary = reasoning["summary"] {
-                guard let summary = rawSummary as? String else {
-                    return "reasoning.summary shape"
-                }
-                if !forwardedRoute && summary != "none" {
-                    return "reasoning.summary=\(summary)"
-                }
+                guard rawSummary is String else { return "reasoning.summary shape" }
             }
             if effort == "none" {
-                reasoningDisabled = true
                 if json["enable_thinking"] as? Bool == true
                     || json["disable_thinking"] as? Bool == false {
                     return "effort=none with explicit thinking switch"
                 }
-            } else if !(forwardedRoute && ["low", "medium", "high"].contains(effort)) {
-                return "effort=\(effort) forwarded=\(forwardedRoute)"
             }
+            // Every other tier is accepted on both routes. On a forwarded route
+            // the provider decides what it can honour; on a local route the
+            // engine has only an on/off thinking switch, so the tier is coerced
+            // and the coercion is recorded (`disposition=coerced`) instead of
+            // being refused. Refusing it made every real client unusable against
+            // a local model — codex sends `high` by default (measured 2026-12-01
+            // 14:54: "Unsupported reasoning effort: high" for a loaded local model).
         }
         if let include = json["include"] {
             guard let list = include as? [String] else { return "include shape" }
-            let extra = list.filter { $0 != "reasoning.encrypted_content" }
-            if !extra.isEmpty { return "include=\(extra)" }
-            guard forwardedRoute || reasoningDisabled else {
-                return "include=encrypted_content with live reasoning"
+            // `include` lists response fields the provider should add. SimiGo
+            // adds none of them, and every client must tolerate their absence;
+            // refusing the turn over a field SimiGo does nothing with blocked a
+            // real codex run that always sends `reasoning.encrypted_content`
+            // (measured 2026-12-01 15:05, right after the effort gate came out).
+            if !list.isEmpty {
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] responses_include ignored=\(list) "
+                        + "route=\(requestedModelID)")
             }
         }
-        // Cache keys are advisory; SimiGo's identity-bound prefix keys stay authoritative.
-        if let key = json["prompt_cache_key"] {
-            guard let text = key as? String,
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { return "prompt_cache_key empty" }
+        // Cache keys are advisory; SimiGo's identity-bound prefix keys stay
+        // authoritative, so an empty or odd key is ignored rather than refused.
+        if let key = json["prompt_cache_key"], !(key is String) {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] prompt_cache_key ignored route=\(requestedModelID)")
         }
         return nil
     }
@@ -2906,7 +2906,7 @@ extension HTTPServer {
                 Self.traceResponsesReasoning(
                     requested: effort,
                     applied: "disableThinking=true",
-                    disposition: .applied,
+                    disposition: .coerced,
                     route: selectedModelID)
             } else {
                 config.reasoningEffort = effort

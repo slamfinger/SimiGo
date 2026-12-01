@@ -61,10 +61,16 @@ final class HTTPChatParamsTests: XCTestCase {
             [["id": "cloud:reasoning-model", "object": "model"]]
         })
 
-        XCTAssertNil(server.parseResponsesParams([
-            "input": "local high must fail",
+        // A local tier is coerced, not refused. Refusing it made every real
+        // codex client unusable: codex sends `high` by default, and the local
+        // engine has one on/off thinking switch (measured 2026-12-01 14:54,
+        // "Unsupported reasoning effort: high" against a loaded local model).
+        let localHigh = try XCTUnwrap(server.parseResponsesParams([
+            "input": "local high is coerced",
             "reasoning": ["effort": "high"],
         ]))
+        XCTAssertTrue(localHigh.config.disableThinking)
+        XCTAssertNil(localHigh.config.reasoningEffort)
 
         let remote = try XCTUnwrap(server.parseResponsesParams([
             "model": "cloud:reasoning-model",
@@ -73,18 +79,15 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
         XCTAssertEqual(remote.config.reasoningEffort, "high")
 
-        let invalidRemote: [String: Any] = [
+        // Forwarded tiers are not filtered here. The client may send a tier
+        // SimiGo has never seen (codex offers max; other clients offer three),
+        // and the provider owns that enum. SimiGo records what it forwarded.
+        let passthrough = try XCTUnwrap(server.parseResponsesParams([
             "model": "cloud:reasoning-model",
-            "input": "remote turbo must fail",
+            "input": "unknown tier passes through",
             "reasoning": ["effort": "turbo"],
-        ]
-        XCTAssertNil(server.parseResponsesParams(invalidRemote))
-        XCTAssertEqual(
-            HTTPServer.responsesPayloadError(
-                in: invalidRemote,
-                requestedModelID: "cloud:reasoning-model",
-                primaryModelID: "test-model"),
-            "Unsupported reasoning effort: turbo")
+        ]))
+        XCTAssertEqual(passthrough.config.reasoningEffort, "turbo")
 
         let localNone = try XCTUnwrap(server.parseResponsesParams([
             "input": "local none remains local",
@@ -572,39 +575,61 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.ingress != nil, true)
     }
 
-    func testResponsesUnsupportedAdvisoryValuesAreRejected() {
+    /// Only a contradiction is refused. A tier, a summary request, an `include`
+    /// list and a cache key are advisory fields SimiGo either coerces or ignores;
+    /// every one of them used to be a 400, and each 400 blocked a real client
+    /// (codex sends all four on a normal turn, measured 2026-12-01).
+    func testResponsesAdvisoryFieldsAreCoercedExceptContradictions() throws {
         let server = makeServer()
-        let unsupported: [[String: Any]] = [
-            ["reasoning": ["effort": "high"]],
-            ["reasoning": ["effort": "none", "summary": "auto"]],
+        let contradictions: [[String: Any]] = [
             ["reasoning": ["effort": "none"], "enable_thinking": true],
             ["reasoning": ["effort": "none"], "disable_thinking": false],
+            ["reasoning": "high"],
+            ["reasoning": ["effort": "none", "bogus_key": true]],
+        ]
+
+        for fields in contradictions {
+            var request: [String: Any] = ["input": "hello"]
+            request.merge(fields) { _, new in new }
+            XCTAssertNil(server.parseResponsesParams(request), "\(fields)")
+        }
+
+        let advisory: [[String: Any]] = [
+            ["reasoning": ["effort": "none", "summary": "auto"]],
+            ["reasoning": ["effort": "high", "summary": "auto"]],
+            ["reasoning": ["effort": "max"]],
             ["include": ["reasoning.encrypted_content"]],
             ["reasoning": ["effort": "none"], "include": ["message.output_text"]],
             ["prompt_cache_key": ""],
             ["prompt_cache_key": 42],
         ]
 
-        for fields in unsupported {
+        for fields in advisory {
             var request: [String: Any] = ["input": "hello"]
             request.merge(fields) { _, new in new }
-            XCTAssertNil(server.parseResponsesParams(request))
+            XCTAssertNotNil(server.parseResponsesParams(request), "\(fields)")
         }
     }
 
-    func testResponsesNonFunctionToolsAreRejectedInsteadOfDropped() {
+    /// A non-function tool has no chat-style counterpart. Dropping it narrows
+    /// what the upstream model can call; refusing the request narrows it to
+    /// nothing — and a real codex turn declares 10 namespace groups, so the
+    /// strict reading rejected every turn (measured 2026-12-01). It is skipped
+    /// and named in the trace, and the rest of the request still goes through.
+    func testResponsesNonFunctionToolsAreSkippedNotFatal() throws {
         let server = makeServer()
-        let unsupported: [[String: Any]] = [
+        let tolerated: [[String: Any]] = [
             ["type": "web_search"],
             ["type": "namespace", "name": "multi_agent_v1", "description": "agents"],
             ["type": "custom", "name": "apply_patch", "format": ["type": "grammar"]],
         ]
 
-        for tool in unsupported {
-            XCTAssertNil(server.parseResponsesParams([
+        for tool in tolerated {
+            let parsed = try XCTUnwrap(server.parseResponsesParams([
                 "input": "hello",
                 "tools": [tool],
             ]))
+            XCTAssertEqual(parsed.tools?.count, 0)
         }
     }
 
@@ -694,19 +719,6 @@ final class HTTPChatParamsTests: XCTestCase {
             [
                 "input": "hello",
                 "unsupported_option": true,
-            ],
-            [
-                "input": "hello",
-                "reasoning": ["effort": "high"],
-            ],
-            [
-                "model": "cloud:reasoning-model",
-                "input": "hello",
-                "reasoning": ["effort": "turbo"],
-            ],
-            [
-                "input": "hello",
-                "tools": [["type": "custom", "name": "apply_patch"]],
             ],
             [
                 "input": [[
