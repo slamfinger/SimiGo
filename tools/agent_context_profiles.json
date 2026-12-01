@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "note": "客户端形状登记表。加一个 agent = 抓一份真实请求，跑 tools/agent_prompt_probe.py，把结论写一条。改这里不用改代码。",
+  "profiles": [
+    {
+      "agent": "codex",
+      "wire": "responses",
+      "env_prefixes": [
+        "<environment_context>"
+      ],
+      "shape": "developer, developer, env, q1, env, q2 ... (env 每轮重注入)",
+      "prefix": "2 条 developer / 28625 字符",
+      "evidence": "2026-12-01 隔离 session 01a22d34 9 轮，prefix_chars=28995 三轮同 sha",
+      "verified": "two-turn-prefix-sha"
+    },
+    {
+      "agent": "zcode",
+      "wire": "chat",
+      "env_prefixes": [
+        "<system-reminder>"
+      ],
+      "shape": "system, 5x system-reminder(user), q",
+      "prefix": "1 条 system / 5927 字符",
+      "evidence": "2026-11-29 /tmp/simigo_l57_zcode_request.json（单请求，probe）",
+      "verified": "probe-single-request",
+      "note": "含 Today's date 与模型名两条每日/每机变化块，替换收益大；两轮 sha 比对待做"
+    },
+    {
+      "agent": "qoder",
+      "wire": "chat",
+      "env_prefixes": [
+        "<system-reminder>"
+      ],
+      "shape": "system + 1 条 <system-reminder> skills 块(user) + 轮界=user 消息 + 轮内 [assistant+tool_calls][tool 结果] 成对重复 + 轮末 assistant(无 tc)",
+      "prefix": "3 条 / 41670 字符（system + 注入块 + 首条 assistant）",
+      "elements": "39 条快照：system 14240 / user 27219（其中 27184 是注入块）/ 腿内答复 15 条 3590 / tool 读数 16 条 38959 / 最终答复 3 条 1258，合计 85266",
+      "substitutable": "只换元素 content，不删元素、不改 role、不动 tool_calls：assistant(leg/answer) 与 tool 两类。system 与 user 不换（稳定前缀）。39 条快照覆盖 3 轮可省 22.6%（19236 字）",
+      "evidence": "2026-12-01 02:17 prompt_dump_d4020b.json（39 条数组）+ tools/digest_element_compare.py；01:08 prompt_dump_3be76b.json probe: head=3 span=[3,7)",
+      "verified": "element-shape-measured",
+      "note": "工具轮的结论在数组里（15 条腿 3590 字），所以它必须能进轮次，否则没 digest 可换。删段插消息的渲染会改结构：39→22 条，当前问句 index 18→1，自动作废所有复用。"
+    }
+  ]
+}

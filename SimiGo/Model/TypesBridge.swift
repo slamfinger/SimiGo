@@ -88,6 +88,23 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         }
     }
 
+    /// 问句文本：只取文本块。
+    ///
+    /// `messageText` 是引擎看到的规范形态，非文本 part 只要带 `text` 也会拼
+    /// 进去——那是给模型看的。问句不是：工具调用/结果块是模型或远端 API 的
+    /// 自主行为，不是客户端问的。把它们拼进问句，同一句提问就会算出第二个
+    /// 哈希（实测 2026-12-01 02:24 会话 fe81aa：`Tool Bash:` 尾巴把同一问题
+    /// 拆成 t7/t8 两轮，两轮结论还互相矛盾）。渲染照旧走 `messageText`，字节
+    /// 不变；只有问句侧改走这里，前缀不受影响。
+    public var questionText: String {
+        guard case .array(let values) = self else { return messageText }
+        return values.compactMap { item -> String? in
+            guard case .object(let object) = item else { return item.string }
+            if let type = object["type"]?.string, type != "text" { return nil }
+            return object["text"]?.string
+        }.joined()
+    }
+
     /// 将 Foundation Any（来自 JSON 反序列化）规整为 JSONValue
     public static func any(_ value: Any?) -> JSONValue {
         guard let value else { return .null }

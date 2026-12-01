@@ -642,6 +642,77 @@ extension HTTPServer {
         }
     }
 
+    /// POST /v1/simigo/models/load — 按 `/v1/models` 的 id 装载本地模型。
+    ///
+    /// 这是一次**引擎切换**，不是一次普通调用：旧引擎先卸载干净，再起新的
+    /// （MLX 在进程内，llama.cpp 是子进程；两个引擎永不同时开），代价是一次
+    /// 冷 prefill。切换必然重建本监听者，所以 202 先走完，装载在后台发生；
+    /// 客户端按 `/v1/models` 里该 id 的 `state`（loading → loaded）判断何时重试。
+    ///
+    /// 这里只回答"接不接这个 id"，不做引擎判断：引擎由快照决定。
+    private func handleLocalModelLoadRequest(
+        _ request: HTTPRequest, context: ConnectionContext
+    ) {
+        var id = ""
+        if !request.body.isEmpty,
+           let object = try? JSONSerialization.jsonObject(with: request.body)
+             as? [String: Any] {
+            id = (object["id"] as? String) ?? (object["model"] as? String) ?? ""
+        }
+        id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else {
+            sendJSON(
+                ["error": "MISSING_MODEL_ID", "hint": "{\"id\": \"<id from /v1/models>\"}"],
+                status: 400, on: context.connection, context: context)
+            return
+        }
+        guard let plan = ModelHubCatalog.plan(for: id) else {
+            sendJSON(
+                [
+                    "error": "MODEL_NOT_LOADABLE",
+                    "id": id,
+                    "reason": "本机 HF hub 缓存里没有可装载的快照（缺权重或引擎不可判定）",
+                ],
+                status: 404, on: context.connection, context: context)
+            return
+        }
+        if ModelArbitration.current.loaded == id {
+            sendJSON(
+                ["state": "loaded", "id": id, "engine": plan.engine],
+                status: 200, on: context.connection, context: context)
+            return
+        }
+        guard ModelArbitration.load != nil else {
+            sendJSON(
+                ["error": "LOAD_UNAVAILABLE", "detail": "宿主没有装载入口"],
+                status: 503, on: context.connection, context: context)
+            return
+        }
+        // 先把"正在换到它"写进目录，再回答：回答之后本监听者就要重建了。
+        ModelArbitration.begin(loading: id, engine: plan.engine)
+        sendJSON(
+            [
+                "state": "loading",
+                "id": id,
+                "engine": plan.engine,
+                "switch": "cold_prefill",
+                "note": "listener goes down during the switch; GET /v1/models until it "
+                    + "answers and this id says loaded",
+            ],
+            status: 202, on: context.connection, context: context)
+        // 让 202 先离开，再拆掉自己脚下的监听者。
+        Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            do {
+                _ = try await ModelArbitration.load?(id)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[ENGINE] load_failed id=\(id) reason=\"\(error)\"")
+                ModelArbitration.fail()
+            }
+        }
+    }
+
     /// POST /v1/simigo/is/reconcile — re-derive validity for registered roots.
     /// Body is optional: {"category": "work", "max_age_seconds": 0}.
     private func handleSimigoReconcileRequest(
@@ -836,6 +907,16 @@ extension HTTPServer {
             "created": Int(Date().timeIntervalSince1970),
             "owned_by": "simigo",
         ]
+        // This entry is the model serving this listener, so it is where
+        // `state=loaded` belongs — but only if the arbiter agrees. The hub scan
+        // labels the arbiter's `loaded` id too, and while a switch is in flight
+        // the two would otherwise both claim it (measured 2026-12-01: ornith and
+        // Qwen3-Coder both said `loaded` right after a same-engine switch).
+        if modelId != "simigo-information-space",
+           ModelArbitration.current.loaded == modelId {
+            entry["state"] = "loaded"
+            if let engine = ModelArbitration.current.engine { entry["engine"] = engine }
+        }
         // P1-1 能力契约：声明 + 实测 + 配置约束的三态透出
         //（未实测保持 unverified，不以无证据推断）。
         if let caps = capabilitiesProvider?(),
@@ -880,6 +961,21 @@ extension HTTPServer {
                 "model_catalog": "/v1/models",
                 "request_paths": ["/v1/chat/completions", "/v1/responses"],
                 "model_selector": "model",
+                // Local models are picked the same way cloud ones are — by id
+                // from /v1/models — but a local pick is a switch, and a switch
+                // is a different animal: it stops the serving engine first.
+                "local_models": [
+                    "discovery": "GET /v1/models",
+                    "state_values": ["loaded", "loading", "on_disk"],
+                    "load": [
+                        "method": "POST", "path": "/v1/simigo/models/load",
+                        "body": ["id": "<id from /v1/models>"],
+                        "permission": "P-INFERENCE",
+                        "answers": "202 while switching; the listener is down until the new engine is up",
+                    ] as [String: Any],
+                    "engine": "declared per model; mlx and llama.cpp are mutually exclusive",
+                    "switch_cost": "one cold prefill — the old engine is unloaded before the new one starts",
+                ] as [String: Any],
                 "is_interaction": [
                     "retrieval": "automatic",
                     "brief": "automatic",
@@ -1115,6 +1211,9 @@ extension HTTPServer {
 
         case ("POST", "/v1/simigo/is/declare-reuse"):
             try await handleSimigoDeclareReuseRequest(request, context: context)
+
+        case ("POST", "/v1/simigo/models/load"):
+            try handleLocalModelLoadRequest(request, context: context)
 
         case ("POST", "/mcp"), ("GET", "/mcp"):
             await handleMCPRequest(request, context: context)

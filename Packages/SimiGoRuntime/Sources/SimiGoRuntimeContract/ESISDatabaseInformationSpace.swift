@@ -209,6 +209,74 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
+    /// Record a round the client asked for and got nothing back from.
+    ///
+    /// Cause is deliberately NOT a parameter. A skipped retry, a cancelled
+    /// generation and a detached client all end the same way for the ledger:
+    /// no reply. Splitting the cause here would only invite later code to
+    /// treat one of them as an answer; the client's own user-row state
+    /// (`cancelled` / `detached` / `failed`) keeps the diagnostic detail.
+    ///
+    /// What is written is the round, now rather than whenever a retry happens
+    /// to arrive: an EMPTY assistant row pairs the question (the ledger's
+    /// source queries join on that pair — without it the round would look like
+    /// a phantom and wedge the digest anchor guard shut), the ledger advances,
+    /// and the digest for that turn is the empty string. Empty is the correct
+    /// stand-in: nothing happened, so there is nothing to summarise, and the
+    /// renderer emits no slot for it. Nothing is settled — a round with no
+    /// reply answers no demand, so it can never be served later as a reusable
+    /// result; a repeat of that question must be inferred again.
+    ///
+    /// Idempotent: returns nil once an assistant row exists for this request,
+    /// or once the ledger already owns it.
+    @discardableResult
+    public func recordNoReplyTurn(
+        sessionID: String,
+        userMessageID: Int64,
+        requestID: String,
+        question: String,
+        model: String?,
+        at: Date = Date()
+    ) throws -> Int? {
+        let existing = try prepare("""
+        SELECT COUNT(*) FROM chat_messages
+         WHERE session_id=? AND request_id=? AND role='assistant';
+        """)
+        defer { sqlite3_finalize(existing) }
+        try bind(existing, 1, sessionID)
+        try bind(existing, 2, requestID)
+        guard try stepRowOrDone(existing),
+              Int(sqlite3_column_int64(existing, 0)) == 0 else { return nil }
+
+        // Written directly, not through `insertChatTurnRows`: that one promotes
+        // the user row, and this round's user row is already terminal — the
+        // absence of a reply is what it recorded.
+        let empty = Data()
+        let answerID = try transactionResult {
+            try insertChatMessage(
+                sessionID: sessionID, role: "assistant", data: empty,
+                digest: NativeSHA256.hexDigest(empty), model: model,
+                createdAt: at, state: Self.completedState(for: .ordinary),
+                requestID: requestID)
+        }
+        // The pair exists, so this reuses the live-turn ledger entrance: it
+        // allocates the turn now, or folds this into an identical round it
+        // already owns.
+        let decision = try settleLiveTurn(
+            sessionID: sessionID, requestID: requestID, question: question,
+            answer: "", declaredAux: false, transcriptAuxiliary: false, at: at)
+        guard decision.schedulesDigest, let turnIndex = decision.turnIndex
+        else { return nil }
+        _ = try recordTurnDigest(
+            sessionID: sessionID, turnIndex: turnIndex,
+            questionMessageID: userMessageID, answerMessageID: answerID,
+            digest: "", keywords: "", model: model, createdAt: at,
+            expectedQuestionSHA256: TurnDigestText.sourceSHA256(question),
+            expectedAnswerSHA256: TurnDigestText.sourceSHA256(""),
+            allowEmptyDigest: true)
+        return turnIndex
+    }
+
     /// Close the rows no live request can ever finish.
     ///
     /// A `pending` row is created and terminalized by one handler of one process.
@@ -336,10 +404,19 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         createdAt: Date = Date(),
         requestSpaceAssignment: Bool = false,
         expectedQuestionSHA256: String? = nil,
-        expectedAnswerSHA256: String? = nil
+        expectedAnswerSHA256: String? = nil,
+        /// The empty digest is the honest stand-in for a round that got no
+        /// reply (see `recordNoReplyTurn`); every other caller stays strict.
+        allowEmptyDigest: Bool = false,
+        /// First writer wins: a digest already on disk is returned untouched
+        /// instead of being overwritten. The automatic producers (settle-time
+        /// warm write, async drain, gap backfill) all emit the same mechanical
+        /// text, so a second write is a no-op — but it must not clobber a row
+        /// another writer put there (a correction's rewrite, a seeded row).
+        insertIfAbsent: Bool = false
     ) throws -> TurnDigestRecord {
         let text = digest.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        guard allowEmptyDigest || !text.isEmpty else {
             throw DatabaseError.sql("recordTurnDigest: digest is empty")
         }
         var seen = Set<String>()
@@ -355,6 +432,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         if requestSpaceAssignment { try ensureRoomSchema() }
 
         let stored: TurnDigestRecord = try transactionResult {
+            if insertIfAbsent,
+               let existing = try turnDigest(
+                sessionID: sessionID, turnIndex: turnIndex) {
+                return existing
+            }
             // Validate the exact source snapshot in the same write transaction as
             // the UPSERT. A correction either commits first and makes this stale,
             // or runs after this write and deletes the derived digest itself.
@@ -616,6 +698,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                  WHERE m.id=d.answer_message_id)
           FROM turn_digests d
          WHERE \(Self.legacyDigestPredicate)
+           AND d.digest <> ''
          ORDER BY d.session_id, d.turn_index;
         """)
         defer { sqlite3_finalize(stmt) }
@@ -994,12 +1077,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         guard try tableExists("space_turns") else {
             return try scalarCount("""
             SELECT COUNT(*) FROM turn_digests d
-             WHERE \(Self.legacyDigestPredicate);
+             WHERE \(Self.legacyDigestPredicate) AND d.digest <> '';
             """)
         }
         return try scalarCount("""
         SELECT COUNT(*) FROM turn_digests d
          WHERE \(Self.legacyDigestPredicate)
+           AND d.digest <> ''
            AND NOT EXISTS (SELECT 1 FROM space_turns st
                             WHERE st.session_id=d.session_id
                               AND st.turn_index=d.turn_index);
@@ -1904,7 +1988,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         declaredAux: Bool,
         transcriptAuxiliary: Bool,
         at: Date = Date(),
-        window: TimeInterval = 15
+        window: TimeInterval = 15,
+        reuseOnly: Bool = false
     ) throws -> TurnSettlementDecision {
         try transactionResult {
             let existing = try prepare("""
@@ -1959,7 +2044,14 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             defer { sqlite3_finalize(candidate) }
             try bind(candidate, 1, sessionID)
             try bind(candidate, 2, questionHash)
-            try bind(candidate, 3, Self.stamp(at.addingTimeInterval(-window)))
+            // 零调用复用没有"新旧"可言：这一轮没有生成，谁也没做新工作。
+            // 时间窗只对真生成的重试有意义（15 秒内同问答当成一次）。复用
+            // 若也按窗判，重放隔了 18 秒就变成新的一轮（实测 2026-12-01
+            // 会话 fe81aa：t2 距 t1 18.0s，落在窗外，于是落下第二条「你好」）。
+            // 所以复用走全表匹配：问句与回答都已在账上，就是重放。
+            try bind(candidate, 3, Self.stamp(
+                reuseOnly ? Date(timeIntervalSinceReferenceDate: 0)
+                    : at.addingTimeInterval(-window)))
             var source: Int?
             if try stepRowOrDone(candidate) {
                 source = Int(sqlite3_column_int64(candidate, 0))

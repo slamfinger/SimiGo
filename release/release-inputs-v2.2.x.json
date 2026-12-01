@@ -837,6 +837,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeDeclarativeResultContractTests.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NoReplyTurnTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NoReplyTurnTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/PathsTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/PathsTests.swift"
     },
@@ -1071,6 +1075,10 @@
     {
       "path": "SimiGo/Inference/ManagedGGUFRuntime.swift",
       "output": "SimiGo/Inference/ManagedGGUFRuntime.swift"
+    },
+    {
+      "path": "SimiGo/Inference/ModelHubCatalog.swift",
+      "output": "SimiGo/Inference/ModelHubCatalog.swift"
     },
     {
       "path": "SimiGo/Inference/NativeMLX.swift",
@@ -2829,8 +2837,16 @@
       "output": "release/release-inputs-v2.2.x.json"
     },
     {
+      "path": "tools/agent_context_profiles.json",
+      "output": "tools/agent_context_profiles.json"
+    },
+    {
       "path": "tools/agent_prefix_audit.py",
       "output": "tools/agent_prefix_audit.py"
+    },
+    {
+      "path": "tools/agent_prompt_probe.py",
+      "output": "tools/agent_prompt_probe.py"
     },
     {
       "path": "tools/assign_turn_spaces.py",
@@ -2853,8 +2869,16 @@
       "output": "tools/dev_install.sh"
     },
     {
+      "path": "tools/digest_element_compare.py",
+      "output": "tools/digest_element_compare.py"
+    },
+    {
       "path": "tools/execution_bench.py",
       "output": "tools/execution_bench.py"
+    },
+    {
+      "path": "tools/isq",
+      "output": "tools/isq"
     },
     {
       "path": "tools/make_isolated_xctestrun.py",

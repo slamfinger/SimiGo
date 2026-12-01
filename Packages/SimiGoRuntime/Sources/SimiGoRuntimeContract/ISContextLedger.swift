@@ -265,4 +265,16 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
         defer { lock.unlock() }
         return digestChains[scope] ?? [:]
     }
+
+    /// Drop one remembered digest. The durable row is the authority; this keeps
+    /// memory from outliving it when a digest is deleted or invalidated.
+    public func forgetDigest(scope: String, turnIndex: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        digestChains[scope]?.removeValue(forKey: turnIndex)
+        if digestChains[scope]?.isEmpty == true {
+            digestChains.removeValue(forKey: scope)
+            digestOrder.removeAll { $0 == scope }
+        }
+    }
 }

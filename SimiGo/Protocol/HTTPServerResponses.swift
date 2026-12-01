@@ -1125,7 +1125,32 @@ extension HTTPServer {
         producedToolCalls: Bool = false
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty else {
+            // A leg that only asked for a tool answers the SAME question with a
+            // tool request; the round's answer arrives in a later leg. It is not
+            // a round: commit its rows so the pending turn does not terminalize
+            // as `failed` and land a no-reply digest row, but never take a turn
+            // number. Measured 2026-12-01: without this, every codex tool leg
+            // landed `[DIGEST_NOREPLY] digest=empty` and the round that actually
+            // answered could no longer be anchored.
+            guard producedToolCalls else { return nil }
+            do {
+                _ = try turn.db.commitChatTurn(
+                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                    assistantText: "", model: turn.modelID, createdAt: Date(),
+                    eligibility: turn.eligibility, requestID: turn.requestID)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[CHAT_COMMIT_REJECT] wire=responses reason=\"\(error)\" "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
+                throw error
+            }
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=responses reason=tool_leg "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return nil
+        }
         if turn.eligibility != .ordinary || !completion.isSettleable || producedToolCalls {
             do {
                 _ = try turn.db.commitChatTurn(
@@ -1281,7 +1306,10 @@ extension HTTPServer {
             )
         else {
             sendError(
-                Self.responsesPayloadError(in: json),
+                Self.responsesPayloadError(
+                    in: json,
+                    requestedModelID: requestedModelID(from: json),
+                    primaryModelID: modelId),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -1501,8 +1529,9 @@ extension HTTPServer {
                 return
             }
 
-            // W4/A: verdict after IS injection, before any model work.
-            if await rejectOnRequestBudget(
+            // Budget reading after IS injection, before any model work. It can
+            // no longer refuse (owner 2026-12-01).
+            await observeRequestBudget(
                 messages: turnMessages,
                 tools: parsed.tools,
                 config: parsed.config,
@@ -1511,10 +1540,7 @@ extension HTTPServer {
                 logicalBranchId: parsed.logicalBranchId,
                 headers: headers,
                 context: context
-            ) {
-                failureReason = "prefill_budget_exceeded"
-                return
-            }
+            )
 
             // A verified continuation executes under its child ES identity.
             let executionBranchID = await continuationExecutionBranch(
@@ -1788,7 +1814,10 @@ extension HTTPServer {
             )
         else {
             sendError(
-                Self.responsesPayloadError(in: json),
+                Self.responsesPayloadError(
+                    in: json,
+                    requestedModelID: requestedModelID(from: json),
+                    primaryModelID: modelId),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -1941,8 +1970,8 @@ extension HTTPServer {
                 return
             }
             let reuseWouldServe = hoistedReuse != nil
-            if !reuseWouldServe,
-                await rejectOnRequestBudget(
+            if !reuseWouldServe {
+                await observeRequestBudget(
                     messages: information.messages,
                     tools: parsed.tools,
                     config: parsed.config,
@@ -1952,9 +1981,6 @@ extension HTTPServer {
                     headers: headers,
                     context: context
                 )
-            {
-                failureReason = "prefill_budget_exceeded"
-                return
             }
         } else {
             noteBudgetGateInactive(reason: "es_anchored_stream", context: context)
@@ -2218,6 +2244,12 @@ extension HTTPServer {
 
             guard !Task.isCancelled,
                   context.claimCompletedTurnSettlement() else {
+                let refusal = Task.isCancelled
+                    ? "task_cancelled" : context.settlementClaimRefusal()
+                let scope = RuntimeTraceLogger.short(information.turn?.sessionID ?? "-")
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_ABORT] wire=responses reason=\(refusal) "
+                        + "turn=\(information.turn != nil) session=\(scope)")
                 return
             }
 
@@ -2240,6 +2272,12 @@ extension HTTPServer {
                     stateID: nil,
                     completion: result.completion,
                     producedToolCalls: !toolCalls.value.isEmpty)
+            } else {
+                let scope = RuntimeTraceLogger.short(
+                    responsesInformationScope(parsed: parsed, json: json, headers: headers))
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_ABORT] wire=responses reason=no_information_turn "
+                        + "content=\(finalContent.count)B session=\(scope)")
             }
 
             let finalCalls =
@@ -2479,51 +2517,179 @@ extension HTTPServer {
         json.keys.filter { !supportedResponsesFields.contains($0) }.sorted()
     }
 
-    static func responsesPayloadError(in json: [String: Any]) -> String {
+    static func responsesPayloadError(
+        in json: [String: Any],
+        requestedModelID: String?,
+        primaryModelID: String
+    ) -> String {
+        // The rejection site used to be anonymous: one message for five
+        // different parse failures. Log the SHAPE (counts, item types, key
+        // names) never the content, so the failing clause is recoverable
+        // without a rebuild.
+        let items = (json["input"] as? [[String: Any]]) ?? []
+        let types = Set(items.compactMap { $0["type"] as? String }).sorted()
+        let roles = Set(items.compactMap { $0["role"] as? String }).sorted()
+        let sample = items.prefix(4).map { $0.keys.sorted().joined(separator: "|") }
+        let tools = (json["tools"] as? [[String: Any]]) ?? []
+        let toolShapes = tools.map { tool -> String in
+            let type = (tool["type"] as? String) ?? "function"
+            let name = ((tool["function"] as? [String: Any])?["name"] as? String)
+                ?? (tool["name"] as? String) ?? "-"
+            return "\(type):\(name)"
+        }
+        RuntimeTraceLogger.shared.trace(
+            "[PROTOCOL] responses_reject input=\(items.count) types=\(types) "
+                + "roles=\(roles) previous=\(json["previous_response_id"] != nil) "
+                + "instructions=\(json["instructions"] != nil) "
+                + "tools=\(toolShapes) sample=\(sample) route=\(requestedModelID ?? "-")")
         let unsupported = unsupportedResponsesFields(in: json)
         if !unsupported.isEmpty {
             return "Unsupported Responses fields: \(unsupported.joined(separator: ", "))"
         }
-        if !responsesAdvisoryFieldsSupported(in: json) {
-            return "Unsupported Responses advisory field values"
+        guard let requestedModelID else {
+            return "Unknown or missing model"
+        }
+        if let violation = responsesAdvisoryViolation(
+            in: json,
+            requestedModelID: requestedModelID,
+            primaryModelID: primaryModelID) {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] responses_advisory rejected=\(violation) "
+                    + "route=\(requestedModelID)")
+            if violation.hasPrefix("reasoning"),
+               let effort = responsesReasoningEffort(in: json) {
+                traceResponsesReasoning(
+                    requested: effort,
+                    applied: nil,
+                    disposition: .unsupported,
+                    route: requestedModelID)
+            }
+            return Self.advisoryFieldError(violation: violation)
         }
         return "Invalid input or previous_response_id payload"
     }
 
-    static func responsesAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
-        var reasoningDisabled = false
-        if json.keys.contains("reasoning") {
-            guard let reasoning = json["reasoning"] as? [String: Any],
-                  reasoning["effort"] as? String == "none",
-                  reasoning.keys.allSatisfy({ $0 == "effort" || $0 == "summary" }),
-                  reasoning.keys.contains("summary") == false
-                    || reasoning["summary"] as? String == "none"
-            else {
-                return false
+    static func responsesReasoningEffort(in json: [String: Any]) -> String? {
+        (json["reasoning"] as? [String: Any])?["effort"] as? String
+    }
+
+    static func responsesReasoningTraceLine(
+        requested: String?,
+        applied: String?,
+        disposition: ReasoningEffortDisposition,
+        route: String
+    ) -> String {
+        "[PROTOCOL] responses_reasoning"
+            + " requested=\(requested ?? "-")"
+            + " applied=\(applied ?? "-")"
+            + " disposition=\(disposition.rawValue)"
+            + " route=\(route)"
+    }
+
+    static func traceResponsesReasoning(
+        requested: String?,
+        applied: String?,
+        disposition: ReasoningEffortDisposition,
+        route: String
+    ) {
+        RuntimeTraceLogger.shared.trace(responsesReasoningTraceLine(
+            requested: requested,
+            applied: applied,
+            disposition: disposition,
+            route: route))
+    }
+
+    enum ReasoningEffortDisposition: String {
+        case applied
+        /// Accepted, but not honourable as asked: the local engine has a
+        /// two-state thinking switch, so every tier lands on the same one. Said
+        /// out loud rather than reported as `applied`, which would read as "high
+        /// was honoured" (owner 2026-12-01: 不是明确降级，是把机制弄清楚).
+        case coerced
+        case unsupported
+        case failed
+    }
+
+    /// Names the clause that failed the advisory gate; a generic message makes
+    /// a fail-closed 400 impossible to act on. It reports the violation itself:
+    /// naming `reasoning effort` for a rejection that came from `summary` or
+    /// `include` sent the operator to the wrong field (2026-12-01).
+    static func advisoryFieldError(violation: String) -> String {
+        "Unsupported Responses advisory field: \(violation)"
+    }
+
+    /// What is refused here is a *contradiction*, not a value SimiGo merely
+    /// cannot honour. A tier, a summary request or an `include` list is
+    /// advisory: the provider decides what to honour, and SimiGo records what
+    /// it actually did. Refusing those refused real clients — codex sends
+    /// `effort: high`, `summary: auto` and `include: reasoning.encrypted_content`
+    /// on every turn (measured 2026-12-01 12:27 / 14:54 / 15:05), so each such
+    /// rule was one more gate that made a local model unusable.
+    static func responsesAdvisoryFieldsSupported(
+        in json: [String: Any],
+        requestedModelID: String,
+        primaryModelID: String
+    ) -> Bool {
+        responsesAdvisoryViolation(
+            in: json, requestedModelID: requestedModelID, primaryModelID: primaryModelID
+        ) == nil
+    }
+
+    /// Nil means the advisory fields are acceptable. Anything else names the
+    /// clause that refused: a bare 400 leaves both the client and the operator
+    /// to reconstruct "which advisory field was rejected" by hand, which took
+    /// four probe runs on 2026-12-01.
+    static func responsesAdvisoryViolation(
+        in json: [String: Any],
+        requestedModelID: String,
+        primaryModelID: String
+    ) -> String? {
+        if let raw = json["reasoning"] {
+            guard let reasoning = raw as? [String: Any],
+                  let effort = reasoning["effort"] as? String
+            else { return "reasoning shape" }
+            let extra = reasoning.keys
+                .filter { $0 != "effort" && $0 != "summary" }.sorted()
+            if !extra.isEmpty { return "reasoning.keys=\(extra)" }
+            // `summary` asks the provider to report its reasoning back. It is
+            // not a switch; the response simply carries no summary field here.
+            if let rawSummary = reasoning["summary"] {
+                guard rawSummary is String else { return "reasoning.summary shape" }
             }
-            reasoningDisabled = true
-            if json["enable_thinking"] as? Bool == true
-                || json["disable_thinking"] as? Bool == false {
-                return false
+            if effort == "none" {
+                if json["enable_thinking"] as? Bool == true
+                    || json["disable_thinking"] as? Bool == false {
+                    return "effort=none with explicit thinking switch"
+                }
+            }
+            // Every other tier is accepted on both routes. On a forwarded route
+            // the provider decides what it can honour; on a local route the
+            // engine has only an on/off thinking switch, so the tier is coerced
+            // and the coercion is recorded (`disposition=coerced`) instead of
+            // being refused. Refusing it made every real client unusable against
+            // a local model — codex sends `high` by default (measured 2026-12-01
+            // 14:54: "Unsupported reasoning effort: high" for a loaded local model).
+        }
+        if let include = json["include"] {
+            guard let list = include as? [String] else { return "include shape" }
+            // `include` lists response fields the provider should add. SimiGo
+            // adds none of them, and every client must tolerate their absence;
+            // refusing the turn over a field SimiGo does nothing with blocked a
+            // real codex run that always sends `reasoning.encrypted_content`
+            // (measured 2026-12-01 15:05, right after the effort gate came out).
+            if !list.isEmpty {
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] responses_include ignored=\(list) "
+                        + "route=\(requestedModelID)")
             }
         }
-        if json.keys.contains("include") {
-            guard reasoningDisabled,
-                  let include = json["include"] as? [String],
-                  include.allSatisfy({ $0 == "reasoning.encrypted_content" })
-            else {
-                return false
-            }
+        // Cache keys are advisory; SimiGo's identity-bound prefix keys stay
+        // authoritative, so an empty or odd key is ignored rather than refused.
+        if let key = json["prompt_cache_key"], !(key is String) {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] prompt_cache_key ignored route=\(requestedModelID)")
         }
-        // Cache keys are advisory; SimiGo's identity-bound prefix keys stay authoritative.
-        if json.keys.contains("prompt_cache_key") {
-            guard let key = json["prompt_cache_key"] as? String,
-                  !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else {
-                return false
-            }
-        }
-        return true
+        return nil
     }
 
     func parseResponsesParams(
@@ -2531,8 +2697,9 @@ extension HTTPServer {
         headers: [String: String] = [:]
     ) -> ResponsesParsedRequest? {
         guard Self.unsupportedResponsesFields(in: json).isEmpty,
-              Self.responsesAdvisoryFieldsSupported(in: json),
               let selectedModelID = requestedModelID(from: json),
+              Self.responsesAdvisoryFieldsSupported(
+                in: json, requestedModelID: selectedModelID, primaryModelID: modelId),
               !requestUsesLocalSnapshotFeatures(
                 json, requestedModelID: selectedModelID) else {
             return nil
@@ -2574,9 +2741,10 @@ extension HTTPServer {
             var seenCallOutputs =
                 Set<String>()
 
-            for item in inputItems {
+            for sourceItem in inputItems {
+                var item = sourceItem
 
-                let type: String?
+                var type: String?
                 if item.keys.contains("type") {
                     guard let value = item["type"] as? String else {
                         return nil
@@ -2584,6 +2752,36 @@ extension HTTPServer {
                     type = value
                 } else {
                     type = nil
+                }
+
+                // `reasoning` items are the provider's own opaque trace; SimiGo
+                // rebuilds the upstream array from messages, so they carry
+                // nothing it can send. Refusing them refuses every real codex
+                // turn (measured 2026-12-01: 896 reasoning items in one
+                // session). `custom_tool_call(_output)` is a free-form tool leg
+                // — same shape as function_call, with `input` in place of
+                // `arguments` — and folds into the same message.
+                if type == "reasoning" { continue }
+                if type == "custom_tool_call" {
+                    let raw = item["input"] as? String
+                        ?? (item["input"]).map {
+                            String(data: (try? JSONSerialization.data(
+                                withJSONObject: $0)) ?? Data(), encoding: .utf8) ?? ""
+                        } ?? ""
+                    let isObject = (raw.data(using: .utf8)).flatMap {
+                        (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any]
+                    } != nil
+                    item["arguments"] = isObject
+                        ? raw
+                        : (String(data: (try? JSONSerialization.data(
+                            withJSONObject: ["input": raw])) ?? Data(),
+                            encoding: .utf8) ?? "{}")
+                    item["type"] = "function_call"
+                    type = "function_call"
+                }
+                if type == "custom_tool_call_output" {
+                    item["type"] = "function_call_output"
+                    type = "function_call_output"
                 }
 
                 if type == "function_call_output" {
@@ -2636,6 +2834,8 @@ extension HTTPServer {
                 }
 
                 guard type == nil || type == "message" else {
+                    RuntimeTraceLogger.shared.trace(
+                        "[PROTOCOL] responses_item unsupported=\(type ?? "-")")
                     return nil
                 }
 
@@ -2699,8 +2899,23 @@ extension HTTPServer {
             return nil
         }
         var config = extractConfig(from: json)
-        if json.keys.contains("reasoning") {
-            config.disableThinking = true
+        config.reasoningEffort = nil
+        if let effort = Self.responsesReasoningEffort(in: json) {
+            if !selectedModelID.hasPrefix("cloud:") {
+                config.disableThinking = true
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "disableThinking=true",
+                    disposition: .coerced,
+                    route: selectedModelID)
+            } else {
+                config.reasoningEffort = effort
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "reasoning_effort=\(effort)",
+                    disposition: .applied,
+                    route: selectedModelID)
+            }
         }
         config.toolChoice = toolChoice
 
@@ -2921,8 +3136,16 @@ extension HTTPServer {
             } else {
                 toolType = "function"
             }
+            // A non-function tool (codex's `namespace:<mcp>` groups, `web_search`)
+            // has no chat-style counterpart. Dropping it narrows what the
+            // upstream model can call; refusing the whole request narrows it to
+            // nothing. Measured 2026-12-01: a real codex turn declares 10
+            // namespace groups, so the strict reading rejected every turn.
             guard toolType == "function" else {
-                return nil
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] responses_tool skipped type=\(toolType) "
+                        + "name=\((tool["name"] as? String) ?? "-")")
+                continue
             }
 
             let function: [String: Any]

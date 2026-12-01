@@ -229,11 +229,37 @@ extension HTTPServer {
                 "[CHAT_TURN_TERMINAL] session="
                     + RuntimeTraceLogger.short(turn.sessionID)
                     + " state=" + reason.rawValue + " committed=0")
+            recordNoReplyTurn(turn)
         } catch {
             RuntimeTraceLogger.shared.trace(
                 "[CHAT_TURN_TERMINAL] session="
                     + RuntimeTraceLogger.short(turn.sessionID)
                     + " state=" + reason.rawValue + " persisted=0")
+        }
+    }
+
+    /// A closed pending row is a round the client asked for and got nothing
+    /// back from. It is recorded NOW, not whenever a retry happens to arrive:
+    /// the ledger must never lag the client's own history, or the digest
+    /// substitution is one round behind. What stands in for the round is the
+    /// empty digest — the cause is not distinguished, because a skipped retry,
+    /// a cancelled generation and a detached client all mean the same thing.
+    /// Nothing is settled, so a repeat of that question is inferred again.
+    func recordNoReplyTurn(_ turn: InformationTurn) {
+        guard Self.digestPrefixSubstitutionEnabled,
+              turn.eligibility == .ordinary,
+              let requestID = turn.requestID else { return }
+        let scope = RuntimeTraceLogger.short(turn.sessionID)
+        do {
+            guard let index = try turn.db.recordNoReplyTurn(
+                sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                requestID: requestID, question: turn.query, model: turn.modelID)
+            else { return }
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_NOREPLY] session=\(scope) turn=\(index) digest=empty")
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_NOREPLY] session=\(scope) recorded=0 error=\"\(error)\"")
         }
     }
 
@@ -470,10 +496,10 @@ extension HTTPServer {
         }
         let needIndex = userIndices.last { index in
             !InformationLoop.envelopeStripped(
-                messages[index].object?["content"]?.messageText ?? "").isEmpty
+                messages[index].object?["content"]?.questionText ?? "").isEmpty
         }
         let lastUser = needIndex.flatMap {
-            messages[$0].object?["content"]?.messageText
+            messages[$0].object?["content"]?.questionText
         }
         let querySource = queryOverride ?? lastUser
         let rawQuery = querySource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -884,9 +910,11 @@ extension HTTPServer {
 
     /// Build the machine transcript from IS rather than trusting the Agent's
     /// mutable history carrier. This path is used when the client transcript can
-    /// no longer be anchored (for example after Agent-side compaction). Only the
-    /// leading system/developer instructions and the current genuine user tail
-    /// survive; settled history is reconstructed exclusively from the IS ledger.
+    /// no longer be anchored (for example after Agent-side compaction). Settled
+    /// history is reconstructed exclusively from the IS ledger; the client's
+    /// array keeps its own shape — the index rides on the current question and
+    /// the unanchorable history is folded to a pointer in place, never deleted
+    /// or joined by inserted messages.
     ///
     /// The dense chain is accepted only as a contiguous prefix whose turns still
     /// have readable source rows and durable digest rows. Older covered digests
@@ -902,20 +930,39 @@ extension HTTPServer {
     ) -> [JSONValue] {
         guard messages.indices.contains(needIndex) else { return messages }
 
-        let preamble = messages[..<needIndex].filter {
-            let role = $0.object?["role"]?.string
-            return role == "system" || role == "developer"
+        // Count-preserving. This path used to emit
+        // `preamble + indexMessages + currentTail`, so it renumbered the
+        // client's own array whenever it dropped history or added an index
+        // message (measured on real qoder traffic 2026-12-01:
+        // `messages=4->5`, and `kept` would have been the renderer's count, not
+        // the client's). The array now keeps its shape: the index rides on the
+        // current question, and history this path cannot anchor is folded to a
+        // one-line pointer in place instead of being deleted.
+        func foldedInPlace(_ indexText: String) -> [JSONValue] {
+            var out = messages
+            if !indexText.isEmpty, var need = out[needIndex].object,
+               need["role"]?.string == "user" {
+                let body = need["content"]?.string ?? ""
+                need["content"] = .string(indexText + "\n\n" + body)
+                out[needIndex] = .object(need)
+            }
+            for index in 0..<needIndex {
+                guard var element = out[index].object else { continue }
+                let role = element["role"]?.string
+                guard role != "system", role != "developer" else { continue }
+                element["content"] = .string("[History folded into the IS index]")
+                out[index] = .object(element)
+            }
+            return out
         }
-        let currentTail = Array(messages[needIndex...])
-        let currentOnly = Array(preamble) + currentTail
 
         do {
             let ledger = try db.turnLedger(sessionID: sessionID)
             guard ledger.highest > 0 else {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                        + "mode=is_only reason=\(reason) ledger=0 covered=0 history_dropped=1")
-                return currentOnly
+                        + "mode=is_only reason=\(reason) ledger=0 covered=0 history_kept=1")
+                return messages
             }
 
             // turnSourceHashes is read from IS-owned chat rows and content-addressed
@@ -928,9 +975,10 @@ extension HTTPServer {
 
             var covered = 0
             for index in 1...ledger.highest {
-                guard sourceHashes[index] != nil,
-                      let digest = digestByIndex[index]?.digest,
-                      !digest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                // A no-reply round's digest is empty on purpose (owner
+                // 2026-12-01) and still covers its turn; only a missing digest
+                // row ends the contiguous prefix.
+                guard sourceHashes[index] != nil, digestByIndex[index] != nil
                 else { break }
                 covered = index
             }
@@ -950,19 +998,23 @@ extension HTTPServer {
             var indexMessages: [JSONValue] = []
 
             if briefCount > 0 {
-                let older = Array(ordered.prefix(briefCount))
-                let brief = DigestPrefixCompaction.brief(
-                    older,
-                    budgetChars: max(256, RuntimeTuning.digestCompactionBudgetChars))
-                indexMessages.append(.object([
-                    "role": .string("user"),
-                    "content": .string(
-                        "[IS Brief sparse index t1..t\(briefCount)] \(brief)")
-                ]))
+                let older = Array(ordered.prefix(briefCount)).filter {
+                    !$0.digest.isEmpty
+                }
+                if !older.isEmpty {
+                    let brief = DigestPrefixCompaction.brief(
+                        older,
+                        budgetChars: max(256, RuntimeTuning.digestCompactionBudgetChars))
+                    indexMessages.append(.object([
+                        "role": .string("user"),
+                        "content": .string(
+                            "[IS Brief sparse index t1..t\(briefCount)] \(brief)")
+                    ]))
+                }
             }
 
             if covered > briefCount {
-                for item in ordered.dropFirst(briefCount) {
+                for item in ordered.dropFirst(briefCount) where !item.digest.isEmpty {
                     indexMessages.append(.object([
                         "role": .string("user"),
                         "content": .string(
@@ -980,18 +1032,37 @@ extension HTTPServer {
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "mode=is_only reason=\(reason) ledger=\(ledger.highest) "
                     + "covered=\(covered) brief=\(briefCount) dense=\(max(0, covered - briefCount)) "
-                    + "history_dropped=1")
+                    + "history_folded=1")
 
             // Do not copy Agent user/assistant/tool history into the machine prompt.
             // The current user input (including its freshly rendered IS context)
             // and any immediately following tool-loop tail remain intact.
-            return Array(preamble) + indexMessages + currentTail
+            let indexText = indexMessages
+                .compactMap { $0.object?["content"]?.string }
+                .joined(separator: "\n\n")
+            // 空摘要不获得覆盖资格 (owner 2026-12-01): a round with no reply
+            // carries the empty digest on purpose, so a ledger made only of
+            // such rounds yields no index text at all. Folding the client's
+            // history to a bare pointer then deletes the only thing left —
+            // measured on session 01a230 2026-12-01 13:51: ledger=1 covered=1
+            // with digest='' and every message became "[History folded into
+            // the IS index]", so the next round answered from nothing. With no
+            // index to substitute there is nothing to substitute *with*: hand
+            // the array back untouched (fail-open, never delete).
+            guard !indexText.isEmpty else {
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
+                        + "mode=is_only reason=\(reason) ledger=\(ledger.highest) "
+                        + "covered=\(covered) no_index=1 history_kept=1")
+                return messages
+            }
+            return foldedInPlace(indexText)
         } catch {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "mode=is_only reason=\(reason) read_failed=1 "
-                    + "history_dropped=1 error=\(error)")
-            return currentOnly
+                    + "history_kept=1 error=\(error)")
+            return messages
         }
     }
 
@@ -1087,8 +1158,19 @@ extension HTTPServer {
         var runQuestion: [Int: String] = [:]  // run head -> question hash
         var prevQuestion: String?
         var prevAnswer: String?
+        // A round that got no reply is not a run. There is nothing to absorb
+        // into a digest and nothing the client can anchor: it exists only as a
+        // slot that renders as nothing. Counting it as a run would demand an
+        // anchor for a reply that never existed, and wedge the gate shut for
+        // the whole session the moment a generation was cancelled.
+        let noReplyAnswer = TurnDigestText.sourceSHA256("")
+        var noReplyTurns = 0
         for (turnIndex, hash) in try db.turnSourceHashes(sessionID: sessionID)
             .sorted(by: { $0.key < $1.key }) {
+            if hash.answer == noReplyAnswer {
+                noReplyTurns += 1
+                continue
+            }
             if hash.question == prevQuestion && hash.answer == prevAnswer,
                let head = runHeads.last {
                 runMembers[head]!.append(turnIndex)
@@ -1198,8 +1280,12 @@ extension HTTPServer {
         // guard honest.
         let anchoredLedgerCount = runHeads.prefix(pastGenuine)
             .reduce(0) { $0 + runMembers[$1]!.count }
-        guard anchoredLedgerCount == ledger.highest
-                || (anchoredLedgerCount == ledger.highest - 1 && lagVisible) else {
+        // No-reply rounds were skipped above and so belong to no run: the
+        // anchored count reconciles against the rounds that carry content, and
+        // a phantom (ledger row with no chat rows) still leaves a gap here.
+        let contentLedger = ledger.highest - noReplyTurns
+        guard anchoredLedgerCount == contentLedger
+                || (anchoredLedgerCount == contentLedger - 1 && lagVisible) else {
             return gateFail("anchor_count anchored=\(pastGenuine) ledgerCovered=\(anchoredLedgerCount)")
         }
         // Render-side memory first (ISContextLedger), self-healing from the
@@ -1253,30 +1339,67 @@ extension HTTPServer {
             }
         }
         guard covered > 0 else { return gateFail(covered == 0 ? "l3_source_parse" : "no_coverage") }
+        // The rendered array keeps the client's own shape: same count, same
+        // order, same roles, same tool_call ids. Only the TEXT of covered
+        // elements shrinks (owner 2026-12-01). Dropping messages and inserting
+        // digest rows renumbered everything after the splice and turned an
+        // assistant reply into a user message, so the client's next request —
+        // rebuilt from its own array — matched no element (measured on real
+        // qoder traffic: 39 messages -> 22, the current question index 18 -> 1).
+        //
+        // The client's own questions are never touched: they are the anchors.
+        // A turn's digest rides on that turn's LAST element; every other element
+        // of the turn becomes a one-line pointer, so a tool leg keeps its role,
+        // its tool_call_id and its position while its bytes fold away.
+        //
+        // The gap before the first anchor (trunk noise, the client's own
+        // <environment_context> / <system-reminder> blocks, an unsettled
+        // briefing turn) keeps its bytes. An earlier revision swapped that gap
+        // for the consumption contract; that swap never fired on real traffic
+        // (zero `contract=1` in the trace), and two requests of one measured
+        // zcode session carry byte-identical gap blocks — rewriting them would
+        // have destroyed 21,913 B of SessionStart context to buy a stability the
+        // client already gives us. The contract now rides on the first folded
+        // element instead: it costs no element and is present exactly when
+        // digests are.
+        func spanEnd(after turn: Int) -> Int {
+            let lastStart = genuineStarts[turn - 1]
+            return allGenuineStarts.first { $0 > lastStart } ?? needIndex
+        }
+        func digestHeader(_ turn: Int) -> String? {
+            let head = runHeads[turn - 1]
+            guard let text = byIndex[head], !text.isEmpty else { return nil }
+            let carrier = sourceBlocks[head].flatMap { text.hasSuffix($0) ? nil : "\n" + $0 } ?? ""
+            return "[Earlier turn t\(head) digest] \(text)\(carrier)"
+        }
+        var replacements: [Int: String] = [:]
+        // Fold one turn in place: the question stays, everything after it up to
+        // the next question becomes a pointer, and the last element carries the
+        // digest. A round with no reply has no digest, so it is NOT folded: its
+        // tool bytes stay raw. Folding it would replace a whole agent turn with
+        // a pointer that summarises nothing, which is deletion, not compaction —
+        // measured on real codex traffic 2026-12-01 (empty digest, covered, no
+        // DIGEST_SPAN, history_folded stuck at 1 while the raw tail kept growing).
+        func foldTurn(_ turn: Int, header: String?) {
+            let head = runHeads[turn - 1]
+            let start = genuineStarts[turn - 1]
+            let end = spanEnd(after: turn)
+            guard end > start + 1 else { return }
+            let pointer = "[Earlier turn t\(head)]"
+            for index in (start + 1)..<end { replacements[index] = pointer }
+            if let header { replacements[end - 1] = header }
+        }
+        /// Empty digest = nothing to stand in for the turn. Keep it raw.
+        func hasDigest(_ turn: Int) -> Bool {
+            guard let text = byIndex[runHeads[turn - 1]] else { return false }
+            return !text.isEmpty
+        }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                 + "gate=1 anchored=\(pastGenuine) covered=\(covered) ledger=\(ledger.highest)"
-                + (runHeads.count != ledger.highest ? " runs=\(runHeads.count)" : "")
+                + (noReplyTurns > 0 ? " no_reply=\(noReplyTurns)" : "")
+                + (runHeads.count != contentLedger ? " runs=\(runHeads.count)" : "")
                 + (l3Trimmed ? " l3_raw_tail=1" : ""))
-        // Substitution head: everything before the first anchored turn (trunk,
-        // head noise, an unsettled briefing turn) keeps its original text.
-        let head = genuineStarts[0]
-        // Raw tail starts at the first genuine message AFTER the last
-        // substituted turn — unanchored genuine turns there stay verbatim.
-        func cutAfter(_ lastSubstitutedTurn: Int) -> Int {
-            let lastStart = genuineStarts[lastSubstitutedTurn - 1]
-            return allGenuineStarts.first { $0 > lastStart } ?? needIndex
-        }
-        func digestMessage(_ runIndex: Int) -> JSONValue {
-            let head = runHeads[runIndex - 1]
-            let text = byIndex[head]!
-            let carrier = sourceBlocks[head].flatMap { text.hasSuffix($0) ? nil : "\n" + $0 } ?? ""
-            return JSONValue.object([
-                "role": .string("user"),
-                "content": .string(
-                    "[Earlier turn t\(head) digest] \(text)\(carrier)"),
-            ])
-        }
         // Form ② TRIGGERED compaction (owner 2026-11-22, model-agnostic,
         // rendering-only, zero engine change): the brief is the cold-rebuild
         // point, so compact at turn/char checkpoints derived from the h100
@@ -1320,95 +1443,218 @@ extension HTTPServer {
                 triggerChars: triggerChars,
                 triggerTurns: triggerTurns,
                 policy: triggerPolicy)
-            // No checkpoint yet: render the original append-only raw history
-            // (OFF-arm shape) so the engine reuses its prefix; the first
-            // checkpoint pays one bounded cold rebuild.
-            guard boundary > 0 else { return nil }
+            // No checkpoint yet used to mean "render the raw history and
+            // substitute nothing". That gate made digest replacement
+            // unreachable for every session shorter than one checkpoint —
+            // measured on the real device 2026-12-01: nine turns of traffic,
+            // zero DIGEST_SPAN until t10. Owner 2026-12-01: 门拆掉. Below a
+            // checkpoint we now fall through to the per-turn chain, which folds
+            // in place: same element count, same roles, stable head prefix.
             let split = max(0, boundary - keep)
-            var chain: [JSONValue] = []
             if split > 0 {
-                let old = (1...split).map {
-                    (turnIndex: runHeads[$0 - 1], digest: byIndex[runHeads[$0 - 1]]!)
+                // Only rounds that produced something are worth a brief; a
+                // no-reply round contributes an empty line to it otherwise.
+                let old = (1...split).compactMap { run -> (turnIndex: Int, digest: String)? in
+                    let digest = byIndex[runHeads[run - 1]]!
+                    return digest.isEmpty ? nil : (runHeads[run - 1], digest)
                 }
                 let blocks = (1...split).compactMap { sourceBlocks[runHeads[$0 - 1]] }
                 let budget = RuntimeTuning.digestCompactionBudgetChars
-                guard let brief = blocks.isEmpty
-                    ? DigestPrefixCompaction.brief(old, budgetChars: budget)
-                    : DigestPrefixCompaction.briefPreservingSources(
-                        old, sourceBlocks: blocks, budgetChars: budget) else {
-                    return gateFail("l3_source_budget")
+                var brief: String?
+                if !old.isEmpty {
+                    brief = blocks.isEmpty
+                        ? DigestPrefixCompaction.brief(old, budgetChars: budget)
+                        : DigestPrefixCompaction.briefPreservingSources(
+                            old, sourceBlocks: blocks, budgetChars: budget)
+                    guard brief != nil else { return gateFail("l3_source_budget") }
                 }
-                chain.append(JSONValue.object([
-                    "role": .string("user"),
-                    "content": .string("[Compacted turns t1..t\(split) brief] \(brief)"),
-                ]))
+                // The compacted range folds to pointers and its brief takes the
+                // last slot that range owns, so nothing is inserted or cut: the
+                // array the client sent keeps its shape at every depth.
+                for turn in 1...split where hasDigest(turn) {
+                    foldTurn(turn, header: nil)
+                }
+                let end = spanEnd(after: split)
+                if let brief, end > genuineStarts[split - 1] + 1 {
+                    replacements[end - 1] = "[Compacted turns t1..t\(split) brief] \(brief)"
+                }
             }
             if boundary > split {
-                chain += (split + 1...boundary).map(digestMessage)
+                for turn in (split + 1)...boundary {
+                    guard let header = digestHeader(turn) else { continue }
+                    foldTurn(turn, header: header)
+                }
             }
-            let cut = cutAfter(boundary)
-            RuntimeTraceLogger.shared.trace(
-                "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                    + "compacted t1..t\(boundary) keep=\(keep) covered=\(covered)")
+            if boundary > 0 {
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
+                        + "compacted t1..t\(boundary) keep=\(keep) covered=\(covered)")
+            }
             if covered < runHeads.count {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                         + "partial covered=\(covered)/\(runHeads.count)")
             }
-            return renderedWithSpanTrace(
-                sessionID: sessionID, head: head, cut: cut, chain: chain,
-                needIndex: needIndex, messages: messages)
+            // 门拆掉: a checkpoint renders here; before one we fall through to
+            // the per-turn chain instead of returning the untouched history.
+            if boundary > 0 {
+                return renderedInPlace(
+                    sessionID: sessionID, prefixEnd: genuineStarts[0],
+                    replacements: replacements,
+                    needIndex: needIndex, messages: messages)
+            }
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
-        let chain = (1...covered).map(digestMessage)
-        let cut = cutAfter(covered)
+        for turn in 1...covered {
+            guard let header = digestHeader(turn) else { continue }
+            foldTurn(turn, header: header)
+        }
         if covered < runHeads.count {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "partial covered=\(covered)/\(runHeads.count)")
         }
-        return renderedWithSpanTrace(
-            sessionID: sessionID, head: head, cut: cut, chain: chain,
+        return renderedInPlace(
+            sessionID: sessionID, prefixEnd: genuineStarts[0],
+            replacements: replacements,
             needIndex: needIndex, messages: messages)
     }
 
-    /// The position a digest substitution occupies in the client's own array:
-    /// messages `[head, cut)` are dropped and `chain` is inserted in their
-    /// place. Traced on real traffic so the splice point is observed instead
-    /// of inferred from a hand-built prompt.
+    /// The contract a substituted request carries on its first folded element.
+    /// It is deliberately a *reader* contract: the cloud model cannot query the
+    /// IS (it has no such tool, and giving it one would resurrect the MCP surface
+    /// this change retires), so retrieval stays SimiGo's job. What the model must
+    /// know is what the digests are, how far they may be relied on, and what it
+    /// owes when it does use an IS result.
+    static let digestConsumptionContract = """
+    [SimiGo · 上下文说明]
+    形如 [Earlier turn tN digest] 与 [Compacted turns t1..tK brief] 的段落，是 SimiGo 按已结算轮次生成的摘要，不是原始对话：
+    形如 [Earlier turn tN] 的单行占位，是同一轮里被折叠的工具读数与中间叙述；该轮内容只以 [Earlier turn tN digest] 为准。
+    · 覆盖范围内的事实可直接使用；覆盖范围外的事实按"未提供"处理，不得补写。
+    · 不得逐字引用或转述为原文；只有摘要时明说"我只有摘要"，由用户决定是否展开。
+    · 结论性回答前先查 IS：注入给你的算查过；需要更多用 isq "关键词"，或 /v1/simigo/search。
+    · 引用 IS 成果时给出标识（note_id / object_id / demand_id），否则不得暗示用过。
+    · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
+    """
+
+    /// Which client shapes inject their own preamble as `user` messages. This is
+    /// data, not code: adding an agent is one entry in
+    /// `~/.simigo/agent_context_profiles.json` after probing its real request
+    /// with `tools/agent_prompt_probe.py` — the substitution rule never changes.
+    /// Falls back to the two prefixes measured on real traffic (codex
+    /// `<environment_context>`, zcode `<system-reminder>`).
+    static var clientVolatilePrefixMarkers: [String] {
+        if let raw = ProcessInfo.processInfo.environment["SIMIGO_CLIENT_PREFIX_MARKERS"] {
+            let list = raw.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if !list.isEmpty { return list }
+        }
+        let path = ("~/.simigo/agent_context_profiles.json" as NSString)
+            .expandingTildeInPath
+        if let data = FileManager.default.contents(atPath: path),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let profiles = root["profiles"] as? [[String: Any]] {
+            let markers = profiles.flatMap { ($0["env_prefixes"] as? [String]) ?? [] }
+            if !markers.isEmpty { return markers }
+        }
+        return ["<environment_context>", "<system-reminder>"]
+    }
+
+    /// True when every message in `[from, to)` is a user message whose text is a
+    /// client-injected preamble — the only gap material stale enough to replace.
+    static func isStaleEnvironmentGap(
+        _ messages: [JSONValue], from: Int, to: Int
+    ) -> Bool {
+        guard from < to, from >= 0, to <= messages.count else { return false }
+        let markers = clientVolatilePrefixMarkers
+        return messages[from..<to].allSatisfy { message in
+            guard message.object?["role"]?.string == "user" else { return false }
+            let body = (message.object?["content"]?.messageText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return markers.contains { body.hasPrefix($0) }
+        }
+    }
+
+    /// What a substitution changed, measured on the client's own array. The
+    /// invariant prefix is `[0, prefixEnd)`: those elements are byte-identical
+    /// to what the client sent, so consecutive requests must report the same
+    /// `prefix_sha`. `folded` counts rewritten elements; `kept` must equal the
+    /// message count, because substitution never adds or removes one.
     static func digestSpanTraceLine(
         session: String,
-        head: Int,
-        cut: Int,
-        chainCount: Int,
+        prefixEnd: Int,
+        folded: Int,
+        kept: Int,
         needIndex: Int,
-        messages: [JSONValue]
+        messages: [JSONValue],
+        rendered: [JSONValue]? = nil
     ) -> String {
-        let prefix = messages[..<min(max(head, 0), messages.count)]
+        let prefix = messages[..<min(max(prefixEnd, 0), messages.count)]
             .compactMap { $0.object?["content"]?.messageText }
         let chars = prefix.reduce(0) { $0 + $1.count }
         let sha = TurnDigestText.sourceSHA256(prefix.joined(separator: "\u{1e}"))
+        // `prefix_sha` covers only the head we never touch. Whatever this
+        // rendering rewrites needs its own reading, or "the prefix is stable"
+        // says nothing about the bytes that changed. That span is
+        // `[prefixEnd, prefixEnd + folded)` — the elements the fold replaced.
+        // It must hash the same on every request until a checkpoint re-cuts it
+        // (measured 2026-12-01 14:31:48 vs 14:31:55: covered=6, folded=11, and
+        // the same `out_sha`). Widening it to `needIndex` or to the whole array
+        // only re-measures the verbatim tail, which grows every turn.
+        let out = rendered ?? messages
+        let lo = min(max(prefixEnd, 0), out.count)
+        let hi = min(max(prefixEnd + folded, lo), out.count)
+        let outSha = TurnDigestText.sourceSHA256(
+            out[lo..<hi]
+                .compactMap { $0.object?["content"]?.messageText }
+                .joined(separator: "\u{1e}"))
         return "[DIGEST_SPAN] session=\(session)"
-            + " span=[\(head),\(cut)) replaced=\(max(0, cut - head))"
-            + " chain=\(chainCount) need=\(needIndex)"
+            + " span=in_place folded=\(folded) kept=\(kept) need=\(needIndex)"
             + " prefix_messages=\(prefix.count) prefix_chars=\(chars)"
-            + " prefix_sha=\(sha.prefix(16))"
+            + " prefix_sha=\(sha.prefix(16)) out_sha=\(outSha.prefix(16))"
     }
 
-    private func renderedWithSpanTrace(
+    /// Rewrite element TEXT in place. Nothing is inserted, deleted, reordered or
+    /// re-roled — `out.count == messages.count` and every role/tool_call id is
+    /// the client's own — which is what lets the next request anchor on the same
+    /// prefix. Fail-open: an element whose content is not a string (a multimodal
+    /// block array) keeps its bytes rather than having its shape replaced.
+    private func renderedInPlace(
         sessionID: String,
-        head: Int,
-        cut: Int,
-        chain: [JSONValue],
+        prefixEnd: Int,
+        replacements: [Int: String],
         needIndex: Int,
         messages: [JSONValue]
     ) -> [JSONValue] {
+        var applied = replacements
+        // The consumption contract rides on the first element that carries a
+        // digest header, so it sits where the digests start being readable: it
+        // costs no element, no deletion, and it is present exactly when digests
+        // are. A brief-only render (compaction with no per-turn digest left)
+        // falls back to the first folded conversational element.
+        let ordered = applied.keys.sorted()
+        let first = ordered.first { (applied[$0] ?? "").contains("digest]") }
+            ?? ordered.first(where: { index in
+            guard index >= 0, index < messages.count else { return false }
+            let role = messages[index].object?["role"]?.string
+            return role == "user" || role == "assistant"
+        })
+        if let first {
+            applied[first] = Self.digestConsumptionContract + "\n\n" + (applied[first] ?? "")
+        }
+        var out = messages
+        for (index, text) in applied where index >= 0 && index < out.count {
+            guard var object = out[index].object else { continue }
+            guard object["content"] == nil || object["content"]?.string != nil else { continue }
+            object["content"] = .string(text)
+            out[index] = .object(object)
+        }
         RuntimeTraceLogger.shared.trace(Self.digestSpanTraceLine(
             session: RuntimeTraceLogger.short(sessionID),
-            head: head, cut: cut, chainCount: chain.count,
-            needIndex: needIndex, messages: messages))
-        return Array(messages[..<head]) + chain
-            + Array(messages[cut..<needIndex]) + Array(messages[needIndex...])
+            prefixEnd: prefixEnd, folded: applied.count, kept: out.count,
+            needIndex: needIndex, messages: messages, rendered: out))
+        return out
     }
 
     /// Settle the produced turn: chat text into the IS, then one authoritative
@@ -1524,7 +1770,9 @@ extension HTTPServer {
     /// it is the fail-open fallback, and the drain's existing source guard
     /// turns it into a cheap no-op once the warm write lands.
     @discardableResult
-    func scheduleLiveTurnDigest(turn: InformationTurn, answer: String) -> LiveDigestJob? {
+    func scheduleLiveTurnDigest(
+        turn: InformationTurn, answer: String, reuseOnly: Bool = false
+    ) -> LiveDigestJob? {
         do {
             // No paired rows, no ledger entry: a ledger turn whose request_id
             // joins nothing can never be digested (source verification refuses
@@ -1535,7 +1783,8 @@ extension HTTPServer {
                 question: turn.query, answer: answer,
                 declaredAux: turn.auxDeclared,
                 transcriptAuxiliary: turn.transcriptAuxiliary
-                    && answer.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_SUGGESTION")
+                    && answer.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_SUGGESTION",
+                reuseOnly: reuseOnly)
             guard decision.schedulesDigest, let next = decision.turnIndex else {
                 RuntimeTraceLogger.shared.trace(
                     "[TURN_FOLDED] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
@@ -1595,9 +1844,6 @@ extension HTTPServer {
         ProcessInfo.processInfo.environment["SIMIGO_DIGEST_WARM"] != "0"
     }
 
-    /// Test-only timeout override; nil preserves the production bound.
-    static var warmDigestTimeoutForTesting: TimeInterval?
-
     /// Q2 warm digest (owner 2026-11-23): the answer was just generated and the
     /// engine is still warm, so summarize the in-memory Q+A NOW instead of
     /// waiting for the idle async drain. The old loopback design produced
@@ -1624,122 +1870,36 @@ extension HTTPServer {
                 return
             }
         }
-        if let mechanicalReason = TurnDigestScheduler.mechanicalDigestReason() {
-            // Busy/unavailable local model: settle immediately using the
-            // deterministic, zero-model-call form. Keep the queued job as the
-            // fail-open repair path if this transaction itself fails.
-            let t0 = Date()
-            do {
-                let base = TurnDigestText.mechanical(
-                    question: job.question, answer: job.answer)
-                let digest = try TurnDigestText.digestWithSourceCarrier(
-                    base.digest, turnIndex: job.turnIndex, question: job.question)
-                try TurnDigestScheduler.recordDigestAndAssign(
-                    sessionID: job.sessionID, turnIndex: job.turnIndex,
-                    digest: digest, keywords: base.keywords,
-                    lane: "mechanical",
-                    expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
-                    expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer))
-                let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
-                RuntimeTraceLogger.shared.trace(
-                    "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
-                        + "turn=\(job.turnIndex) mode=mechanical reason=\(mechanicalReason) wrote=1 elapsed_ms=\(elapsed)")
-            } catch {
-                let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
-                RuntimeTraceLogger.shared.trace(
-                    "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
-                        + "turn=\(job.turnIndex) mode=mechanical reason=\(mechanicalReason) wrote=0 elapsed_ms=\(elapsed) "
-                        + "fallback=queued reason=\"\(error)\"")
-            }
-            return
+        // 摘要就是机械摘要（owner 2026-12-01）。与我们过去用大模型合成的那版
+        // 相比，差别只是优美，不改变正确性；本机大模型上机械档更是必需——
+        // 零模型调用、ms 级、不占 backend，所以不再和推理抢卡。也因此没有
+        // 「先机械落、模型后到再升级」的候补：升级只会把已折好的前缀打断。
+        //
+        // 写失败仍留在 IS 缺口里，由异步 drain 的 fail-open 路径重来。
+        let t0 = Date()
+        do {
+            let base = TurnDigestText.mechanical(
+                question: job.question, answer: job.answer)
+            let digest = try TurnDigestText.digestWithSourceCarrier(
+                base.digest, turnIndex: job.turnIndex, question: job.question)
+            try TurnDigestScheduler.recordDigestAndAssign(
+                sessionID: job.sessionID, turnIndex: job.turnIndex,
+                digest: digest, keywords: base.keywords,
+                lane: "mechanical",
+                expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
+                expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer),
+                insertIfAbsent: true)
+            let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
+                    + "turn=\(job.turnIndex) mode=mechanical wrote=1 elapsed_ms=\(elapsed)")
+        } catch {
+            let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
+                    + "turn=\(job.turnIndex) mode=mechanical wrote=0 elapsed_ms=\(elapsed) "
+                    + "fallback=queued reason=\"\(error)\"")
         }
-        let requestID = "digest-warm-\(UUID().uuidString.lowercased())"
-        // One constant digest lane: separate from every chat session's KV,
-        // shared by all warm digests so the template+brief prefix stays
-        // reusable across turns. Never touches the chat prefix.
-        let sessionKey = "simigo-turn-digest"
-        // Mirror the loopback producer's three overrides on the model's own
-        // base config; everything else (ctx, KV policy, thinking) stays as
-        // the engine is configured.
-        var config = baseConfigProvider()
-        config.temperature = 0.2
-        config.maxTokens = 600
-        config.repeatPenalty = 1.15
-        let prompt = TurnDigestText.prompt(
-            question: job.question, answer: job.answer,
-            background: TurnDigestScheduler.briefBackground())
-        let messages: [JSONValue] = [
-            .object(["role": .string("user"), "content": .string(prompt)])
-        ]
-        // Same lifecycle contract as every generation entry (G1G3 precedent):
-        // register before generate, finish after; generate transitions RUNNING.
-        await RuntimeLifecycleCoordinator.shared.register(
-            requestID: requestID, sessionID: sessionKey)
-        let timeout = Self.warmDigestTimeoutForTesting ?? 30
-        let started = Date()
-        let handler = generateHandler
-        enum Outcome: Sendable {
-            case generated(GenerationResult)
-            case timedOut
-            case failed(String)
-        }
-        let outcome = await withTaskGroup(of: Outcome.self) { group in
-            group.addTask {
-                do {
-                    let result = try await handler(
-                        requestID, nil, sessionKey, "main", messages, nil, config,
-                        { _ in }, { _ in }, { _ in })
-                    return .generated(result)
-                } catch is CancellationError {
-                    return .failed("cancelled")
-                } catch {
-                    return .failed("\(error)")
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return .timedOut
-            }
-            let first = await group.next()!
-            group.cancelAll()
-            return first
-        }
-        var wrote = false
-        var detail = ""
-        switch outcome {
-        case .generated(let result):
-            if let parsed = TurnDigestText.parse(result.text, onReject: { reason in
-                TurnDigestScheduler.traceParseRejection(
-                    sessionID: job.sessionID, turnIndex: job.turnIndex,
-                    raw: result.text, reason: reason)
-            }) {
-                do {
-                    let digest = try TurnDigestText.digestWithSourceCarrier(
-                        parsed.digest, turnIndex: job.turnIndex, question: job.question)
-                    try TurnDigestScheduler.recordDigestAndAssign(
-                        sessionID: job.sessionID, turnIndex: job.turnIndex,
-                        digest: digest, keywords: parsed.keywords,
-                        expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
-                        expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer))
-                    wrote = true
-                } catch {
-                    detail = "reason=write_failed \"\(error)\""
-                }
-            } else {
-                detail = "reason=bad_format"
-            }
-        case .timedOut:
-            detail = "reason=timeout"
-        case .failed(let reason):
-            detail = "reason=\"\(reason)\""
-        }
-        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-        RuntimeTraceLogger.shared.trace(
-            "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
-                + "turn=\(job.turnIndex) wrote=\(wrote ? 1 : 0) elapsed_ms=\(elapsed) "
-                + (wrote ? "fallback=queued_noop" : "fallback=queued \(detail)"))
-        await RuntimeLifecycleCoordinator.shared.finish(
-            requestID: requestID, success: wrote, reason: "warm-digest")
     }
 
     /// The chat wire has no incomplete status, so `finish_reason: length` is all
@@ -1935,11 +2095,16 @@ extension HTTPServer {
                 sourceStateID: reuse.sourceStateID,
                 demandID: demandID,
                 query: turn.query)
-            // A reused answer is still a genuine settled turn: it enters the
-            // ledger and digest chain exactly like a generated one, or the
-            // coverage gate would stay shut for this session forever.
+            // 复用不是新的一轮。同一句问句已在本会话结算过、答案也一字不差，
+            // 说明这是客户端或远端 API 在重放同一个请求，不是新的对话轮：它
+            // 已经有自己的账本行和摘要，再落一行只会在真轮之间插一条幻影，
+            // 锚定序列从此对不齐（实测 2026-12-01 会话 fe81aa：t4/t6 都是
+            // 「你好」，runHeads [1,3,4,5,6] 对客户端序列 [1,3,5]，02:05:49
+            // 之后每一条请求都是 gate=0 anchor_mismatch，闸再没开过）。
+            // 走 reuseOnly：结算侧按全表匹配问答（不按时间窗）判重放，
+            // 重放只留一条 fingerprint 审计行，不分配账本轮。
             if Self.digestPrefixSubstitutionEnabled {
-                scheduleLiveTurnDigest(turn: turn, answer: reuse.text)
+                scheduleLiveTurnDigest(turn: turn, answer: reuse.text, reuseOnly: true)
             }
             RuntimeTraceLogger.shared.trace(
                 "[IS_REUSE] settlement=\(RuntimeTraceLogger.short(reuse.settlementID))"
@@ -2173,9 +2338,9 @@ extension HTTPServer {
             }
         }
 
-        // W4/A: the verdict is taken AFTER IS injection and BEFORE the SSE head
-        // or any model work. A refusal writes its 503 here and nothing else.
-        if await rejectOnRequestBudget(
+        // The budget verdict is an OBSERVATION taken AFTER IS injection and
+        // BEFORE the SSE head or any model work. Nothing can refuse here.
+        await observeRequestBudget(
             messages: turnMessages,
             tools: tools,
             config: config,
@@ -2184,10 +2349,7 @@ extension HTTPServer {
             logicalBranchId: logicalBranchId,
             headers: headers,
             context: context
-        ) {
-            MessageSignatureDiagnostics.setTerminalReason("request_budget_rejected")
-            return
-        }
+        )
 
         var isSuccess = false
         var failureReason: String?
@@ -2831,9 +2993,9 @@ extension HTTPServer {
             }
         }
 
-        // W4/A: same gate as the streaming path; a reused/tool turn already
+        // Same observation as the streaming path; a reused/tool turn already
         // returned above and never reaches it.
-        if await rejectOnRequestBudget(
+        await observeRequestBudget(
             messages: turnMessages,
             tools: tools,
             config: config,
@@ -2842,10 +3004,7 @@ extension HTTPServer {
             logicalBranchId: logicalBranchId,
             headers: headers,
             context: context
-        ) {
-            MessageSignatureDiagnostics.setTerminalReason("request_budget_rejected")
-            return
-        }
+        )
 
         var isSuccess = false
         var failureReason: String?

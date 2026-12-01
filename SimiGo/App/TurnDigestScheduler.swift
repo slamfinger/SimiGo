@@ -84,48 +84,9 @@ enum TurnDigestScheduler {
 
     static var model = "local"
 
-    /// Test-only runtime-state overrides. Digest unit tests use HTTP generation
-    /// stubs rather than a loaded engine, so they must declare the backend they
-    /// simulate instead of inheriting unrelated process-global runtime state.
-    static var localModelAvailableForTesting: Bool?
-    static var localInferenceBusyForTesting: Bool?
-
-    /// nil means a model-generated digest is safe to attempt. A cloud-only IS
-    /// host has no local summarizer; cloud inference is never used for digesting.
-    static func mechanicalDigestReason() -> String? {
-        let runtime = RuntimeStateReporter.shared
-        return digestFallbackReason(
-            force: RuntimeTuning.digestMechanicalEnabled,
-            localModelAvailable: localModelAvailableForTesting ?? runtime.hasLocalModelBackend,
-            localInferenceBusy: localInferenceBusyForTesting ?? runtime.isLocalInferenceBusy)
-    }
-
-    static func digestFallbackReason(
-        force: Bool,
-        localModelAvailable: Bool,
-        localInferenceBusy: Bool
-    ) -> String? {
-        if force { return "forced" }
-        guard localModelAvailable else { return "local_unavailable" }
-        if localInferenceBusy { return "local_busy" }
-        return nil
-    }
-
-    /// 测试注入口：回执回归要拦下 HTTP 层（URLProtocol stub）。产品路径
+    /// 测试注入口：修词回归要拦下 HTTP 层（URLProtocol stub）。产品路径
     /// 恒为 shared，与 `model` 同一条规矩：只有测试会写它。
     static var completeSession: URLSession = .shared
-
-    static func traceParseRejection(
-        sessionID: String, turnIndex: Int, raw: String, reason: String
-    ) {
-        let nonemptyLines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .count
-        RuntimeTraceLogger.shared.trace(
-            "[TURN_DIGEST] session=\(RuntimeTraceLogger.short(sessionID)) turn=\(turnIndex) "
-                + "parse_rejected=1 reason=\(reason) raw_sha256=\(TurnDigestText.sourceSHA256(raw)) "
-                + "bytes=\(raw.utf8.count) nonempty_lines=\(nonemptyLines)")
-    }
 
     private struct Job: Equatable, Sendable {
         let sessionID: String
@@ -140,14 +101,6 @@ enum TurnDigestScheduler {
         var answerSHA256: String {
             TurnDigestText.sourceSHA256(answer)
         }
-    }
-
-    private enum BackfillOutcome: Sendable {
-        case alreadySettled
-        case written
-        case badFormat
-        case staleSource
-        case writeFailed(String)
     }
 
     private enum KeywordRepairOutcome: Sendable {
@@ -448,53 +401,21 @@ enum TurnDigestScheduler {
             Service.log("[digest] 尝试开始 \(job.key)，第 \(tries) 次，队里 \(depth) 轮")
 
             do {
-                if let mechanicalReason = mechanicalDigestReason() {
-                    // Local inference is a best-effort quality upgrade. If no
-                    // local model is loaded or it is currently occupied, write
-                    // the deterministic digest immediately rather than queueing
-                    // behind user work or calling the cloud provider.
-                    let t0 = Date()
-                    let base = TurnDigestText.mechanical(
-                        question: job.question, answer: job.answer)
-                    let digest = try TurnDigestText.digestWithSourceCarrier(
-                        base.digest, turnIndex: job.turnIndex, question: job.question)
-                    try write(job, (digest: digest, keywords: base.keywords),
-                              lane: "mechanical")
-                    finish(job)
-                    Service.log("[digest] 完成 \(job.key)（mechanical reason=\(mechanicalReason)，"
-                        + "elapsed_ms=\(Int(Date().timeIntervalSince(t0) * 1000))），摘要已落库")
-                    continue
-                }
-                let wrote: Bool = try await generate(
-                    TurnDigestText.prompt(
-                        question: job.question, answer: job.answer,
-                        background: briefBackground()),
-                    stop: nil,
-                    undigestedTurn: (sessionID: job.sessionID, turnIndex: job.turnIndex)
-                ) { raw in
-                    guard let raw else { return false }
-                    guard let parsed = TurnDigestText.parse(raw, onReject: { reason in
-                        traceParseRejection(
-                            sessionID: job.sessionID, turnIndex: job.turnIndex,
-                            raw: raw, reason: reason)
-                    }) else {
-                        throw Digestion.badFormat
-                    }
-                    let digest = try TurnDigestText.digestWithSourceCarrier(
-                        parsed.digest, turnIndex: job.turnIndex, question: job.question)
-                    try write(job, (digest: digest, keywords: parsed.keywords),
-                              lane: "model")
-                    return true
-                }
+                // 摘要就是机械摘要（owner 2026-12-01）。与大模型合成那版的
+                // 差别只是优美，不改变正确性；机械档零模型调用、ms 级、不占
+                // backend，所以不和推理抢卡，也没有「先机械、后到再升级」的
+                // 候补——升级会把已折好的前缀打断一次。
+                let t0 = Date()
+                let base = TurnDigestText.mechanical(
+                    question: job.question, answer: job.answer)
+                let digest = try TurnDigestText.digestWithSourceCarrier(
+                    base.digest, turnIndex: job.turnIndex, question: job.question)
+                try write(job, (digest: digest, keywords: base.keywords),
+                          lane: "mechanical")
                 finish(job)
-                if wrote {
-                    Service.log("[digest] 完成 \(job.key)，摘要已落库")
-                }
+                Service.log("[digest] 完成 \(job.key)（mechanical，"
+                    + "elapsed_ms=\(Int(Date().timeIntervalSince(t0) * 1000))），摘要已落库")
                 continue
-            } catch Digestion.stopped {
-                // 任务被取消：把当前任务与 worker 标记放掉，后续调度可重启。
-                state.sync { activeKey = nil; working = false }
-                return
             } catch Digestion.staleSource {
                 // The active generation was based on a message version that no
                 // longer exists. Prefer the latest durable turn snapshot, then
@@ -661,9 +582,10 @@ enum TurnDigestScheduler {
     @discardableResult
     static func recordDigestAndAssign(
         sessionID: String, turnIndex: Int, digest: String, keywords: [String],
-        lane: String = "model", sourceRoute: String? = nil,
+        lane: String = "mechanical", sourceRoute: String? = nil,
         expectedQuestionSHA256: String? = nil,
-        expectedAnswerSHA256: String? = nil
+        expectedAnswerSHA256: String? = nil,
+        insertIfAbsent: Bool = false
     ) throws -> ESISDatabase.TurnDigestRecord {
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
@@ -677,7 +599,8 @@ enum TurnDigestScheduler {
             model: "local:\(model)", lane: lane, sourceRoute: route,
             requestSpaceAssignment: true,
             expectedQuestionSHA256: expectedQuestionSHA256,
-            expectedAnswerSHA256: expectedAnswerSHA256)
+            expectedAnswerSHA256: expectedAnswerSHA256,
+            insertIfAbsent: insertIfAbsent)
         // Render-side memory: the settled digest is fed to inference from process
         // memory, not re-read from IS every turn. Memory stays a subset of the
         // durable row just written; a cold process fails open to the IS read.
@@ -720,13 +643,17 @@ enum TurnDigestScheduler {
     private static func write(
         _ job: Job, _ parsed: (digest: String, keywords: [String]), lane: String
     ) throws {
+        // 恰好一份，先写的赢：摘要已是机械档、ms 级，settle 时的 warm 路径
+        // 多半先一步写完，drain 再来一遍只会覆盖同一段文字。交给库的
+        // `insertIfAbsent` 判，避免「查一次再写」中间那段窗口。
         do {
             try recordDigestAndAssign(
                 sessionID: job.sessionID, turnIndex: job.turnIndex,
                 digest: parsed.digest, keywords: parsed.keywords,
                 lane: lane,
                 expectedQuestionSHA256: job.questionSHA256,
-                expectedAnswerSHA256: job.answerSHA256)
+                expectedAnswerSHA256: job.answerSHA256,
+                insertIfAbsent: true)
         } catch let error as ESISDatabase.DatabaseError {
             if case .staleTurnDigestSource = error {
                 throw Digestion.staleSource
@@ -1035,61 +962,40 @@ enum TurnDigestScheduler {
         return await repairLoop(
             pending, key: { $0.key }, stop: stop, deferOnNonRetryable: true,
             logLabel: { "\($0.sessionID)#\($0.turnIndex) " }, progress: progress
-        ) { turn, yieldBox in
-            // 生成、解析和写库在同一个共享准入区间内完成。
-            let outcome: BackfillOutcome = try await generate(
-                TurnDigestText.prompt(
-                    question: turn.question, answer: turn.answer,
-                    background: briefBackground()),
-                stop: stop,
-                undigestedTurn: (sessionID: turn.sessionID, turnIndex: turn.turnIndex),
-                onYield: { yieldBox.inc() }
-            ) { raw in
-                guard let raw else { return .alreadySettled }
-                guard let parsed = TurnDigestText.parse(raw, onReject: { reason in
-                    traceParseRejection(
-                        sessionID: turn.sessionID, turnIndex: turn.turnIndex,
-                        raw: raw, reason: reason)
-                }) else { return .badFormat }
-                do {
-                    let db = try ESISDatabase(
-                        url: ManagedPaths.databaseURL, createIfNeeded: true)
-                    defer { db.close() }
-                    let digest = try TurnDigestText.digestWithSourceCarrier(
-                        parsed.digest, turnIndex: turn.turnIndex, question: turn.question)
-                    try db.recordTurnDigest(
-                        sessionID: turn.sessionID, turnIndex: turn.turnIndex,
-                        questionMessageID: turn.questionMessageID,
-                        answerMessageID: turn.answerMessageID,
-                        digest: digest,
-                        keywords: parsed.keywords.joined(separator: " "),
-                        model: "local:\(model)",
-                        expectedQuestionSHA256: TurnDigestText.sourceSHA256(turn.question),
-                        expectedAnswerSHA256: TurnDigestText.sourceSHA256(turn.answer))
-                    return .written
-                } catch let error as ESISDatabase.DatabaseError {
-                    if case .staleTurnDigestSource = error { return .staleSource }
-                    return .writeFailed(String(describing: error))
-                } catch {
-                    return .writeFailed(String(describing: error))
+        ) { turn, _ in
+            // 摘要就是机械摘要（owner 2026-12-01）：补缺口也不调模型。
+            do {
+                let db = try ESISDatabase(
+                    url: ManagedPaths.databaseURL, createIfNeeded: true)
+                defer { db.close() }
+                if try db.turnDigest(
+                    sessionID: turn.sessionID, turnIndex: turn.turnIndex) != nil {
+                    return .done
                 }
-            }
-            switch outcome {
-            case .alreadySettled, .written:
+                let base = TurnDigestText.mechanical(
+                    question: turn.question, answer: turn.answer)
+                let digest = try TurnDigestText.digestWithSourceCarrier(
+                    base.digest, turnIndex: turn.turnIndex, question: turn.question)
+                try db.recordTurnDigest(
+                    sessionID: turn.sessionID, turnIndex: turn.turnIndex,
+                    questionMessageID: turn.questionMessageID,
+                    answerMessageID: turn.answerMessageID,
+                    digest: digest,
+                    keywords: base.keywords.joined(separator: " "),
+                    lane: "mechanical",
+                    expectedQuestionSHA256: TurnDigestText.sourceSHA256(turn.question),
+                    expectedAnswerSHA256: TurnDigestText.sourceSHA256(turn.answer),
+                    insertIfAbsent: true)
                 return .done
-            case .badFormat:
-                return .failedFinal(
-                    reason: DigestRepairReceipt.FailureReason.badFormat)
-            case .staleSource:
-                return .failedRequeue(
-                    reason: "源正文已更正；旧摘要未提交，当前版本已重新排队",
-                    requeue: (sessionID: turn.sessionID, turnIndex: turn.turnIndex))
-            case .writeFailed(let detail):
-                // 生成成功但持久化失败：明确归类，不借用 HTTP 错误名。
-                Service.log(
-                    "[digest] \(turn.sessionID)#\(turn.turnIndex) 写库失败：\(detail)",
-                    level: .error)
-                return .failed(reason: "写库：\(detail)")
+            } catch let error as ESISDatabase.DatabaseError {
+                if case .staleTurnDigestSource = error {
+                    return .failedRequeue(
+                        reason: "源正文已更正；旧摘要未提交，当前版本已重新排队",
+                        requeue: (sessionID: turn.sessionID, turnIndex: turn.turnIndex))
+                }
+                return .failed(reason: "写库：\(error)")
+            } catch {
+                return .failed(reason: "写库：\(error)")
             }
         }
     }

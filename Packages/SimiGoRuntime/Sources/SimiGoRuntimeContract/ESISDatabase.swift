@@ -6647,7 +6647,8 @@ try apply(stmt)
                 session_id, turn_index, attempts, last_error, failed_at, next_attempt_at)
             SELECT d.session_id, d.turn_index, 0, NULL, ?, ?
               FROM turn_digests d
-             WHERE NOT EXISTS (SELECT 1 FROM space_turns st
+             WHERE d.digest <> ''
+               AND NOT EXISTS (SELECT 1 FROM space_turns st
                                 WHERE st.session_id=d.session_id
                                   AND st.turn_index=d.turn_index)
                AND NOT EXISTS (SELECT 1 FROM space_assignment_retry r
