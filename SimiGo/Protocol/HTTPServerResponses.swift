@@ -1125,7 +1125,32 @@ extension HTTPServer {
         producedToolCalls: Bool = false
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty else {
+            // A leg that only asked for a tool answers the SAME question with a
+            // tool request; the round's answer arrives in a later leg. It is not
+            // a round: commit its rows so the pending turn does not terminalize
+            // as `failed` and land a no-reply digest row, but never take a turn
+            // number. Measured 2026-12-01: without this, every codex tool leg
+            // landed `[DIGEST_NOREPLY] digest=empty` and the round that actually
+            // answered could no longer be anchored.
+            guard producedToolCalls else { return nil }
+            do {
+                _ = try turn.db.commitChatTurn(
+                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                    assistantText: "", model: turn.modelID, createdAt: Date(),
+                    eligibility: turn.eligibility, requestID: turn.requestID)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[CHAT_COMMIT_REJECT] wire=responses reason=\"\(error)\" "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
+                throw error
+            }
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=responses reason=tool_leg "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return nil
+        }
         if turn.eligibility != .ordinary || !completion.isSettleable || producedToolCalls {
             do {
                 _ = try turn.db.commitChatTurn(
@@ -2219,6 +2244,12 @@ extension HTTPServer {
 
             guard !Task.isCancelled,
                   context.claimCompletedTurnSettlement() else {
+                let refusal = Task.isCancelled
+                    ? "task_cancelled" : context.settlementClaimRefusal()
+                let scope = RuntimeTraceLogger.short(information.turn?.sessionID ?? "-")
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_ABORT] wire=responses reason=\(refusal) "
+                        + "turn=\(information.turn != nil) session=\(scope)")
                 return
             }
 
@@ -2241,6 +2272,12 @@ extension HTTPServer {
                     stateID: nil,
                     completion: result.completion,
                     producedToolCalls: !toolCalls.value.isEmpty)
+            } else {
+                let scope = RuntimeTraceLogger.short(
+                    responsesInformationScope(parsed: parsed, json: json, headers: headers))
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_ABORT] wire=responses reason=no_information_turn "
+                        + "content=\(finalContent.count)B session=\(scope)")
             }
 
             let finalCalls =

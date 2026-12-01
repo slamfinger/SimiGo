@@ -586,6 +586,22 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
+        /// Why `claimCompletedTurnSettlement` would refuse, in the same lock.
+        /// A silent `return` on that guard is indistinguishable from a turn
+        /// that never generated: both end as `state=failed committed=0` with no
+        /// settle trace, which cost a full session on 2026-12-01 to localise.
+        func settlementClaimRefusal() -> String {
+            stateLock.withLock {
+                if _cancelledByRuntime { return "cancelled_by_runtime" }
+                if _cancellationSignalled { return "cancellation_signalled" }
+                if _settlementClaimed { return "already_claimed" }
+                if _detachedTaskTaken { return "detached_task_taken" }
+                if !_generationStarted { return "generation_not_started" }
+                if _closed { return "closed_without_detach" }
+                return "claimed"
+            }
+        }
+
         /// 另一个请求是否已在生成窗口内（含排队等引擎）。孤儿轮让位判据
         /// 只读它：有别的生成在等引擎，孤儿的答案已无人消费。
         var generationStarted: Bool {
