@@ -189,6 +189,10 @@
       "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/TurnAccumulator.swift"
     },
     {
+      "path": "Packages/SimiGoCollection/Sources/SimigoHook/main.swift",
+      "output": "Packages/SimiGoCollection/Sources/SimigoHook/main.swift"
+    },
+    {
       "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/AIStudioSourceTests.swift",
       "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/AIStudioSourceTests.swift"
     },
