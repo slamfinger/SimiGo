@@ -486,6 +486,65 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(counter.value, 0)
     }
 
+    /// The same rule Responses already follows, now on the chat wire: a cloud
+    /// route forwards the effort tier it is given, the local engine coerces it.
+    /// ZCode sends `reasoning_effort: "max"` + `thinking` on every turn; the
+    /// chat gate refused the whole request before this (measured 2026-12-02,
+    /// 400 "Unsupported chat advisory field values").
+    func testChatReasoningEffortIsRouteScoped() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+
+        let remote = try XCTUnwrap(server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "remote max must forward"]],
+            "reasoning_effort": "max",
+            "thinking": ["type": "enabled"],
+        ]))
+        XCTAssertEqual(remote.5.reasoningEffort, "max")
+
+        // The provider owns that enum; an unknown tier still passes through.
+        let passthrough = try XCTUnwrap(server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "unknown tier"]],
+            "reasoning_effort": "turbo",
+        ]))
+        XCTAssertEqual(passthrough.5.reasoningEffort, "turbo")
+
+        // Local keeps the refusal: the managed engine has no effort knob.
+        XCTAssertNil(server.parseChatParams([
+            "messages": [["role": "user", "content": "local high"]],
+            "reasoning_effort": "high",
+        ]))
+    }
+
+    /// `thinking` is never forwarded on a cloud route. Dropping it without a
+    /// word is what the external review called a defect (note 17A7470E item a):
+    /// the hint is admitted, not honoured, and the trace must say so instead of
+    /// staying silent.
+    func testChatThinkingHintIsAdmittedAndReportedNotForwarded() throws {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+
+        let thinkingOnly = try XCTUnwrap(server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "thinking only"]],
+            "thinking": ["type": "enabled"],
+        ]))
+        XCTAssertNil(thinkingOnly.5.reasoningEffort)
+
+        let line = HTTPServer.responsesReasoningTraceLine(
+            requested: "thinking",
+            applied: nil,
+            disposition: .unsupported,
+            route: "cloud:reasoning-model")
+        XCTAssertTrue(line.contains("requested=thinking"))
+        XCTAssertTrue(line.contains("applied=-"))
+        XCTAssertTrue(line.contains("disposition=unsupported"))
+    }
+
     private final class GenerationCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0

@@ -2242,7 +2242,10 @@ extension HTTPServer {
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
             sendError(
-                Self.chatPayloadError(in: json),
+                Self.chatPayloadError(
+                    in: json,
+                    providerRoute:
+                        (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -2874,7 +2877,10 @@ extension HTTPServer {
         else {
             MessageSignatureDiagnostics.setTerminalReason("invalid_chat_payload")
             sendError(
-                Self.chatPayloadError(in: json),
+                Self.chatPayloadError(
+                    in: json,
+                    providerRoute:
+                        (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3566,18 +3572,35 @@ extension HTTPServer {
         json.keys.filter { !supportedChatFields.contains($0) }.sorted()
     }
 
-    static func chatPayloadError(in json: [String: Any]) -> String {
+    static func chatPayloadError(
+        in json: [String: Any], providerRoute: Bool = false
+    ) -> String {
         let unsupported = unsupportedChatFields(in: json)
         if !unsupported.isEmpty {
             return "Unsupported chat fields: \(unsupported.joined(separator: ", "))"
         }
-        if !chatAdvisoryFieldsSupported(in: json) {
+        if !chatAdvisoryFieldsSupported(in: json, providerRoute: providerRoute) {
             return "Unsupported chat advisory field values"
         }
         return "Invalid messages payload"
     }
 
-    static func chatAdvisoryFieldsSupported(in json: [String: Any]) -> Bool {
+    /// Advisory fields (`reasoning`, `reasoning_effort`, `thinking`) describe
+    /// effort to the engine that runs the tokens. A cloud route forwards the
+    /// effort it is given and answers for it upstream; only the local managed
+    /// engine, which has no such knob, is allowed to judge the values.
+    static func chatAdvisoryFieldsSupported(
+        in json: [String: Any], providerRoute: Bool = false
+    ) -> Bool {
+        if providerRoute {
+            if let effort = json["reasoning_effort"], !(effort is String) {
+                return false
+            }
+            if let reasoning = json["reasoning"], !(reasoning is [String: Any]) {
+                return false
+            }
+            return true
+        }
         let hasAdvisory = json.keys.contains { ["reasoning", "reasoning_effort", "thinking"].contains($0) }
         if hasAdvisory,
            json["enable_thinking"] as? Bool == true
@@ -3633,8 +3656,10 @@ extension HTTPServer {
         ModelConfig,
         IngressNormalization?
     )? {
+        let providerRoute = (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")
         guard Self.unsupportedChatFields(in: json).isEmpty,
-              Self.chatAdvisoryFieldsSupported(in: json) else { return nil }
+              Self.chatAdvisoryFieldsSupported(
+                  in: json, providerRoute: providerRoute) else { return nil }
         if json["stream_options"] != nil {
             guard json["stream"] as? Bool == true,
                   let options = json["stream_options"] as? [String: Any],
@@ -3691,6 +3716,47 @@ extension HTTPServer {
 
         var config = extractConfig(from: json)
         config.toolChoice = toolChoice
+
+        // A cloud route owns its own effort knob; the local managed engine has
+        // none. Responses already draws this line (HTTPServerResponses); chat
+        // rejected the whole request instead — measured 2026-12-02: ZCode sends
+        // `reasoning_effort: "max"` + `thinking` on every turn and got a 400
+        // "Unsupported chat advisory field values" before any generation.
+        let effort = (json["reasoning_effort"] as? String)
+            ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
+        config.reasoningEffort = nil
+        if let effort {
+            if config.requestedModelID?.hasPrefix("cloud:") == true {
+                config.reasoningEffort = effort
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "reasoning_effort=\(effort)",
+                    disposition: .applied,
+                    route: config.requestedModelID ?? "-")
+            } else if config.requestedModelID != nil {
+                Self.traceResponsesReasoning(
+                    requested: effort,
+                    applied: "disableThinking=true",
+                    disposition: .coerced,
+                    route: config.requestedModelID ?? "-")
+            }
+        }
+
+        // `thinking` is a provider-shaped hint (`{"type":"enabled"}`). A cloud
+        // route forwards `reasoning_effort`, never `thinking`, so an arriving
+        // hint is not honoured — say that out loud instead of dropping it in
+        // silence (external review 2026-12-02, note 17A7470E asks exactly
+        // this). Deliberately NOT a rejection: ZCode sends it every turn and
+        // the local managed engine has its own two-state switch; refusing it
+        // in admission is the gate that produced the 12-02 400.
+        if json["thinking"] != nil,
+           config.requestedModelID?.hasPrefix("cloud:") == true {
+            Self.traceResponsesReasoning(
+                requested: "thinking",
+                applied: nil,
+                disposition: .unsupported,
+                route: config.requestedModelID ?? "-")
+        }
 
         return (
             identity.agentId,

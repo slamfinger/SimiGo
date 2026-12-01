@@ -277,6 +277,8 @@ public final class HTTPServer: @unchecked Sendable {
         private let stateLock = NSLock()
         private var _clientIdentityID: String?
 
+        private var _requestLine: String?
+
         /// Resolved once at HTTP ingress from the actual peer endpoint and
         /// Authorization header, never from MCP params, JSON, or forwarded headers.
         var clientIdentityID: String? {
@@ -285,6 +287,18 @@ public final class HTTPServer: @unchecked Sendable {
 
         func bindClientIdentity(_ clientID: String) {
             stateLock.withLock { _clientIdentityID = clientID }
+        }
+
+        /// "METHOD /path" of the request in flight, bound once at dispatch so a
+        /// rejection can name the route it refused. A [REJECT] line without a
+        /// route sent the operator to the client's error string (external review
+        /// 2026-12-02, note 17A7470E item b).
+        var requestLine: String? {
+            stateLock.withLock { _requestLine }
+        }
+
+        func bindRequestLine(_ line: String) {
+            stateLock.withLock { _requestLine = line }
         }
 
         private var _requestTask: Task<Void, Never>?
@@ -3072,6 +3086,17 @@ public final class HTTPServer: @unchecked Sendable {
         return ["error": error]
     }
 
+    /// Transport class only: never an address, never a credential. Enough to
+    /// tell a loopback client apart from a TLS peer without putting anybody's
+    /// IP into the trace.
+    private static func peerClass(_ context: ConnectionContext) -> String {
+        let transport = context.transportSecurity
+        let kind = transport.isTLS
+            ? "tls"
+            : (transport.isExplicitPlaintextCompatibility ? "plaintext-compat" : "plain")
+        return context.clientIdentityID == nil ? kind : kind + "+client"
+    }
+
     func sendError(
         _ message: String,
         status: Int,
@@ -3080,7 +3105,17 @@ public final class HTTPServer: @unchecked Sendable {
         errorKind: String? = nil,
         reasonCode: String? = nil
     ) {
-
+        // A rejected request used to leave no trace at all: measured
+        // 2026-12-02, ZCode's 400 was invisible in the log and the only way to
+        // find it was the client's own error string. One line, so the next
+        // rejection is diagnosable from the server side.
+        if status >= 400 {
+            RuntimeTraceLogger.shared.trace(
+                "[REJECT] status=\(status) r=\(RuntimeTraceLogger.short(context.requestId))"
+                    + " route=\(context.requestLine ?? "-")"
+                    + " peer=\(Self.peerClass(context))"
+                    + " reason=\(message)")
+        }
         sendJSON(
             errorBody(
                 message: message,
