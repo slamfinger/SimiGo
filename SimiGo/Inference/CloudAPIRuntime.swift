@@ -1,6 +1,14 @@
 import Foundation
 import Synchronization
 
+/// 供应商 `/models` 清单里的一条：id 是它自己的叫法，其余事实是它自己报的。
+/// 没报就留空——缺上下文长度不等于 128k，只等于「不知道」。
+nonisolated struct ProbedCloudModel: Sendable, Equatable {
+    let id: String
+    var displayName: String?
+    var contextWindow: Int?
+}
+
 /// OpenAI-compatible streaming client used by CloudAPIRuntime. It deliberately
 /// performs one upstream request per SimiGo generation: retries are left to the
 /// Agent because a lost response may still have incurred provider-side work.
@@ -151,6 +159,104 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         request.httpBody = try JSONSerialization.data(
             withJSONObject: body, options: [.sortedKeys])
         return request
+    }
+
+    /// 用 SimiGo 自己保存的 Key 问供应商「你有哪些模型」。Agent 永远看不到
+    /// 这把 Key，也不需要知道供应商是谁——它只认 `/v1/models` 里出来的 id。
+    ///
+    /// 远端清单是「供应商说它有什么」，不等于「这个账号能用什么」：ZCode 的
+    /// provider 重构就把远端模型发现整个删了，改成 Host 声明、Agent 只消费
+    /// 下行配置。SimiGo 这里保留探测，是因为清单本来就该由持有 Key 的一端给，
+    /// 但只认供应商自己报的 id 和它自己报的事实，缺的一律留空，不猜。
+    static func probeModels(
+        profile: CloudAPIProfile, apiKey: String
+    ) async throws -> [ProbedCloudModel] {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw CloudAPIProfileError.missingRequiredField }
+
+        var request = URLRequest(url: try profile.modelsURL())
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 30
+        let (data, response) = try await URLSession(configuration: configuration)
+            .data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw Failure.nonHTTPResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure.upstreamStatus(http.statusCode)
+        }
+        return parseModels(data)
+    }
+
+    /// 供应商的清单按 OpenAI 兼容形状给：`{"data":[{"id":"…"}]}`。也接受
+    /// `{"models":[…]}` 和顶层数组，条目可以是字符串或带 id/name 的对象——
+    /// 「兼容」在真实供应商那里从来不是严格的一种形状。顺序保留供应商的
+    /// 顺序，重复的 id 只留第一次。
+    ///
+    /// 顺手把几家真实供应商在这条清单里会报的事实读出来（上下文长度尤其
+    /// 重要：ZCode 的迁移文档专门写过「只有字符串 id 时 contextWindow 会落到
+    /// 128k 兜底值」这个坑）。字段名各家不同，没有就是没有。
+    static func parseModels(_ data: Data) -> [ProbedCloudModel] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        let entries: [Any]
+        if let object = root as? [String: Any] {
+            entries = (object["data"] as? [Any])
+                ?? (object["models"] as? [Any])
+                ?? []
+        } else if let array = root as? [Any] {
+            entries = array
+        } else {
+            return []
+        }
+
+        var seen = Set<String>()
+        var models: [ProbedCloudModel] = []
+        for entry in entries {
+            let id: String?
+            let displayName: String?
+            let contextWindow: Int?
+            if let text = entry as? String {
+                id = text
+                displayName = nil
+                contextWindow = nil
+            } else if let object = entry as? [String: Any] {
+                id = (object["id"] as? String) ?? (object["name"] as? String)
+                displayName = (object["display_name"] as? String)
+                    ?? (object["displayName"] as? String)
+                contextWindow = ["context_length", "context_window",
+                                 "max_model_len", "max_context_length"]
+                    .lazy
+                    .compactMap { object[$0] as? Int }
+                    .first
+            } else {
+                id = nil
+                displayName = nil
+                contextWindow = nil
+            }
+            guard let trimmedID = id?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmedID.isEmpty,
+                  seen.insert(trimmedID).inserted
+            else { continue }
+            models.append(ProbedCloudModel(
+                id: trimmedID,
+                displayName: displayName?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                contextWindow: contextWindow))
+        }
+        return models
+    }
+
+    /// 只要 id 的那一面（面板与测试读它）。事实另外走 `parseModels`。
+    static func parseModelIDs(_ data: Data) -> [String] {
+        parseModels(data).map(\.id)
     }
 
     private func stream(
@@ -319,8 +425,20 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     let providerModelID: String
     private let client: OpenAICompatibleClient
 
-    init(profile: CloudAPIProfile, apiKey: String) throws {
-        let trimmedModel = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// `model` 为空时用 profile 里手工填的那个；探测到的清单里每一条各建一个
+    /// provider，路由 id 因此是 `cloud:<清单里的原名>`。
+    init(
+        profile: CloudAPIProfile,
+        apiKey: String,
+        model: String? = nil,
+        displayName: String? = nil,
+        contextWindow: Int? = nil
+    ) throws {
+        let trimmedModel = (model ?? profile.model)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModel.isEmpty else {
+            throw CloudAPIProfileError.missingRequiredField
+        }
         let normalized = CloudAPIProfile(
             id: profile.id,
             name: profile.name,
@@ -330,24 +448,35 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         self.profile = normalized
         self.routeModelID = "cloud:\(trimmedModel)"
         self.providerModelID = trimmedModel
+        self.displayName = displayName
+        self.contextWindow = contextWindow
         self.client = try OpenAICompatibleClient(profile: normalized, apiKey: apiKey)
     }
+
+    private let displayName: String?
+    private let contextWindow: Int?
 
     var activeRequestCount: Int { client.activeRequestCount }
 
     var modelEntry: [String: Any] {
-        [
+        var simigo: [String: Any] = [
+            "runtime": "cloud_api",
+            "kv_representation": "unsupported",
+            "local_kv_continuation": false,
+        ]
+        // 供应商报了上下文长度就照实转述；没报就没有这一项——不要让下游
+        // 把「不知道」当成一个具体的数（ZCode 那边就吃过 128k 兜底值的亏）。
+        if let contextWindow {
+            simigo["context_window"] = contextWindow
+        }
+        return [
             "id": routeModelID,
             "object": "model",
             "created": Int(Date().timeIntervalSince1970),
             "owned_by": "simigo-cloud-api",
-            "display_name": "Cloud API · \(profile.name)",
+            "display_name": displayName ?? "Cloud API · \(profile.name)",
             "provider_model": providerModelID,
-            "simigo": [
-                "runtime": "cloud_api",
-                "kv_representation": "unsupported",
-                "local_kv_continuation": false,
-            ],
+            "simigo": simigo,
         ]
     }
 
@@ -380,7 +509,9 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
 /// URLSession task after a profile change.
 nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     private struct State {
-        var current: CloudAPIGenerationProvider?
+        /// 实际生效的声明，按 `cloud:<model>` 索引。声明几条，`/v1/models`
+        /// 就多出几条——不同 Agent 可以各选各的。
+        var providers: [String: CloudAPIGenerationProvider] = [:]
         var active: [String: CloudAPIGenerationProvider] = [:]
     }
 
@@ -389,23 +520,35 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     public init() {}
 
     func install(_ provider: CloudAPIGenerationProvider?) {
-        state.withLock { $0.current = provider }
+        install(provider.map { [$0] } ?? [])
+    }
+
+    /// 整体替换声明表。在途请求不受影响：它们在自己的 `active` 槽里握着
+    /// 接受它们的那份 provider，取消仍然打得到原来的 URLSession 任务。
+    func install(_ providers: [CloudAPIGenerationProvider]) {
+        var table: [String: CloudAPIGenerationProvider] = [:]
+        for provider in providers {
+            table[provider.routeModelID] = provider
+        }
+        state.withLock { $0.providers = table }
     }
 
     var modelEntries: [[String: Any]] {
         state.withLock { current in
-            current.current.map { [$0.modelEntry] } ?? []
+            current.providers.keys.sorted().compactMap {
+                current.providers[$0]?.modelEntry
+            }
         }
     }
 
     var modelIDs: [String] {
-        state.withLock { current in
-            current.current.map { [$0.routeModelID] } ?? []
-        }
+        state.withLock { $0.providers.keys.sorted() }
     }
 
+    /// 未指定 model 时的落点。列表有顺序就没意义，取字典序第一条，免得
+    /// 每次配置变更后默认模型悄悄换人。
     var defaultModelID: String? {
-        state.withLock { $0.current?.routeModelID }
+        modelIDs.first
     }
 
     var activeRequestCount: Int {
@@ -413,7 +556,7 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     }
 
     func contains(modelID: String) -> Bool {
-        state.withLock { $0.current?.routeModelID == modelID }
+        state.withLock { $0.providers[modelID] != nil }
     }
 
     func generate(
@@ -427,8 +570,7 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
         onReasoning: @escaping @Sendable (String) -> Void
     ) async throws -> GenerationResult {
         let provider = state.withLock { current -> CloudAPIGenerationProvider? in
-            guard let provider = current.current,
-                  provider.routeModelID == modelID else { return nil }
+            guard let provider = current.providers[modelID] else { return nil }
             current.active[requestId] = provider
             return provider
         }
@@ -472,7 +614,7 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
 
     func cancelAll() {
         let providers = state.withLock { current -> [CloudAPIGenerationProvider] in
-            let candidates = ([current.current].compactMap { $0 } + Array(current.active.values))
+            let candidates = Array(current.providers.values) + Array(current.active.values)
             current.active.removeAll()
             var seen = Set<ObjectIdentifier>()
             return candidates.filter { seen.insert(ObjectIdentifier($0)).inserted }

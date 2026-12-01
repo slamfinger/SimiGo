@@ -8,6 +8,9 @@ public enum AppKey: String, CaseIterable, Sendable {
     case llamaModelPath = "LLaMAModelPath"
     case backendSelection = "BackendSelection"
     case cloudAPIProfile = "CloudAPIProfile"
+    /// 云端上游的声明列表：每条一个 `cloud:<名称>` 路由。单条的老键
+    /// `cloudAPIProfile` 仍被读取（迁移），但新写入只落到这里。
+    case cloudAPIProfiles = "CloudAPIProfiles"
     case selectedEngine = "SelectedEngine"
     case llamaCppRoot = "LlamaCppRoot"
     case llamaServerBin = "LlamaServerBin"
@@ -34,6 +37,8 @@ public enum AppKey: String, CaseIterable, Sendable {
         case .llamaServerBin:
             return "\(NSHomeDirectory())/llama.cpp/build/bin/llama-server"
         case .cloudAPIProfile:
+            return nil
+        case .cloudAPIProfiles:
             return nil
         case .modelPath:
             return nil
@@ -167,6 +172,36 @@ public struct AppConfig: Sendable {
             } else {
                 set(nil, for: .cloudAPIProfile)
             }
+        }
+    }
+
+    /// 声明给 Agent 的云端上游列表。每条在 `/v1/models` 里就是一个
+    /// `cloud:<model>`；不同 Agent 可以在同一个 SimiGo 上选不同的那条。
+    ///
+    /// 老的单条键 `cloudAPIProfile` 只在列表键不存在时读一次（迁移），
+    /// 一旦有了列表，读写都只看列表——否则「删掉最后一条」会被迁移复活。
+    nonisolated public static var cloudAPIProfiles: [CloudAPIProfile] {
+        get {
+            if let raw = get(.cloudAPIProfiles),
+               let data = raw.data(using: .utf8),
+               let list = try? JSONDecoder().decode([CloudAPIProfile].self, from: data) {
+                return list
+            }
+            return cloudAPIProfile.map { [$0] } ?? []
+        }
+        set {
+            if newValue.isEmpty {
+                set(nil, for: .cloudAPIProfiles)
+                set(nil, for: .cloudAPIProfile)
+                return
+            }
+            if let data = try? JSONEncoder().encode(newValue),
+               let raw = String(data: data, encoding: .utf8) {
+                set(raw, for: .cloudAPIProfiles)
+            }
+            // 单条键跟着最后一条走：旧版本读到的仍是「一个能用的配置」，
+            // 而不是删除后残留的幽灵。
+            cloudAPIProfile = newValue.last
         }
     }
 
