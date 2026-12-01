@@ -164,6 +164,23 @@ public enum TurnDigestText {
     public static func mechanical(
         question: String, answer: String
     ) -> (digest: String, keywords: [String]) {
+        /// The injected briefing arrives as context and agents routinely echo it
+        /// back at the head of their answer. Taking "the first sentence" then
+        /// summarises the receipt instead of the answer: measured 2026-12-01 on
+        /// real codex traffic, the round's text was
+        ///   简报已注入 · 59D1371D … / brief 原文… / 协议已注入 … / 70
+        /// and the digest it produced was the receipt — the answer `70` was cut,
+        /// so the next two rounds could not use it and the model said so.
+        /// These lines are ours, not the model's, so dropping them is exact.
+        func stripInjectionReceipts(_ text: String) -> String {
+            let markers = ["简报已注入", "协议已注入", "brief 原文", "[SimiGo"]
+            let kept = text.components(separatedBy: .newlines).filter { line in
+                let head = line.trimmingCharacters(in: .whitespaces)
+                return !markers.contains { head.hasPrefix($0) }
+            }
+            return kept.joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         func firstSentence(_ text: String, limit: Int) -> String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return "" }
@@ -181,11 +198,15 @@ public enum TurnDigestText {
             }
             return sentence
         }
-        let q = firstSentence(question, limit: 120)
-        let a = firstSentence(answer, limit: 200)
+        let cleanQuestion = stripInjectionReceipts(question)
+        let cleanAnswer = stripInjectionReceipts(answer)
+        let q = firstSentence(cleanQuestion, limit: 120)
+        let a = firstSentence(cleanAnswer, limit: 200)
         var digest = "问题：\(q)。回答要点：\(a)。"
         if a.isEmpty { digest = "问题：\(q)。" }
-        let keywords = mechanicalKeywords(question: question, answer: answer)
+        // Keywords come from the same cleaned text: otherwise the receipt's own
+        // n-grams (简报已/已注入…) enter the index as if they were content.
+        let keywords = mechanicalKeywords(question: cleanQuestion, answer: cleanAnswer)
         return (digest, keywords)
     }
 

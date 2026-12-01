@@ -961,8 +961,8 @@ extension HTTPServer {
             guard ledger.highest > 0 else {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                        + "mode=is_only reason=\(reason) ledger=0 covered=0 history_dropped=1")
-                return foldedInPlace("")
+                        + "mode=is_only reason=\(reason) ledger=0 covered=0 history_kept=1")
+                return messages
             }
 
             // turnSourceHashes is read from IS-owned chat rows and content-addressed
@@ -1040,13 +1040,29 @@ extension HTTPServer {
             let indexText = indexMessages
                 .compactMap { $0.object?["content"]?.string }
                 .joined(separator: "\n\n")
+            // 空摘要不获得覆盖资格 (owner 2026-12-01): a round with no reply
+            // carries the empty digest on purpose, so a ledger made only of
+            // such rounds yields no index text at all. Folding the client's
+            // history to a bare pointer then deletes the only thing left —
+            // measured on session 01a230 2026-12-01 13:51: ledger=1 covered=1
+            // with digest='' and every message became "[History folded into
+            // the IS index]", so the next round answered from nothing. With no
+            // index to substitute there is nothing to substitute *with*: hand
+            // the array back untouched (fail-open, never delete).
+            guard !indexText.isEmpty else {
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
+                        + "mode=is_only reason=\(reason) ledger=\(ledger.highest) "
+                        + "covered=\(covered) no_index=1 history_kept=1")
+                return messages
+            }
             return foldedInPlace(indexText)
         } catch {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "mode=is_only reason=\(reason) read_failed=1 "
-                    + "history_folded=1 error=\(error)")
-            return foldedInPlace("")
+                    + "history_kept=1 error=\(error)")
+            return messages
         }
     }
 
@@ -1571,16 +1587,32 @@ extension HTTPServer {
         folded: Int,
         kept: Int,
         needIndex: Int,
-        messages: [JSONValue]
+        messages: [JSONValue],
+        rendered: [JSONValue]? = nil
     ) -> String {
         let prefix = messages[..<min(max(prefixEnd, 0), messages.count)]
             .compactMap { $0.object?["content"]?.messageText }
         let chars = prefix.reduce(0) { $0 + $1.count }
         let sha = TurnDigestText.sourceSHA256(prefix.joined(separator: "\u{1e}"))
+        // `prefix_sha` covers only the head we never touch. Whatever this
+        // rendering rewrites needs its own reading, or "the prefix is stable"
+        // says nothing about the bytes that changed. That span is
+        // `[prefixEnd, prefixEnd + folded)` — the elements the fold replaced.
+        // It must hash the same on every request until a checkpoint re-cuts it
+        // (measured 2026-12-01 14:31:48 vs 14:31:55: covered=6, folded=11, and
+        // the same `out_sha`). Widening it to `needIndex` or to the whole array
+        // only re-measures the verbatim tail, which grows every turn.
+        let out = rendered ?? messages
+        let lo = min(max(prefixEnd, 0), out.count)
+        let hi = min(max(prefixEnd + folded, lo), out.count)
+        let outSha = TurnDigestText.sourceSHA256(
+            out[lo..<hi]
+                .compactMap { $0.object?["content"]?.messageText }
+                .joined(separator: "\u{1e}"))
         return "[DIGEST_SPAN] session=\(session)"
             + " span=in_place folded=\(folded) kept=\(kept) need=\(needIndex)"
             + " prefix_messages=\(prefix.count) prefix_chars=\(chars)"
-            + " prefix_sha=\(sha.prefix(16))"
+            + " prefix_sha=\(sha.prefix(16)) out_sha=\(outSha.prefix(16))"
     }
 
     /// Rewrite element TEXT in place. Nothing is inserted, deleted, reordered or
@@ -1621,7 +1653,7 @@ extension HTTPServer {
         RuntimeTraceLogger.shared.trace(Self.digestSpanTraceLine(
             session: RuntimeTraceLogger.short(sessionID),
             prefixEnd: prefixEnd, folded: applied.count, kept: out.count,
-            needIndex: needIndex, messages: messages))
+            needIndex: needIndex, messages: messages, rendered: out))
         return out
     }
 
