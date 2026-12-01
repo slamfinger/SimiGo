@@ -647,6 +647,33 @@ public final class ESISDatabase {
     END;
     """;
 
+    /// v59：项目判断进检索投影。
+    ///
+    /// 判断（brief / contract / status / window …）也是信息，写进 project_notes
+    /// 之后就该能被 is_search 找到；此前它们的正文对象不在 is_search_indexed 里，
+    /// 于是「写进去了、读不回来」。这里只登记投影，不改写对象与判断本身。
+    /// 历史条目回填一次，新条目由触发器自动登记——登记不该依赖调用方记得做。
+    private static let projectNoteSearchProjectionV59 = """
+    INSERT INTO is_objects_fts(rowid, content)
+    SELECT o.rowid, CAST(o.content AS TEXT) FROM is_objects o
+    JOIN project_notes p ON p.object_id = o.object_id
+    WHERE NOT EXISTS (
+        SELECT 1 FROM is_search_indexed s WHERE s.object_rowid = o.rowid);
+    INSERT OR IGNORE INTO is_search_indexed(object_rowid, object_id)
+    SELECT o.rowid, o.object_id FROM is_objects o
+    JOIN project_notes p ON p.object_id = o.object_id;
+    CREATE TRIGGER IF NOT EXISTS is_fts_notes_ai
+    AFTER INSERT ON project_notes BEGIN
+        INSERT INTO is_objects_fts(rowid, content)
+        SELECT o.rowid, CAST(o.content AS TEXT) FROM is_objects o
+         WHERE o.object_id = new.object_id
+           AND NOT EXISTS (SELECT 1 FROM is_search_indexed s WHERE s.object_rowid = o.rowid);
+        INSERT OR IGNORE INTO is_search_indexed(object_rowid, object_id)
+        SELECT o.rowid, o.object_id FROM is_objects o
+         WHERE o.object_id = new.object_id;
+    END;
+    """
+
     /// Bounded external-content source: FTS5 rebuild can only see rows registered
     /// in is_search_indexed. The view makes the projection boundary structural.
     /// Retrieval settlements are search-result echoes and never register here.
@@ -2671,6 +2698,17 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 59 {
+            try transaction {
+                // v59：项目判断（project_notes）的正文从来没有进检索投影，于是
+                // 「写了一条 brief / status」在 is_search 里查不到——判断写进去了，
+                // 却读不回来。回填既有条目，新条目由 payload 的触发器自动登记；
+                // 投影是派生物，不改写任何对象字节，也不改动判断本身。
+                try rawExec(ESISDatabase.projectNoteSearchProjectionV59)
+                try recordMigrationRow(59, "simigo-project-note-search-v59")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2710,7 +2748,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 58
+    public static let currentSchemaVersion = 59
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.

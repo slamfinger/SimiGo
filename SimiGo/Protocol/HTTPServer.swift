@@ -2110,6 +2110,7 @@ public final class HTTPServer: @unchecked Sendable {
             return .open
         case ("GET", "/v1/simigo/env"),
              ("GET", "/v1/simigo/brief"),
+             ("GET", "/v1/simigo/notes"),
              ("GET", "/v1/simigo/roots"),
              ("GET", "/v1/simigo/is/status"),
              ("GET", "/v1/models"), ("GET", "/models"),

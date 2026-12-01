@@ -272,6 +272,44 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
         }
     }
 
+    /// 2026-12-01：判断写进去、检索读不回来。两件事一起守：
+    /// ① 一个 kind 只报最新的那一条，历史不占位；
+    /// ② 多词查询不会把判断挤出结果——判断是「项目已经定下的事」，
+    ///    不是可以被高频事实挤掉的一条普通候选。
+    func testJudgementSurvivesMultiKeywordQueryAndOnlyLatestPerKind() throws {
+        let (_, db) = try open()
+        defer { db.close() }
+        _ = try seedRankingFixture(db)
+        let first = try db.recordProjectNote(
+            kind: "verdict",
+            claim: "裁定：Item 007 的 segment code 以数据库现值 segment-ALPHA49 为准。")
+        _ = try db.recordProjectNote(
+            kind: "verdict",
+            claim: "裁定（改）：Item 007 的 segment code 以数据库现值 segment-BETA07 为准。")
+        _ = try db.recordProjectNote(
+            kind: "digest",
+            claim: "动态交接 · Item 007 segment code 滚动摘录，不得当现值。")
+
+        // 多词查询：加进去的每个词都高频，判断不能被挤掉。
+        let resolution = try InformationLoop(database: db).resolve(.init(
+            sessionID: "s-reader",
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            requestIdentity: "judgement-multi-keyword",
+            query: "Item 007 segment code 现值 未提供 alpha-49",
+            rootIDs: [], includeRoots: false, includeChat: true,
+            chatSessionIDs: ["s-fact"], limit: 10))
+
+        let judgements = resolution.hits.filter { $0.kind == "note" }
+        XCTAssertEqual(judgements.count, 1, "一个 kind 只报最新一条")
+        XCTAssertTrue(judgements.first?.lineText.contains("BETA07") ?? false)
+        XCTAssertFalse(
+            resolution.hits.contains { $0.locator.contains(first.note.noteID) },
+            "被取代的那一代不应出现在默认视图")
+        XCTAssertFalse(
+            resolution.hits.contains { $0.lineText.contains("滚动摘录") },
+            "机械摘录不是判断，不得进判断通道")
+    }
+
     func testRankingDoesNotChangeDemandIdentityAcrossSessions() throws {
         let (_, db) = try open()
         defer { db.close() }

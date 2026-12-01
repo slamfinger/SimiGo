@@ -233,6 +233,68 @@ extension HTTPServer {
         }
     }
 
+    /// GET /v1/simigo/notes?note_id=<前缀>|kind=<kind>
+    ///
+    /// 一条判断的全文就是它的内容——包括 supersedes。读者必须看得出这是
+    /// 「第几代判断」而不是一条孤立事实，否则一条作废的结论会被当成现值。
+    /// 这是 isq --open 的原生替代：本地工具不必再直连 sqlite。
+    private func handleSimigoNotesReadRequest(
+        _ request: HTTPRequest, context: ConnectionContext
+    ) async throws {
+        let prefix = (simigoQueryItem(request, "note_id") ?? "").uppercased()
+        let kind = simigoQueryItem(request, "kind") ?? ""
+        guard !prefix.isEmpty || !kind.isEmpty else {
+            sendJSON(
+                ["error": "INVALID_REQUEST",
+                 "detail": "expected note_id=<prefix> or kind=<kind>"],
+                status: 400, on: context.connection, context: context)
+            return
+        }
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: false, readOnly: true)
+        else {
+            sendJSON(["error": "DATABASE_UNAVAILABLE"],
+                     status: 503, on: context.connection, context: context)
+            return
+        }
+        do {
+            var notes: [[String: Any]] = []
+            if !prefix.isEmpty {
+                for note in try db.projectNotesMatching(prefix: prefix, limit: 5) {
+                    notes.append(Self.projectNoteBody(note))
+                }
+            } else {
+                let scoped = ESISDatabase.scopedKind(
+                    kind, scope: context.clientIdentityID ?? ESISDatabase.ownerNamespace)
+                if let note = try db.currentProjectNote(kind: scoped) {
+                    notes.append(Self.projectNoteBody(note))
+                }
+            }
+            guard !notes.isEmpty else {
+                sendJSON(["error": "NOTE_NOT_FOUND",
+                          "detail": prefix.isEmpty ? kind : prefix],
+                         status: 404, on: context.connection, context: context)
+                return
+            }
+            sendJSON(["notes": notes], status: 200,
+                     on: context.connection, context: context)
+        } catch {
+            sendJSON(["error": "NOTE_READ_FAILED", "detail": String(describing: error)],
+                     status: 500, on: context.connection, context: context)
+        }
+    }
+
+    static func projectNoteBody(_ note: ESISDatabase.ProjectNote) -> [String: Any] {
+        [
+            "note_id": note.noteID,
+            "kind": note.kind,
+            "claim": note.claim,
+            "supersedes": note.supersedes ?? "",
+            "object_id": note.objectID,
+            "recorded_at": note.recordedAt,
+        ]
+    }
+
     /// POST /v1/simigo/notes — append a project note.
     ///
     /// 写入逻辑只有一份：直接调 MCP 的 simigo_project_note 实现。端点存在的理由
@@ -1271,6 +1333,9 @@ extension HTTPServer {
 
         case ("POST", "/v1/simigo/notes"):
             try await handleSimigoNotesRequest(request, context: context)
+
+        case ("GET", "/v1/simigo/notes"):
+            try await handleSimigoNotesReadRequest(request, context: context)
 
         case ("POST", "/v1/simigo/chats/rounds"):
             try await handleSimigoChatRoundRequest(request, context: context)

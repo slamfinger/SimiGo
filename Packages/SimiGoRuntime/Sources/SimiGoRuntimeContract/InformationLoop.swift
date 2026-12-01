@@ -411,13 +411,68 @@ public struct InformationLoop {
         // 已索引事实本体。is_search_indexed 覆盖结算载荷/摘要，以及它们所
         // 携带的同一份事实正文（见 migration v58）。按来源等级排序时这些
         // object 条目高于 chat 副本；identity 作用域之外不开放这条读口。
+        //
+        // 判断不走这条投影：投影里每一代 brief 都是一条独立对象，多词查询时
+        // 会把现行判断挤出去。判断按 kind 单独取最新一条，见 projectNotesMatchingAny。
+        try database.projectNotesMatchingAny(terms: keywords, limit: limit)
+            .forEach { note in
+                try Self.checkCancellation()
+                let kind = note.kind.split(separator: "@").first.map(String.init)
+                    ?? note.kind
+                let locator = "note:\(kind):\(note.noteID)"
+                guard !demand.excludeItemIDs.contains(locator) else { return }
+                let lines = note.claim.split(
+                    separator: "\n", omittingEmptySubsequences: false)
+                let hits = Self.lineHits(
+                    body: note.claim, lines: lines,
+                    foldedKeywords: foldedKeywords, buckets: firstByteBuckets)
+                var emitted = 0
+                for (idx, line) in lines.enumerated() where !line.isEmpty {
+                    guard emitted < 2, let byteHit = hits[idx] else { continue }
+                    guard let snippet = Self.citationSnippet(
+                        in: line, folded: foldedKeywords, keywords: keywords,
+                        byteHit: byteHit)
+                    else { continue }
+                    emitted += 1
+                    appendScored(Item(
+                        itemID: "object:\(note.objectID)", kind: "note",
+                        locator: locator, lineNo: idx + 1,
+                        lineText: snippet.text, sourceSHA256: note.objectID),
+                                 score: snippet.score)
+                }
+                // 命中的词跨行或落在超长行里时引用窗口取不到，判断本身仍要给
+                // 出去：它是判断，不是可有可无的一条事实。
+                if emitted == 0 {
+                    let head = note.claim.split(separator: "\n")
+                        .first.map(String.init) ?? note.claim
+                    appendScored(Item(
+                        itemID: "object:\(note.objectID)", kind: "note",
+                        locator: locator, lineNo: 1,
+                        lineText: String(head.prefix(240)),
+                        sourceSHA256: note.objectID), score: 1)
+                }
+            }
         if demand.clientIdentityID == nil
             || demand.clientIdentityID == ESISDatabase.ownerNamespace {
             try database.forEachSearchableObjectRow(matchingAny: keywords) { row in
                 try Self.checkCancellation()
+                guard row.noteID == nil else { return }
                 guard !demand.excludeItemIDs.contains("object:\(row.objectID)")
                 else { return }
                 candidatesExamined += 1
+                // 项目判断（brief / contract / status …）也在这条投影里。它必须
+                // 被当成判断引用：kind 说明这是判断而不是普通事实，locator 给
+                // note_id 让人能 --open 回原文；已经被后来判断取代的那条不删，
+                // 但标成 note-superseded，免得一段作废的判断被当成现值。
+                let noteKind = row.noteKind.map {
+                    $0.split(separator: "@").first.map(String.init) ?? $0
+                }
+                let itemKind = row.noteID == nil
+                    ? "object"
+                    : (row.noteSuperseded ? "note-superseded" : "note")
+                let itemLocator = row.noteID.map {
+                    "note:\(noteKind ?? "note"):\($0)"
+                } ?? "object:\(row.objectID)"
                 let lines = row.content.split(
                     separator: "\n", omittingEmptySubsequences: false)
                 let hits = Self.lineHits(
@@ -430,8 +485,8 @@ public struct InformationLoop {
                         byteHit: byteHit)
                     else { continue }
                     appendScored(Item(
-                        itemID: "object:\(row.objectID)", kind: "object",
-                        locator: "object:\(row.objectID)",
+                        itemID: "object:\(row.objectID)", kind: itemKind,
+                        locator: itemLocator,
                         lineNo: idx + 1, lineText: snippet.text,
                         sourceSHA256: row.objectID), score: snippet.score)
                 }
@@ -1187,6 +1242,8 @@ public struct InformationLoop {
             return 2
         }
         switch item.kind {
+        // 判断是「这个项目已经定下的事」，排在任何一条原始事实之前。
+        case "note", "note-superseded": return -1
         case "object", "file": return 0
         case "settlement": return 1
         case "turn": return 3
