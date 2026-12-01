@@ -433,6 +433,15 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
             return provider
         }
         guard let provider else {
+            // A local id that is on disk but not serving is a switch, not a
+            // missing cloud route. Saying "cloud model is not configured" here
+            // sent one operator looking at the wrong settings page.
+            if ModelHubCatalog.plan(for: modelID) != nil {
+                throw ServiceError.backendNotAvailable(
+                    "模型 \(modelID) 尚未加载："
+                        + "POST /v1/simigo/models/load {\"id\":\"\(modelID)\"}，"
+                        + "等 GET /v1/models 里它变成 loaded 再重试（换引擎要一次冷 prefill）")
+            }
             throw ServiceError.backendNotAvailable(
                 "Cloud API model is not configured or no longer available: \(modelID)")
         }

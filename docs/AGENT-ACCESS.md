@@ -72,6 +72,24 @@
 
 **当前分支状态（2026-11-28 双后端路由）：** 受管治理已扩展到本地 Runtime 与 OpenAI-compatible Cloud API 两条上游。两者共用同一认证 Client 命名空间、IS demand 检索、Brief、来源上下文、权威结算与 Digest 路径；差异限于模型身份、KV 表示和缓存读数。本地 Runtime 保有其已实现的 ES/KV 能力；Cloud API 不获得本地 KV、branch 或 ES 快照续接权限。该分支的具体行为见 §4。
 
+### 2.1.2 本地模型发现：`data` 里那些非 `cloud:` 的 id 从哪来
+
+发现不绑定某一个目录。SimiGo 扫两类位置：
+
+| 位置 | id 形态 | 说明 |
+| --- | --- | --- |
+| Hugging Face 缓存（`HF_HUB_CACHE` → `HF_HOME/hub` → `~/.cache/huggingface/hub`） | `org/repo` | 取仓库最新 snapshot |
+| 设置面板登记的模型目录（可多个，含子目录，深至 6 层） | 相对该目录的路径，如 `Qwen/Qwen3-8B-4bit`、`stash/qwen3-8b-q4` | 目录本身是可装载模型即不再下钻 |
+
+识别规则只承认两种引擎真正能吃下的结构：`config.json` 里带 MLX 自己的
+`quantization` 且有 `.safetensors/.bin/.weights`；或目录里有主 GGUF（`mmproj`、
+`dflash`、`mtp` 是它的兄弟文件，不算模型）。
+
+`state` 是 `loaded` / `loading` / `on_disk`。`on_disk` 的本地 id 不能直接推理：先
+`POST /v1/simigo/models/load {"id": "<id>"}`（202），再轮询 `/v1/models` 到它变
+`loaded`。换本地模型就是换引擎：MLX 与 llama.cpp 互斥、旧引擎先卸载，代价是一次冷
+prefill。`cloud:` id 不是切换，只是把请求交给 SimiGo 已注册的转发路由。
+
 ### 2.2 每轮自动发生什么
 
 调用方不需要额外字段。每次受管请求：

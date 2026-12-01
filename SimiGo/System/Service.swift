@@ -562,6 +562,16 @@ public enum HostMode: Equatable, Sendable {
     case informationSpace
 }
 
+/// 一行 `/v1/models` 的本地投影。设置面板的选择器和 Agent 看到的是同一份
+/// 列表：id 是装载的唯一入口，engine/state 只用于显示。
+public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let engine: String
+    public let state: String
+    public var isCloud: Bool { id.hasPrefix("cloud:") }
+    public var isLoaded: Bool { state == "loaded" }
+}
+
 @MainActor
 public final class Service: ObservableObject {
     public static let shared = Service()
@@ -586,6 +596,13 @@ public final class Service: ObservableObject {
     @Published public private(set) var inferenceNode = InferenceNodeConfiguration.shared
     /// Execution State 窗口的引擎只读投影（nil = 无进程内执行状态）。
     @Published public private(set) var executionState: EngineExecutionStateSnapshot?
+
+    /// 去哪些目录找模型（换行存的绝对路径）。与"用哪个模型"分开：这里改了
+    /// 只是重扫发现列表，不碰正在服务的引擎。
+    @Published public private(set) var modelRoots: [String] = []
+    /// `/v1/models` 的本地投影。云端路由在时它也含 `cloud:` 条目。
+    @Published public private(set) var modelChoices: [ModelCatalogChoice] = []
+    @Published public var selectedModelChoiceID = ""
 
     private let runtimeState = Mutex<Runtime?>(nil)
     private let cloudAPIRoutes = CloudAPIRouteRegistry()
@@ -648,6 +665,7 @@ public final class Service: ObservableObject {
 
         inferenceNode = InferenceNodeConfiguration.shared
         refreshCloudAPIProvider()
+        modelRoots = AppConfig.localModelRoots
         // The protocol layer asks for a load by id and never learns what an
         // engine is; this closure is the whole of that knowledge it can reach.
         ModelArbitration.load = { id in
@@ -908,8 +926,9 @@ public final class Service: ObservableObject {
     public func loadHubModel(id: String) async throws -> String {
         guard let plan = ModelHubCatalog.plan(for: id) else {
             throw ServiceError.backendNotAvailable(
-                "\(id)：本机 HF hub 缓存里没有可装载的快照"
-                    + "（缺权重文件，或无法判定该用哪个引擎）")
+                "\(id)：本机没发现这个可装载的模型"
+                    + "（不在 Hugging Face 缓存里，也不在设置面板登记的模型目录里；"
+                    + "或缺权重文件、无法判定该用哪个引擎）")
         }
         let kind: ModelKind = plan.engine == "llama" ? .gguf : .mlx
         if isRunning, hostMode == .model, !isStarting,
@@ -931,6 +950,75 @@ public final class Service: ObservableObject {
             throw ServiceError.backendNotAvailable(status)
         }
         return "loaded"
+    }
+
+    // MARK: - Model catalog (settings panel)
+
+    /// 重读目录列表。目录本身只是发现范围，改了不会动正在服务的引擎。
+    public func reloadLocalModelRoots() {
+        modelRoots = AppConfig.localModelRoots
+    }
+
+    /// 把 `/v1/models` 的同一份列表搬到面板里。扫描在后台线程做：操作者选的
+    /// 根可能是多层目录，不能拿它卡主线程。
+    public func refreshModelChoices() async {
+        reloadLocalModelRoots()
+        let cloud = cloudAPIRoutes.modelEntries
+        let choices = await Task.detached(priority: .utility) {
+            (cloud + ModelHubCatalog.entries()).compactMap { entry -> ModelCatalogChoice? in
+                guard let id = entry["id"] as? String else { return nil }
+                return ModelCatalogChoice(
+                    id: id,
+                    engine: (entry["engine"] as? String) ?? "",
+                    state: (entry["state"] as? String) ?? "")
+            }
+        }.value
+        modelChoices = choices
+        if !choices.contains(where: { $0.id == selectedModelChoiceID }) {
+            selectedModelChoiceID = choices.first(where: \.isLoaded)?.id
+                ?? choices.first?.id
+                ?? ""
+        }
+    }
+
+    public func addLocalModelRoot(_ path: String) {
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        var roots = AppConfig.localModelRoots
+        guard !roots.contains(standardized) else { return }
+        roots.append(standardized)
+        AppConfig.localModelRoots = roots
+        ModelHubCatalog.invalidate()
+        Task { await refreshModelChoices() }
+    }
+
+    public func removeLocalModelRoot(_ path: String) {
+        AppConfig.localModelRoots = AppConfig.localModelRoots.filter { $0 != path }
+        ModelHubCatalog.invalidate()
+        Task { await refreshModelChoices() }
+    }
+
+    public func rescanModelRoots() {
+        ModelHubCatalog.invalidate()
+        Task { await refreshModelChoices() }
+    }
+
+    /// 面板里选了哪个模型就挂哪个：云端的 id 只是把请求交给已注册的转发路由，
+    /// 本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
+    public func chooseModel(id: String) async {
+        guard !id.isEmpty else { return }
+        selectedModelChoiceID = id
+        if id.hasPrefix("cloud:") {
+            backendSelection = .cloudAPI
+            if !isRunning { await startCloudAPI() }
+            await refreshModelChoices()
+            return
+        }
+        do {
+            try await loadHubModel(id: id)
+        } catch {
+            status = "❌ \(error)"
+        }
+        await refreshModelChoices()
     }
 
     public func startSelected() async {
@@ -1045,6 +1133,7 @@ public final class Service: ObservableObject {
                 : "● 运行中 (信息空间 + Cloud API)"
             Self.log("[READY] \(node.apiBaseURLString) host=informationSpace")
             startHealthCheck()
+            await refreshModelChoices()
             // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
             TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
             // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
@@ -1177,6 +1266,7 @@ public final class Service: ObservableObject {
             Self.log(
                 "[ENGINE] ready engine=\(servingEngine) model=\(modelName(from: info.path)) "
                     + "exclusive=1 cold_prefill=paid")
+            await refreshModelChoices()
 
             if info.kind == .gguf {
                 let environment = ProcessInfo.processInfo.environment

@@ -817,7 +817,8 @@ extension HTTPServer {
                 [
                     "error": "MODEL_NOT_LOADABLE",
                     "id": id,
-                    "reason": "本机 HF hub 缓存里没有可装载的快照（缺权重或引擎不可判定）",
+                    "reason": "本机没发现这个可装载的模型：不在 Hugging Face 缓存里，"
+                        + "也不在设置面板登记的模型目录里（或缺权重、引擎不可判定）",
                 ],
                 status: 404, on: context.connection, context: context)
             return
@@ -1451,7 +1452,10 @@ extension HTTPServer {
             )
 
         case ("GET", let path) where path.hasPrefix("/v1/models/"):
-            let requestedID = String(path.dropFirst("/v1/models/".count))
+            // 按路径解码再比：客户端多半会把 `cloud:` 里的冒号编成 `%3A`
+            //（`.urlPathAllowed` 就编），照字面比会得到「Unknown model」。
+            let rawID = String(path.dropFirst("/v1/models/".count))
+            let requestedID = rawID.removingPercentEncoding ?? rawID
             let entry = requestedID == modelId
                 ? modelEntryDocument()
                 : additionalModelEntriesProvider().first {

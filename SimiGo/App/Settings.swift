@@ -691,20 +691,8 @@ struct Settings: View {
             }
         }
 
-        sectionBox("Backend 设置") {
-            localBackendRow(
-                title: "MLX",
-                path: svc.mlxModelPath,
-                selection: .mlx
-            )
-
-            Divider().padding(.vertical, 6)
-
-            localBackendRow(
-                title: "LLaMA.cpp",
-                path: svc.llamaModelPath,
-                selection: .llamaCpp
-            )
+        sectionBox("模型") {
+            modelCatalogSection
 
             Divider().padding(.vertical, 6)
 
@@ -1261,62 +1249,87 @@ struct Settings: View {
         }
     }
 
-    private func localBackendRow(title: String, path: String, selection: BackendSelection) -> some View {
-        let expectedKind: ModelKind = selection == .mlx ? .mlx : .gguf
-        let isModelRunning = svc.isRunning && svc.hostMode == .model
+    /// 模型发现与装载。目录只决定"去哪找"，选中的 id 才决定"用哪个"：
+    /// 云端 id 交给已注册的转发路由，本地 id 触发一次引擎切换。
+    private var modelCatalogSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("模型目录：SimiGo 在这些目录（含子目录）里找可装载的 MLX / GGUF 模型；Hugging Face 缓存始终在列。选择本地模型会先卸载旧引擎再加载它（MLX 与 llama.cpp 互斥），选择云端模型只是把请求交给 SimiGo 转发。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
-        return HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+            ForEach(svc.modelRoots, id: \.self) { root in
                 HStack(spacing: 6) {
-                    Text(title).font(.headline)
-
-                    if svc.backendSelection == selection {
-                        Text(isModelRunning ? "运行中" : "已选择")
-                            .font(.caption)
-                            .foregroundColor(isModelRunning ? .green : .secondary)
+                    Text(root)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer()
+                    Button("移除") {
+                        svc.removeLocalModelRoot(root)
                     }
+                    .buttonStyle(.borderless)
                 }
-
-                Text(path.isEmpty ? "未选择模型" : path)
-                    .font(.caption)
-                    .foregroundColor(path.isEmpty ? .secondary : .primary)
-                    .lineLimit(2)
-                    .truncationMode(.head)
             }
 
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 8) {
-                Button("选择模型...") {
-                    chooseLocalModel(expectedKind: expectedKind, selection: selection)
+            HStack(spacing: 8) {
+                Button("打开文件夹…") {
+                    pickModelRoot()
                 }
-                .disabled(svc.hostMode == .model)
-
-                Button("启动") {
-                    Task { @MainActor in
-                        await svc.start(selection)
-                    }
+                Button("重新扫描") {
+                    svc.rescanModelRoots()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(svc.backendSelection == selection && !svc.hasStartTarget)
+                Spacer()
+                if svc.hostMode == .model, let loaded = svc.modelChoices.first(where: \.isLoaded) {
+                    Text("运行中：\(loaded.id)")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
             }
+
+            Picker("模型", selection: $svc.selectedModelChoiceID) {
+                if svc.modelChoices.isEmpty {
+                    Text("（未发现模型）").tag("")
+                }
+                ForEach(svc.modelChoices) { choice in
+                    Text(modelChoiceLabel(choice)).tag(choice.id)
+                }
+            }
+            .onChange(of: svc.selectedModelChoiceID) { _, id in
+                guard !id.isEmpty else { return }
+                Task { await svc.chooseModel(id: id) }
+            }
+        }
+        .task {
+            await svc.refreshModelChoices()
         }
     }
 
-    private func chooseLocalModel(expectedKind: ModelKind, selection: BackendSelection) {
+    private func modelChoiceLabel(_ choice: ModelCatalogChoice) -> String {
+        var parts: [String] = [choice.id]
+        if !choice.engine.isEmpty { parts.append(choice.engine) }
+        if choice.state == "loaded" {
+            parts.append("运行中")
+        } else if choice.state == "loading" {
+            parts.append("装载中")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func pickModelRoot() {
         NSApp.activate(ignoringOtherApps: true)
 
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
+        panel.canChooseFiles = false
         panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "加入扫描"
+        panel.message = "选择存放模型权重的文件夹（可多选）"
 
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            guard ModelDetector.detect(path: url.path).kind == expectedKind else { return }
-
-            svc.selectModel(url.path)
-            svc.backendSelection = selection
+            guard response == .OK else { return }
+            for url in panel.urls {
+                svc.addLocalModelRoot(url.path)
+            }
         }
     }
 

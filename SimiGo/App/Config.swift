@@ -16,6 +16,10 @@ public enum AppKey: String, CaseIterable, Sendable {
     case bonjourName = "BonjourName"
     case qoderCollectionEnabled = "QoderCollectionEnabled"
     case qoderScanRoot = "QoderScanRoot"
+    /// 操作者选过的模型目录（换行分隔的绝对路径）。空 = 只扫 Hugging Face
+    /// 缓存候选根。这里存的是"去哪些目录找"，不是"用哪个模型"——装载仍按
+    /// `/v1/models` 的 id 走一次引擎切换。
+    case localModelRoots = "LocalModelRoots"
     case sourceTimeExportDirectory = "simigo.sourceTimeExportDirectory"
     /// 人在设置里给 IS 消费契约加的一段自定义追加：跟着契约一起交付，
     /// 但不写回 note——正文一旦可编辑，就不再是同一份约定了。
@@ -54,6 +58,8 @@ public enum AppKey: String, CaseIterable, Sendable {
         case .qoderScanRoot:
             // nil = Qoder 自己的默认根（~/.qoder-cn/projects）。用户在采集桥
             // 窗口里选过的目录才落盘。
+            return nil
+        case .localModelRoots:
             return nil
         case .sourceTimeExportDirectory:
             return nil
@@ -284,6 +290,25 @@ public struct AppConfig: Sendable {
         }
         set {
             set(newValue, for: .qoderScanRoot)
+        }
+    }
+
+    // MARK: - Local model roots
+
+    /// 模型发现用的目录列表。顺序即扫描顺序；空列表表示只扫 HF 缓存。
+    nonisolated public static var localModelRoots: [String] {
+        get {
+            (get(.localModelRoots) ?? "")
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        set {
+            let cleaned = newValue
+                .map { ($0 as NSString).expandingTildeInPath }
+                .filter { !$0.isEmpty }
+            set(cleaned.isEmpty ? nil : cleaned.joined(separator: "\n"),
+                for: .localModelRoots)
         }
     }
 
