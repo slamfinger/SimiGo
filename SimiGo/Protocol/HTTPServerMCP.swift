@@ -74,16 +74,24 @@ extension HTTPServer {
         isTLS: Bool,
         databaseURL: URL = ManagedPaths.databaseURL
     ) throws -> String {
-        if isLoopbackPeer { return ESISDatabase.ownerNamespace }
-        guard isTLS else { throw HTTPServerError.clientTransportNotTrusted }
-        guard let header = authorizationHeader,
-              let separator = header.firstIndex(of: " ")
+        // The peer address does not decide authority; the credential does.
+        // A loopback caller that presents no credential is the owner (local
+        // tools, the app's own HTTP surface). A loopback caller that presents
+        // a Client token is that Client: a relay — the bridge forwarding for an
+        // external agent — must not inherit owner authority by being local.
+        let presented: (scheme: String, token: String)? = {
+            guard let header = authorizationHeader,
+                  let separator = header.firstIndex(of: " ")
+            else { return nil }
+            return (String(header[..<separator]), String(header[header.index(after: separator)...]))
+        }()
+        if isLoopbackPeer, presented == nil { return ESISDatabase.ownerNamespace }
+        guard isTLS || isLoopbackPeer else { throw HTTPServerError.clientTransportNotTrusted }
+        guard let presented,
+              presented.scheme.caseInsensitiveCompare("Bearer") == .orderedSame,
+              presented.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
         else { throw HTTPServerError.clientAuthenticationRequired }
-        let scheme = String(header[..<separator])
-        let token = String(header[header.index(after: separator)...])
-        guard scheme.caseInsensitiveCompare("Bearer") == .orderedSame,
-              token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
-        else { throw HTTPServerError.clientAuthenticationRequired }
+        let token = presented.token
         let clientID = SettlementIdentityBinding.digest(token)
         let db = try openESISDatabase(databaseURL)
         defer { db.close() }
