@@ -166,4 +166,109 @@ final class MechanicalDigestTests: XCTestCase {
             XCTAssertLessThanOrEqual(entry.body.count, MechanicalDigest.lineCap + 2)
         }
     }
+
+    // MARK: - 形状专用抽取
+
+    /// 夹具都造得比兜底线（1260 字）长：短腿本来就恒等返回，测不出抽取。
+    private func diffText() -> String {
+        var lines = ["diff --git a/Foo.swift b/Foo.swift",
+                     "index 1a2b3c4..5d6e7f8 100644",
+                     "--- a/Foo.swift", "+++ b/Foo.swift"]
+        for i in 1...3 {
+            lines.append("@@ -\(i),12 +\(i),13 @@ func f\(i)()")
+            for j in 1...9 {
+                lines.append("     context line \(j) of section \(i): let value = compute(\(j), \(i))")
+            }
+            lines.append("-    old line \(i): return legacy(\(i))")
+            lines.append("+    new line \(i): return modern(\(i))")
+            lines.append("+    extra line \(i): log(\(i))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// diff 只报规模、文件标记和 hunk 头，不贴正文。
+    func testDiffKeepsScaleAndHunks() {
+        let text = diffText()
+        let digest = MechanicalDigest.toolDigest(text)
+        XCTAssertTrue(digest.contains("+6 -3"), digest)
+        XCTAssertTrue(digest.contains("3 个 hunk"), digest)
+        XCTAssertTrue(digest.contains("@@ -1,12 +1,13 @@ func f1()"), digest)
+        XCTAssertFalse(digest.contains("+    new line 1"), digest)
+        XCTAssertLessThan(digest.count, text.count)
+    }
+
+    private func searchText() -> String {
+        var lines = [String]()
+        for file in ["Sources/A.swift", "Sources/B.swift", "Sources/C.swift"] {
+            for i in 1...4 {
+                lines.append("\(file):\(i * 10):    let value\(i) = computeSomethingLongEnoughToBeRealistic(\(i), extra: true, note: \"padding to push this leg past the short-leg identity guard\") // 命中 \(i)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 搜索命中：每条保留原文行，每文件最多两条，先给规模。
+    func testSearchHitsKeepOriginalLines() {
+        let text = searchText()
+        let digest = MechanicalDigest.toolDigest(text)
+        XCTAssertTrue(digest.contains("12 处命中，3 个文件"), digest)
+        XCTAssertTrue(digest.contains("Sources/A.swift:10:    let value1 = computeSomethingLongEnoughToBeRealistic(1, extra: true"), digest)
+        XCTAssertEqual(digest.components(separatedBy: "Sources/A.swift").count - 1, 2,
+                       "每文件最多两条：\(digest)")
+    }
+
+    private func codeWindow() -> String {
+        var lines = ["1\tfunc f() {"]
+        for i in 2...80 {
+            lines.append("\(i)\t        let x\(i) = compute(\(i), seed: \(i * 7))")
+        }
+        lines.append("81\t}")
+        return lines.joined(separator: "\n")
+    }
+
+    /// 读文件：结构行取原文行号；函数体里的赋值不是结构行；两端定位。
+    func testCodeWindowKeepsBoundariesAndOriginalNumbers() {
+        let text = codeWindow()
+        let digest = MechanicalDigest.toolDigest(text)
+        XCTAssertTrue(digest.contains("[声明 L1] func f() {"), digest)
+        XCTAssertFalse(digest.contains("let x40"), digest)
+        XCTAssertTrue(digest.contains("1 条结构行"), digest)
+        XCTAssertTrue(digest.contains("[边界 L81] }"), digest)
+        XCTAssertLessThan(digest.count, 400, digest)
+    }
+
+    /// 带行号的 Markdown：判成文档而不是代码，给目录 + 每节第一行。
+    func testMarkdownKeepsOutlineAndFirstBodyLine() {
+        var lines = ["1\t# 标题", "2\t这一段是引言，讲清楚为什么要写这份文档以及它覆盖的范围，长度要够，否则短腿会原样返回。"]
+        for i in 1...5 {
+            lines.append("\(i * 4)\t## 第 \(i) 节")
+            lines.append("\(i * 4 + 1)\t这一节讲的是第 \(i) 件事。")
+            for j in 1...6 {
+                lines.append("\(i * 4 + 2)\t更多细节在下面第 \(j) 条：摘要不该把它们全带上，但原文必须足够长以越过兜底线。")
+            }
+        }
+        let text = lines.joined(separator: "\n")
+        let digest = MechanicalDigest.toolDigest(text)
+        XCTAssertTrue(digest.contains("[标题 L1] # 标题"), digest)
+        XCTAssertTrue(digest.contains("· 这一节讲的是第 3 件事。"), digest)
+        XCTAssertFalse(digest.contains("更多细节"), digest)
+        XCTAssertTrue(digest.contains("6 个标题"), digest)
+    }
+
+    /// 行号前缀：`123:` 要跟空格，时间戳不能被吃成行号。
+    func testSplitLineNumberRejectsTimestamp() {
+        XCTAssertNil(MechanicalDigest.splitLineNumber("05:07:16 开始构建"))
+        XCTAssertNil(MechanicalDigest.splitLineNumber("2026-12-03T05:07:16Z"))
+        XCTAssertEqual(MechanicalDigest.splitLineNumber("123\tbody")?.0, 123)
+        XCTAssertEqual(MechanicalDigest.splitLineNumber("123: body")?.1, "body")
+        XCTAssertEqual(MechanicalDigest.splitLineNumber("  123|   body")?.1, "   body")
+    }
+
+    /// `#include` / `#import` / `#!/` 不是 Markdown 标题。
+    func testHashDirectivesAreNotHeadings() {
+        XCTAssertFalse(MechanicalDigest.isHeading("#include <stdio.h>"))
+        XCTAssertFalse(MechanicalDigest.isHeading("#import Foundation"))
+        XCTAssertFalse(MechanicalDigest.isHeading("#!/bin/sh"))
+        XCTAssertTrue(MechanicalDigest.isHeading("## 2. 裁定"))
+    }
 }

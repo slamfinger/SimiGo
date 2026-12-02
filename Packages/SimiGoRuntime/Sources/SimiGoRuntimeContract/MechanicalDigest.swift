@@ -53,6 +53,25 @@ public enum MechanicalDigest {
             return trimmed.count > fallback.count ? fallback : trimmed
         }
 
+        switch shape(lines) {
+        case .diff:
+            return shorter(diffDigest(lines, bytes: trimmed.utf8.count),
+                           than: trimmed, fallback: fallback)
+        case .search:
+            return shorter(searchDigest(lines, bytes: trimmed.utf8.count),
+                           than: trimmed, fallback: fallback)
+        case .markdown:
+            let digest = markdownDigest(lines, bytes: trimmed.utf8.count)
+            return digest.isEmpty ? fallback
+                : shorter(digest, than: trimmed, fallback: fallback)
+        case .code:
+            let digest = codeDigest(lines, bytes: trimmed.utf8.count)
+            // 一段没有结构行的代码片段，给结构表等于给空表：退回头尾。
+            return digest.isEmpty ? fallback
+                : shorter(digest, than: trimmed, fallback: fallback)
+        case .log, .prose: break
+        }
+
         var runs: [Run] = []
         var index = 0
         while index < lines.count {
@@ -142,10 +161,260 @@ public enum MechanicalDigest {
             rendered = String(rendered.prefix(totalBudget)) + "…"
         }
         // 折不动就不折。
-        return rendered.count < trimmed.count ? rendered : trimmed
+        return shorter(rendered, than: trimmed, fallback: fallback)
+    }
+
+    /// 三条专用抽取共用的收口：比原文短才用；否则退回头尾；头尾也不划算就原样。
+    static func shorter(_ candidate: String, than text: String, fallback: String) -> String {
+        if candidate.count < text.count { return candidate }
+        return fallback.count < text.count ? fallback : text
+    }
+
+    enum Shape { case code, search, diff, markdown, log, prose }
+
+    /// 形状判定只数可测的特征，不看内容像什么：
+    /// diff 看 `@@` 与 `+++`；search 看行首 `path:line:`；code 看行号前缀；
+    /// log 看重复/括号前缀/行首 path:line；其余按散文处理。
+    static func shape(_ lines: [String]) -> Shape {
+        let nonEmpty = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !nonEmpty.isEmpty else { return .prose }
+        var hunks = 0, fileHeaders = 0, hits = 0, numbered = 0, headings = 0
+        for line in nonEmpty {
+            let s = line.trimmingCharacters(in: .whitespaces)
+            if s.hasPrefix("@@") { hunks += 1 }
+            if s.hasPrefix("+++ ") || s.hasPrefix("--- ") { fileHeaders += 1 }
+            if searchHit(line) != nil { hits += 1 }
+            if splitLineNumber(line) != nil { numbered += 1 }
+            if isHeading(body(of: line)) { headings += 1 }
+        }
+        if hunks >= 3 || (hunks >= 1 && fileHeaders >= 2) { return .diff }
+        if hits >= 5, hits * 10 >= nonEmpty.count * 3 { return .search }
+        // 文档先于代码判定：带行号的 Markdown 也满足「编号行 ≥ 8」，
+        // 但它的价值在目录，不在声明行。
+        if headings >= 4 { return .markdown }
+        // 行号带缺口也常见（读文件工具只给命中行编号），所以只要求数量，
+        // 不要求比例；没有结构行时 codeDigest 会返回空、退回兜底。
+        if numbered >= 8 { return .code }
+        return .log
+    }
+
+    static func body(of line: String) -> String {
+        if let (_, rest) = splitLineNumber(line) { return rest }
+        return line
+    }
+
+    /// `#`/`##` 标题。`#include`、`#import` 与 `#!/` 不算。
+    static func isHeading(_ body: String) -> Bool {
+        let s = body.trimmingCharacters(in: .whitespaces)
+        guard s.hasPrefix("#") else { return false }
+        let hashes = s.prefix(while: { $0 == "#" }).count
+        guard hashes <= 6 else { return false }
+        guard s.count > hashes else { return false }
+        let next = s[s.index(s.startIndex, offsetBy: hashes)]
+        if next == "!" || s.dropFirst(hashes).hasPrefix("include")
+            || s.dropFirst(hashes).hasPrefix("import") { return false }
+        return next == " " || next == "#"
     }
 
     // MARK: - 渲染
+
+    // MARK: 形状专用抽取
+
+    /// 读文件：只留结构行（断言/类型/函数/标题），行号取原文里那个，不是数组序号。
+    static func codeDigest(_ lines: [String], bytes: Int) -> String {
+        var decls: [(Int, String)] = []
+        var maxNumber = 0
+        var numbered = 0
+        for (i, raw) in lines.enumerated() {
+            if let (n, body) = splitLineNumber(raw) {
+                maxNumber = max(maxNumber, n)
+                numbered += 1
+                if isDeclaration(body) { decls.append((n, body)) }
+            } else {
+                guard !raw.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                if isDeclaration(raw) { decls.append((i + 1, raw)) }
+            }
+        }
+        guard !decls.isEmpty else { return "" }
+        var out = header(lineCount: lines.count, bytes: bytes)
+        let span = numbered > 0 ? "行号 1-\(maxNumber)，" : ""
+        out += "\n[规模] \(span)\(decls.count) 条结构行"
+        // 结构行太少说明这是一段函数体/窗口切片：给两端定个位，
+        // 否则摘要里只剩「这里没有声明」。
+        if decls.count <= 2 {
+            let filled = lines.indices.filter {
+                !body(of: lines[$0]).trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            for i in [filled.first, filled.last].compactMap({ $0 }) where i >= 0 {
+                let text = body(of: lines[i]).trimmingCharacters(in: .whitespaces)
+                // 纯标签（`</system-reminder>` 这类）不定位任何东西。
+                guard !text.isEmpty, !(text.hasPrefix("<") && text.hasSuffix(">")) else { continue }
+                let n = number(at: i, in: lines)
+                // 已经在声明表里的行不再重复一次。
+                guard !decls.contains(where: { $0.0 == n }) else { continue }
+                out += "\n[边界 L\(n)] \(cap(text))"
+            }
+        }
+        var shown = 0
+        for (n, body) in decls {
+            if shown >= 16 { break }
+            if out.count > totalBudget - 200 { break }
+            out += "\n[声明 L\(n)] \(cap(body.trimmingCharacters(in: .whitespaces)))"
+            shown += 1
+        }
+        if decls.count > shown { out += "\n[规模] 另有 \(decls.count - shown) 条未列" }
+        return out
+    }
+
+    /// 文档：目录 + 每节第一行实质内容。标题是作者写下的结构，不是猜的。
+    static func markdownDigest(_ lines: [String], bytes: Int) -> String {
+        let budget = 2600
+        var out = header(lineCount: lines.count, bytes: bytes)
+        var sections = 0
+        var index = 0
+        while index < lines.count {
+            let b = body(of: lines[index])
+            guard isHeading(b) else { index += 1; continue }
+            sections += 1
+            var line = "\n[标题 L\(number(at: index, in: lines))] "
+                + cap(b.trimmingCharacters(in: .whitespaces))
+            var j = index + 1
+            while j < lines.count {
+                let inner = body(of: lines[j])
+                let s = inner.trimmingCharacters(in: .whitespaces)
+                if !s.isEmpty, !isHeading(inner),
+                   !s.allSatisfy({ $0 == "-" || $0 == "=" }) {
+                    line += "\n  · " + cap(String(s.prefix(200)))
+                    break
+                }
+                j += 1
+            }
+            if out.count + line.count > budget { break }
+            out += line
+            index += 1
+        }
+        guard sections >= 4 else { return "" }
+        return out + "\n[规模] \(sections) 个标题"
+    }
+
+    /// 行号取原文那个；没有编号就用数组序号（= 读者能数的行）。
+    static func number(at index: Int, in lines: [String]) -> Int {
+        splitLineNumber(lines[index])?.0 ?? (index + 1)
+    }
+
+    /// 搜索命中：逐条保留原行（`path:line: 正文`），每文件最多两条，先给规模。
+    static func searchDigest(_ lines: [String], bytes: Int) -> String {
+        var hits: [(at: Int, path: String, line: Int, raw: String)] = []
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for (i, raw) in lines.enumerated() {
+            guard let hit = searchHit(raw) else { continue }
+            hits.append((i + 1, hit.path, hit.line, raw))
+            if counts[hit.path] == nil { order.append(hit.path) }
+            counts[hit.path, default: 0] += 1
+        }
+        var out = header(lineCount: lines.count, bytes: bytes)
+        out += "\n[规模] \(hits.count) 处命中，\(order.count) 个文件"
+        var perFile: [String: Int] = [:]
+        var shown = 0
+        for hit in hits {
+            if perFile[hit.path, default: 0] >= 2 { continue }
+            perFile[hit.path, default: 0] += 1
+            if shown >= 10 || out.count > totalBudget - 200 { break }
+            out += "\n[命中 L\(hit.at)] \(cap(hit.raw.trimmingCharacters(in: .whitespaces)))"
+            shown += 1
+        }
+        return out
+    }
+
+    /// diff：规模（增删、hunk 数）＋文件标记＋每个 hunk 的头部，不贴正文。
+    static func diffDigest(_ lines: [String], bytes: Int) -> String {
+        var added = 0
+        var removed = 0
+        var hunks: [(Int, String)] = []
+        var files: [(Int, String)] = []
+        for (i, raw) in lines.enumerated() {
+            let s = raw.trimmingCharacters(in: .whitespaces)
+            if s.hasPrefix("@@") { hunks.append((i + 1, s)) }
+            else if s.hasPrefix("+++ ") || s.hasPrefix("--- ") { files.append((i + 1, s)) }
+            else if s.hasPrefix("+") { added += 1 }
+            else if s.hasPrefix("-") { removed += 1 }
+        }
+        var out = header(lineCount: lines.count, bytes: bytes)
+        out += "\n[规模] +\(added) -\(removed)，\(hunks.count) 个 hunk，\(files.count) 个文件标记"
+        for (n, body) in files.prefix(2) {
+            out += "\n[引用 L\(n)] \(cap(body))"
+        }
+        var shown = 0
+        for (n, body) in hunks {
+            if shown >= 8 { break }
+            if out.count > totalBudget - 160 { break }
+            out += "\n[范围 L\(n)] \(cap(body))"
+            shown += 1
+        }
+        return out
+    }
+
+    static func header(lineCount: Int, bytes: Int) -> String {
+        "[leg v\(version) lines=\(lineCount) bytes=\(bytes)]"
+    }
+
+    /// `path:line:正文`（grep -n / ripgrep）。路径必须像路径，行号必须是数字。
+    static func searchHit(_ line: String) -> (path: String, line: Int)? {
+        let parts = line.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let number = Int(parts[1]), number > 0 else { return nil }
+        let path = String(parts[0])
+        guard !path.isEmpty, path.contains("/") || path.contains(".") else { return nil }
+        guard path.contains(where: { $0.isLetter }) else { return nil }
+        return (path, number)
+    }
+
+    /// 行首 `123<tab>` / `123: ` / `123| ` 的行号前缀。时间戳 `12:30` 不会命中。
+    static func splitLineNumber(_ line: String) -> (Int, String)? {
+        var i = line.startIndex
+        while i < line.endIndex, line[i] == " " { i = line.index(after: i) }
+        var j = i
+        var digits = 0
+        while j < line.endIndex, line[j].isNumber {
+            digits += 1
+            j = line.index(after: j)
+        }
+        guard digits > 0, j < line.endIndex else { return nil }
+        let separator = line[j]
+        guard separator == "\t" || separator == ":" || separator == "|" else { return nil }
+        if separator == ":" {
+            let next = line.index(after: j)
+            guard next < line.endIndex, line[next] == " " else { return nil }
+        }
+        guard let number = Int(line[i..<j]), number > 0 else { return nil }
+        // 保留缩进：结构行判定要用它，`let`/`var` 只有顶格才算结构。
+        var rest = String(line[line.index(after: j)...])
+        if separator == ":", rest.hasPrefix(" ") { rest.removeFirst() }
+        return (number, rest)
+    }
+
+    static let declarationPrefixes = [
+        "class ", "struct ", "enum ", "protocol ", "extension ", "actor ",
+        "func ", "def ", "function ", "typealias ", "interface ", "impl ", "trait ",
+        "export ", "import ", "from ", "#include", "#import", "typedef ",
+        "public ", "private ", "internal ", "open ", "static ", "final ",
+        "module ", "namespace ", "package ", "fn ",
+        "func(", "sub ", "property ", "case ",
+    ]
+    /// 顶格才算结构的弱声明：函数体里到处是它们。
+    static let weakDeclarationPrefixes = ["let ", "var ", "const "]
+
+    /// 结构行：Markdown 标题，或缩进 ≤4 的声明行。缩进深的不算——
+    /// 函数体里的赋值不该出现在结构表里。
+    static func isDeclaration(_ body: String) -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed.count > 2 else { return false }
+        if trimmed.hasPrefix("#") { return true }
+        let indent = body.prefix(while: { $0 == " " }).count
+        guard indent <= 4 else { return false }
+        if declarationPrefixes.contains(where: trimmed.hasPrefix) { return true }
+        return indent == 0 && weakDeclarationPrefixes.contains(where: trimmed.hasPrefix)
+    }
 
     static func render(order: [Int], runs: [Run], lineCount: Int, bytes: Int) -> String {
         var out = "[leg v\(version) lines=\(lineCount) bytes=\(bytes)]"
