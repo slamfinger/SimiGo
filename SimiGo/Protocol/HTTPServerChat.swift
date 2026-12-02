@@ -1316,7 +1316,9 @@ extension HTTPServer {
     /// do not shift them. The raw↔digest boundary still rewires committed bytes
     /// once per transition (engine message-prefix reuse miss) — bounding THAT
     /// cost is the token-level prefix-reuse ADR's job, not this rendering gate's.
-    private func digestSubstitutedMessages(
+    // internal（不是 private）：测试要能直接喂一条「数组里没有历史」的请求，
+    // 证明这条路径也按数组回收摘要，而不是只在元素路径上回收。
+    func digestSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
         declaredDefaultKeep: Int? = nil, recordShape: Bool = true,
@@ -1334,15 +1336,24 @@ extension HTTPServer {
             // 「客户端数组里没有可锚定的历史」本身就是一条读数（owner
             // 2026-12-03）：agent 若在给出结论后丢掉中间工具轮，下一条请求
             // 正好落在这里。探针先记，判据留在读数之后——不预设门。
+            //
+            // 但回收不等人：数组里没有的元素，摘要行就是无用行（owner
+            // 2026-12-03「能探测出哪个工具结果真进了数组，其余都可删」）。
+            // 压缩长上下文或中断后回原窗口，中间过程本就不在数组里，删掉
+            // 是恢复事实，不是丢证据——机械摘要按内容重算字节相同。
+            let liveKeys = Self.elementKeys(in: original)
+            let known = (try? db.elementDigests(sessionID: sessionID))?.count ?? 0
+            let dropped = (try? db.pruneElementDigests(
+                sessionID: sessionID, keeping: liveKeys)) ?? 0
             if recordShape {
                 PromptShapeProbe.record(
                     session: sessionID,
                     model: model,
                     messages: original.map { $0.toAny() },
                     roles: Self.roleCounts(in: original),
-                    liveKeys: Self.elementKeys(in: original),
-                    known: (try? db.elementDigests(sessionID: sessionID))?.count ?? 0,
-                    dropped: 0,
+                    liveKeys: liveKeys,
+                    known: known,
+                    dropped: dropped,
                     replaced: 0,
                     window: nil)
             }

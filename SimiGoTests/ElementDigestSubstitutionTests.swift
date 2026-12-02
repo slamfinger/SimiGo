@@ -238,4 +238,40 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(mine[1].items.first?.kind, "message")
         XCTAssertEqual(mine[1].windowStart, 1)
     }
+
+    /// 数组里没有历史（压缩/中断后回原窗口的样子）时，摘要也按数组回收。
+    ///
+    /// 这条路径以前一个都不删：元素路径才 prune，而压缩后的请求根本走不到
+    /// 元素路径。owner 2026-12-03：能探测出哪些工具结果真进了数组，其余就是
+    /// 无用行——那是恢复事实，不是丢证据。
+    func testDigestsOfDroppedElementsArePrunedWithoutAnchorableHistory() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-prune-noanchor"
+        let toolText = String(repeating: "中间读数", count: 400)
+        try db.storeElementDigests(
+            sessionID: session,
+            rows: [(
+                key: HTTPServer.elementKey(
+                    role: "tool",
+                    textSHA256: TurnDigestText.sourceSHA256(toolText)),
+                role: "tool",
+                textSHA256: TurnDigestText.sourceSHA256(toolText),
+                digest: TurnDigestText.elementDigest(role: "tool", text: toolText),
+                bytesIn: toolText.count,
+                bytesOut: TurnDigestText.elementDigest(role: "tool", text: toolText).count
+            )])
+        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1)
+
+        // 只有当前问句：数组里一条历史都不剩。
+        let collapsed: [JSONValue] = [message(role: "user", text: "问1")]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: collapsed, messages: collapsed, needIndex: 0)
+
+        XCTAssertEqual(
+            try db.elementDigests(sessionID: session).count, 0,
+            "数组里没有的元素，摘要行不该留着")
+    }
 }
