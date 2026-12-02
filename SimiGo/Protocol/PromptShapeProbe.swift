@@ -52,9 +52,11 @@ enum PromptShapeProbe {
         /// 上一请求里有、本请求没有的元素数（元素键口径）。第一个请求为 nil。
         let prevMissing: Int?
         let prevLive: Int?
+        /// 首个 user 问句的指纹（sha8）。它变了就是另一段对话
+        /// （owner 2026-12-03）——那一次 `reset` 为真，易失记录整表作废。
+        let firstUser: String
+        let reset: Bool
     }
-
-    private static let lock = Mutex<[String: Set<String>]>([:])
 
     /// 一项的类型判定按 wire 上真有的字段来，不按角色猜：`function_call_output`
     /// 与普通 assistant 消息在客户端数组里长得不一样，但都可能很大。
@@ -130,16 +132,11 @@ enum PromptShapeProbe {
         known: Int,
         dropped: Int,
         replaced: Int,
-        window: (start: Int, end: Int)?
+        window: (start: Int, end: Int)?,
+        firstUser: String,
+        previousKeys: Set<String>?,
+        reset: Bool
     ) {
-        let previous = lock.withLock { state -> Set<String>? in
-            let prev = state[session]
-            state[session] = liveKeys
-            // 只保留最近 512 个会话的键集：探针不该自己变成内存泄漏。
-            if state.count > 512 { state.removeValue(forKey: state.keys.first!) }
-            return prev
-        }
-        let previousLive = previous
         let recordedItems = items(in: messages)
         let record = Record(
             ts: ISO8601DateFormatter().string(from: Date()),
@@ -155,8 +152,10 @@ enum PromptShapeProbe {
             replaced: replaced,
             windowStart: window?.start,
             windowEnd: window?.end,
-            prevMissing: previousLive.map { $0.subtracting(liveKeys).count },
-            prevLive: previousLive?.count)
+            prevMissing: previousKeys.map { $0.subtracting(liveKeys).count },
+            prevLive: previousKeys?.count,
+            firstUser: String(firstUser.prefix(8)),
+            reset: reset)
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

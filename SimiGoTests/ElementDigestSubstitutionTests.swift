@@ -22,6 +22,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: homeURL, withIntermediateDirectories: true)
         setenv("SIMIGO_HOME", homeURL.path, 1)
+        VolatileElementSessions.reset()
     }
 
     override func tearDownWithError() throws {
@@ -216,13 +217,16 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             session: session, messages: messages,
             roles: ["tool": 1, "assistant": 1],
             liveKeys: [key(secret), key("中间结论")], known: 2,
-            dropped: 0, replaced: 0, window: (2, 3))
+            dropped: 0, replaced: 0, window: (2, 3),
+            firstUser: "aaaa", previousKeys: nil, reset: false)
         // 突变：工具轮消失，只剩一条答复。上一轮的两个键没了一个。
         PromptShapeProbe.record(
             session: session, messages: [["role": "assistant", "content": "中间结论"]],
             roles: ["assistant": 1],
             liveKeys: [key("中间结论")], known: 2,
-            dropped: 1, replaced: 1, window: (1, 2))
+            dropped: 1, replaced: 1, window: (1, 2),
+            firstUser: "aaaa",
+            previousKeys: [key(secret), key("中间结论")], reset: false)
 
         let file = ManagedPaths.logs.appendingPathComponent("prompt_shape.jsonl")
         let text = try String(contentsOf: file, encoding: .utf8)
@@ -273,5 +277,53 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(
             try db.elementDigests(sessionID: session).count, 0,
             "数组里没有的元素，摘要行不该留着")
+    }
+
+    /// 首个 user 问句换了，就是另一段对话：易失记录整表作废（owner 2026-12-03）。
+    ///
+    /// 这条不靠窗口 ID，也不靠元素重合度——问句对不上，旧工具结果跟当前
+    /// prompt 就没有关系，留着只是占地方。
+    func testNewFirstQuestionVoidsVolatileRows() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-reset"
+        let toolText = String(repeating: "旧对话的读数", count: 300)
+        let digest = TurnDigestText.elementDigest(role: "tool", text: toolText)
+        try db.storeElementDigests(
+            sessionID: session,
+            rows: [(key: HTTPServer.elementKey(
+                role: "tool",
+                textSHA256: TurnDigestText.sourceSHA256(toolText)),
+                role: "tool",
+                textSHA256: TurnDigestText.sourceSHA256(toolText),
+                digest: digest, bytesIn: toolText.count,
+                bytesOut: digest.count)])
+        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1)
+
+        // 第一段对话：问句 A。
+        let conversationA: [JSONValue] = [
+            message(role: "user", text: "问句A"),
+            message(role: "assistant", text: "答复A"),
+            message(role: "user", text: "追问A"),
+        ]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: conversationA, messages: conversationA, needIndex: 2)
+
+        // 同一会话 id，但开头换成了问句 B：另一段对话。
+        let conversationB: [JSONValue] = [
+            message(role: "user", text: "问句B"),
+            message(role: "assistant", text: "答复B"),
+            message(role: "user", text: "追问B"),
+        ]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: conversationB, messages: conversationB, needIndex: 2)
+
+        let remaining = try db.elementDigests(sessionID: session)
+        XCTAssertFalse(
+            remaining.values.contains(digest),
+            "换了一段对话，上一段对话的易失摘要不该留着")
     }
 }

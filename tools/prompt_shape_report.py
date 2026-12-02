@@ -12,6 +12,8 @@
 判读口径（写在这里，免得下次又靠记忆）:
   prev_missing  = 上一请求里有、本请求没有的元素数（元素键口径）；
                    非 0 就是一次「客户端数组变小了」的实测。
+  reset         = 首个 user 问句与上一请求不同（另一段对话）。真的时候
+                   整张易失表作废，prev_missing 已无意义——先看 reset。
   tool_items    = 本请求里 function_call / function_call_output / custom_tool_* 的条数；
                    chat wire 上的 role=tool 也算（qoder/zcode 走这条线，
                    它们的工具结果只有 role，没有 type）；
@@ -88,7 +90,7 @@ def edges(rows):
 
 def timeline(rows):
     print(f"  {'#':>3} {'time':8} {'msgs':>5} {'user':>4} {'asst':>4} {'tool':>4} "
-          f"{'chars':>9} {'live':>5} {'repl':>5} {'drop':>5} {'prevMiss':>8} window")
+          f"{'chars':>9} {'live':>5} {'repl':>5} {'drop':>5} {'prevMiss':>8} {'rst':>4} window")
     for i, rec in enumerate(rows, 1):
         roles = rec.get("roles", {})
         ts = rec.get("ts", "")
@@ -101,7 +103,8 @@ def timeline(rows):
               f"{roles.get('user',0):>4} {roles.get('assistant',0):>4} {tool_items(rec):>4} "
               f"{rec.get('chars',0):>9} {rec.get('liveElements',0):>5} "
               f"{rec.get('replaced',0):>5} {rec.get('dropped',0):>5} "
-              f"{('-' if pm is None else pm):>8} {w}")
+              f"{('-' if pm is None else pm):>8} "
+              f"{('Y' if rec.get('reset') else '-'):>4} {w}")
 
 def verdict(rows, window=None):
     """给出四类实测结论，不做推断。"""
@@ -117,6 +120,11 @@ def verdict(rows, window=None):
     if collapse:
         out.append(f"其中 {len(collapse)} 次是「工具项归零且元素变少」——突变候选："
                    + ", ".join(str(r.get("ts", ""))[11:19] for r in collapse))
+    resets = [r for r in rows if r.get("reset")]
+    if resets:
+        out.append(f"换对话（首个问句变了）{len(resets)} 次："
+                   + ", ".join(str(r.get("ts", ""))[11:19] for r in resets)
+                   + "——这些时刻易失表整表作废")
     folds = [r for r in rows if r.get("replaced", 0) > 0]
     out.append(f"SimiGo 折叠（replaced>0）的请求 {len(folds)} 个，"
                f"合计换入 {sum(r.get('replaced', 0) for r in folds)} 个元素摘要")

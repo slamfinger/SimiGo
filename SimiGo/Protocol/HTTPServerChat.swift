@@ -1156,7 +1156,9 @@ extension HTTPServer {
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
         needIndex: Int, from trunkEnd: Int, recordShape: Bool = true,
-        model: String? = nil
+        model: String? = nil,
+        observation: VolatileElementSessions.Observation? = nil,
+        firstUserSHA: String = ""
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
@@ -1166,7 +1168,8 @@ extension HTTPServer {
         // 这就是「多轮工具调用结束时 prompt 是否突变」的探针，不是判据。
         let liveKeys = Self.elementKeys(in: original)
         let dropped = (try? db.pruneElementDigests(
-            sessionID: sessionID, keeping: liveKeys)) ?? 0
+            sessionID: sessionID,
+            keeping: (observation?.firstUserChanged ?? false) ? [] : liveKeys)) ?? 0
         let roleCounts = Self.roleCounts(in: original)
         let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
         var knownCount = 0
@@ -1181,7 +1184,10 @@ extension HTTPServer {
                 known: knownCount,
                 dropped: dropped,
                 replaced: replaced,
-                window: window)
+                window: window,
+                firstUser: firstUserSHA,
+                previousKeys: observation?.previousKeys,
+                reset: observation?.firstUserChanged ?? false)
         }
         RuntimeTraceLogger.shared.trace(
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
@@ -1332,19 +1338,26 @@ extension HTTPServer {
         let trunkEnd = original.indices.first {
             original[$0].object?["role"]?.string == "user"
         } ?? needIndex
+        // 易失记录的生死只看一件事（owner 2026-12-03）：首个 user 问句还对不对得上。
+        // 对不上就是另一段对话，整表作废；对得上就按「数组里还有没有」逐条回收。
+        // 不造窗口 ID：窗口是我们编的，首个问句是客户端真发来的。
+        let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
+        let observation = VolatileElementSessions.note(
+            session: sessionID, firstUserSHA: firstUserSHA,
+            liveKeys: Self.elementKeys(in: original))
         guard trunkEnd < needIndex else {
             // 「客户端数组里没有可锚定的历史」本身就是一条读数（owner
             // 2026-12-03）：agent 若在给出结论后丢掉中间工具轮，下一条请求
             // 正好落在这里。探针先记，判据留在读数之后——不预设门。
             //
-            // 但回收不等人：数组里没有的元素，摘要行就是无用行（owner
-            // 2026-12-03「能探测出哪个工具结果真进了数组，其余都可删」）。
-            // 压缩长上下文或中断后回原窗口，中间过程本就不在数组里，删掉
-            // 是恢复事实，不是丢证据——机械摘要按内容重算字节相同。
+            // 但回收不等人：数组里没有的元素，摘要行就是无用行。压缩长上下文
+            // 或中断后回原窗口，中间过程本就不在数组里，删掉是恢复事实，不是
+            // 丢证据——机械摘要按内容重算字节相同。
             let liveKeys = Self.elementKeys(in: original)
             let known = (try? db.elementDigests(sessionID: sessionID))?.count ?? 0
             let dropped = (try? db.pruneElementDigests(
-                sessionID: sessionID, keeping: liveKeys)) ?? 0
+                sessionID: sessionID,
+                keeping: observation.firstUserChanged ? [] : liveKeys)) ?? 0
             if recordShape {
                 PromptShapeProbe.record(
                     session: sessionID,
@@ -1355,7 +1368,10 @@ extension HTTPServer {
                     known: known,
                     dropped: dropped,
                     replaced: 0,
-                    window: nil)
+                    window: nil,
+                    firstUser: firstUserSHA,
+                    previousKeys: observation.previousKeys,
+                    reset: observation.firstUserChanged)
             }
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
@@ -1368,7 +1384,8 @@ extension HTTPServer {
             db: db, sessionID: sessionID,
             original: original, messages: messages,
             needIndex: needIndex, from: trunkEnd,
-            recordShape: recordShape, model: model) {
+            recordShape: recordShape, model: model,
+            observation: observation, firstUserSHA: firstUserSHA) {
             return byElement
         }
         let ledger = try db.turnLedger(sessionID: sessionID)
