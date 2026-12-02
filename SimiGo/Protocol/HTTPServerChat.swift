@@ -1121,6 +1121,25 @@ extension HTTPServer {
     ///
     /// 问句与 system 永不改写（它们是锚点和稳定前缀）；当前问句之后一个元素
     /// 都不碰。短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
+    static func elementKey(role: String, textSHA256: String) -> String {
+        TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA256)
+    }
+
+    /// 本请求里真有摘要资格的元素键：assistant/tool、文本非空。与渲染路径
+    /// 用同一套键，两边不可能算出两套。
+    static func elementKeys(in messages: [JSONValue]) -> Set<String> {
+        var keys: Set<String> = []
+        for message in messages {
+            guard let role = message.object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = message.object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            keys.insert(elementKey(
+                role: role, textSHA256: TurnDigestText.sourceSHA256(text)))
+        }
+        return keys
+    }
+
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
@@ -1128,6 +1147,23 @@ extension HTTPServer {
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
+        // 元素摘要的生命周期跟着客户端数组走（owner 2026-12-03）：agent 给出
+        // 结论时往往不再重发中间工具轮，留在表里的行再没有渲染会引用。这里按
+        // 「本请求里真有的键」清一遍，并把消失量作为实测读数写进 trace——
+        // 这就是「多轮工具调用结束时 prompt 是否突变」的探针，不是判据。
+        let liveKeys = Self.elementKeys(in: original)
+        let dropped = (try? db.pruneElementDigests(
+            sessionID: sessionID, keeping: liveKeys)) ?? 0
+        let roles = Dictionary(
+            grouping: original.compactMap { $0.object?["role"]?.string },
+            by: { $0 })
+            .map { "\($0.key):\($0.value.count)" }
+            .sorted()
+            .joined(separator: ",")
+        RuntimeTraceLogger.shared.trace(
+            "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " messages=\(original.count) roles=\(roles)"
+                + " live_elements=\(liveKeys.count) dropped=\(dropped)")
         guard start < end else { return nil }
         var known = try db.elementDigests(sessionID: sessionID)
         var fresh: [(key: String, role: String, textSHA256: String,
@@ -1144,7 +1180,7 @@ extension HTTPServer {
             guard !text.isEmpty else { continue }
             elements += 1
             let textSHA = TurnDigestText.sourceSHA256(text)
-            let key = TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA)
+            let key = Self.elementKey(role: role, textSHA256: textSHA)
             let digest: String
             if let existing = known[key] {
                 digest = existing

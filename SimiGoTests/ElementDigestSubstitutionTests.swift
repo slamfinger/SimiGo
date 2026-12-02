@@ -155,4 +155,48 @@ final class ElementDigestSubstitutionTests: XCTestCase {
 
         XCTAssertNil(substituted, "摘要与原文同字节时没有可换的东西")
     }
+
+    /// 客户端不再重发某个元素时，它的摘要行清掉（owner 2026-12-03）。
+    ///
+    /// 元素摘要是易失过程的摘要：agent 给出结论时常常把中间工具轮从数组里
+    /// 拿掉，那些行再没有渲染会引用。留着不是"多一分保险"，是白占空间——
+    /// 真需要时按内容重算即可，机械摘要字节相同。
+    func testDigestsOfDroppedElementsArePruned() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-prune"
+        let first = String(repeating: "长读数一行", count: 300)
+        let second = String(repeating: "另一段读数", count: 300)
+        let withTools: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "问1"),
+            message(role: "tool", text: first),
+            message(role: "tool", text: second),
+            message(role: "user", text: "问2"),
+        ]
+        _ = try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: withTools, messages: withTools,
+            needIndex: 4, from: 0)
+        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 2)
+
+        // 突变：两个工具轮消失，只留最终答复。
+        let mutated: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "问1"),
+            message(role: "assistant", text: "最终结论"),
+            message(role: "user", text: "问2"),
+        ]
+        _ = try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: mutated, messages: mutated,
+            needIndex: 3, from: 0)
+
+        let remaining = try db.elementDigests(sessionID: session)
+        XCTAssertEqual(remaining.count, 1, "被丢弃的工具轮摘要应清掉")
+        XCTAssertEqual(
+            remaining.values.first, "最终结论",
+            "留下的应当是最后那个答复自己的摘要")
+    }
 }

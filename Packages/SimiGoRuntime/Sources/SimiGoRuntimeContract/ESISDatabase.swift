@@ -6228,6 +6228,58 @@ try apply(stmt)
         }
     }
 
+    /// 清掉本会话里已经不在客户端数组中的元素摘要（owner 2026-12-03）。
+    ///
+    /// 元素摘要是「易失过程」的摘要：agent 在给出结论时往往不再重发中间工具
+    /// 轮，留在表里的行再没有任何渲染会引用，只是白占空间。每轮按当前请求里
+    /// 真有的键扫一遍，不在其中的删掉——不是判据，是清理。
+    ///
+    /// 万一某个元素又回到数组里，摘要按内容重算即可：机械摘要确定性，字节相同。
+    /// 并发的另一请求正在读同一批行也不受影响（读到已删的行只是少一条缓存）。
+    ///
+    /// 返回删除行数，供调用方作为「这一轮有多少元素消失」的实测读数。
+    public func pruneElementDigests(
+        sessionID: String, keeping keys: Set<String>
+    ) throws -> Int {
+        guard try tableExists("element_digests") else { return 0 }
+        var stored: Set<String> = []
+        do {
+            let stmt = try prepare(
+                "SELECT element_key FROM element_digests WHERE session_id=?;")
+            defer { sqlite3_finalize(stmt) }
+            try bind(stmt, 1, sessionID)
+            while try stepRowOrDone(stmt) {
+                if let c = sqlite3_column_text(stmt, 0) {
+                    stored.insert(String(cString: c))
+                }
+            }
+        }
+        let stale = stored.subtracting(keys)
+        guard !stale.isEmpty else { return 0 }
+        // 分块删：SQLite 的绑定参数有上限（999），键集按元素数计不会太大，
+        // 但一条会话堆过几千个工具轮时按 400 一批仍然更稳。
+        try transaction {
+            let all = Array(stale)
+            var cursor = 0
+            while cursor < all.count {
+                let chunk = Array(all[cursor..<min(cursor + 400, all.count)])
+                cursor += chunk.count
+                let marks = Array(repeating: "?", count: chunk.count)
+                    .joined(separator: ",")
+                try execBinding("""
+                DELETE FROM element_digests
+                WHERE session_id=? AND element_key IN (\(marks));
+                """) { stmt in
+                    try bind(stmt, 1, sessionID)
+                    for (offset, key) in chunk.enumerated() {
+                        try bind(stmt, Int32(offset + 2), key)
+                    }
+                }
+            }
+        }
+        return stale.count
+    }
+
     /// 一轮的摘要正文。判据要读内容，不只读贴在上面的标签。
     private func turnDigestText(sessionID: String, turnIndex: Int) throws -> String? {
         guard try tableExists("turn_digests") else { return nil }
