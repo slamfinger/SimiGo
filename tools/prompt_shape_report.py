@@ -13,6 +13,8 @@
   prev_missing  = 上一请求里有、本请求没有的元素数（元素键口径）；
                    非 0 就是一次「客户端数组变小了」的实测。
   tool_items    = 本请求里 function_call / function_call_output / custom_tool_* 的条数；
+                   chat wire 上的 role=tool 也算（qoder/zcode 走这条线，
+                   它们的工具结果只有 role，没有 type）；
                    从 >0 掉到 0 且 prev_missing > 0，才是「只留问题+结论」的候选。
   单看 prev_missing 不够：上下文压缩也会让它变大，要看 tool_items 同时归零。
 """
@@ -36,7 +38,8 @@ def load(path):
     return rows
 
 def tool_items(rec):
-    return sum(1 for it in rec.get("items", []) if it.get("kind") in TOOL_KINDS)
+    return sum(1 for it in rec.get("items", [])
+               if it.get("kind") in TOOL_KINDS or it.get("role") == "tool")
 
 def timeline(rows):
     print(f"  {'#':>3} {'time':8} {'msgs':>5} {'user':>4} {'asst':>4} {'tool':>4} "

@@ -915,7 +915,10 @@ extension HTTPServer {
             original: presub.original, messages: presub.augmented,
             needIndex: presub.needIndex,
             declaredDefaultKeep: turn.modelID == modelId
-                ? digestCompactionDefaultKeep : 2) else { return fallback }
+                ? digestCompactionDefaultKeep : 2,
+            // 准入后的重算不是一次新请求：客户端数组与刚才那次逐字节相同，
+            // 探针只记一次（记两次会让「请求数」翻倍，读数按请求数说话）。
+            recordShape: false) else { return fallback }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_REFRESH] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                 + "messages=\(fallback.count)->\(refreshed.count)")
@@ -1151,7 +1154,7 @@ extension HTTPServer {
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
-        needIndex: Int, from trunkEnd: Int
+        needIndex: Int, from trunkEnd: Int, recordShape: Bool = true
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
@@ -1166,6 +1169,7 @@ extension HTTPServer {
         let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
         var knownCount = 0
         func emitShape(replaced: Int) {
+            guard recordShape else { return }
             PromptShapeProbe.record(
                 session: sessionID,
                 messages: original.map { $0.toAny() },
@@ -1312,7 +1316,7 @@ extension HTTPServer {
     private func digestSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
-        declaredDefaultKeep: Int? = nil
+        declaredDefaultKeep: Int? = nil, recordShape: Bool = true
     ) throws -> [JSONValue]? {
         // Anchoring reads the ORIGINAL client array: settle stored the question
         // from that same pre-injection text, while `messages` (the rendering
@@ -1326,15 +1330,17 @@ extension HTTPServer {
             // 「客户端数组里没有可锚定的历史」本身就是一条读数（owner
             // 2026-12-03）：agent 若在给出结论后丢掉中间工具轮，下一条请求
             // 正好落在这里。探针先记，判据留在读数之后——不预设门。
-            PromptShapeProbe.record(
-                session: sessionID,
-                messages: original.map { $0.toAny() },
-                roles: Self.roleCounts(in: original),
-                liveKeys: Self.elementKeys(in: original),
-                known: (try? db.elementDigests(sessionID: sessionID))?.count ?? 0,
-                dropped: 0,
-                replaced: 0,
-                window: nil)
+            if recordShape {
+                PromptShapeProbe.record(
+                    session: sessionID,
+                    messages: original.map { $0.toAny() },
+                    roles: Self.roleCounts(in: original),
+                    liveKeys: Self.elementKeys(in: original),
+                    known: (try? db.elementDigests(sessionID: sessionID))?.count ?? 0,
+                    dropped: 0,
+                    replaced: 0,
+                    window: nil)
+            }
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
                 needIndex: needIndex, reason: "no_anchorable_client_history")
@@ -1345,7 +1351,8 @@ extension HTTPServer {
         if let byElement = try elementSubstitutedMessages(
             db: db, sessionID: sessionID,
             original: original, messages: messages,
-            needIndex: needIndex, from: trunkEnd) {
+            needIndex: needIndex, from: trunkEnd,
+            recordShape: recordShape) {
             return byElement
         }
         let ledger = try db.turnLedger(sessionID: sessionID)
