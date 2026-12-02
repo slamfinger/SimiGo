@@ -2060,6 +2060,60 @@ extension ESISDatabaseTests {
         XCTAssertEqual(hits.first?.lineNo, 1)
     }
 
+    /// 超过 `fileByteCap` 的文件只读尾部窗口，整文件 UTF-8 判定因此从不执行；
+    /// 头部嗅探是那条路径上唯一能证成"非文本"的东西。真实案例：两个 work root
+    /// 里六个约 90MB 的 PDF 被结算成文本源，每轮重读重扫。
+    func testRootSettlementTreatsTailWindowWithBinaryHeadAsNonText() throws {
+        let databaseURL = tempURL("binary-tail-head")
+        let rootURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "simigo-binary-tail-\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        // Binary head, prose tail: the tail window alone passes the UTF-8 test,
+        // so only the head decides.
+        var source = Data([0x25, 0x50, 0x44, 0x46, 0x00])
+        source += Data(repeating: 0x78, count: 2 * 1024 * 1024)
+        source += Data("\ntail looks like prose\n".utf8)
+        try source.write(to: rootURL.appendingPathComponent("manual.pdf"))
+        defer { try? fm.removeItem(at: rootURL) }
+
+        let db = try ESISDatabase(url: databaseURL)
+        defer { db.close(); cleanup(databaseURL) }
+        try db.runMigrations()
+        let report = try db.settleWorkRootContents(
+            rootID: "binary-tail-root", rootURL: rootURL,
+            fileByteCap: 128, tailBytes: 256, maxTotalBytesRead: 512,
+            carryText: true)
+        XCTAssertEqual(report.skippedBinaryOrLarge, 1, "a binary head must not settle as text")
+        XCTAssertEqual(try db.count("file_contents"), 0)
+    }
+
+    /// The sniff must not eat text files: same tail-window shape, ASCII head.
+    func testRootSettlementKeepsTailWindowWithTextHead() throws {
+        let databaseURL = tempURL("text-tail-head")
+        let rootURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "simigo-text-tail-\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        var source = Data("# heading\n".utf8)
+        source += Data(repeating: 0x78, count: 2 * 1024 * 1024)
+        source += Data("\nneedle in tail\n".utf8)
+        try source.write(to: rootURL.appendingPathComponent("notes.md"))
+        defer { try? fm.removeItem(at: rootURL) }
+
+        let db = try ESISDatabase(url: databaseURL)
+        defer { db.close(); cleanup(databaseURL) }
+        try db.runMigrations()
+        let report = try db.settleWorkRootContents(
+            rootID: "text-tail-root", rootURL: rootURL,
+            fileByteCap: 128, tailBytes: 256, maxTotalBytesRead: 512,
+            carryText: true)
+        XCTAssertEqual(report.skippedBinaryOrLarge, 0)
+        XCTAssertEqual(try db.count("file_contents"), 1)
+    }
+
     func testRootSettlementRejectsTailWindowOverRemainingReadBudgetAtomically() throws {
         let databaseURL = tempURL("tail-budget")
         let rootURL = FileManager.default.temporaryDirectory
