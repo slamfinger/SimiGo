@@ -243,6 +243,54 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(mine[1].windowEnd, 2)
     }
 
+    /// 腿进易失表，与折不折无关（owner 2026-12-03）。
+    ///
+    /// 这条请求的折叠区间是空的（两个 user 之间没有 assistant/tool），替换
+    /// 一定是 0。但两只腿——一次 tool_call 和它的 tool_result——仍然要进
+    /// `element_digests`，带 call_id 与 name。否则「这条腿带了什么、属于哪次
+    /// 调用、结果正文的 sha 是哪个」在库外就没人答得上来。
+    func testToolLegsAreRecordedBeforeAnyBoundary() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "legs-\(UUID().uuidString)"
+        let callArgs = #"{"path":"/tmp/readme.md"}"#
+        let array: [JSONValue] = [
+            .object(["role": .string("user"), "content": .string("问一")]),
+            .object([
+                "role": .string("assistant"),
+                "content": .string(""),
+                "tool_calls": .array([
+                    .object([
+                        "id": .string("call_1"),
+                        "function": .object([
+                            "name": .string("read_file"),
+                            "arguments": .string(callArgs),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_1"),
+                "content": .string("工具结果正文"),
+            ]),
+            .object(["role": .string("user"), "content": .string("问二")]),
+        ]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: array, messages: array, needIndex: 3)
+
+        let legs = try db.elementLegRows(sessionID: session)
+        XCTAssertEqual(legs.count, 2, "两只腿都要进易失表")
+        XCTAssertEqual(Set(legs.map(\.kind)), ["tool_call", "tool_result"])
+        XCTAssertEqual(Set(legs.compactMap(\.callID)), ["call_1"], "call 与 result 靠 call_id 对上")
+        XCTAssertEqual(
+            legs.first { $0.kind == "tool_call" }?.name, "read_file")
+        XCTAssertEqual(
+            legs.first { $0.kind == "tool_result" }?.bytesIn, "工具结果正文".count)
+    }
+
     /// 数组里没有历史（压缩/中断后回原窗口的样子）时，摘要也按数组回收。
     ///
     /// 这条路径以前一个都不删：元素路径才 prune，而压缩后的请求根本走不到

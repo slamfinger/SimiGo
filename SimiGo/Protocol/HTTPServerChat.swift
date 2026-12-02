@@ -1154,6 +1154,51 @@ extension HTTPServer {
         ).mapValues(\.count)
     }
 
+    /// 这一请求里所有的「腿」：带正文的 assistant/tool 元素，以及 chat wire 上
+    /// 挂在 assistant 消息里的 tool_calls。
+    ///
+    /// 与折叠无关——腿进没进来、属于哪次调用，是请求本身的事实（owner
+    /// 2026-12-03）。不折叠也登记，于是易失表能回答「这一腿带了什么、结果
+    /// 正文的实物是哪个 sha」，而不是只记得曾经折过的东西。
+    static func elementLegs(in messages: [JSONValue]) -> [ESISDatabase.ElementLeg] {
+        var legs: [ESISDatabase.ElementLeg] = []
+        for message in messages {
+            let object = message.object
+            if case .array(let calls)? = object?["tool_calls"] {
+                for call in calls {
+                    let function = call.object?["function"]?.object
+                    let arguments = function?["arguments"]?.string ?? ""
+                    guard !arguments.isEmpty else { continue }
+                    let sha = TurnDigestText.sourceSHA256(arguments)
+                    let digest = TurnDigestText.elementDigest(
+                        role: "assistant", text: arguments)
+                    legs.append(ESISDatabase.ElementLeg(
+                        key: elementKey(role: "assistant", textSHA256: sha),
+                        role: "assistant", kind: "tool_call",
+                        textSHA256: sha, digest: digest,
+                        bytesIn: arguments.count, bytesOut: digest.count,
+                        callID: call.object?["id"]?.string,
+                        name: function?["name"]?.string))
+                }
+            }
+            guard let role = object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            let sha = TurnDigestText.sourceSHA256(text)
+            let digest = TurnDigestText.elementDigest(role: role, text: text)
+            legs.append(ESISDatabase.ElementLeg(
+                key: elementKey(role: role, textSHA256: sha),
+                role: role, kind: role == "tool" ? "tool_result" : "message",
+                textSHA256: sha, digest: digest,
+                bytesIn: text.count, bytesOut: digest.count,
+                callID: object?["call_id"]?.string
+                    ?? object?["tool_call_id"]?.string,
+                name: object?["name"]?.string))
+        }
+        return legs
+    }
+
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
@@ -1170,9 +1215,17 @@ extension HTTPServer {
         // 「本请求里真有的键」清一遍，并把消失量作为实测读数写进 trace——
         // 这就是「多轮工具调用结束时 prompt 是否突变」的探针，不是判据。
         let liveKeys = Self.elementKeys(in: original)
+        // 腿先登记（不折叠也登记）：这一请求里有哪些工具调用与结果、各自属于
+        // 哪次调用、结果正文的 sha 是什么。登记不改变发出去的字节。
+        let legs = Self.elementLegs(in: original)
+        if !legs.isEmpty {
+            try? db.storeElementLegs(sessionID: sessionID, legs: legs)
+        }
+        let legKeys = Set(legs.map(\.key))
         let dropped = (try? db.pruneElementDigests(
             sessionID: sessionID,
-            keeping: (observation?.firstUserChanged ?? false) ? [] : liveKeys)) ?? 0
+            keeping: (observation?.firstUserChanged ?? false)
+                ? [] : liveKeys.union(legKeys))) ?? 0
         let roleCounts = Self.roleCounts(in: original)
         let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
         var knownCount = 0
@@ -1376,10 +1429,15 @@ extension HTTPServer {
             // 或中断后回原窗口，中间过程本就不在数组里，删掉是恢复事实，不是
             // 丢证据——机械摘要按内容重算字节相同。
             let liveKeys = Self.elementKeys(in: original)
+            let legs = Self.elementLegs(in: original)
+            if !legs.isEmpty {
+                try? db.storeElementLegs(sessionID: sessionID, legs: legs)
+            }
             let known = (try? db.elementDigests(sessionID: sessionID))?.count ?? 0
             let dropped = (try? db.pruneElementDigests(
                 sessionID: sessionID,
-                keeping: observation.firstUserChanged ? [] : liveKeys)) ?? 0
+                keeping: observation.firstUserChanged
+                    ? [] : liveKeys.union(Set(legs.map(\.key))))) ?? 0
             if recordShape {
                 PromptShapeProbe.record(
                     db: db, session: sessionID,

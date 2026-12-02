@@ -2788,6 +2788,25 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 62 {
+            // v62：一条腿（工具调用/工具结果）在易失表里要有身份（owner 2026-12-03）。
+            //
+            // 之前这张表只存「被折过的东西」，于是它回答不了「这一次请求里，
+            // 哪条腿进来了、它属于哪个调用」。腿的身份是 call_id + name：
+            // 一个 tool_call 和它的 tool_result 靠 call_id 对上，结果正文的
+            // sha 就是依赖边指向的实物。这三列不需要新表——同一张易失表，
+            // 加身份即可；删表依旧整体回退。
+            try transaction {
+                for (column, type) in [
+                    ("call_id", "TEXT"), ("name", "TEXT"), ("kind", "TEXT"),
+                ] where try !columnExists("element_digests", column) {
+                    try rawExec(
+                        "ALTER TABLE element_digests ADD COLUMN \(column) \(type);")
+                }
+                try recordMigrationRow(62, "simigo-element-leg-identity-v62")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2841,7 +2860,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 61
+    public static let currentSchemaVersion = 62
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -6253,6 +6272,104 @@ try apply(stmt)
             out[key] = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
         }
         return out
+    }
+
+    /// 一条「腿」：请求数组里一个 assistant/tool 元素，连同它的调用身份。
+    ///
+    /// 这是易失层的实体（owner 2026-12-03）：工具调用的参数和结果都活在
+    /// 客户端数组里，一次请求结束就不在别处存在了。记下它的键、机械摘要、
+    /// 以及 call_id / name / kind，才可能回答「这条腿带了什么进来、它属于
+    /// 哪次调用、结果正文的实物是哪个 sha」。
+    public struct ElementLeg: Sendable {
+        public let key: String
+        public let role: String
+        public let kind: String
+        public let textSHA256: String
+        public let digest: String
+        public let bytesIn: Int
+        public let bytesOut: Int
+        public let callID: String?
+        public let name: String?
+
+        public init(
+            key: String, role: String, kind: String, textSHA256: String,
+            digest: String, bytesIn: Int, bytesOut: Int,
+            callID: String?, name: String?
+        ) {
+            self.key = key; self.role = role; self.kind = kind
+            self.textSHA256 = textSHA256; self.digest = digest
+            self.bytesIn = bytesIn; self.bytesOut = bytesOut
+            self.callID = callID; self.name = name
+        }
+    }
+
+    /// 把这一请求里所有的腿登记进易失表（不折叠也登记）。
+    ///
+    /// 与 `storeElementDigests` 同一张表、同一主键：内容寻址，同一腿第二次
+    /// 进来 DO NOTHING。写它不改变发出去的字节，只让「这条腿存在过、摘要
+    /// 是什么、属于哪个调用」可查——折叠与否是后面的事。
+    public func storeElementLegs(
+        sessionID: String, legs: [ElementLeg]
+    ) throws {
+        guard !legs.isEmpty else { return }
+        guard try tableExists("element_digests") else { return }
+        let now = Self.stamp(Date())
+        try transaction {
+            for leg in legs {
+                try execBinding("""
+                INSERT INTO element_digests(
+                    session_id, element_key, role, text_sha256, digest,
+                    bytes_in, bytes_out, lane, created_at,
+                    call_id, name, kind)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(session_id, element_key) DO NOTHING;
+                """) { stmt in
+                    try bind(stmt, 1, sessionID)
+                    try bind(stmt, 2, leg.key)
+                    try bind(stmt, 3, leg.role)
+                    try bind(stmt, 4, leg.textSHA256)
+                    try bind(stmt, 5, leg.digest)
+                    try bind(stmt, 6, Int64(leg.bytesIn))
+                    try bind(stmt, 7, Int64(leg.bytesOut))
+                    try bind(stmt, 8, "mechanical")
+                    try bind(stmt, 9, now)
+                    if let callID = leg.callID { try bind(stmt, 10, callID) }
+                    else { sqlite3_bind_null(stmt, 10) }
+                    if let name = leg.name { try bind(stmt, 11, name) }
+                    else { sqlite3_bind_null(stmt, 11) }
+                    try bind(stmt, 12, leg.kind)
+                }
+            }
+        }
+    }
+
+    /// 读回本会话的腿，按 call_id 就能把「调用」和「结果」配成一对。
+    public func elementLegRows(
+        sessionID: String
+    ) throws -> [(key: String, kind: String, role: String,
+                 callID: String?, name: String?, bytesIn: Int, digest: String)] {
+        guard try tableExists("element_digests") else { return [] }
+        let stmt = try prepare("""
+        SELECT element_key, COALESCE(kind,''), role, call_id, name,
+               bytes_in, digest
+          FROM element_digests WHERE session_id=? ORDER BY rowid;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        var out: [(String, String, String, String?, String?, Int, String)] = []
+        while try stepRowOrDone(stmt) {
+            func text(_ i: Int32) -> String? {
+                sqlite3_column_text(stmt, i).map { String(cString: $0) }
+            }
+            out.append((
+                text(0) ?? "", text(1) ?? "", text(2) ?? "",
+                text(3), text(4), Int(sqlite3_column_int64(stmt, 5)),
+                text(6) ?? ""))
+        }
+        return out.map {
+            (key: $0.0, kind: $0.1, role: $0.2, callID: $0.3,
+             name: $0.4, bytesIn: $0.5, digest: $0.6)
+        }
     }
 
     /// 摘要只写一次：同一键再次出现 DO NOTHING。元素字节一旦改写就换了键，
