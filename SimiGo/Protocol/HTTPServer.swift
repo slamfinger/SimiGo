@@ -2803,6 +2803,9 @@ public final class HTTPServer: @unchecked Sendable {
         var config = baseConfigProvider()
         config.requestedModelID = requestedModelID(from: json) ?? modelId
 
+        // 客户端真写了才算数：`requestedMaxTokens` 只在显式给定时非 nil，云端
+        // 转发据此决定带不带 `max_tokens`（不给就走供应商自己的默认）。
+        config.requestedMaxTokens = nil
         if let maxTokens =
             json["max_completion_tokens"] as? Int
             ?? json["max_output_tokens"] as? Int
@@ -2810,6 +2813,7 @@ public final class HTTPServer: @unchecked Sendable {
 
             config.maxTokens =
                 maxTokens
+            config.requestedMaxTokens = maxTokens
         }
 
         if let value =

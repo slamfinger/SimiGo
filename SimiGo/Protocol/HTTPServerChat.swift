@@ -1135,7 +1135,6 @@ extension HTTPServer {
         var out = messages
         var elements = 0
         var replaced = 0
-        var yieldedTools = 0
         var bytesIn = 0
         var bytesOut = 0
         for index in start..<end {
@@ -1156,22 +1155,14 @@ extension HTTPServer {
             }
             // 渲染数组与客户端数组在这一段必须同字节，否则键对不上实物：不换。
             //
-            // 让出工具位（owner 2026-12-02）：低于折叠下限时 `elementDigest` 返回的
-            // 是去掉首尾空白的原文——那不是摘要，是 trim。判据原来只写
-            // `digest != text`，于是一次 trim 就算「置换成功」。codex 真流量实测
-            // （session 01a236c7，20:46:59）：一轮里唯一被换掉的是 140 字的
-            // function_call_output，140→139 省 1 个字节，代价是改写了工具槽的客户
-            // 端字节，而同一轮真正的答复（245 字）反倒没动。所以判据改成「必须真
-            // 缩短」：没有真收益就不碰它，工具位让给客户端原文。qoder 那种 38,959
-            // 字的工具读数照旧折（远超 tool 下限 1260），这一条不影响它。
-            let foldedFloor = text.trimmingCharacters(in: .whitespacesAndNewlines).count
+            // 判据只留结构性两条（owner 2026-12-03 拆门）：同字节、摘要非空且与
+            // 原文有差异。摘要算多长、省不省得值，不归替换循环判——机械摘要确
+            // 定性、毫秒级、零模型调用，哪怕只少一个字节也是白得的。「必须真缩
+            // 短」（`digest.count < 折叠后字数`）是自设的门，已拆。
             guard (out[index].object?["content"]?.messageText ?? "") == text,
-                  !digest.isEmpty, digest.count < foldedFloor,
+                  !digest.isEmpty, digest != text,
                   let rewritten = Self.substitutingElementText(out[index], with: digest)
-            else {
-                if role == "tool" { yieldedTools += 1 }
-                continue
-            }
+            else { continue }
             out[index] = rewritten
             replaced += 1
             bytesIn += text.count
@@ -1187,7 +1178,6 @@ extension HTTPServer {
             RuntimeTraceLogger.shared.trace(
                 "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " elements=\(elements) replaced=0"
-                    + " yielded_tools=\(yieldedTools)"
                     + " reason=no_foldable_element action=keep_client_bytes")
             return nil
         }

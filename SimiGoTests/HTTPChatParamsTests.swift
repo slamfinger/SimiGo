@@ -419,8 +419,24 @@ final class HTTPChatParamsTests: XCTestCase {
 
         XCTAssertNotNil(parsed)
         XCTAssertEqual(parsed?.5.maxTokens, 16)
+        // 客户端写过上限才算「请求给了」：云端转发据此决定带不带 max_tokens。
+        XCTAssertEqual(parsed?.5.requestedMaxTokens, 16)
         XCTAssertEqual(parsed?.5.temperature, 0)
         XCTAssertEqual(parsed?.5.topK, 20)
+    }
+
+    /// 请求没写上限时，本地兜底值留在 maxTokens，但不得标记成「请求给了」。
+    func testMissingMaxTokensLeavesNoRequestedBudget() {
+        let server = makeServer()
+        let parsed = server.parseChatParams([
+            "model": "test-org/test-model",
+            "messages": [["role": "user", "content": "hello"]],
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertNil(
+            parsed?.5.requestedMaxTokens,
+            "没写就是没写：本地兜底不得冒充客户端预算")
     }
 
     func testSessionIDHeaderPreservesQoderSessionIdentity() {

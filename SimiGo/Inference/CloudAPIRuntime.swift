@@ -127,9 +127,15 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
             "stream_options": ["include_usage": true],
             "temperature": config.temperature,
             "top_p": config.topP,
-            "max_tokens": config.maxTokens,
             "presence_penalty": config.presencePenalty,
         ]
+        // 上限只转发客户端真提过的（owner 2026-12-03 拆门）：`config.maxTokens`
+        // 是本地推理参数、默认 4096，塞给云端等于替供应商定预算——上游照着它
+        // 收尾，客户端就收到 incomplete/`max_output_tokens`。不写这个字段，供
+        // 应商按自己的默认走。
+        if let requested = config.requestedMaxTokens {
+            body["max_tokens"] = requested
+        }
         if let effort = config.reasoningEffort {
             body["reasoning_effort"] = effort
         }
@@ -270,6 +276,12 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         let request = try Self.makeRequest(
             profile: profile, apiKey: apiKey,
             messages: messages, tools: tools, config: config)
+        // 出向预算事实：`-` 就是没带（供应商默认）。读日志即可判定这次是
+        // 「客户端要的上限」还是「SimiGo 替它定的」——后者不应再出现。
+        RuntimeTraceLogger.shared.trace(
+            "[CLOUD_REQ] model=\(profile.model)"
+                + " max_tokens=\(config.requestedMaxTokens.map(String.init) ?? "-")"
+                + " effort=\(config.reasoningEffort ?? "-")")
 
         let startedAt = Date()
         let (bytes, response) = try await session.bytes(for: request)

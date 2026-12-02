@@ -1321,8 +1321,8 @@
       "output": "SimiGoTests/DigestPrefixSubstitutionTests.swift"
     },
     {
-      "path": "SimiGoTests/ElementDigestYieldTests.swift",
-      "output": "SimiGoTests/ElementDigestYieldTests.swift"
+      "path": "SimiGoTests/ElementDigestSubstitutionTests.swift",
+      "output": "SimiGoTests/ElementDigestSubstitutionTests.swift"
     },
     {
       "path": "SimiGoTests/EngineIdentityLedgerRealMachineTests.swift",
