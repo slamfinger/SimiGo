@@ -1347,6 +1347,44 @@ public struct InformationLoop {
         return best
     }
 
+    /// The same scan over the contiguous buffer, indexing `baseAddress` directly.
+    ///
+    /// Why this is not just the generic overload: `bytes[i]` on a generic
+    /// `RandomAccessCollection` is a `subscript.read` accessor dispatched through
+    /// the protocol witness table, and that accessor allocates a yield buffer per
+    /// element. Sampled 2026-12-02 with a settled-file basis of 40 MB: `resolve`
+    /// cost 19.7 s per turn, `resolve` retried to ~39 s, and the profile was
+    /// dominated by `_xzm_xzone_malloc_tiny` / `_xzm_free_main` under
+    /// `Collection.subscript.read`. The byte semantics below are identical to the
+    /// generic form — same folding, same earliest-offset rule, same nil on miss.
+    private static func firstMatch(
+        _ bytes: UnsafeBufferPointer<UInt8>, _ foldedKeywords: [[UInt8]]
+    ) -> Int? {
+        guard let base = bytes.baseAddress else { return nil }
+        let count = bytes.count
+        var best: Int?
+        for keyword in foldedKeywords {
+            guard let first = keyword.first, keyword.count <= count else { continue }
+            let last = count - keyword.count
+            var cursor = 0
+            while cursor <= last, best.map({ cursor < $0 }) ?? true {
+                if Self.foldedASCII(base[cursor]) == first {
+                    var matched = 1
+                    while matched < keyword.count,
+                        Self.foldedASCII(base[cursor + matched]) == keyword[matched] {
+                        matched += 1
+                    }
+                    if matched == keyword.count {
+                        best = cursor
+                        break
+                    }
+                }
+                cursor += 1
+            }
+        }
+        return best
+    }
+
     /// One byte walk over the whole body replaces a `firstMatch` call per line.
     /// Measured on the live space: 786k candidate lines, only 1.2% mention any
     /// keyword — the other 98.8% should pay nothing. Line byte ranges come from
@@ -1370,15 +1408,16 @@ public struct InformationLoop {
             lineEnds.append(end)
             end += 1  // the "\n" separator split dropped
         }
-        func walk<C: RandomAccessCollection>(
-            _ bytes: C
-        ) where C.Element == UInt8, C.Index == Int {
-            let n = bytes.count
+        // Indexing `baseAddress` rather than a generic collection subscript: see
+        // `firstMatch(_:_:)` — the generic form allocates per byte.
+        func walk(_ buffer: UnsafeBufferPointer<UInt8>) {
+            guard let base = buffer.baseAddress else { return }
+            let n = buffer.count
             var lineIdx = 0
             var lineStart = 0
             var lineEnd = lineEnds[0]
             var lineHasHit = false
-            var offset = bytes.startIndex
+            var offset = 0
             while offset < n {
                 if offset == lineEnd {
                     // Separator byte: step over it into the next line.
@@ -1390,12 +1429,12 @@ public struct InformationLoop {
                     continue
                 }
                 if !lineHasHit {
-                    for ki in buckets[Int(foldedASCII(bytes[offset]))] {
+                    for ki in buckets[Int(foldedASCII(base[offset]))] {
                         let kw = foldedKeywords[ki]
                         guard offset + kw.count <= lineEnd else { continue }
                         var matched = 1
                         while matched < kw.count,
-                            foldedASCII(bytes[offset + matched]) == kw[matched] {
+                            foldedASCII(base[offset + matched]) == kw[matched] {
                             matched += 1
                         }
                         if matched == kw.count {
@@ -1408,8 +1447,10 @@ public struct InformationLoop {
                 offset += 1
             }
         }
-        body.utf8.withContiguousStorageIfAvailable { walk($0) }
-            ?? walk(Array(body.utf8))
+        if body.utf8.withContiguousStorageIfAvailable({ walk($0); return true }) == nil {
+            let fallback = Array(body.utf8)
+            fallback.withUnsafeBufferPointer { walk($0) }
+        }
         return hits
     }
 

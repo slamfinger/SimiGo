@@ -329,6 +329,18 @@ try bind(prevStmt, 1, rootID)
                 read.modificationNanoseconds, read.changeTimeNanoseconds,
                 finalCheckDescriptor))
             finalCheckDescriptor = nil
+            // Above `fileByteCap` the settled bytes are a tail window, so the
+            // whole-file UTF-8 test below never runs and a binary file settles as
+            // if it were prose. Sniff the head instead: a NUL byte in the first
+            // 512 bytes is not text. Measured 2026-12-02 — six ~90 MB PDFs across
+            // two work roots were settled as text sources and re-read plus
+            // byte-scanned on every turn.
+            if read.isTail, headLooksBinary(
+                rootDirectoryFD: rootDirectoryFD, relativePath: relative) {
+                nonTextPaths.insert(relative)
+                skipped += 1
+                continue
+            }
             guard String(data: indexedData, encoding: .utf8) != nil else {
                 // A tail window may begin mid-codepoint even when the complete
                 // file is valid UTF-8. Only a full-file read establishes non-text.
@@ -673,6 +685,26 @@ try bind(prevStmt, 1, rootID)
             throw DatabaseError.sql(
                 "verifyRootDescriptorStillNamed: root path changed during capture")
         }
+    }
+
+    /// Reads only the first 512 bytes of a source and reports a NUL byte.
+    ///
+    /// Used for files above `fileByteCap`, where the settled bytes are a tail
+    /// window: the whole-file UTF-8 test never runs for those, so without this a
+    /// 90 MB PDF settles as a text source whose tail is then re-read and
+    /// byte-scanned on every turn. A read failure here degrades to "not proven
+    /// binary" rather than failing the settle: the sniff is an optimisation of
+    /// the text test, never a new authority over the source.
+    private func headLooksBinary(
+        rootDirectoryFD: Int32, relativePath: String
+    ) -> Bool {
+        guard let head = try? readRootFileNoFollow(
+            rootDirectoryFD: rootDirectoryFD, relativePath: relativePath,
+            maximumBytes: 512, tailBytes: nil, maximumTotalBytesRead: 512,
+            retainDescriptorForFinalCheck: false),
+            let data = head.data, !data.isEmpty
+        else { return false }
+        return data.withUnsafeBytes { memchr($0.baseAddress, 0, $0.count) != nil }
     }
 
     func readRootFileNoFollow(
