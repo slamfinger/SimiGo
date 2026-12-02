@@ -1066,6 +1066,110 @@ extension HTTPServer {
         }
     }
 
+    /// 只换文本，不动结构：`string` 直接换；纯文本 parts 合并成一段（元素数、
+    /// role、tool_calls、位置都不变，渲染仍确定）；含非文本 part 的元素不换。
+    static func substitutingElementText(
+        _ message: JSONValue, with digest: String
+    ) -> JSONValue? {
+        guard var object = message.object, let content = object["content"] else {
+            return nil
+        }
+        switch content {
+        case .string:
+            object["content"] = .string(digest)
+            return .object(object)
+        case .array(let parts):
+            var head: [String: JSONValue]?
+            for part in parts {
+                guard let item = part.object else { return nil }
+                if let type = item["type"]?.string, type != "text" { return nil }
+                guard item["text"]?.string != nil else { return nil }
+                if head == nil { head = item }
+            }
+            guard var first = head else { return nil }
+            first["text"] = .string(digest)
+            object["content"] = .array([.object(first)])
+            return .object(object)
+        default:
+            return nil
+        }
+    }
+
+    /// 元素键替换（owner 2026-12-02）。一个 assistant/tool 元素一条机械摘要，
+    /// 键是 `sha256(role + 0x1e + sha256(text))`：客户端重发同一元素字节不变，
+    /// 键与摘要都不变，所以替换本身就是前缀稳定的一部分，而不是它的例外。
+    ///
+    /// 问句与 system 永不改写（它们是锚点和稳定前缀）；当前问句之后一个元素
+    /// 都不碰。短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
+    func elementSubstitutedMessages(
+        db: ESISDatabase, sessionID: String,
+        original: [JSONValue], messages: [JSONValue],
+        needIndex: Int, from trunkEnd: Int
+    ) throws -> [JSONValue]? {
+        let start = max(0, trunkEnd)
+        let end = min(needIndex, min(original.count, messages.count))
+        guard start < end else { return nil }
+        var known = try db.elementDigests(sessionID: sessionID)
+        var fresh: [(key: String, role: String, textSHA256: String,
+                     digest: String, bytesIn: Int, bytesOut: Int)] = []
+        var out = messages
+        var elements = 0
+        var replaced = 0
+        var bytesIn = 0
+        var bytesOut = 0
+        for index in start..<end {
+            guard let role = original[index].object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = original[index].object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            elements += 1
+            let textSHA = TurnDigestText.sourceSHA256(text)
+            let key = TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA)
+            let digest: String
+            if let existing = known[key] {
+                digest = existing
+            } else {
+                digest = TurnDigestText.elementDigest(role: role, text: text)
+                known[key] = digest
+                fresh.append((key, role, textSHA, digest, text.count, digest.count))
+            }
+            // 渲染数组与客户端数组在这一段必须同字节，否则键对不上实物：不换。
+            guard (out[index].object?["content"]?.messageText ?? "") == text,
+                  digest != text, !digest.isEmpty,
+                  let rewritten = Self.substitutingElementText(out[index], with: digest)
+            else { continue }
+            out[index] = rewritten
+            replaced += 1
+            bytesIn += text.count
+            bytesOut += digest.count
+        }
+        if !fresh.isEmpty {
+            try? db.storeElementDigests(sessionID: sessionID, rows: fresh)
+        }
+        guard replaced > 0 else { return nil }
+        RuntimeTraceLogger.shared.trace(
+            "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " elements=\(elements) replaced=\(replaced)"
+                + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)")
+        // 前缀稳定性的读数不能因为换了替换口径就消失：这里给出与
+        // `DIGEST_SPAN` 同一含义的两个哈希。prefix 段是客户端字节原样，
+        // 连续请求必须同 sha；body 段是本请求改写后的结果，元素摘要确定，
+        // 所以同一份历史也必须同 sha——它变了就说明替换不稳定。
+        let prefixTexts = out[..<start].compactMap { $0.object?["content"]?.messageText }
+        let bodyTexts = out[start..<end].compactMap { $0.object?["content"]?.messageText }
+        RuntimeTraceLogger.shared.trace(
+            "[ELEMENT_SPAN] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " prefix_messages=\(prefixTexts.count)"
+                + " prefix_chars=\(prefixTexts.reduce(0) { $0 + $1.count })"
+                + " prefix_sha="
+                + TurnDigestText.sourceSHA256(prefixTexts.joined(separator: "\u{1e}")).prefix(16)
+                + " span_messages=\(bodyTexts.count)"
+                + " span_chars=\(bodyTexts.reduce(0) { $0 + $1.count })"
+                + " body_sha="
+                + TurnDigestText.sourceSHA256(bodyTexts.joined(separator: "\u{1e}")).prefix(16))
+        return out
+    }
+
     /// Spike A design B: render the history segment (between the leading trunk
     /// and the current genuine question) as the session's settled digest chain,
     /// one user message per turn in turn_index order. Storage rows are never
@@ -1130,6 +1234,15 @@ extension HTTPServer {
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
                 needIndex: needIndex, reason: "no_anchorable_client_history")
+        }
+        // 元素键替换（owner 2026-12-02）：每个 assistant/tool 元素各自一条机械
+        // 摘要，账与摘要一一对应。先按元素换；一个都换不掉时返回 nil，由下面的
+        // 问句折段路径接手（fail-open，两套不会同时改写同一请求）。
+        if let byElement = try elementSubstitutedMessages(
+            db: db, sessionID: sessionID,
+            original: original, messages: messages,
+            needIndex: needIndex, from: trunkEnd) {
+            return byElement
         }
         let ledger = try db.turnLedger(sessionID: sessionID)
         func gateFail(_ reason: String) -> [JSONValue]? {

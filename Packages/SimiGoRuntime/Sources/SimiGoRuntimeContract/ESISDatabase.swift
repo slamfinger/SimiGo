@@ -2709,6 +2709,38 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 60 {
+            try transaction {
+                // v60：元素键摘要（owner 2026-12-02）。一个 assistant/tool 元素
+                // 一条，键是 sha256(role + 0x1e + sha256(text))：客户端每轮重发
+                // 同一元素字节不变，键不变，摘要也就不变——替换不重写前缀。
+                //
+                // 为什么不是问句键：实测 qoder（11:03–11:06）3 个问句发了 11
+                // 条轮账、7 条摘要为 0；工具腿的字节按问句折不掉，covered 永远
+                // 追不上 ledger。元素键的账与摘要一一对应，缺口按构造为 0。
+                //
+                // 只存摘要本身，原文仍在 chat_messages 与客户端数组里；删表即
+                // 整体回退，不影响 ES/IS 任何一行。
+                try rawExec( """
+                CREATE TABLE IF NOT EXISTS element_digests(
+                    session_id TEXT NOT NULL,
+                    element_key TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    text_sha256 TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    bytes_in INTEGER NOT NULL,
+                    bytes_out INTEGER NOT NULL,
+                    lane TEXT NOT NULL DEFAULT 'mechanical',
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(session_id, element_key)
+                );
+                CREATE INDEX IF NOT EXISTS element_digests_text
+                    ON element_digests(session_id, text_sha256);
+                """)
+                try recordMigrationRow(60, "simigo-element-digests-v60")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2748,7 +2780,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 59
+    public static let currentSchemaVersion = 60
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -6141,6 +6173,57 @@ try apply(stmt)
             if let c = sqlite3_column_text(stmt, 0) { terms.append(String(cString: c)) }
         }
         return terms
+    }
+
+    /// 元素键摘要，整会话一次取齐。渲染路径每请求只差几个元素，逐键查库会把
+    /// 一次 prefill 拆成几十次 SQL；键集在千级以内，一次读全表更便宜。
+    public func elementDigests(sessionID: String) throws -> [String: String] {
+        guard try tableExists("element_digests") else { return [:] }
+        let stmt = try prepare("""
+        SELECT element_key, digest FROM element_digests WHERE session_id=?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        var out: [String: String] = [:]
+        while try stepRowOrDone(stmt) {
+            guard let key = sqlite3_column_text(stmt, 0).map({ String(cString: $0) }) else {
+                continue
+            }
+            out[key] = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+        }
+        return out
+    }
+
+    /// 摘要只写一次：同一键再次出现 DO NOTHING。元素字节一旦改写就换了键，
+    /// 旧行不再被任何渲染引用，留着无害；删表即整体回退。
+    public func storeElementDigests(
+        sessionID: String,
+        rows: [(key: String, role: String, textSHA256: String,
+               digest: String, bytesIn: Int, bytesOut: Int)]
+    ) throws {
+        guard !rows.isEmpty else { return }
+        let now = Self.stamp(Date())
+        try transaction {
+            for row in rows {
+                try execBinding("""
+                INSERT INTO element_digests(
+                    session_id, element_key, role, text_sha256, digest,
+                    bytes_in, bytes_out, lane, created_at)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(session_id, element_key) DO NOTHING;
+                """) { stmt in
+                    try bind(stmt, 1, sessionID)
+                    try bind(stmt, 2, row.key)
+                    try bind(stmt, 3, row.role)
+                    try bind(stmt, 4, row.textSHA256)
+                    try bind(stmt, 5, row.digest)
+                    try bind(stmt, 6, Int64(row.bytesIn))
+                    try bind(stmt, 7, Int64(row.bytesOut))
+                    try bind(stmt, 8, "mechanical")
+                    try bind(stmt, 9, now)
+                }
+            }
+        }
     }
 
     /// 一轮的摘要正文。判据要读内容，不只读贴在上面的标签。
