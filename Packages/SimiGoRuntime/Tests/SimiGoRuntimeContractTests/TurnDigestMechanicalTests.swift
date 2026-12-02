@@ -67,6 +67,18 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertEqual(TurnDigestText.elementDigest(role: "tool", text: short), short)
     }
 
+    /// 结论不进摘要：真实的最终答复（千字以内）必须逐字保留，只有工具读数
+    /// 和超过 4000 字的文档级答案才折。云端审核 2026-12-02 点出的「中段不可
+    /// 恢复」在这里被挡住，而不是靠检索去补。
+    func testAssistantConclusionKeptVerbatim() {
+        let answer = String(repeating: "先给结论：替换成立，前缀稳定。", count: 80)  // ~1280 字
+        XCTAssertEqual(TurnDigestText.elementDigest(role: "assistant", text: answer), answer)
+        let doc = String(repeating: "这是一份很长的方案正文，段落编号会一直被引用。", count: 200)  // ~5200 字
+        let folded = TurnDigestText.elementDigest(role: "assistant", text: doc)
+        XCTAssertTrue(folded.contains("元素摘要"))
+        XCTAssertTrue(folded.contains(String(doc.prefix(3000))))
+    }
+
     func testElementDigestBoundedAndDeterministic() {
         let long = String(repeating: "drwxr-xr-x  27 user staff 864 Dec 2 02:47 .\n", count: 2000)
         let first = TurnDigestText.elementDigest(role: "tool", text: long)

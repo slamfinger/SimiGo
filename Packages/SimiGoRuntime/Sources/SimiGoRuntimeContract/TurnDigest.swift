@@ -219,6 +219,11 @@ public enum TurnDigestText {
     /// 保留头尾：工具读数的结论通常在开头几行或结尾的收尾行，中段是明细。
     /// 短元素原样返回——换与不换字节相同，不做无收益的改写。同输入恒同输出，
     /// 这是渲染前缀字节稳定的前提。
+    ///
+    /// assistant 元素默认不折（阈值 4000）：折掉的字节买不回结论。真实 qoder
+    /// 快照的分项是 tool 38959B / 腿内叙述 3590B / 最终答复 1258B——只折工具
+    /// 就能去掉可折字节的 87%，而结论一字不丢。超过 4000 字的答案本身已经
+    /// 是一份文档，才按头 3000 + 尾 900 折。
     public static func elementDigest(role: String, text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -226,10 +231,12 @@ public enum TurnDigestText {
         let tail: Int
         switch role {
         case "tool": head = 900; tail = 240
-        default: head = 600; tail = 200
+        default: head = 3000; tail = 900
         }
         // 头 + 尾 + 一行标记还不够便宜时不折：省下的字节抵不过一次改写。
-        guard trimmed.count > head + tail + 120 else { return trimmed }
+        // assistant 另有一条更硬的下限：结论正文不进摘要。
+        let floor = role == "tool" ? head + tail + 120 : 4000
+        guard trimmed.count > floor else { return trimmed }
         let headText = String(trimmed.prefix(head))
         let tailText = String(trimmed.suffix(tail))
         let omitted = trimmed.count - headText.count - tailText.count
