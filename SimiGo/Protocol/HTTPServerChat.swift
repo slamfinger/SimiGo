@@ -857,7 +857,8 @@ extension HTTPServer {
                     original: messages, messages: augmented, needIndex: needIndex,
                     declaredDefaultKeep: selectedModelID == modelId
                         ? digestCompactionDefaultKeep : 2,
-                    model: selectedModelID)
+                    model: selectedModelID,
+                    windowTokens: ModelContextWindow.tokens(for: selectedModelID))
                 if let substituted = rendered {
                     RuntimeTraceLogger.shared.trace(
                         "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
@@ -919,7 +920,8 @@ extension HTTPServer {
                 ? digestCompactionDefaultKeep : 2,
             // 准入后的重算不是一次新请求：客户端数组与刚才那次逐字节相同，
             // 探针只记一次（记两次会让「请求数」翻倍，读数按请求数说话）。
-            recordShape: false, model: turn.modelID) else { return fallback }
+            recordShape: false, model: turn.modelID,
+            windowTokens: ModelContextWindow.tokens(for: turn.modelID)) else { return fallback }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_REFRESH] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                 + "messages=\(fallback.count)->\(refreshed.count)")
@@ -1158,7 +1160,8 @@ extension HTTPServer {
         needIndex: Int, from trunkEnd: Int, recordShape: Bool = true,
         model: String? = nil,
         observation: VolatileElementSessions.Observation? = nil,
-        firstUserSHA: String = ""
+        firstUserSHA: String = "",
+        windowTokens: Int? = nil
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
@@ -1187,12 +1190,31 @@ extension HTTPServer {
                 window: window,
                 firstUser: firstUserSHA,
                 previousKeys: observation?.previousKeys,
-                reset: observation?.firstUserChanged ?? false)
+                reset: observation?.firstUserChanged ?? false,
+                windowTokens: windowTokens)
         }
         RuntimeTraceLogger.shared.trace(
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " messages=\(original.count) live_elements=\(liveKeys.count)"
                 + " dropped=\(dropped)")
+        // 离窗口还有多远：按 digest 替换后的字符数算（owner 2026-12-03，
+        // 云端 1M）。这里只报读数，压缩动作仍跟着 agent 自己的边界走。
+        if let windowTokens {
+            let chars = original.reduce(0) {
+                $0 + ($1.object?["content"]?.messageText.count ?? 0)
+            }
+            let percent = Double(chars) / (Double(windowTokens) * 2.0) * 100
+            let vanished = observation?.previousKeys
+                .map { $0.subtracting(liveKeys).count } ?? 0
+            let agentCompacted = vanished > 0
+                && !(observation?.firstUserChanged ?? false)
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_BOUNDARY] session=\(RuntimeTraceLogger.short(sessionID))"
+                    + " chars=\(chars) window=\(windowTokens)"
+                    + String(format: " pct=%.2f", percent)
+                    + " agent_compacted=\(agentCompacted ? 1 : 0)"
+                    + " elem_dropped=\(vanished)")
+        }
         guard start < end else {
             emitShape(replaced: 0)
             return nil
@@ -1328,7 +1350,7 @@ extension HTTPServer {
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
         declaredDefaultKeep: Int? = nil, recordShape: Bool = true,
-        model: String? = nil
+        model: String? = nil, windowTokens: Int? = nil
     ) throws -> [JSONValue]? {
         // Anchoring reads the ORIGINAL client array: settle stored the question
         // from that same pre-injection text, while `messages` (the rendering
@@ -1371,7 +1393,8 @@ extension HTTPServer {
                     window: nil,
                     firstUser: firstUserSHA,
                     previousKeys: observation.previousKeys,
-                    reset: observation.firstUserChanged)
+                    reset: observation.firstUserChanged,
+                    windowTokens: windowTokens)
             }
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
@@ -1385,7 +1408,8 @@ extension HTTPServer {
             original: original, messages: messages,
             needIndex: needIndex, from: trunkEnd,
             recordShape: recordShape, model: model,
-            observation: observation, firstUserSHA: firstUserSHA) {
+            observation: observation, firstUserSHA: firstUserSHA,
+            windowTokens: windowTokens) {
             return byElement
         }
         let ledger = try db.turnLedger(sessionID: sessionID)

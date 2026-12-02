@@ -39,6 +39,8 @@ enum PromptShapeProbe {
         /// 这次请求所选模型。上下文窗口是模型的事实，不是我们设的门：
         /// 读数按模型折算（owner 2026-12-03），不在代码里写死 128K/256K。
         let model: String?
+        /// 所选模型的上下文窗口（token）。云端按声明 1M，本地未声明为 nil。
+        let windowTokens: Int?
         let messages: Int
         let roles: [String: Int]
         let items: [Item]
@@ -135,13 +137,15 @@ enum PromptShapeProbe {
         window: (start: Int, end: Int)?,
         firstUser: String,
         previousKeys: Set<String>?,
-        reset: Bool
+        reset: Bool,
+        windowTokens: Int? = nil
     ) {
         let recordedItems = items(in: messages)
         let record = Record(
             ts: ISO8601DateFormatter().string(from: Date()),
             session: session,
             model: model,
+            windowTokens: windowTokens,
             messages: messages.count,
             roles: roles,
             items: recordedItems,

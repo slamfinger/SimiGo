@@ -90,21 +90,24 @@ def edges(rows):
 
 def timeline(rows):
     print(f"  {'#':>3} {'time':8} {'msgs':>5} {'user':>4} {'asst':>4} {'tool':>4} "
-          f"{'chars':>9} {'live':>5} {'repl':>5} {'drop':>5} {'prevMiss':>8} {'rst':>4} window")
+          f"{'chars':>9} {'fill%':>6} {'live':>5} {'repl':>5} {'drop':>5} "
+          f"{'prevMiss':>8} {'rst':>4} window")
     for i, rec in enumerate(rows, 1):
         roles = rec.get("roles", {})
         ts = rec.get("ts", "")
         clock = ts[11:19] if len(ts) >= 19 else ts
-        w = "-"
+        span = "-"
         if rec.get("windowStart") is not None:
-            w = f"{rec['windowStart']}..{rec['windowEnd']}"
+            span = f"{rec['windowStart']}..{rec['windowEnd']}"
         pm = rec.get("prevMissing")
+        win = rec.get("windowTokens")
+        fill = f"{rec.get('chars', 0) / (win * 2.0) * 100:.3f}" if win else "-"
         print(f"  {i:>3} {clock:8} {rec.get('messages',0):>5} "
               f"{roles.get('user',0):>4} {roles.get('assistant',0):>4} {tool_items(rec):>4} "
-              f"{rec.get('chars',0):>9} {rec.get('liveElements',0):>5} "
+              f"{rec.get('chars',0):>9} {fill:>6} {rec.get('liveElements',0):>5} "
               f"{rec.get('replaced',0):>5} {rec.get('dropped',0):>5} "
               f"{('-' if pm is None else pm):>8} "
-              f"{('Y' if rec.get('reset') else '-'):>4} {w}")
+              f"{('Y' if rec.get('reset') else '-'):>4} {span}")
 
 def verdict(rows, window=None):
     """给出四类实测结论，不做推断。"""
@@ -143,6 +146,8 @@ def verdict(rows, window=None):
     # 只报量级：字符→token 的比例取决于中英混排，别拿它当账。
     line = f"最大单请求 {peak:,} 字（≈{peak // 2:,} token，量级）"
     models = {r.get("model") for r in rows if r.get("model")}
+    if not window:
+        window = next((r.get("windowTokens") for r in rows if r.get("windowTokens")), None)
     if models:
         line += f"，模型 {'/'.join(sorted(models))}"
     if window:
