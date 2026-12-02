@@ -1140,6 +1140,14 @@ extension HTTPServer {
         return keys
     }
 
+    /// 探针用的角色计数：只数形状，不碰内容。
+    static func roleCounts(in messages: [JSONValue]) -> [String: Int] {
+        Dictionary(
+            grouping: messages.compactMap { $0.object?["role"]?.string },
+            by: { $0 }
+        ).mapValues(\.count)
+    }
+
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
@@ -1154,18 +1162,30 @@ extension HTTPServer {
         let liveKeys = Self.elementKeys(in: original)
         let dropped = (try? db.pruneElementDigests(
             sessionID: sessionID, keeping: liveKeys)) ?? 0
-        let roles = Dictionary(
-            grouping: original.compactMap { $0.object?["role"]?.string },
-            by: { $0 })
-            .map { "\($0.key):\($0.value.count)" }
-            .sorted()
-            .joined(separator: ",")
+        let roleCounts = Self.roleCounts(in: original)
+        let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
+        var knownCount = 0
+        func emitShape(replaced: Int) {
+            PromptShapeProbe.record(
+                session: sessionID,
+                messages: original.map { $0.toAny() },
+                roles: roleCounts,
+                liveKeys: liveKeys,
+                known: knownCount,
+                dropped: dropped,
+                replaced: replaced,
+                window: window)
+        }
         RuntimeTraceLogger.shared.trace(
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
-                + " messages=\(original.count) roles=\(roles)"
-                + " live_elements=\(liveKeys.count) dropped=\(dropped)")
-        guard start < end else { return nil }
+                + " messages=\(original.count) live_elements=\(liveKeys.count)"
+                + " dropped=\(dropped)")
+        guard start < end else {
+            emitShape(replaced: 0)
+            return nil
+        }
         var known = try db.elementDigests(sessionID: sessionID)
+        knownCount = known.count
         var fresh: [(key: String, role: String, textSHA256: String,
                      digest: String, bytesIn: Int, bytesOut: Int)] = []
         var out = messages
@@ -1211,12 +1231,14 @@ extension HTTPServer {
             // 一个都没换也要说出来（本文件既有的口径：no more silent nil）。
             // 否则读日志的人只看到 gate 落到下一条路径，分不清「没有可折的元素」
             // 和「元素都对不上实物」。
+            emitShape(replaced: 0)
             RuntimeTraceLogger.shared.trace(
                 "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " elements=\(elements) replaced=0"
                     + " reason=no_foldable_element action=keep_client_bytes")
             return nil
         }
+        emitShape(replaced: replaced)
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
@@ -1301,6 +1323,18 @@ extension HTTPServer {
             original[$0].object?["role"]?.string == "user"
         } ?? needIndex
         guard trunkEnd < needIndex else {
+            // 「客户端数组里没有可锚定的历史」本身就是一条读数（owner
+            // 2026-12-03）：agent 若在给出结论后丢掉中间工具轮，下一条请求
+            // 正好落在这里。探针先记，判据留在读数之后——不预设门。
+            PromptShapeProbe.record(
+                session: sessionID,
+                messages: original.map { $0.toAny() },
+                roles: Self.roleCounts(in: original),
+                liveKeys: Self.elementKeys(in: original),
+                known: (try? db.elementDigests(sessionID: sessionID))?.count ?? 0,
+                dropped: 0,
+                replaced: 0,
+                window: nil)
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
                 needIndex: needIndex, reason: "no_anchorable_client_history")

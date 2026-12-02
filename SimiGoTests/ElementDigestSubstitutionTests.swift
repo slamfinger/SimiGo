@@ -199,4 +199,43 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             remaining.values.first, "最终结论",
             "留下的应当是最后那个答复自己的摘要")
     }
+
+    /// 探针只落形状：消失的元素数由两轮键集差算出来，正文一个字都不进文件。
+    func testProbeCountsVanishedElementsAndNeverWritesContent() throws {
+        let session = "probe-\(UUID().uuidString)"
+        func key(_ text: String) -> String {
+            HTTPServer.elementKey(
+                role: "tool", textSHA256: TurnDigestText.sourceSHA256(text))
+        }
+        let secret = "SECRET-BODY-\(UUID().uuidString)"
+        let messages: [Any] = [
+            ["role": "tool", "content": secret],
+            ["role": "assistant", "content": "中间结论"],
+        ]
+        PromptShapeProbe.record(
+            session: session, messages: messages,
+            roles: ["tool": 1, "assistant": 1],
+            liveKeys: [key(secret), key("中间结论")], known: 2,
+            dropped: 0, replaced: 0, window: (2, 3))
+        // 突变：工具轮消失，只剩一条答复。上一轮的两个键没了一个。
+        PromptShapeProbe.record(
+            session: session, messages: [["role": "assistant", "content": "中间结论"]],
+            roles: ["assistant": 1],
+            liveKeys: [key("中间结论")], known: 2,
+            dropped: 1, replaced: 1, window: (1, 2))
+
+        let file = ManagedPaths.logs.appendingPathComponent("prompt_shape.jsonl")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(text.contains(secret), "探针不落内容")
+        let mine = try text.split(separator: "\n")
+            .filter { $0.contains(session) }
+            .map { try JSONDecoder().decode(
+                PromptShapeProbe.Record.self, from: Data($0.utf8)) }
+        XCTAssertEqual(mine.count, 2)
+        XCTAssertNil(mine[0].prevMissing, "第一条请求没有上一轮")
+        XCTAssertEqual(mine[1].prevLive, 2)
+        XCTAssertEqual(mine[1].prevMissing, 1, "消失的元素数 = 上一轮键集减去本轮")
+        XCTAssertEqual(mine[1].items.first?.kind, "message")
+        XCTAssertEqual(mine[1].windowStart, 1)
+    }
 }
