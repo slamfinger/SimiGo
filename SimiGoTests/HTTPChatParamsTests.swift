@@ -216,7 +216,9 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.3, [.string("plain")])
     }
 
-    func testUnsupportedChatFieldsAreRejected() {
+    /// 名单外字段（logprobs/stop/future_option…）不再拒收：SimiGo 只转发，
+    /// 认不出的字段留痕后忽略。旧判据是 XCTAssertNil(parse)，那是门。
+    func testUnsupportedChatFieldsAreIgnoredNotRejected() {
         let server = makeServer()
         let messages: [String: Any] = [
             "messages": [["role": "user", "content": "hello"]],
@@ -231,7 +233,7 @@ final class HTTPChatParamsTests: XCTestCase {
         for (field, value) in unsupportedFields {
             var request = messages
             request[field] = value
-            XCTAssertNil(server.parseChatParams(request), field)
+            XCTAssertNotNil(server.parseChatParams(request), field)
         }
     }
 
@@ -458,7 +460,9 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(multipart?.3.count, 1)
     }
 
-    func testUnsupportedChatFieldsReturn400BeforeGeneration() async throws {
+    /// 端到端：chat wire 上带名单外字段的两轮（非流式/流式）都要走到生成，
+    /// 不再是 400。旧判据 400 + counter==0 + 报文含 "logprobs, top_logprobs"。
+    func testChatUnknownFieldsReachGenerationInsteadOf400() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
         let server = makeServer(port: port, onGenerate: { counter.bump() })
@@ -479,11 +483,10 @@ final class HTTPChatParamsTests: XCTestCase {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 400)
-            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("logprobs, top_logprobs"))
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         }
-        XCTAssertEqual(counter.value, 0)
+        XCTAssertEqual(counter.value, 2)
     }
 
     /// The local route now carries an advisory tier all the way to generation
@@ -638,9 +641,14 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.currentInputMessages.count, 2)
     }
 
-    func testResponsesUnknownFieldsAreStableAndExplicitlyRejected() {
+    /// 未知字段：报出稳定顺序（留痕用），但不再因此拒收整轮。
+    /// 旧判据是 `XCTAssertNil(server.parseResponsesParams(request))`，那正是
+    /// 2026-12-02 17:24:51 把一轮真 codex 请求 400 掉的那条门
+    /// （"Unsupported Responses fields: text"，route=cloud:deepseek-v4.1-flash-1017）。
+    func testResponsesUnknownFieldsAreTracedAndIgnoredNotRefused() {
         let server = makeServer()
         let request: [String: Any] = [
+            "model": "test-model",
             "input": "hello",
             "unsupported_zeta": true,
             "unsupported_alpha": 1,
@@ -649,7 +657,37 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(
             HTTPServer.unsupportedResponsesFields(in: request),
             ["unsupported_alpha", "unsupported_zeta"])
-        XCTAssertNil(server.parseResponsesParams(request))
+        XCTAssertNotNil(server.parseResponsesParams(request))
+    }
+
+    /// 真机形状回归：codex 带 Responses 标准的 `text`（verbosity/format），
+    /// 出向是 Chat Completions，`text` 无对应位可转发 → 忽略并留痕，不 400。
+    /// 非 function 工具（custom:apply_patch）按既有判据跳过而非拒收。
+    func testResponsesCodexTextFieldOnCloudRouteIsNotRefused() {
+        let server = makeServer(additionalModels: {
+            [["id": "cloud:reasoning-model", "object": "model"]]
+        })
+        let parsed = server.parseResponsesParams([
+            "model": "cloud:reasoning-model",
+            "input": [[
+                "type": "message", "role": "developer",
+                "content": [["type": "input_text", "text": "Be precise."]],
+            ], [
+                "type": "message", "role": "user",
+                "content": [["type": "input_text", "text": "hello"]],
+            ]],
+            "tools": [[
+                "type": "custom", "name": "apply_patch", "format": "freeform",
+            ]],
+            "text": ["verbosity": "medium"],
+            "reasoning": ["effort": "high", "summary": "auto"],
+            "include": ["reasoning.encrypted_content"],
+            "store": true,
+            "stream": true,
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.currentInputMessages.count, 2)
     }
 
     func testResponsesCodexAdvisoryFieldsHaveANarrowSupportedProfile() {
@@ -809,7 +847,9 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
     }
 
-    func testResponsesUnsupportedShapesReturn400BeforeGeneration() async throws {
+    /// 端到端：名单外字段（含 codex 真机每轮都发的 Responses 标准 `text`）
+    /// 走到生成；真正读不懂的形状仍在生成前 400——那一半留着。
+    func testResponsesUnknownFieldsReachGenerationAndUnreadableShapesDoNot() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
         let server = makeServer(
@@ -823,10 +863,6 @@ final class HTTPChatParamsTests: XCTestCase {
         defer { server.stop() }
 
         let bodies: [[String: Any]] = [
-            [
-                "input": "hello",
-                "unsupported_option": true,
-            ],
             [
                 "input": [[
                     "type": "message", "role": "user",
@@ -854,6 +890,23 @@ final class HTTPChatParamsTests: XCTestCase {
         }
         XCTAssertEqual(counter.value, 0)
 
+        // 2026-12-02 17:24:51 真机形状：`text` 曾把整轮 400 掉
+        // ("Unsupported Responses fields: text")。现在忽略并留痕，照常生成。
+        let unknownFields = try JSONSerialization.data(withJSONObject: [
+            "input": "codex unknown fields \(UUID().uuidString)",
+            "stream": true,
+            "unsupported_option": true,
+            "text": ["verbosity": "medium"],
+        ])
+        var unknownRequest = URLRequest(
+            url: URL(string: "http://127.0.0.1:\(port)/v1/responses")!)
+        unknownRequest.httpMethod = "POST"
+        unknownRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        unknownRequest.httpBody = unknownFields
+        let (_, unknownResponse) = try await URLSession.shared.data(for: unknownRequest)
+        XCTAssertEqual((unknownResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(counter.value, 1)
+
         let accepted = try JSONSerialization.data(withJSONObject: [
             "input": "codex advisory \(UUID().uuidString)",
             "stream": true,
@@ -868,7 +921,7 @@ final class HTTPChatParamsTests: XCTestCase {
         acceptedRequest.httpBody = accepted
         let (_, acceptedResponse) = try await URLSession.shared.data(for: acceptedRequest)
         XCTAssertEqual((acceptedResponse as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(counter.value, 1)
+        XCTAssertEqual(counter.value, 2)
 
         let remoteAccepted = try JSONSerialization.data(withJSONObject: [
             "model": "cloud:reasoning-model",
@@ -883,7 +936,7 @@ final class HTTPChatParamsTests: XCTestCase {
         remoteRequest.httpBody = remoteAccepted
         let (_, remoteResponse) = try await URLSession.shared.data(for: remoteRequest)
         XCTAssertEqual((remoteResponse as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(counter.value, 2)
+        XCTAssertEqual(counter.value, 3)
     }
 
     func testOrdinarySessionIDHeaderIsAnUnsignedIdentitySelector() {

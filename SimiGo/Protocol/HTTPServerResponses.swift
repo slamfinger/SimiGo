@@ -2498,6 +2498,14 @@ extension HTTPServer {
 
     // MARK: - Responses Parameters
 
+    /// Fields SimiGo actually reads or maps. This is NOT an admission list:
+    /// anything outside it is traced and ignored (see `parseResponsesParams`),
+    /// never refused. SimiGo forwards to a Chat Completions upstream
+    /// (`CloudAPIRuntime.makeRequest`), so a Responses-only field like `text`
+    /// has nowhere to go — dropping it is correct, dropping it silently is not.
+    /// It used to be a hard 400 "Unsupported Responses fields: text", which
+    /// killed a real codex turn on 2026-12-02 17:24:51 (route
+    /// cloud:deepseek-v4.1-flash-1017, tools=[custom:apply_patch]).
     private static let supportedResponsesFields: Set<String> = [
         "model", "input", "instructions", "previous_response_id",
         "tools", "tool_choice", "parallel_tool_calls", "store", "stream",
@@ -2537,17 +2545,21 @@ extension HTTPServer {
                 ?? (tool["name"] as? String) ?? "-"
             return "\(type):\(name)"
         }
+        // `route=-` 只说「没解析出模型」，不说客户端到底发了什么串，等于把
+        // 唯一能定位的线索丢掉（2026-12-02 17:15:09：桌面端握着 bailian 的裸
+        // slug 打到 provider=simigo，86 项输入的一轮被 400，日志无从复查）。
+        let rawModel = (json["model"] as? String) ?? "<non-string>"
         RuntimeTraceLogger.shared.trace(
             "[PROTOCOL] responses_reject input=\(items.count) types=\(types) "
                 + "roles=\(roles) previous=\(json["previous_response_id"] != nil) "
                 + "instructions=\(json["instructions"] != nil) "
-                + "tools=\(toolShapes) sample=\(sample) route=\(requestedModelID ?? "-")")
-        let unsupported = unsupportedResponsesFields(in: json)
-        if !unsupported.isEmpty {
-            return "Unsupported Responses fields: \(unsupported.joined(separator: ", "))"
-        }
+                + "tools=\(toolShapes) sample=\(sample) route=\(requestedModelID ?? "-") "
+                + "model_raw=\(rawModel)")
         guard let requestedModelID else {
-            return "Unknown or missing model"
+            // 原文案 "Unknown or missing model" 两头都不准：字段缺失会回落到主
+            // 模型，走得到这里只可能是「这个串不在 /v1/models 里」。把收到的串
+            // 和该去哪儿取合法 id 一起说出来，客户端才不用猜。
+            return "Unknown model \"\(rawModel)\"; expected an id from GET /v1/models"
         }
         if let violation = responsesAdvisoryViolation(
             in: json,
@@ -2696,8 +2708,7 @@ extension HTTPServer {
         _ json: [String: Any],
         headers: [String: String] = [:]
     ) -> ResponsesParsedRequest? {
-        guard Self.unsupportedResponsesFields(in: json).isEmpty,
-              let selectedModelID = requestedModelID(from: json),
+        guard let selectedModelID = requestedModelID(from: json),
               Self.responsesAdvisoryFieldsSupported(
                 in: json, requestedModelID: selectedModelID, primaryModelID: modelId),
               !requestUsesLocalSnapshotFeatures(
@@ -2705,6 +2716,16 @@ extension HTTPServer {
             return nil
         }
 
+        // 护栏，不是门：SimiGo 不认的字段「说出来再忽略」，不再用 400 把整轮打回。
+        // 出向是 Chat Completions（CloudAPIRuntime.makeRequest 逐字段重建 body），
+        // Responses 专有的 `text` 没有对应位可转发，所以忽略是正确语义；
+        // 但必须留痕，否则就成了 L61 批评过的静默参数丢失。
+        let extraFields = Self.unsupportedResponsesFields(in: json)
+        if !extraFields.isEmpty {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] responses_extra_fields ignored=\(extraFields) "
+                    + "route=\(selectedModelID)")
+        }
 
         let responseId =
             "resp-\(UUID().uuidString.lowercased())"
