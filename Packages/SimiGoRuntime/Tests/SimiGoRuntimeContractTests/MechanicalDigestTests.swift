@@ -14,7 +14,7 @@ final class MechanicalDigestTests: XCTestCase {
             lines.append("[\(i + 1)/37] Compiling SimiGoRuntimeContract File\(i).swift")
         }
         lines.append("")
-        lines.append("/Users/mr.simi/SimiGo/Packages/Runtime/Sources/TurnDigest.swift:41:12: error: cannot find 'fooo' in scope")
+        lines.append("/work/repo/Packages/Runtime/Sources/TurnDigest.swift:41:12: error: cannot find 'fooo' in scope")
         lines.append("        let x = fooo(1)")
         lines.append("                   ^~~~")
         lines.append("")
