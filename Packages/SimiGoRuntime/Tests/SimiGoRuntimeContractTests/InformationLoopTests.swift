@@ -1261,6 +1261,37 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertEqual(try db.informationDemand(demandID: "demand-new")?.state, "ADVANCED")
     }
 
+    /// A resolve must never retire the demand whose bytes this request already
+    /// rendered. Measured on real zcode traffic 2026-12-02: a tool loop
+    /// re-sending one question resolved a newer demand for the grown chat,
+    /// retired the rendered one, and the answer built from those bytes was
+    /// refused at settlement (`reason=unknown` at the client).
+    func testRetainedDemandSurvivesANewerResolve() throws {
+        let (url, db) = try open("demand-retained")
+        defer { db.close(); cleanup(url) }
+        func write(_ id: String, retaining: String? = nil) throws {
+            _ = try db.recordInformationRetrieval(.init(
+                demandID: id, stateID: nil, sessionID: "s-retain",
+                requestIdentity: "request-shared", retainingDemandID: retaining,
+                query: "same question",
+                rootIDs: [], includeChat: false, inputDigest: id,
+                payload: Data("{\"result\":\"\(id)\"}".utf8),
+                hitCount: 0, itemIDs: [], inputs: []))
+        }
+        try write("demand-rendered")
+        // The same request resolves the same question over a grown chat: without
+        // the retention the older row is retired here.
+        try write("demand-later", retaining: "demand-rendered")
+        XCTAssertEqual(
+            try db.informationDemand(demandID: "demand-rendered")?.state, "RESOLVED",
+            "the rendered demand must stay advanceable")
+        XCTAssertEqual(try db.informationDemand(demandID: "demand-later")?.state, "RESOLVED")
+        // A resolve that retains nothing keeps the historical rule.
+        try write("demand-other")
+        XCTAssertEqual(
+            try db.informationDemand(demandID: "demand-later")?.state, "SUPERSEDED")
+    }
+
 
     func testSettleTurnCommitsChatAndESISAtomically() throws {
         let (url, db) = try open("atomic-chat-settlement")

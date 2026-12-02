@@ -7966,6 +7966,9 @@ try apply(stmt)
         /// question share knowledge but never share request state, so this is
         /// what scopes the supersede rule below.
         public let requestIdentity: String?
+        /// A demand this request already rendered into a model input; the
+        /// supersede rule below must leave it alone (see `InformationLoop.Demand`).
+        public let retainingDemandID: String?
         public let query: String
         public let rootIDs: [String]
         public let includeChat: Bool
@@ -7995,6 +7998,7 @@ try apply(stmt)
                     continuityID: String? = nil,
                     clientIdentityID: String? = ESISDatabase.ownerNamespace,
                     requestIdentity: String? = nil,
+                    retainingDemandID: String? = nil,
                     query: String, rootIDs: [String], includeChat: Bool,
                     inputDigest: String, payload: Data, hitCount: Int,
                     itemIDs: [String], inputs: [InformationInput],
@@ -8006,6 +8010,7 @@ try apply(stmt)
             self.sessionID = sessionID; self.continuityID = continuityID
             self.clientIdentityID = clientIdentityID
             self.requestIdentity = requestIdentity
+            self.retainingDemandID = retainingDemandID
             self.query = query
             self.rootIDs = rootIDs; self.includeChat = includeChat
             self.inputDigest = inputDigest; self.payload = payload
@@ -8185,7 +8190,7 @@ try apply(stmt)
                 OR (client_identity_id IS NULL AND continuity_id IS NULL
                     AND session_id IS ?)
             ) AND request_identity IS ? AND query=?
-              AND demand_id<>? AND state='RESOLVED';
+              AND demand_id<>? AND demand_id<>? AND state='RESOLVED';
             """) { stmt in
                 try bind(stmt, 1, write.clientIdentityID)
                 try bind(stmt, 2, write.continuityID)
@@ -8193,6 +8198,7 @@ try apply(stmt)
                 try bind(stmt, 4, write.requestIdentity)
                 try bind(stmt, 5, write.query)
                 try bind(stmt, 6, write.demandID)
+                try bind(stmt, 7, write.retainingDemandID ?? "")
             }
             // 候选不写依赖表：write.inputs 是这次检索的候选集，不是结果依赖的
             // 信息。依赖边由 settlement_bindings 与 content-settle 那条路记，

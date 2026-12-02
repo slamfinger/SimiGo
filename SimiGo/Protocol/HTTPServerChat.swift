@@ -607,107 +607,76 @@ extension HTTPServer {
         let contextIndex = target ?? messages.count
         _ = Self.renderSnapshotStoreInstalled
 
-        var candidateResolution: InformationLoop.Resolution
-        var snapshot: ISContextLedger.Snapshot
-        var candidate: String
-        var refreshedFrozen = false
+        // The bytes this occurrence already committed, if any. Retrieval still
+        // runs: a repeated question must reach generation when the space moved on
+        // (ResponsesAnswerReuseHTTPTests pins that). What must NOT happen is this
+        // resolve retiring the demand those committed bytes settle against.
         let held = Self.contextFreezingEnabled
             ? ISContextLedger.shared.frozenSnapshot(
                 scope: infoSession, userText: turnText, index: contextIndex)
             : nil
-        // A freeze is only replayable while its demand can still be advanced.
+        // A freeze may only be replayed while its demand can still be advanced.
         // A row another request retired (or one the durable store handed back
         // after it was superseded) would replay bytes that can never settle, so
-        // it is dropped here and the occurrence is re-earned instead. This can
-        // never fire on the tool-loop shape the freeze exists for: there the
-        // rendered demand stays RESOLVED across every leg of the same question.
-        let frozen = held.flatMap { snapshot -> ISContextLedger.Snapshot? in
-            guard let row = try? db.informationDemand(demandID: snapshot.resolution.demandID),
+        // it is dropped here and the occurrence re-earned below.
+        let retained = held.flatMap { frozen -> String? in
+            guard let row = try? db.informationDemand(demandID: frozen.resolution.demandID),
                   row.state == "RESOLVED" || row.state == "ADVANCED"
             else { return nil }
-            return snapshot
+            return frozen.resolution.demandID
         }
-        if let frozen {
-            // This occurrence already has committed bytes, so there is nothing to
-            // retrieve for it: the block is frozen AND so is the resolution it
-            // settles against. Re-resolving here was measured on real zcode
-            // traffic 2026-12-02 (a tool loop re-sending one question) to cost a
-            // second full retrieval per leg and — worse — to write a demand for
-            // the grown chat that retired the rendered demand as SUPERSEDED, so
-            // the answer built from those bytes was refused at settlement and the
-            // client saw `reason=unknown retryable=false`. A NEW question is a new
-            // occurrence and still resolves fresh.
-            snapshot = frozen
-            candidateResolution = frozen.resolution
-            candidate = frozen.block
-            perfMark("resolve")
-            perfMark("render")
-        } else {
-            candidateResolution = try loop.resolve(.init(
-                sessionID: infoSession, clientIdentityID: clientIdentityID,
-                query: query, rootIDs: rootIDs,
-                includeRoots: clientIdentityID == ESISDatabase.ownerNamespace,
-                includeChat: true,
-                chatSessionIDs: [], excludeItemIDs: reuseExclusions, limit: 30))
-            perfMark("resolve")
-            var candidateBlock = loop.contextBlock(candidateResolution)
-            // The Brief is read directly from IS for every model route. MCP
-            // handshake is optional; inject a bounded, source-addressable index.
-            if let brief = try? db.currentProjectNote(
-                kind: ESISDatabase.scopedKind("brief", scope: clientIdentityID)),
-               !brief.claim.isEmpty {
-                let sections = Self.parseBriefSections(brief.claim)
-                var briefLines = [
-                    "[SimiGo Information Space Brief]",
-                    "note_id: \(brief.noteID)",
-                    "recorded_at: \(brief.recordedAt)",
-                    "Index only. Fetch exact text with GET /v1/simigo/brief?section=<section-number>.",
-                ]
-                for section in sections {
-                    let line = "- \(section.label) \(section.title)｜\(section.firstLine)"
-                    guard briefLines.joined(separator: "\n").count + line.count <= 2_200 else {
-                        briefLines.append("Earlier sections omitted; retrieve them from /v1/simigo/brief.")
-                        break
-                    }
-                    briefLines.append(line)
+        let candidateResolution = try loop.resolve(.init(
+            sessionID: infoSession, clientIdentityID: clientIdentityID,
+            query: query, rootIDs: rootIDs,
+            includeRoots: clientIdentityID == ESISDatabase.ownerNamespace,
+            includeChat: true,
+            chatSessionIDs: [], excludeItemIDs: reuseExclusions, limit: 30,
+            retainingDemandID: retained))
+        perfMark("resolve")
+        var candidate = loop.contextBlock(candidateResolution)
+        // The Brief is read directly from IS for every model route. MCP
+        // handshake is optional; inject a bounded, source-addressable index.
+        if let brief = try? db.currentProjectNote(
+            kind: ESISDatabase.scopedKind("brief", scope: clientIdentityID)),
+           !brief.claim.isEmpty {
+            let sections = Self.parseBriefSections(brief.claim)
+            var briefLines = [
+                "[SimiGo Information Space Brief]",
+                "note_id: \(brief.noteID)",
+                "recorded_at: \(brief.recordedAt)",
+                "Index only. Fetch exact text with GET /v1/simigo/brief?section=<section-number>.",
+            ]
+            for section in sections {
+                let line = "- \(section.label) \(section.title)｜\(section.firstLine)"
+                guard briefLines.joined(separator: "\n").count + line.count <= 2_200 else {
+                    briefLines.append("Earlier sections omitted; retrieve them from /v1/simigo/brief.")
+                    break
                 }
-                let briefBlock = briefLines.joined(separator: "\n")
-                candidateBlock = candidateBlock.isEmpty
-                    ? briefBlock : briefBlock + "\n\n" + candidateBlock
+                briefLines.append(line)
             }
-            perfMark("render")
-            if !Self.contextFreezingEnabled {
-                snapshot = ISContextLedger.Snapshot(
-                    block: candidateBlock, resolution: candidateResolution,
-                    isReplay: false, candidateChanged: false)
-            } else if held != nil {
-                // The occurrence had a freeze whose demand can no longer settle:
-                // replace the bytes rather than keep rendering a dead basis.
-                snapshot = ISContextLedger.shared.refresh(
-                    scope: infoSession, userText: turnText, index: contextIndex,
-                    block: candidateBlock, resolution: candidateResolution)
-                refreshedFrozen = true
-            } else {
-                snapshot = ISContextLedger.shared.stabilize(
-                    scope: infoSession, userText: turnText, index: contextIndex,
-                    block: candidateBlock, resolution: candidateResolution)
-                if snapshot.candidateChanged {
-                    // The frozen bytes no longer match what the space holds. Render
-                    // and settle from the fresh retrieval in ONE snapshot: the reuse
-                    // gate, the injected context and the settlement's declared demand
-                    // stay mutually consistent, and the next exact repeat is served
-                    // from the replacement answer instead of regenerating against a
-                    // stale freeze.
-                    snapshot = ISContextLedger.shared.refresh(
-                        scope: infoSession, userText: turnText, index: contextIndex,
-                        block: candidateBlock, resolution: candidateResolution)
-                    refreshedFrozen = true
-                }
-            }
-            // Whatever was rendered is what settles: after a stabilization race
-            // the snapshot, not the fresh candidate, owns the declared demand.
-            candidateResolution = snapshot.resolution
-            candidate = candidateBlock
+            let briefBlock = briefLines.joined(separator: "\n")
+            candidate = candidate.isEmpty ? briefBlock : briefBlock + "\n\n" + candidate
+        }
+        perfMark("render")
+        var snapshot = Self.contextFreezingEnabled
+            ? ISContextLedger.shared.stabilize(
+                scope: infoSession, userText: turnText, index: contextIndex,
+                block: candidate, resolution: candidateResolution)
+            : ISContextLedger.Snapshot(
+                block: candidate, resolution: candidateResolution,
+                isReplay: false, candidateChanged: false)
+        var refreshedFrozen = false
+        if snapshot.candidateChanged || (held != nil && retained == nil) {
+            // The frozen bytes no longer match what the space holds, or their
+            // demand can no longer settle. Render and settle from the fresh
+            // retrieval in ONE snapshot: the reuse gate, the injected context and
+            // the settlement's declared demand stay mutually consistent, and the
+            // next exact repeat is served from the replacement answer instead of
+            // regenerating against a stale freeze.
+            snapshot = ISContextLedger.shared.refresh(
+                scope: infoSession, userText: turnText, index: contextIndex,
+                block: candidate, resolution: candidateResolution)
+            refreshedFrozen = true
         }
         perfMark("freeze")
         let context = snapshot.block
