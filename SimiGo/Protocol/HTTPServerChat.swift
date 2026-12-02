@@ -1125,8 +1125,11 @@ extension HTTPServer {
     /// 键是 `sha256(role + 0x1e + sha256(text))`：客户端重发同一元素字节不变，
     /// 键与摘要都不变，所以替换本身就是前缀稳定的一部分，而不是它的例外。
     ///
-    /// 问句与 system 永不改写（它们是锚点和稳定前缀）；当前问句之后一个元素
-    /// 都不碰。短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
+    /// 问句与 system 永不改写（它们是锚点和稳定前缀）。当前问句之后的腿按
+    /// 「见过才换」处理（owner 2026-12-03）：一条结果第一次进来必须是生字节
+    /// ——模型要读它才知道下一步做什么；它第二次随数组进来时上一轮已经算过
+    /// 摘要，才换成摘要。于是每条腿恰好被读一次生的、之后一直被读摘要。
+    /// 短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
     static func elementKey(role: String, textSHA256: String) -> String {
         TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA256)
     }
@@ -1215,6 +1218,13 @@ extension HTTPServer {
         // 「本请求里真有的键」清一遍，并把消失量作为实测读数写进 trace——
         // 这就是「多轮工具调用结束时 prompt 是否突变」的探针，不是判据。
         let liveKeys = Self.elementKeys(in: original)
+        // 摘要表在「登记本请求的腿」之前读一次（owner 2026-12-03）。
+        //
+        // 登记会顺带把这批腿的机械摘要写进去，所以登记之后再读，就分不出
+        // 「这条腿上一请求就在」和「这条腿这一请求才来」——那是「见过才换」
+        // 的唯一依据。快照必须先取：快照里有的，说明上一请求已经把生字节
+        // 送过一遍，可以换；快照里没有的，这一请求原样发出去，只登记。
+        let knownAtEntry = try db.elementDigests(sessionID: sessionID)
         // 腿先登记（不折叠也登记）：这一请求里有哪些工具调用与结果、各自属于
         // 哪次调用、结果正文的 sha 是什么。登记不改变发出去的字节。
         let legs = Self.elementLegs(in: original)
@@ -1272,7 +1282,10 @@ extension HTTPServer {
             emitShape(replaced: 0)
             return nil
         }
-        var known = try db.elementDigests(sessionID: sessionID)
+        // 折叠区间内的元素不受「见过才换」限制：它们在自己的那一轮已经以生
+        // 字节送达过，所以这里能算就直接换。表里的摘要优先（它才是上一请求
+        // 真正发出去的那串字节），本次新算的摘要只用于本请求里首次出现的元素。
+        var known = knownAtEntry
         knownCount = known.count
         var fresh: [(key: String, role: String, textSHA256: String,
                      digest: String, bytesIn: Int, bytesOut: Int)] = []
@@ -1281,6 +1294,10 @@ extension HTTPServer {
         var replaced = 0
         var bytesIn = 0
         var bytesOut = 0
+        var legElements = 0
+        var legsReplaced = 0
+        var legsBytesIn = 0
+        var legsBytesOut = 0
         for index in start..<end {
             guard let role = original[index].object?["role"]?.string,
                   role == "assistant" || role == "tool" else { continue }
@@ -1315,6 +1332,45 @@ extension HTTPServer {
         if !fresh.isEmpty {
             try? db.storeElementDigests(sessionID: sessionID, rows: fresh)
         }
+        // 当前问句之后的腿（owner 2026-12-03：这是大头的生字节）。
+        //
+        // 与折叠区间同一套键、同一张易失表，只多一条时序判据：上一请求已经
+        // 有这条摘要才换。没见过的这一轮原样进数组，并把它的摘要算好存下，
+        // 下一请求它就在 `knownAtEntry` 里了。于是前缀里除了新生的那几条腿，
+        // 其余每个字节都与上一请求相同。
+        var tailFresh: [(key: String, role: String, textSHA256: String,
+                         digest: String, bytesIn: Int, bytesOut: Int)] = []
+        for index in end..<original.count {
+            guard let role = original[index].object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = original[index].object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            legElements += 1
+            let textSHA = TurnDigestText.sourceSHA256(text)
+            let key = Self.elementKey(role: role, textSHA256: textSHA)
+            guard let digest = knownAtEntry[key] else {
+                let digest = TurnDigestText.elementDigest(role: role, text: text)
+                if !digest.isEmpty {
+                    tailFresh.append(
+                        (key, role, textSHA, digest, text.count, digest.count))
+                }
+                continue
+            }
+            guard (out[index].object?["content"]?.messageText ?? "") == text,
+                  !digest.isEmpty, digest != text,
+                  let rewritten = Self.substitutingElementText(out[index], with: digest)
+            else { continue }
+            out[index] = rewritten
+            replaced += 1
+            legsReplaced += 1
+            bytesIn += text.count
+            bytesOut += digest.count
+            legsBytesIn += text.count
+            legsBytesOut += digest.count
+        }
+        if !tailFresh.isEmpty {
+            try? db.storeElementDigests(sessionID: sessionID, rows: tailFresh)
+        }
         guard replaced > 0 else {
             // 一个都没换也要说出来（本文件既有的口径：no more silent nil）。
             // 否则读日志的人只看到 gate 落到下一条路径，分不清「没有可折的元素」
@@ -1323,6 +1379,7 @@ extension HTTPServer {
             RuntimeTraceLogger.shared.trace(
                 "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " elements=\(elements) replaced=0"
+                    + " legs=\(legElements) legs_replaced=0"
                     + " reason=no_foldable_element action=keep_client_bytes")
             return nil
         }
@@ -1331,6 +1388,15 @@ extension HTTPServer {
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)")
+        // 腿单独一行：这是「本轮工具轮的结论进了 prompt、原文没进」的实测读数，
+        // 与历史段的替换分开记，读的人不必自己相减。
+        if legElements > 0 {
+            RuntimeTraceLogger.shared.trace(
+                "[LEG_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
+                    + " legs=\(legElements) replaced=\(legsReplaced)"
+                    + " fresh=\(tailFresh.count)"
+                    + " bytes_in=\(legsBytesIn) bytes_out=\(legsBytesOut)")
+        }
         // 前缀稳定性的读数不能因为换了替换口径就消失：这里给出与
         // `DIGEST_SPAN` 同一含义的两个哈希。prefix 段是客户端字节原样，
         // 连续请求必须同 sha；body 段是本请求改写后的结果，元素摘要确定，

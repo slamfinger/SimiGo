@@ -291,6 +291,50 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             legs.first { $0.kind == "tool_result" }?.bytesIn, "工具结果正文".count)
     }
 
+    /// 当前问句之后的腿：第一次生字节，第二次起换摘要（owner 2026-12-03）。
+    ///
+    /// 这是产品里真正的生字节大头。实测一条 codex 请求 185 个元素里 87 条腿
+    /// 占 86% 字符，且全在当前问句之后，折叠区间一条都盖不到。时序判据只有
+    /// 一条：上一请求表里已经有这条摘要才换——模型必须先读到生字节，才知道
+    /// 下一步做什么。换了以后前缀里除新生那几条腿，其余字节与上一请求相同。
+    func testLegBehindTheQuestionIsReplacedOnlyOnceItsDigestIsKnown() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "leg-tail-\(UUID().uuidString)"
+        let reading = String(repeating: "读数行\n", count: 400)
+        let array: [JSONValue] = [
+            .object(["role": .string("user"), "content": .string("问一")]),
+            .object(["role": .string("user"), "content": .string("问二")]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_9"),
+                "content": .string(reading),
+            ]),
+        ]
+        // 第一次：腿在问句之后、表里没有它 → 原字节进数组，摘要只算不换。
+        let first = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: array, messages: array, needIndex: 1)
+        XCTAssertNil(first, "第一次必须发原字节，否则模型永远读不到工具输出")
+        XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
+                       "算过的摘要要落在易失表里")
+
+        // 第二次：同一只腿又随数组回来，摘要已在表里 → 换。
+        let second = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: array, messages: array, needIndex: 1)
+        let out = try XCTUnwrap(second)
+        XCTAssertEqual(out.count, array.count, "替换不改数组形状")
+        XCTAssertEqual(out[0], array[0], "问句一个字节都不动")
+        XCTAssertEqual(out[1], array[1], "问句一个字节都不动")
+        let replacedText = try XCTUnwrap(out[2].object?["content"]?.string)
+        XCTAssertNotEqual(replacedText, reading)
+        XCTAssertTrue(replacedText.hasPrefix("[元素摘要·tool"),
+                      "换进去的是摘要，不是原文的另一种截断写法")
+        XCTAssertLessThan(replacedText.count, reading.count)
+    }
+
     /// 数组里没有历史（压缩/中断后回原窗口的样子）时，摘要也按数组回收。
     ///
     /// 这条路径以前一个都不删：元素路径才 prune，而压缩后的请求根本走不到
