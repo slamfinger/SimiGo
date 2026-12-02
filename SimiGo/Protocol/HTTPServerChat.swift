@@ -3709,6 +3709,10 @@ extension HTTPServer {
         )
     }
 
+    /// Fields SimiGo actually reads or maps — not an admission list. Anything
+    /// outside it is traced and ignored, never refused: the same door that
+    /// killed a codex Responses turn over `text` (2026-12-02 17:24:51) sat here
+    /// for the chat wire, where ZCode/Qoder would hit it next.
     private static let supportedChatFields: Set<String> = [
         "model", "messages", "tools", "tool_choice", "stream", "stream_options",
         "agent_id", "agent", "session_id", "conversation_id", "thread_id", "threadId",
@@ -3726,10 +3730,6 @@ extension HTTPServer {
     static func chatPayloadError(
         in json: [String: Any], providerRoute: Bool = false
     ) -> String {
-        let unsupported = unsupportedChatFields(in: json)
-        if !unsupported.isEmpty {
-            return "Unsupported chat fields: \(unsupported.joined(separator: ", "))"
-        }
         if !chatAdvisoryFieldsSupported(in: json, providerRoute: providerRoute) {
             return "Unsupported chat advisory field values"
         }
@@ -3810,9 +3810,15 @@ extension HTTPServer {
         IngressNormalization?
     )? {
         let providerRoute = (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")
-        guard Self.unsupportedChatFields(in: json).isEmpty,
-              Self.chatAdvisoryFieldsSupported(
-                  in: json, providerRoute: providerRoute) else { return nil }
+        guard Self.chatAdvisoryFieldsSupported(
+            in: json, providerRoute: providerRoute) else { return nil }
+        // 护栏，不是门：不认的字段说出来再忽略（Responses 侧同一条）。
+        let extraChatFields = Self.unsupportedChatFields(in: json)
+        if !extraChatFields.isEmpty {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] chat_extra_fields ignored=\(extraChatFields) "
+                    + "route=\(requestedModelID(from: json) ?? modelId)")
+        }
         if json["stream_options"] != nil {
             guard json["stream"] as? Bool == true,
                   let options = json["stream_options"] as? [String: Any],
