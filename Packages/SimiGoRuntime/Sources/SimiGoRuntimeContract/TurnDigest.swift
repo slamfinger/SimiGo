@@ -216,9 +216,12 @@ public enum TurnDigestText {
     /// 「一轮的答案」，按问句折段折不掉它（实测 qoder 3 问 → 11 条账、7 条
     /// 摘要为空、covered 永远追不上 ledger）；按元素折，账与摘要一一对应。
     ///
-    /// 保留头尾：工具读数的结论通常在开头几行或结尾的收尾行，中段是明细。
     /// 短元素原样返回——换与不换字节相同，不做无收益的改写。同输入恒同输出，
     /// 这是渲染前缀字节稳定的前提。
+    ///
+    /// 2026-12-03 起工具腿改走 `MechanicalDigest`（v2）：分段、分类、按证据
+    /// 与结论选段，每行带原文行号坐标；头尾截断降为「形状认不出」时的兜底。
+    /// 结论不进摘要的规则不变——assistant 分支原样保留。
     ///
     /// assistant 元素默认不折（阈值 4000）：折掉的字节买不回结论。真实 qoder
     /// 快照的分项是 tool 38959B / 腿内叙述 3590B / 最终答复 1258B——只折工具
@@ -227,16 +230,14 @@ public enum TurnDigestText {
     public static func elementDigest(role: String, text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let head: Int
-        let tail: Int
-        switch role {
-        case "tool": head = 900; tail = 240
-        default: head = 3000; tail = 900
+        if role == "tool" {
+            let digest = MechanicalDigest.toolDigest(trimmed)
+            return digest.count < trimmed.count ? digest : trimmed
         }
-        // 头 + 尾 + 一行标记还不够便宜时不折：省下的字节抵不过一次改写。
-        // assistant 另有一条更硬的下限：结论正文不进摘要。
-        let floor = role == "tool" ? head + tail + 120 : 4000
-        guard trimmed.count > floor else { return trimmed }
+        // assistant：结论正文不进摘要。只有超过 4000 字的文档级答案才折。
+        let head = 3000
+        let tail = 900
+        guard trimmed.count > 4000 else { return trimmed }
         let headText = String(trimmed.prefix(head))
         let tailText = String(trimmed.suffix(tail))
         let omitted = trimmed.count - headText.count - tailText.count
