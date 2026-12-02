@@ -8,8 +8,9 @@ public enum AppKey: String, CaseIterable, Sendable {
     case llamaModelPath = "LLaMAModelPath"
     case backendSelection = "BackendSelection"
     case cloudAPIProfile = "CloudAPIProfile"
-    /// 云端上游的声明列表：每条一个 `cloud:<名称>` 路由。单条的老键
-    /// `cloudAPIProfile` 仍被读取（迁移），但新写入只落到这里。
+    /// 云端上游的声明列表：每条一个云端路由，id 就是供应商的模型名本身
+    /// （2026-12-02 起不再加 `cloud:` 前缀）。单条的老键 `cloudAPIProfile`
+    /// 仍被读取（迁移），但新写入只落到这里。
     case cloudAPIProfiles = "CloudAPIProfiles"
     case selectedEngine = "SelectedEngine"
     case llamaCppRoot = "LlamaCppRoot"
@@ -176,7 +177,7 @@ public struct AppConfig: Sendable {
     }
 
     /// 声明给 Agent 的云端上游列表。每条在 `/v1/models` 里就是一个
-    /// `cloud:<model>`；不同 Agent 可以在同一个 SimiGo 上选不同的那条。
+    /// 以模型名为 id 的路由；不同 Agent 可以在同一个 SimiGo 上选不同的那条。
     ///
     /// 老的单条键 `cloudAPIProfile` 只在列表键不存在时读一次（迁移），
     /// 一旦有了列表，读写都只看列表——否则「删掉最后一条」会被迁移复活。

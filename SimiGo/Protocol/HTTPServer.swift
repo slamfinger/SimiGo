@@ -2168,6 +2168,14 @@ public final class HTTPServer: @unchecked Sendable {
             if method == "GET", routePath.hasPrefix("/v1/models/") {
                 return .protected(permission: .informationRead)
             }
+            // MCP 客户端的 OAuth 发现探测（RFC 9728 / RFC 8414）。这些路径本来
+            // 就不存在，该答 404；答 403 LOCALB_ROUTE_UNKNOWN 会被客户端读成
+            // 「鉴权失败」，据此进授权/重试循环。实测 2026-12-02 20:38:54 一轮
+            // 连打 7 条（/.well-known/oauth-protected-resource、/mcp/.well-known/
+            // openid-configuration …）。放行到路由开关，由它如实答 404。
+            if method == "GET", routePath.contains("/.well-known/") {
+                return .open
+            }
             // Fail-closed default: anything not explicitly open or
             // protected is denied. The route switch can still answer 404,
             // but only after this explicit denial has been considered.
@@ -2751,11 +2759,20 @@ public final class HTTPServer: @unchecked Sendable {
     /// Missing model preserves the existing default (the primary/local model).
     /// A malformed or unknown explicit model is rejected instead of silently
     /// executing against whichever backend happens to be primary.
+    ///
+    /// 带废弃 `cloud:` 前缀的旧 id 在这里剥掉再查目录（owner 2026-12-02：云端
+    /// 直接用大模型名），并留痕——老配置不因一次改名就整轮打回。判路由不再看
+    /// 前缀，看 id 里有没有 `/`（见 `ModelRouteID`）。
     func requestedModelID(from json: [String: Any]) -> String? {
         guard json.keys.contains("model") else { return modelId }
         guard let raw = json["model"] as? String else { return nil }
-        let requested = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requested = ModelRouteID.normalize(trimmed)
         guard !requested.isEmpty, availableModelIDs.contains(requested) else { return nil }
+        if requested != trimmed {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] model_alias from=\(trimmed) to=\(requested)")
+        }
         return requested
     }
 

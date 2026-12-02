@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import Combine
 import Synchronization
+import SimiGoRuntimeContract
 import Darwin
 
 // MARK: - Error
@@ -568,7 +569,7 @@ public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
     public let id: String
     public let engine: String
     public let state: String
-    public var isCloud: Bool { id.hasPrefix("cloud:") }
+    public var isCloud: Bool { ModelRouteID.isCloud(id) }
     public var isLoaded: Bool { state == "loaded" }
 }
 
@@ -600,11 +601,12 @@ public final class Service: ObservableObject {
     /// 去哪些目录找模型（换行存的绝对路径）。与"用哪个模型"分开：这里改了
     /// 只是重扫发现列表，不碰正在服务的引擎。
     @Published public private(set) var modelRoots: [String] = []
-    /// `/v1/models` 的本地投影。云端路由在时它也含 `cloud:` 条目。
+    /// `/v1/models` 的本地投影。云端路由在时它也含云端条目——id 就是模型名，
+    /// 本地条目是 `org/name`，靠有没有 `/` 分家（`ModelRouteID`）。
     @Published public private(set) var modelChoices: [ModelCatalogChoice] = []
     @Published public var selectedModelChoiceID = ""
     /// 声明过的云端上游（面板里那一列）。每条在 `/v1/models` 里是一个
-    /// `cloud:<model>`；这里只是同一份声明的可观察副本。
+    /// 以模型名为 id 的路由；这里只是同一份声明的可观察副本。
     @Published public private(set) var cloudAPIProfiles: [CloudAPIProfile] = []
     /// 每条声明实际可选到的模型：探测得到的清单；探测不可用时就是手工兜底
     /// 的那一个。面板照它显示「探测到 N 个」，Agent 只认路由表里的 id。
@@ -686,7 +688,7 @@ public final class Service: ObservableObject {
     /// Rebuild the Cloud API routes without replacing the active listener or
     /// unloading a local model. Runtime HTTPServers read this registry live.
     ///
-    /// 列表里的每一条声明就是一个 `cloud:<model>`；缺 Key 的那条被跳过并记
+    /// 列表里的每一条声明就是一个以模型名为 id 的路由；缺 Key 的那条被跳过并记
     /// 一条日志，其余照常上线——一份 Key 没读到不该让整张表变空。
     public func refreshCloudAPIProvider() {
         cloudRouteGeneration += 1
@@ -1107,7 +1109,7 @@ public final class Service: ObservableObject {
     public func chooseModel(id: String) async {
         guard !id.isEmpty else { return }
         selectedModelChoiceID = id
-        if id.hasPrefix("cloud:") {
+        if ModelRouteID.isCloud(id) {
             backendSelection = .cloudAPI
             if !isRunning { await startCloudAPI() }
             await refreshModelChoices()

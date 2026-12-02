@@ -80,15 +80,23 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
         trace(message)
     }
 
-    /// trace 内长标识的统一压缩口径：一律 6 字符，与 `[LC] r=/s=` 同源
-    /// （`req-` 前缀先剥掉，保证与 Lifecycle 的短 id 逐字节一致）。
+    /// trace 内长标识的统一压缩口径。全仓只此一份：Lifecycle 的 `[LC] r=/s=`、
+    /// 工具治理行都走这里，短 id 才能逐字节互相对上。
+    ///
+    /// 为什么不是 6：会话/请求 id 是 UUIDv7，**头 48 位就是毫秒时间戳**。取 6 个
+    /// 十六进制字符等于只留时间戳的高 24 位，一格 ≈ 4.66 小时——同一个下午开的
+    /// 两个窗口短 id 完全相同，读日志的人把它们当成同一个会话（2026-12-02 实际
+    /// 发生过）。12 字符覆盖到毫秒位，跨窗口不再撞。
+    static let shortIDLength = 12
+
     /// 只做展示截断，不参与任何判定（不可回读）。
     static func short(_ id: String) -> String {
         var value = id
         for prefix in ["req-", "info-"] where value.hasPrefix(prefix) {
             value = String(value.dropFirst(prefix.count))
         }
-        return value.count > 6 ? String(value.prefix(6)) : value
+        return value.count > shortIDLength
+            ? String(value.prefix(shortIDLength)) : value
     }
 
     /// Compatibility path for the external llama.cpp stdout/stderr pipe.

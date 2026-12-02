@@ -123,14 +123,19 @@ final class TurnDigestAttributionTests: XCTestCase {
         return (question, answer)
     }
 
-    /// owner 2026-12-01：摘要只有机械档。这里守的是归属仍按来源路线记，
-    /// 而 lane 恒为 mechanical——不再有「模型档 / 机械档」两条路可比。
+    /// owner 2026-12-01：摘要只有机械档。这里守的是归属仍照抄那一轮回答的模型
+    /// id，而 lane 恒为 mechanical——不再有「模型档 / 机械档」两条路可比。
+    ///
+    /// owner 2026-12-02：归属不再合成 `local:` / `cloud:` 前缀。云端就是模型名，
+    /// 本地是 HF 的 `org/name`，形状本身即路由判据；旧行的 `cloud:` 前缀在读出
+    /// 时剥掉，新旧行落在同一种写法上。
     func testDigestLaneIsMechanicalAndSourceRouteStillFollowsTheTurn() async throws {
         let session = "digest-attribution"
 
         // 第一轮：本地模型跑出来的轮。
         let first = try seedTurn(
-            session: session, turn: 1, requestID: "r1", model: "ornith-35b")
+            session: session, turn: 1, requestID: "r1",
+            model: "mlx-community/Ornith-1.5-35B-A3B-MLX-4bit")
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 1,
             question: first.question, answer: first.answer)
@@ -140,7 +145,7 @@ final class TurnDigestAttributionTests: XCTestCase {
 
         // 第二轮：云端路由的轮。
         let second = try seedTurn(
-            session: session, turn: 2, requestID: "r2", model: "cloud:gpt-5")
+            session: session, turn: 2, requestID: "r2", model: "gpt-5")
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 2,
             question: second.question, answer: second.answer)
@@ -148,14 +153,34 @@ final class TurnDigestAttributionTests: XCTestCase {
         XCTAssertTrue(drained, "drain 必须自行排空")
         XCTAssertEqual(Stub.hits, 0, "云路由的轮也不调模型：摘要是机械的")
 
+        // 第三轮：改名之前落库的旧行，model 里还带着废弃的 `cloud:` 前缀。
+        let third = try seedTurn(
+            session: session, turn: 3, requestID: "r3", model: "cloud:gpt-6-luna")
+        TurnDigestScheduler.schedule(
+            sessionID: session, turnIndex: 3,
+            question: third.question, answer: third.answer)
+        drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        XCTAssertTrue(drained, "drain 必须自行排空")
+
         let db = try openDatabase()
         defer { db.close() }
         let mechanical = try XCTUnwrap(db.turnDigest(sessionID: session, turnIndex: 1))
         let model = try XCTUnwrap(db.turnDigest(sessionID: session, turnIndex: 2))
+        let legacy = try XCTUnwrap(db.turnDigest(sessionID: session, turnIndex: 3))
         XCTAssertEqual(mechanical.lane, "mechanical")
-        XCTAssertEqual(mechanical.sourceRoute, "local:ornith-35b")
+        XCTAssertEqual(
+            mechanical.sourceRoute, "mlx-community/Ornith-1.5-35B-A3B-MLX-4bit",
+            "本地轮的归属就是 org/name，不加前缀")
         XCTAssertEqual(model.lane, "mechanical")
-        XCTAssertEqual(model.sourceRoute, "cloud:gpt-5")
+        XCTAssertEqual(model.sourceRoute, "gpt-5", "云端轮的归属就是模型名")
+        XCTAssertEqual(
+            legacy.sourceRoute, "gpt-6-luna",
+            "旧行的 cloud: 前缀在读出时剥掉，不与新行分家")
         XCTAssertNotEqual(mechanical.sourceRoute, model.sourceRoute)
+        // 生成者那一列不是路由：它是「本机机械档生成的」，不得冒充成模型 id。
+        XCTAssertEqual(mechanical.model, TurnDigestScheduler.model)
+        XCTAssertFalse(
+            (mechanical.model ?? "").contains(":"),
+            "生成者列不再合成 local:/cloud: 前缀（旧写法产出过 local:local）")
     }
 }

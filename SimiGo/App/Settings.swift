@@ -636,7 +636,7 @@ struct Settings: View {
     private var settingsSection: some View {
         sectionBox("Cloud API") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Key 只保存在 SimiGo 的 Keychain 里，Agent 看不到它。SimiGo 用这把 Key 探测供应商的模型清单，把探测到的每一条声明成 cloud:<模型名>；Agent 只连 SimiGo、只认这里出来的 id。不同 Agent 可以各选各的（云端或本地）；这里增删不改动正在服务的本地模型。")
+                Text("Key 只保存在 SimiGo 的 Keychain 里，Agent 看不到它。SimiGo 用这把 Key 探测供应商的模型清单，把探测到的每一条按模型名本身列进模型表；Agent 只连 SimiGo、只认这里出来的 id（云端是模型名，本地是 org/name）。不同 Agent 可以各选各的（云端或本地）；这里增删不改动正在服务的本地模型。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -1308,7 +1308,7 @@ struct Settings: View {
         if models.isEmpty {
             list = profile.model.isEmpty ? "尚未探测到模型" : "兜底 \(profile.model)"
         } else {
-            list = models.map { "cloud:\($0)" }.joined(separator: "、")
+            list = models.joined(separator: "、")
         }
         return "\(list) · \(profile.baseURL)"
     }
@@ -1338,7 +1338,7 @@ struct Settings: View {
             svc.reloadCloudProfiles()
             cloudAPIKey = ""
             cloudAPICredentialSaved = false
-            cloudAPIStatus = "Key 已从 macOS Keychain 删除；这条 cloud: 路由已下线。"
+            cloudAPIStatus = "Key 已从 macOS Keychain 删除；这条声明的云端路由已下线。"
         } catch {
             cloudAPIStatus = "删除 Key 失败：\(error.localizedDescription)"
         }

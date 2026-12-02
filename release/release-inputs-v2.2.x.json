@@ -625,6 +625,10 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelDiscovery.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelRouteID.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelRouteID.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/NativeDeclarativeResultContract.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/NativeDeclarativeResultContract.swift"
     },
@@ -1315,6 +1319,10 @@
     {
       "path": "SimiGoTests/DigestPrefixSubstitutionTests.swift",
       "output": "SimiGoTests/DigestPrefixSubstitutionTests.swift"
+    },
+    {
+      "path": "SimiGoTests/ElementDigestYieldTests.swift",
+      "output": "SimiGoTests/ElementDigestYieldTests.swift"
     },
     {
       "path": "SimiGoTests/EngineIdentityLedgerRealMachineTests.swift",

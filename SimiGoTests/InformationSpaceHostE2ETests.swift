@@ -351,8 +351,18 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             "0",
             "a failure never fabricates a settlement")
 
-        // (7) No model generation path: the inference route refuses inside
-        // the host, and nothing new is settled.
+        // (7) No model generation path: the inference route refuses, and
+        // nothing new is settled. Two doors, both honest:
+        //
+        // (7a) A model this host has never heard of is refused at admission
+        // (`parseChatParams` returns nil for an unknown explicit model) — the
+        // request never reaches the generate handler, so it adds no rows at
+        // all. This is the door the original version of this test walked into
+        // while still asserting the handler's wording; it has been dead since
+        // #381 and CI never ran it (only the MCP-refusal case is listed).
+        //
+        // (7b) The host's own pseudo id IS in the catalog, so it reaches the
+        // handler and gets the handler's explicit refusal.
         //
         // Two row classes live in `settlements`: a RESULT settlement
         // (`validation_status='VALID'`, produced by a model) and a DERIVED
@@ -367,10 +377,32 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             Int(try rawText(
                 dbURL,
                 "SELECT COUNT(*) FROM settlements WHERE validation_status='IS_RETRIEVAL';")))
-        let chatResponse = sendJSON(
+
+        let unknownModelResponse = sendJSON(
             port: port, path: "/v1/chat/completions",
             payload: [
                 "model": modelIdentity,
+                "messages": [["role": "user", "content": "hello"]],
+            ])
+        let unknownModelText = String(
+            decoding: unknownModelResponse ?? Data(), as: UTF8.self)
+        XCTAssertTrue(
+            unknownModelText.contains("400"),
+            "an unknown explicit model is refused at admission: \(unknownModelText)")
+        XCTAssertFalse(
+            unknownModelText.contains("\"choices\""),
+            "the model-free host must not fabricate a completion: \(unknownModelText)")
+        XCTAssertEqual(
+            try rawText(
+                dbURL,
+                "SELECT COUNT(*) FROM settlements WHERE validation_status='IS_RETRIEVAL';"),
+            String(retrievalRowsBefore),
+            "a request refused at admission resolves no IS demand")
+
+        let chatResponse = sendJSON(
+            port: port, path: "/v1/chat/completions",
+            payload: [
+                "model": "simigo-information-space",
                 "messages": [["role": "user", "content": "hello"]],
             ])
         let chatText = String(
@@ -379,7 +411,7 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             chatText.contains("\"choices\""),
             "the model-free host must not fabricate a completion: \(chatText)")
         XCTAssertTrue(
-            chatText.contains("不提供模型推理"),
+            chatText.contains("没有路由"),
             "expected the host's explicit refusal, got: \(chatText)")
         XCTAssertEqual(
             try rawText(
@@ -438,11 +470,14 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             claim: claim)
         db.close()
 
+        // 这三行原来是 `\\r\\n`（字面反斜杠+r），发出去的是一段永远不结束的
+        // 畸形请求，服务端等到客户端超时——自 #381 起这个用例就没通过过，而 CI
+        // 的清单里没有它，所以一直没人看见。转义写回真的 CRLF。
         let response = sendRequest(
             port: port, spkiHex: nil,
-            request: "GET /v1/simigo/brief?section=1 HTTP/1.1\\r\\n"
-                + "Host: 127.0.0.1:\\(port)\\r\\n"
-                + "Connection: close\\r\\n\\r\\n")
+            request: "GET /v1/simigo/brief?section=1 HTTP/1.1\r\n"
+                + "Host: 127.0.0.1:\(port)\r\n"
+                + "Connection: close\r\n\r\n")
         XCTAssertTrue(
             try XCTUnwrap(statusLine(of: response)).contains(" 200 "))
         let json = try XCTUnwrap(jsonBody(of: response))
@@ -453,7 +488,7 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
         XCTAssertEqual(sections[0]["label"] as? String, "一")
         XCTAssertEqual(
             sections[0]["text"] as? String,
-            "════════ 一、基础事实 ════════\\nbrief-section-exact-read-marker\\n")
+            "════════ 一、基础事实 ════════\nbrief-section-exact-read-marker\n")
         XCTAssertFalse((json["note_id"] as? String ?? "").isEmpty)
         XCTAssertEqual(json["scope"] as? String, ESISDatabase.ownerNamespace)
 

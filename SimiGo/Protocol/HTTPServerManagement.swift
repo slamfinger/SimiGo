@@ -1454,8 +1454,10 @@ extension HTTPServer {
             )
 
         case ("GET", let path) where path.hasPrefix("/v1/models/"):
-            // 按路径解码再比：客户端多半会把 `cloud:` 里的冒号编成 `%3A`
-            //（`.urlPathAllowed` 就编），照字面比会得到「Unknown model」。
+            // 按路径解码再比：id 里的分隔符客户端可能编也可能不编——旧写法
+            // `cloud:<模型名>` 的冒号会被 `.urlPathAllowed` 编成 `%3A`，本地
+            // `org/name` 的斜杠有的客户端原样发、有的编成 `%2F`。照字面比会
+            // 得到「Unknown model」，所以先解码再取整段。
             let rawID = String(path.dropFirst("/v1/models/".count))
             let requestedID = rawID.removingPercentEncoding ?? rawID
             let entry = requestedID == modelId

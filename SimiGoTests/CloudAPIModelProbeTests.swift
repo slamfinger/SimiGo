@@ -103,12 +103,12 @@ final class CloudAPIModelProbeTests: XCTestCase {
         ])
 
         XCTAssertEqual(routes.modelIDs, [
-            "cloud:fallback-model", "cloud:model-a", "cloud:model-b",
+            "fallback-model", "model-a", "model-b",
         ])
         XCTAssertEqual(routes.modelEntries.count, 3)
-        XCTAssertEqual(routes.defaultModelID, "cloud:fallback-model")
-        XCTAssertTrue(routes.contains(modelID: "cloud:model-a"))
-        XCTAssertTrue(routes.contains(modelID: "cloud:model-b"))
+        XCTAssertEqual(routes.defaultModelID, "fallback-model")
+        XCTAssertTrue(routes.contains(modelID: "model-a"))
+        XCTAssertTrue(routes.contains(modelID: "model-b"))
     }
 
     /// 探测成功时不能因为 profile 里没填模型就起不来；`model` 只是兜底。
@@ -119,7 +119,7 @@ final class CloudAPIModelProbeTests: XCTestCase {
             model: "")
         let provider = try CloudAPIGenerationProvider(
             profile: profile, apiKey: "test-key", model: "probed-model")
-        XCTAssertEqual(provider.routeModelID, "cloud:probed-model")
+        XCTAssertEqual(provider.routeModelID, "probed-model")
         XCTAssertEqual(provider.providerModelID, "probed-model")
 
         XCTAssertThrowsError(
