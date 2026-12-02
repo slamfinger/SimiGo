@@ -698,13 +698,57 @@ try bind(prevStmt, 1, rootID)
     private func headLooksBinary(
         rootDirectoryFD: Int32, relativePath: String
     ) -> Bool {
-        guard let head = try? readRootFileNoFollow(
-            rootDirectoryFD: rootDirectoryFD, relativePath: relativePath,
-            maximumBytes: 512, tailBytes: nil, maximumTotalBytesRead: 512,
-            retainDescriptorForFinalCheck: false),
-            let data = head.data, !data.isEmpty
+        guard let data = readRootFileHead(
+            rootDirectoryFD: rootDirectoryFD, relativePath: relativePath, count: 512),
+            !data.isEmpty
         else { return false }
         return data.withUnsafeBytes { memchr($0.baseAddress, 0, $0.count) != nil }
+    }
+
+    /// First `count` bytes of a source, read through the pinned root descriptor.
+    ///
+    /// Deliberately not `readRootFileNoFollow`: that helper answers "which bytes
+    /// do we index" and returns `data: nil` for a file above `maximumBytes` when
+    /// no tail is requested — exactly the case this sniff exists for. Using it
+    /// here silently made the head sniff a no-op for every file above the cap.
+    /// This read carries no digest, no window and no verification; the settle
+    /// path owns those. A failure returns nil and the caller keeps its previous
+    /// judgement rather than turning a sniff into an authority.
+    private func readRootFileHead(
+        rootDirectoryFD: Int32, relativePath: String, count: Int
+    ) -> Data? {
+        guard count > 0 else { return nil }
+        let components = relativePath.split(
+            separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
+        else { return nil }
+        var parentFD = Darwin.dup(rootDirectoryFD)
+        guard parentFD >= 0 else { return nil }
+        for component in components.dropLast() {
+            let next = String(component).withCString {
+                Darwin.openat(
+                    parentFD, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            }
+            Darwin.close(parentFD)
+            guard next >= 0 else { return nil }
+            parentFD = next
+        }
+        let leaf = String(components[components.count - 1])
+        let fileFD = leaf.withCString {
+            Darwin.openat(
+                parentFD, $0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        }
+        Darwin.close(parentFD)
+        guard fileFD >= 0 else { return nil }
+        defer { Darwin.close(fileFD) }
+        var buffer = [UInt8](repeating: 0, count: count)
+        let amount = buffer.withUnsafeMutableBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return -1 }
+            return Darwin.pread(fileFD, base, count, 0)
+        }
+        guard amount > 0 else { return nil }
+        return Data(buffer.prefix(amount))
     }
 
     func readRootFileNoFollow(

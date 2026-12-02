@@ -1327,7 +1327,9 @@ public struct InformationLoop {
             guard let first = keyword.first, keyword.count <= bytes.count else { continue }
             let last = start + bytes.count - keyword.count
             var cursor = start
-            while cursor <= last, best.map({ cursor < $0 }) ?? true {
+            while cursor <= last {
+                // Already have an earlier match: nothing to the right can win.
+                if let best, cursor >= best { break }
                 if Self.foldedASCII(bytes[cursor]) == first {
                     var probe = cursor + 1
                     var matched = 1
@@ -1367,7 +1369,8 @@ public struct InformationLoop {
             guard let first = keyword.first, keyword.count <= count else { continue }
             let last = count - keyword.count
             var cursor = 0
-            while cursor <= last, best.map({ cursor < $0 }) ?? true {
+            while cursor <= last {
+                if let best, cursor >= best { break }
                 if Self.foldedASCII(base[cursor]) == first {
                     var matched = 1
                     while matched < keyword.count,
