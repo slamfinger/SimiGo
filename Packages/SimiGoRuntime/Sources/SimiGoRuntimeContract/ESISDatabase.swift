@@ -2814,12 +2814,26 @@ public final class ESISDatabase {
             }
         }
 
-        // The declared head and the applied head must agree. A migration gate
-        // that was written but never reached, or a version bumped in the
-        // constant but not in a gate, otherwise shows up as a store that is
-        // simply one version behind — quiet, and indistinguishable from an old
-        // file. This turns both directions into a failure at open time.
+        // A store that is *behind* the declared head is an authoring bug: a gate
+        // was written but never reached, and every later request would read a
+        // shape the code does not expect. Keep that loud.
+        //
+        // A store that is *ahead* of the declared head is not a bug — it is the
+        // older binary meeting a newer file. This app is rolled back routinely
+        // (owner keeps the previous .app on disk for exactly that), and the
+        // newer tables are ones the older binary never reads. Failing here turned
+        // a rollback into "every turn answers 503 information_space_unavailable",
+        // which is what happened on 2026-12-03 03:21 when a test run stamped the
+        // production store to v61 under a v60 build. Serve what this binary
+        // knows; the columns it needs are still there.
         let head = try schemaVersion()
+        if head > Self.currentSchemaVersion {
+            FileHandle.standardError.write(Data(
+                ("[ESIS] migration head \(head) is ahead of declared "
+                 + "\(Self.currentSchemaVersion); serving the older shape\n")
+                    .utf8))
+            return
+        }
         guard head == Self.currentSchemaVersion else {
             throw DatabaseError.sql(
                 "migration head \(head) != declared \(Self.currentSchemaVersion)")
