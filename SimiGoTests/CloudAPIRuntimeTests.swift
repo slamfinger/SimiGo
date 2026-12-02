@@ -4,7 +4,9 @@ import XCTest
 @testable import SimiGo
 
 final class CloudAPIRuntimeTests: XCTestCase {
-    func testCloudRouteRegistryPublishesAndRemovesNamespacedModel() throws {
+    /// 云端路由 id 就是供应商的模型名本身（owner 2026-12-02 去掉 `cloud:` 前缀）。
+    /// 不与本地 id 撞车靠的是形状：本地一律是 HF 的 `org/name`，必带 `/`。
+    func testCloudRouteRegistryPublishesAndRemovesBareModelName() throws {
         let profile = CloudAPIProfile(
             name: "OpenAI-compatible",
             baseURL: "https://api.example.com/v1",
@@ -13,14 +15,14 @@ final class CloudAPIRuntimeTests: XCTestCase {
         let routes = CloudAPIRouteRegistry()
 
         XCTAssertTrue(routes.modelEntries.isEmpty)
-        XCTAssertFalse(routes.contains(modelID: "cloud:reasoning-model"))
+        XCTAssertFalse(routes.contains(modelID: "reasoning-model"))
 
         routes.install(provider)
-        XCTAssertEqual(routes.modelIDs, ["cloud:reasoning-model"])
-        XCTAssertEqual(routes.defaultModelID, "cloud:reasoning-model")
-        XCTAssertTrue(routes.contains(modelID: "cloud:reasoning-model"))
+        XCTAssertEqual(routes.modelIDs, ["reasoning-model"])
+        XCTAssertEqual(routes.defaultModelID, "reasoning-model")
+        XCTAssertTrue(routes.contains(modelID: "reasoning-model"))
         let entry = try XCTUnwrap(routes.modelEntries.first)
-        XCTAssertEqual(entry["id"] as? String, "cloud:reasoning-model")
+        XCTAssertEqual(entry["id"] as? String, "reasoning-model")
         let simigo = try XCTUnwrap(entry["simigo"] as? [String: Any])
         XCTAssertEqual(simigo["runtime"] as? String, "cloud_api")
         XCTAssertEqual(simigo["kv_representation"] as? String, "unsupported")
@@ -28,7 +30,7 @@ final class CloudAPIRuntimeTests: XCTestCase {
 
         routes.install(nil)
         XCTAssertTrue(routes.modelEntries.isEmpty)
-        XCTAssertFalse(routes.contains(modelID: "cloud:reasoning-model"))
+        XCTAssertFalse(routes.contains(modelID: "reasoning-model"))
     }
 
     func testCloudCancellationDoesNotFallThroughForLocalRequestIDs() throws {
@@ -81,7 +83,10 @@ final class CloudAPIRuntimeTests: XCTestCase {
         var config = ModelConfig()
         config.temperature = 0.25
         config.topP = 0.8
+        // 客户端真写了上限才转发（owner 2026-12-03 拆门）：requestedMaxTokens
+        // 是「请求里给过」的证据，maxTokens 只是本地推理参数。
         config.maxTokens = 321
+        config.requestedMaxTokens = 321
         config.toolChoice = ToolChoiceSelection(mode: .required)
 
         let messages = [
@@ -137,6 +142,35 @@ final class CloudAPIRuntimeTests: XCTestCase {
         XCTAssertNil(body["min_p"])
         XCTAssertNil(body["repeat_penalty"])
         XCTAssertNil(body["kv_cache"])
+    }
+
+    /// 本地默认上限不许冒充云端预算（owner 2026-12-03 拆门）。
+    ///
+    /// `config.maxTokens` 的 4096 是「本地推理参数」（设置页就把它归在
+    /// MLX/LLaMA.cpp 分组）；以前它被无条件塞进云端 body，上游照着 4096 收尾，
+    /// 客户端收到 `incomplete / max_output_tokens`。请求没写上限就不该发这个
+    /// 字段，供应商按自己的默认走。
+    func testRequestOmitsMaxTokensWhenClientDidNotAsk() throws {
+        let profile = CloudAPIProfile(
+            baseURL: "https://api.example.com/v1",
+            model: "provider-model")
+        var config = ModelConfig()          // maxTokens = 默认 4096
+        XCTAssertNil(config.requestedMaxTokens)
+        let messages = [JSONValue.any(["role": "user", "content": "hello"])]
+
+        let request = try OpenAICompatibleClient.makeRequest(
+            profile: profile,
+            apiKey: "sk-test-cloud-key",
+            messages: messages,
+            tools: nil,
+            config: config)
+        let body = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody))
+                as? [String: Any])
+
+        XCTAssertNil(
+            body["max_tokens"],
+            "客户端没给上限时不得转发本地默认值：\(body["max_tokens"] ?? "nil")")
     }
 
     func testRequestForwardsReasoningEffortDeterministically() throws {

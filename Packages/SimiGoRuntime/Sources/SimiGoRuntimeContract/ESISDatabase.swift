@@ -2626,9 +2626,11 @@ public final class ESISDatabase {
             try transaction {
                 // v56：摘要归属。`lane` 分模型档与机械档——机械档零模型调用，
                 // 生成方式不同，不能和模型档共用同一个 model 值；`source_route`
-                // 记这一轮回答走的是哪条路由（`local:<model>` / `cloud:<model>`），
-                // 会话行的 model 列存的就是请求选中的模型 id。旧行没记过，保持
-                // NULL：补不出来的事不冒充。
+                // 记这一轮回答的模型 id，照抄会话行的 model 列。旧行没记过，
+                // 保持 NULL：补不出来的事不冒充。
+                // （2026-12-02 起不再合成 `local:` / `cloud:` 前缀：云端就是模型
+                // 名，本地是 org/name，带不带 `/` 本身就是路由判据。此前带前缀的
+                // 行原样留着，只追加不改写。）
                 if try !columnExists("turn_digests", "lane") {
                     try rawExec("ALTER TABLE turn_digests ADD COLUMN lane TEXT;")
                 }

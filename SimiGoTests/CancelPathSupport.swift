@@ -353,16 +353,19 @@ enum CancelTrace {
         }
     }
 
-    /// `[PROTOCOL] arrive ... r=<6 hex> ...` — the short request id the cancel
-    /// callback's full `req-<8 hex>` id must agree with.
+    /// `[PROTOCOL] arrive ... r=<short id> ...` — the short request id the
+    /// cancel callback's full `req-<8 hex>` id must agree with.
     static func shortArriveID(of line: String) -> String? {
         guard line.contains("[PROTOCOL] arrive") else { return nil }
         return token("r=", in: line)
     }
 
-    /// `req-1a2b3c4d` -> `1a2b3c` (the trace's short form).
+    /// `req-1a2b3c4d` -> the trace's short form. The length comes from the
+    /// production constant (`RuntimeTraceLogger.shortIDLength`): the trace
+    /// widened past 6 hex because UUIDv7 ids share their first 6 characters
+    /// for ~4.66h, and this helper must agree with what the log prints.
     static func shortID(ofRequestID requestID: String) -> String {
-        String(requestID.dropFirst("req-".count).prefix(6))
+        String(requestID.dropFirst("req-".count).prefix(RuntimeTraceLogger.shortIDLength))
     }
 
     static func token(_ marker: String, in line: String) -> String? {

@@ -132,6 +132,18 @@ enum ModelHubCatalog {
         defer { lock.unlock() }
         if let cache, now.timeIntervalSince(cache.at) < ttl { return cache.scan }
         let scan = build(roots: roots)
+        // 护栏，不是门（owner 2026-12-02 的路由判据是 id 形状：带 `/` 是本地
+        // org/name，不带就是云端模型名）。操作者自选目录里「深度 1」的模型会得到
+        // 一个裸名 id（`ggufs`、`qwen3-8b-q4`），这种 id 按形状会被读成云端路由：
+        // 面板上点它会去启动 Cloud API 而不是本地引擎。这里只留痕，不动发现结果
+        // ——要不要给这类 id 补命名空间是 owner 的裁定，不该由扫描器悄悄决定。
+        let bare = scan.found.map(\.id).filter { !$0.contains("/") }
+        if !bare.isEmpty {
+            RuntimeTraceLogger.shared.trace(
+                "[MODELS] local_ids_without_namespace=\(bare.count)"
+                    + " ids=\(bare.joined(separator: ","))"
+                    + " risk=read_as_cloud_route action=none owner_ruling=pending")
+        }
         cache = (now, scan)
         return scan
     }

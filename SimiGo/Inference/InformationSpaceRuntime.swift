@@ -136,6 +136,10 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         isRunning
     }
 
+    /// 走到这里只有一种情况：请求点名的模型在本宿主没有路由（能加载但没加载的
+    /// 本地模型在调用点就单独报过了）。原文案说「本宿主不提供模型推理」是不诚实
+    /// 的——它天天在转发云端路由；真实原因是这个名字既不在云端声明里，也不是
+    /// 目录里的本地模型。把两条出路都写清楚，客户端不用猜。
     private static func unsupportedGenerate(
         requestId: String,
         agentId: String?,
@@ -148,7 +152,21 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         onToolCall: @escaping @Sendable (ParsedToolCall) -> Void,
         onReasoning: @escaping @Sendable (String) -> Void
     ) async throws -> GenerationResult {
+        let requested = (config.requestedModelID ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let asked: String
+        if requested.isEmpty {
+            asked = "请求没有带模型名，本宿主没有路由可走"
+        } else if requested == ModelRouteID.informationSpace {
+            // 入口对不认的名字一律退回宿主自己的伪 id（HTTPServer.requestedModelID），
+            // 所以这一支既可能是「没点名」，也可能是「点了一个本宿主不认的名字」。
+            asked = "请求点名的模型本宿主不认，没有路由可走"
+        } else {
+            asked = "模型 \(requested) 在本宿主没有路由"
+        }
         throw ServiceError.backendNotAvailable(
-            "信息空间服务宿主不提供模型推理；请启动 MLX 或 llama.cpp 后再调用推理接口")
+            asked + "。云端：填 GET /v1/models 里列出的模型名（设置面板没配 Key 就没有云端条目）；"
+                + "本地：id 是 org/name 形，先 POST /v1/simigo/models/load {\"id\":\"…\"} 加载，"
+                + "等它变成 loaded 再重试。")
     }
 }

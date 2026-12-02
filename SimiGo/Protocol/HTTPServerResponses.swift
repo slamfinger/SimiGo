@@ -2922,7 +2922,7 @@ extension HTTPServer {
         var config = extractConfig(from: json)
         config.reasoningEffort = nil
         if let effort = Self.responsesReasoningEffort(in: json) {
-            if !selectedModelID.hasPrefix("cloud:") {
+            if !ModelRouteID.isCloud(selectedModelID) {
                 config.disableThinking = true
                 Self.traceResponsesReasoning(
                     requested: effort,

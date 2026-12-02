@@ -127,9 +127,15 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
             "stream_options": ["include_usage": true],
             "temperature": config.temperature,
             "top_p": config.topP,
-            "max_tokens": config.maxTokens,
             "presence_penalty": config.presencePenalty,
         ]
+        // 上限只转发客户端真提过的（owner 2026-12-03 拆门）：`config.maxTokens`
+        // 是本地推理参数、默认 4096，塞给云端等于替供应商定预算——上游照着它
+        // 收尾，客户端就收到 incomplete/`max_output_tokens`。不写这个字段，供
+        // 应商按自己的默认走。
+        if let requested = config.requestedMaxTokens {
+            body["max_tokens"] = requested
+        }
         if let effort = config.reasoningEffort {
             body["reasoning_effort"] = effort
         }
@@ -270,6 +276,12 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         let request = try Self.makeRequest(
             profile: profile, apiKey: apiKey,
             messages: messages, tools: tools, config: config)
+        // 出向预算事实：`-` 就是没带（供应商默认）。读日志即可判定这次是
+        // 「客户端要的上限」还是「SimiGo 替它定的」——后者不应再出现。
+        RuntimeTraceLogger.shared.trace(
+            "[CLOUD_REQ] model=\(profile.model)"
+                + " max_tokens=\(config.requestedMaxTokens.map(String.init) ?? "-")"
+                + " effort=\(config.reasoningEffort ?? "-")")
 
         let startedAt = Date()
         let (bytes, response) = try await session.bytes(for: request)
@@ -282,7 +294,7 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
                     requested: effort,
                     applied: "reasoning_effort=\(effort)",
                     disposition: .failed,
-                    route: "cloud:\(profile.model)")
+                    route: profile.model)
             }
             throw Failure.upstreamStatus(http.statusCode)
         }
@@ -416,9 +428,12 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
 }
 
 
-/// A configured Cloud API generation target. The Agent-facing ID is namespaced
-/// (`cloud:<provider-model>`) so it cannot collide with a local checkpoint ID;
-/// requests sent upstream continue to use the provider's exact configured model.
+/// A configured Cloud API generation target. The Agent-facing ID is the
+/// provider's model name itself — no `cloud:` prefix (owner 2026-12-02). It
+/// still cannot collide with a local model ID, and now by construction rather
+/// than by naming: every local ID is a HuggingFace `org/name` path and thus
+/// contains `/`, which a provider model name never does (`ModelRouteID`).
+/// Requests sent upstream continue to use the provider's exact configured model.
 nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     let profile: CloudAPIProfile
     let routeModelID: String
@@ -426,7 +441,7 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     private let client: OpenAICompatibleClient
 
     /// `model` 为空时用 profile 里手工填的那个；探测到的清单里每一条各建一个
-    /// provider，路由 id 因此是 `cloud:<清单里的原名>`。
+    /// provider，路由 id 就是清单里的原名本身。
     init(
         profile: CloudAPIProfile,
         apiKey: String,
@@ -446,7 +461,7 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
             model: trimmedModel)
         try normalized.validate()
         self.profile = normalized
-        self.routeModelID = "cloud:\(trimmedModel)"
+        self.routeModelID = trimmedModel
         self.providerModelID = trimmedModel
         self.displayName = displayName
         self.contextWindow = contextWindow
@@ -509,7 +524,7 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
 /// URLSession task after a profile change.
 nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     private struct State {
-        /// 实际生效的声明，按 `cloud:<model>` 索引。声明几条，`/v1/models`
+        /// 实际生效的声明，按模型名本身索引。声明几条，`/v1/models`
         /// 就多出几条——不同 Agent 可以各选各的。
         var providers: [String: CloudAPIGenerationProvider] = [:]
         var active: [String: CloudAPIGenerationProvider] = [:]

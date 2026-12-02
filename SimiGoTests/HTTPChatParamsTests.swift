@@ -1,27 +1,58 @@
 import XCTest
+import SimiGoRuntimeContract
+
 @testable import SimiGo
 
 final class HTTPChatParamsTests: XCTestCase {
     func testModelSelectorDefaultsLocallyAndAcceptsRegisteredCloudModel() {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
 
         let local = server.parseChatParams([
             "messages": [["role": "user", "content": "local"]],
         ])
-        XCTAssertEqual(local?.5.requestedModelID, "test-model")
+        XCTAssertEqual(local?.5.requestedModelID, "test-org/test-model")
 
         let cloud = server.parseChatParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "messages": [["role": "user", "content": "remote"]],
         ])
-        XCTAssertEqual(cloud?.5.requestedModelID, "cloud:reasoning-model")
+        XCTAssertEqual(cloud?.5.requestedModelID, "reasoning-model")
+    }
+
+    /// 旧配置里还写着 `cloud:<模型名>` 的，入口剥掉前缀照常路由——老配置不因
+    /// 一次改名就整轮打回。判路由看的是 id 里有没有 `/`，不是前缀。
+    func testLegacyCloudPrefixIsNormalizedAndRouteFollowsTheIDShape() {
+        let server = makeServer(additionalModels: {
+            [["id": "reasoning-model", "object": "model"]]
+        })
+
+        let legacy = server.parseChatParams([
+            "model": "cloud:reasoning-model",
+            "messages": [["role": "user", "content": "old config"]],
+        ])
+        XCTAssertEqual(
+            legacy?.5.requestedModelID, "reasoning-model",
+            "废弃前缀在入口剥掉，落到目录里的裸名")
+
+        XCTAssertTrue(ModelRouteID.isCloud("reasoning-model"))
+        XCTAssertTrue(ModelRouteID.isCloud("cloud:reasoning-model"), "旧写法也判云端")
+        XCTAssertFalse(
+            ModelRouteID.isCloud("mlx-community/Ornith-1.5-35B-A3B-MLX-4bit"),
+            "带 / 的是本地 HF org/name")
+        XCTAssertFalse(
+            ModelRouteID.isCloud(ModelRouteID.informationSpace),
+            "信息空间宿主的伪 id 不是模型，两侧都不算")
+        XCTAssertFalse(ModelRouteID.isCloud(""))
+        XCTAssertEqual(
+            ModelRouteID.normalize("  cloud:reasoning-model  "), "reasoning-model")
+        XCTAssertEqual(ModelRouteID.normalize("org/name"), "org/name")
     }
 
     func testUnknownOrMalformedExplicitModelIsRejected() {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
         let messages: [String: Any] = [
             "messages": [["role": "user", "content": "hello"]],
@@ -36,21 +67,21 @@ final class HTTPChatParamsTests: XCTestCase {
 
     func testResponsesModelSelectorUsesCloudRouteButRejectsLocalContinuation() {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
 
         let cloud = server.parseResponsesParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "input": "read the current brief",
         ])
-        XCTAssertEqual(cloud?.config.requestedModelID, "cloud:reasoning-model")
+        XCTAssertEqual(cloud?.config.requestedModelID, "reasoning-model")
 
         XCTAssertNil(server.parseResponsesParams([
             "model": "unknown-cloud-model",
             "input": "must not silently select local",
         ]))
         XCTAssertNil(server.parseResponsesParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "input": "continue local branch",
             "previous_es_state_id": "es-local-only",
         ]))
@@ -58,7 +89,7 @@ final class HTTPChatParamsTests: XCTestCase {
 
     func testResponsesReasoningEffortIsRouteScoped() throws {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
 
         // A local tier is coerced, not refused. Refusing it made every real
@@ -73,7 +104,7 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNil(localHigh.config.reasoningEffort)
 
         let remote = try XCTUnwrap(server.parseResponsesParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "input": "remote high must forward",
             "reasoning": ["effort": "high"],
         ]))
@@ -83,7 +114,7 @@ final class HTTPChatParamsTests: XCTestCase {
         // SimiGo has never seen (codex offers max; other clients offer three),
         // and the provider owns that enum. SimiGo records what it forwarded.
         let passthrough = try XCTUnwrap(server.parseResponsesParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "input": "unknown tier passes through",
             "reasoning": ["effort": "turbo"],
         ]))
@@ -102,38 +133,38 @@ final class HTTPChatParamsTests: XCTestCase {
             requested: "high",
             applied: "reasoning_effort=high",
             disposition: .applied,
-            route: "cloud:reasoning-model")
+            route: "reasoning-model")
         XCTAssertTrue(line.contains("requested=high"))
         XCTAssertTrue(line.contains("applied=reasoning_effort=high"))
         XCTAssertTrue(line.contains("disposition=applied"))
-        XCTAssertTrue(line.contains("route=cloud:reasoning-model"))
+        XCTAssertTrue(line.contains("route=reasoning-model"))
     }
 
     func testCloudModelCannotClaimLocalContinuationAuthority() {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
         XCTAssertTrue(server.requestUsesLocalSnapshotFeatures(
-            ["previous_es_state_id": "es-123"], requestedModelID: "cloud:reasoning-model"))
+            ["previous_es_state_id": "es-123"], requestedModelID: "reasoning-model"))
         XCTAssertTrue(server.requestUsesLocalSnapshotFeatures(
-            ["fork_from_branch": "main"], requestedModelID: "cloud:reasoning-model"))
+            ["fork_from_branch": "main"], requestedModelID: "reasoning-model"))
         XCTAssertFalse(server.requestUsesLocalSnapshotFeatures(
-            [:], requestedModelID: "cloud:reasoning-model"))
+            [:], requestedModelID: "reasoning-model"))
         XCTAssertFalse(server.requestUsesLocalSnapshotFeatures(
-            ["previous_es_state_id": "es-123"], requestedModelID: "test-model"))
+            ["previous_es_state_id": "es-123"], requestedModelID: "test-org/test-model"))
     }
 
     func testNullToolsDoesNotThrowAndParsesAsNil() {
         let server = HTTPServer(
             port: 0,
-            modelId: "test-model",
+            modelId: "test-org/test-model",
             generateHandler: { _, _, _, _, _, _, _, _, _, _ in
                 GenerationResult(text: "", usage: nil, completion: .complete)
             },
             forkBranchHandler: { _, _, _, _ in
                 SessionCacheMetadata(
                     storageKey: "test/main",
-                    modelId: "test-model",
+                    modelId: "test-org/test-model",
                     savedAt: Date(),
                     history: [])
             },
@@ -252,7 +283,7 @@ final class HTTPChatParamsTests: XCTestCase {
     func testZCodeDisabledReasoningProfileRemainsAccepted() {
         let server = makeServer()
         let parsed = server.parseChatParams([
-            "model": "test-model",
+            "model": "test-org/test-model",
             "messages": [["role": "user", "content": "hello"]],
             "thinking": ["type": "disabled"],
             "enable_thinking": false,
@@ -354,7 +385,7 @@ final class HTTPChatParamsTests: XCTestCase {
     func testSupportedChatFieldsRemainAccepted() {
         let server = makeServer()
         let parsed = server.parseChatParams([
-            "model": "test-model",
+            "model": "test-org/test-model",
             "messages": [["role": "user", "content": "hello"]],
             "tools": [["type": "function", "function": ["name": "record_segment"]]],
             "tool_choice": "auto",
@@ -388,8 +419,24 @@ final class HTTPChatParamsTests: XCTestCase {
 
         XCTAssertNotNil(parsed)
         XCTAssertEqual(parsed?.5.maxTokens, 16)
+        // 客户端写过上限才算「请求给了」：云端转发据此决定带不带 max_tokens。
+        XCTAssertEqual(parsed?.5.requestedMaxTokens, 16)
         XCTAssertEqual(parsed?.5.temperature, 0)
         XCTAssertEqual(parsed?.5.topK, 20)
+    }
+
+    /// 请求没写上限时，本地兜底值留在 maxTokens，但不得标记成「请求给了」。
+    func testMissingMaxTokensLeavesNoRequestedBudget() {
+        let server = makeServer()
+        let parsed = server.parseChatParams([
+            "model": "test-org/test-model",
+            "messages": [["role": "user", "content": "hello"]],
+        ])
+
+        XCTAssertNotNil(parsed)
+        XCTAssertNil(
+            parsed?.5.requestedMaxTokens,
+            "没写就是没写：本地兜底不得冒充客户端预算")
     }
 
     func testSessionIDHeaderPreservesQoderSessionIdentity() {
@@ -472,7 +519,7 @@ final class HTTPChatParamsTests: XCTestCase {
 
         for stream in [false, true] {
             let body: [String: Any] = [
-                "model": "test-model",
+                "model": "test-org/test-model",
                 "messages": [["role": "user", "content": "hello"]],
                 "stream": stream,
                 "logprobs": true,
@@ -502,7 +549,7 @@ final class HTTPChatParamsTests: XCTestCase {
 
         for stream in [false, true] {
             let body: [String: Any] = [
-                "model": "test-model",
+                "model": "test-org/test-model",
                 "messages": [["role": "user", "content": "advisory \(UUID().uuidString)"]],
                 "stream": stream,
                 "reasoning_effort": "high",
@@ -519,7 +566,7 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(counter.value, 2)
 
         let unreadable: [String: Any] = [
-            "model": "test-model",
+            "model": "test-org/test-model",
             "messages": [["role": "user", "content": "unreadable"]],
             "reasoning_effort": 3,
         ]
@@ -540,11 +587,11 @@ final class HTTPChatParamsTests: XCTestCase {
     /// 400 "Unsupported chat advisory field values").
     func testChatReasoningEffortIsRouteScoped() throws {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
 
         let remote = try XCTUnwrap(server.parseChatParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "messages": [["role": "user", "content": "remote max must forward"]],
             "reasoning_effort": "max",
             "thinking": ["type": "enabled"],
@@ -553,7 +600,7 @@ final class HTTPChatParamsTests: XCTestCase {
 
         // The provider owns that enum; an unknown tier still passes through.
         let passthrough = try XCTUnwrap(server.parseChatParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "messages": [["role": "user", "content": "unknown tier"]],
             "reasoning_effort": "turbo",
         ]))
@@ -576,11 +623,11 @@ final class HTTPChatParamsTests: XCTestCase {
     /// staying silent.
     func testChatThinkingHintIsAdmittedAndReportedNotForwarded() throws {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
 
         let thinkingOnly = try XCTUnwrap(server.parseChatParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "messages": [["role": "user", "content": "thinking only"]],
             "thinking": ["type": "enabled"],
         ]))
@@ -590,7 +637,7 @@ final class HTTPChatParamsTests: XCTestCase {
             requested: "thinking",
             applied: nil,
             disposition: .unsupported,
-            route: "cloud:reasoning-model")
+            route: "reasoning-model")
         XCTAssertTrue(line.contains("requested=thinking"))
         XCTAssertTrue(line.contains("applied=-"))
         XCTAssertTrue(line.contains("disposition=unsupported"))
@@ -617,7 +664,7 @@ final class HTTPChatParamsTests: XCTestCase {
         let server = makeServer()
 
         let parsed = server.parseResponsesParams([
-            "model": "test-model",
+            "model": "test-org/test-model",
             "input": "hello",
             "instructions": "Be precise.",
             "previous_response_id": NSNull(),
@@ -644,11 +691,12 @@ final class HTTPChatParamsTests: XCTestCase {
     /// 未知字段：报出稳定顺序（留痕用），但不再因此拒收整轮。
     /// 旧判据是 `XCTAssertNil(server.parseResponsesParams(request))`，那正是
     /// 2026-12-02 17:24:51 把一轮真 codex 请求 400 掉的那条门
-    /// （"Unsupported Responses fields: text"，route=cloud:deepseek-v4.1-flash-1017）。
+    /// （"Unsupported Responses fields: text"，route=cloud:deepseek-v4.1-flash-1017，
+    /// 那是去前缀之前的 route 写法）。
     func testResponsesUnknownFieldsAreTracedAndIgnoredNotRefused() {
         let server = makeServer()
         let request: [String: Any] = [
-            "model": "test-model",
+            "model": "test-org/test-model",
             "input": "hello",
             "unsupported_zeta": true,
             "unsupported_alpha": 1,
@@ -665,10 +713,10 @@ final class HTTPChatParamsTests: XCTestCase {
     /// 非 function 工具（custom:apply_patch）按既有判据跳过而非拒收。
     func testResponsesCodexTextFieldOnCloudRouteIsNotRefused() {
         let server = makeServer(additionalModels: {
-            [["id": "cloud:reasoning-model", "object": "model"]]
+            [["id": "reasoning-model", "object": "model"]]
         })
         let parsed = server.parseResponsesParams([
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "input": [[
                 "type": "message", "role": "developer",
                 "content": [["type": "input_text", "text": "Be precise."]],
@@ -855,7 +903,7 @@ final class HTTPChatParamsTests: XCTestCase {
         let server = makeServer(
             port: port,
             additionalModels: {
-                [["id": "cloud:reasoning-model", "object": "model"]]
+                [["id": "reasoning-model", "object": "model"]]
             },
             onGenerate: { counter.bump() })
         server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
@@ -924,7 +972,7 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(counter.value, 2)
 
         let remoteAccepted = try JSONSerialization.data(withJSONObject: [
-            "model": "cloud:reasoning-model",
+            "model": "reasoning-model",
             "input": "remote high \(UUID().uuidString)",
             "stream": false,
             "reasoning": ["effort": "high"],
@@ -1019,7 +1067,7 @@ final class HTTPChatParamsTests: XCTestCase {
     ) -> HTTPServer {
         HTTPServer(
             port: port,
-            modelId: "test-model",
+            modelId: "test-org/test-model",
             generateHandler: { _, _, _, _, _, _, _, _, _, _ in
                 onGenerate()
                 return GenerationResult(text: "", usage: nil, completion: .complete)
@@ -1027,7 +1075,7 @@ final class HTTPChatParamsTests: XCTestCase {
             forkBranchHandler: { _, _, _, _ in
                 SessionCacheMetadata(
                     storageKey: "test/main",
-                    modelId: "test-model",
+                    modelId: "test-org/test-model",
                     savedAt: Date(),
                     history: [])
             },

@@ -371,7 +371,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public let model: String?
         /// `model`（模型档）或 `mechanical`（机械档）。旧行为 NULL。
         public let lane: String?
-        /// 这一轮回答的来源路由：`local:<model>` 或 `cloud:<model>`。旧行为 NULL。
+        /// 这一轮回答的模型 id（云端是模型名，本地是 `org/name`）。旧行为 NULL。
         public let sourceRoute: String?
         public let createdAt: String
     }
@@ -756,9 +756,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return turnDigestRecord(stmt)
     }
 
-    /// 这一轮回答的来源路由。会话行的 `model` 存的就是请求选中的模型 id：
-    /// 云路由形如 `cloud:<provider-model>`，本地模型补 `local:` 前缀。
-    /// 旧库或外部轮次可能没记模型，返回 nil 由调用方兜底。
+    /// 这一轮回答的模型 id。会话行的 `model` 存的就是请求选中的模型 id，归属
+    /// 照抄它，不再合成 `cloud:` / `local:` 前缀（owner 2026-12-02）：云端就是
+    /// 大模型名，本地就是 HF 的 `org/name`，带不带 `/` 本身已经说明走的哪条路由
+    /// （判据见 `ModelRouteID`）。合成前缀的旧写法已在错误归属——库里躺着
+    /// `local:gpt-6-luna`、`local:local` 这类行，路由标签反而比模型 id 更不可信。
+    /// 旧行残留的 `cloud:` 前缀在这里剥掉，让新旧行落在同一种写法上可比对。
+    /// 旧库或外部轮次没记模型就返回 nil：补不出来的事不冒充。
     public func turnDigestSourceRoute(
         sessionID: String, turnIndex: Int
     ) throws -> String? {
@@ -777,8 +781,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         try bind(stmt, 2, Int64(turnIndex))
         guard try stepRowOrDone(stmt),
               let raw = sqlite3_column_text(stmt, 0) else { return nil }
-        let model = String(cString: raw)
-        return model.hasPrefix("cloud:") ? model : "local:\(model)"
+        let model = ModelRouteID.normalize(String(cString: raw))
+        return model.isEmpty ? nil : model
     }
 
     /// Folded reuse turns (identical Q+A source) are one round seen twice; the

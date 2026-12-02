@@ -74,6 +74,19 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
         return ((response as? HTTPURLResponse)?.statusCode ?? -1, json)
     }
 
+    /// 原样发一条 GET：`getModel(id:)` 会做百分号编码，测「客户端自己怎么编」
+    /// 的两种写法时必须绕过它。
+    private func getRaw(
+        path: String, port: UInt16
+    ) async throws -> (status: Int, body: [String: Any]) {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)\(path)"))
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return ((response as? HTTPURLResponse)?.statusCode ?? -1, json)
+    }
+
     @MainActor
     private func withServer(
         health: HealthFlag,
@@ -93,7 +106,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
         let health = HealthFlag()
         try await withServer(health: health, additionalModels: {
             [[
-                "id": "cloud:reasoning-model",
+                "id": "reasoning-model",
                 "object": "model",
                 "owned_by": "simigo-cloud-api",
                 "simigo": [
@@ -107,16 +120,46 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             XCTAssertEqual(status, 200)
             let models = try XCTUnwrap(body["data"] as? [[String: Any]])
             XCTAssertEqual(models.compactMap { $0["id"] as? String }, [
-                "bootstrap-test-model", "cloud:reasoning-model",
+                "bootstrap-test-model", "reasoning-model",
             ])
 
             let (detailStatus, detail) = try await getModel(
-                id: "cloud:reasoning-model", port: port)
+                id: "reasoning-model", port: port)
             XCTAssertEqual(detailStatus, 200)
             XCTAssertEqual(detail["owned_by"] as? String, "simigo-cloud-api")
             let declaration = try XCTUnwrap(detail["simigo"] as? [String: Any])
             XCTAssertEqual(declaration["runtime"] as? String, "cloud_api")
             XCTAssertEqual(declaration["local_kv_continuation"] as? Bool, false)
+        }
+    }
+
+    /// 本地模型 id 是 HF 的 `org/name`，中间带 `/`（owner 2026-12-02：去前缀后
+    /// 这个 `/` 就是路由判据）。`/v1/models/<id>` 两种写法都得答得出来：客户端
+    /// 可能把 `/` 原样放进路径，也可能编成 `%2F`。
+    @MainActor
+    func testModelDetailResolvesLocalIDWithASlashBothRawAndPercentEncoded() async throws {
+        let health = HealthFlag()
+        let localID = "mlx-community/bootstrap-test-model"
+        try await withServer(health: health, additionalModels: {
+            [[
+                "id": localID,
+                "object": "model",
+                "owned_by": "simigo-local",
+            ]]
+        }) { port in
+            let (rawStatus, rawBody) = try await getRaw(
+                path: "/v1/models/\(localID)", port: port)
+            XCTAssertEqual(rawStatus, 200, "字面 / 的本地 id 要能取到详情")
+            XCTAssertEqual(rawBody["id"] as? String, localID)
+
+            let (encodedStatus, encodedBody) = try await getRaw(
+                path: "/v1/models/mlx-community%2Fbootstrap-test-model", port: port)
+            XCTAssertEqual(encodedStatus, 200, "%2F 写法要落到同一条")
+            XCTAssertEqual(encodedBody["id"] as? String, localID)
+
+            let (missingStatus, _) = try await getRaw(
+                path: "/v1/models/mlx-community%2Fnot-registered", port: port)
+            XCTAssertEqual(missingStatus, 404, "没有的 id 照旧 404，不因转义而放行")
         }
     }
 

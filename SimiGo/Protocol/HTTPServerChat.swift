@@ -1154,8 +1154,13 @@ extension HTTPServer {
                 fresh.append((key, role, textSHA, digest, text.count, digest.count))
             }
             // 渲染数组与客户端数组在这一段必须同字节，否则键对不上实物：不换。
+            //
+            // 判据只留结构性两条（owner 2026-12-03 拆门）：同字节、摘要非空且与
+            // 原文有差异。摘要算多长、省不省得值，不归替换循环判——机械摘要确
+            // 定性、毫秒级、零模型调用，哪怕只少一个字节也是白得的。「必须真缩
+            // 短」（`digest.count < 折叠后字数`）是自设的门，已拆。
             guard (out[index].object?["content"]?.messageText ?? "") == text,
-                  digest != text, !digest.isEmpty,
+                  !digest.isEmpty, digest != text,
                   let rewritten = Self.substitutingElementText(out[index], with: digest)
             else { continue }
             out[index] = rewritten
@@ -1166,7 +1171,16 @@ extension HTTPServer {
         if !fresh.isEmpty {
             try? db.storeElementDigests(sessionID: sessionID, rows: fresh)
         }
-        guard replaced > 0 else { return nil }
+        guard replaced > 0 else {
+            // 一个都没换也要说出来（本文件既有的口径：no more silent nil）。
+            // 否则读日志的人只看到 gate 落到下一条路径，分不清「没有可折的元素」
+            // 和「元素都对不上实物」。
+            RuntimeTraceLogger.shared.trace(
+                "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
+                    + " elements=\(elements) replaced=0"
+                    + " reason=no_foldable_element action=keep_client_bytes")
+            return nil
+        }
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
@@ -2355,7 +2369,7 @@ extension HTTPServer {
     }
 
     /// 环境变量门控的原样 prompt 落盘（默认关，纯诊断）：把客户端渲染前的
-    /// 原始 messages + tools 写到 ~/.simigo/logs/prompt_dump_<req>.json，供
+    /// 原始 messages + tools 写到 <managed>/logs/prompt_dump_<req>.json，供
     /// 实测前缀结构（system / 工具 schemas / 消费契约 / user 塞入的上下文），
     /// 不靠硬编码推断。SIMIGO_DUMP_PROMPT=1 启用。
     static func dumpPromptIfEnabled(_ json: [String: Any], requestId: String) {
@@ -2366,8 +2380,11 @@ extension HTTPServer {
         payload["model"] = json["model"]
         guard let data = try? JSONSerialization.data(
             withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".simigo/logs")
+        // 走 ManagedPaths，不自己拼 home：诊断件也要跟着 SIMIGO_HOME 走。原来
+        // 直接读 homeDirectoryForCurrentUser，于是任何 SIMIGO_HOME 覆盖（隔离
+        // harness、非标准安装）都拦不住它——dump 照样落到真实 ~/.simigo/logs，
+        // 隔离跑的非干扰审计因此会把生产 app 写的 dump 记成本进程的越界写。
+        let dir = ManagedPaths.logs
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let short = RuntimeTraceLogger.short(requestId)
         let url = dir.appendingPathComponent("prompt_dump_\(short).json")
@@ -2396,7 +2413,7 @@ extension HTTPServer {
                 Self.chatPayloadError(
                     in: json,
                     providerRoute:
-                        (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")),
+                        ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3031,7 +3048,7 @@ extension HTTPServer {
                 Self.chatPayloadError(
                     in: json,
                     providerRoute:
-                        (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")),
+                        ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3809,7 +3826,7 @@ extension HTTPServer {
         ModelConfig,
         IngressNormalization?
     )? {
-        let providerRoute = (requestedModelID(from: json) ?? modelId).hasPrefix("cloud:")
+        let providerRoute = ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)
         guard Self.chatAdvisoryFieldsSupported(
             in: json, providerRoute: providerRoute) else { return nil }
         // 护栏，不是门：不认的字段说出来再忽略（Responses 侧同一条）。
@@ -3885,7 +3902,7 @@ extension HTTPServer {
             ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
         config.reasoningEffort = nil
         if let effort {
-            if config.requestedModelID?.hasPrefix("cloud:") == true {
+            if ModelRouteID.isCloud(config.requestedModelID ?? "") {
                 config.reasoningEffort = effort
                 Self.traceResponsesReasoning(
                     requested: effort,
@@ -3906,7 +3923,7 @@ extension HTTPServer {
 
         // A `thinking` hint the local engine can honour directly: one switch,
         // so "disabled" means the same thing there.
-        if config.requestedModelID?.hasPrefix("cloud:") != true,
+        if !ModelRouteID.isCloud(config.requestedModelID ?? ""),
            let thinking = json["thinking"] as? [String: Any],
            thinking["type"] as? String == "disabled" {
             config.disableThinking = true
@@ -3920,7 +3937,7 @@ extension HTTPServer {
         // the local managed engine has its own two-state switch; refusing it
         // in admission is the gate that produced the 12-02 400.
         if json["thinking"] != nil,
-           config.requestedModelID?.hasPrefix("cloud:") == true {
+           ModelRouteID.isCloud(config.requestedModelID ?? "") {
             Self.traceResponsesReasoning(
                 requested: "thinking",
                 applied: nil,

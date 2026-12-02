@@ -201,6 +201,11 @@ nonisolated public struct ModelConfig: Codable, Equatable, Sendable {
     /// Request-scoped Responses reasoning tier. Forwarded to OpenAI-compatible
     /// cloud routes as `reasoning_effort`; local runtimes ignore it.
     public var reasoningEffort: String?
+    /// 请求级输出上限：只有客户端在请求里真写了 `max_*_tokens` 才非 nil。
+    /// `maxTokens` 是「本地推理参数」（UI 分组就写着仅 MLX/LLaMA.cpp），把它
+    /// 塞进云端转发就是拿本地默认 4096 给供应商定预算——上游照着收尾，客户端
+    /// 收到 incomplete/max_output_tokens（owner 2026-12-03 拆门）。
+    public var requestedMaxTokens: Int?
 
     nonisolated public static func fromModel(_ path: String) -> ModelConfig {
         let fm = FileManager.default

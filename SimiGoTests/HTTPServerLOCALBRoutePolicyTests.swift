@@ -135,6 +135,36 @@ final class HTTPServerLOCALBRoutePolicyTests: XCTestCase {
             .denied(reason: "LOCALB_ROUTE_UNKNOWN"))
     }
 
+    /// MCP 客户端的 OAuth 发现探测（RFC 9728 / RFC 8414）。这些路径本来就
+    /// 不存在，该答 404；答 403 LOCALB_ROUTE_UNKNOWN 会被客户端读成「鉴权
+    /// 失败」，据此进授权/重试循环——实测 2026-12-02 20:38:54 一轮连打 7 条。
+    /// 放行到路由开关，由它如实答 404。
+    func testDiscoveryProbesReachTheRouterInsteadOfBeingDenied() {
+        for path in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-authorization-server",
+            "/mcp/.well-known/openid-configuration",
+        ] {
+            XCTAssertEqual(
+                HTTPServer.localbRoutePolicy(forMethod: "GET", routePath: path),
+                .open, "GET \(path) 必须走到路由开关，由它答 404")
+            XCTAssertFalse(
+                HTTPServer.requiresClientIdentity(method: "GET", routePath: path),
+                "GET \(path) 不该被拉进 Client 身份边界")
+        }
+        // 只对 GET 发现探测放行：其余未知路径照旧 fail-closed。
+        XCTAssertEqual(
+            HTTPServer.localbRoutePolicy(
+                forMethod: "POST", routePath: "/.well-known/oauth-protected-resource"),
+            .denied(reason: "LOCALB_ROUTE_UNKNOWN"))
+        XCTAssertEqual(
+            HTTPServer.localbRoutePolicy(forMethod: "GET", routePath: "/.well-known"),
+            .denied(reason: "LOCALB_ROUTE_UNKNOWN"))
+        XCTAssertEqual(
+            HTTPServer.localbRoutePolicy(forMethod: "GET", routePath: "/v1/simigo/not-a-route"),
+            .denied(reason: "LOCALB_ROUTE_UNKNOWN"))
+    }
+
     func testLANEndpointUsesOneTLSPortForLoopbackAndRemotePeers() {
         let node = InferenceNodeConfiguration(
             bindHost: "0.0.0.0",

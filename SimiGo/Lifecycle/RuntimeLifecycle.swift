@@ -463,12 +463,10 @@ public actor RuntimeLifecycleCoordinator {
         }
     }
 
+    /// 短 id 只有一份口径（`RuntimeTraceLogger.short`）：这里曾经自己截 6 位，
+    /// 与 trace 侧各自演化，加宽时必须两处同步改，漏一处就对不上账。
     private static func shortID(_ id: String) -> String {
-        var value = id
-        if value.hasPrefix("req-") {
-            value.removeFirst(4)
-        }
-        return String(value.prefix(6))
+        RuntimeTraceLogger.short(id)
     }
 
     /// 启动自检（收敛文档 §10 最小矩阵）。不使用 assert，Release 构建下同样生效。

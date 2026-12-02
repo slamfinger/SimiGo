@@ -589,14 +589,14 @@ enum TurnDigestScheduler {
     ) throws -> ESISDatabase.TurnDigestRecord {
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
-        // 归属是诊断信息，读不到就退回旧口径，绝不因为记不准而丢摘要。
+        // 归属是诊断信息，读不到就留 NULL（旧口径会填 `local:local`，那是把
+        // 「本机生成的摘要」冒充成「本机模型答的轮」）；绝不因为记不准而丢摘要。
         let route = sourceRoute
             ?? (try? db.turnDigestSourceRoute(sessionID: sessionID, turnIndex: turnIndex))
-            ?? "local:\(model)"
         let record = try db.recordTurnDigest(
             sessionID: sessionID, turnIndex: turnIndex,
             digest: digest, keywords: keywords.joined(separator: " "),
-            model: "local:\(model)", lane: lane, sourceRoute: route,
+            model: model, lane: lane, sourceRoute: route,
             requestSpaceAssignment: true,
             expectedQuestionSHA256: expectedQuestionSHA256,
             expectedAnswerSHA256: expectedAnswerSHA256,

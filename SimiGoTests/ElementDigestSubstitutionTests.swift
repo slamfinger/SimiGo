@@ -1,0 +1,158 @@
+import Foundation
+import XCTest
+import SimiGoRuntimeContract
+
+@testable import SimiGo
+
+/// 元素置换的判据（owner 2026-12-03 拆门）。
+///
+/// 判据只剩两条结构性条件：渲染数组与客户端数组同字节、摘要非空且与原文有
+/// 差异。摘要算出来多长不归替换循环判——机械摘要是确定性函数、毫秒级、零模型
+/// 调用，trim 也是一种摘要，照样换。上一版加的「必须真缩短」是一道自设的门
+/// （为了让出工具位），已拆；本文件钉住拆掉之后的形状。
+final class ElementDigestSubstitutionTests: XCTestCase {
+    private var previousHome: String?
+    private var homeURL: URL!
+
+    override func setUpWithError() throws {
+        previousHome = ProcessInfo.processInfo.environment["SIMIGO_HOME"]
+        homeURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(
+                "simigo-element-sub-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: homeURL, withIntermediateDirectories: true)
+        setenv("SIMIGO_HOME", homeURL.path, 1)
+    }
+
+    override func tearDownWithError() throws {
+        if let previousHome {
+            setenv("SIMIGO_HOME", previousHome, 1)
+        } else {
+            unsetenv("SIMIGO_HOME")
+        }
+    }
+
+    private func openDatabase() throws -> ESISDatabase {
+        let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
+        try db.runMigrations()
+        return db
+    }
+
+    private func makeServer() -> HTTPServer {
+        HTTPServer(
+            port: 0,
+            modelId: "test-model",
+            generateHandler: { _, _, _, _, _, _, _, _, _, _ in
+                GenerationResult(text: "", usage: nil, completion: .complete)
+            },
+            forkBranchHandler: { _, _, _, _ in
+                SessionCacheMetadata(
+                    storageKey: "test/main", modelId: "test-model",
+                    savedAt: Date(), history: [])
+            },
+            deleteBranchHandler: { _, _, _, _ in
+                BranchDeletionOutcome(
+                    deletedBranch: "", hadLiveSession: false,
+                    hadCheckpointFile: false, generation: 1,
+                    remainingLiveBranches: [], remainingCheckpointBranches: [])
+            },
+            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            checkHealthHandler: { true }
+        )
+    }
+
+    private func message(role: String, text: String) -> JSONValue {
+        .object([
+            "role": .string(role),
+            "content": .string(text),
+            "tool_call_id": .string("call-1"),
+        ])
+    }
+
+    /// 只有 trim 可做的元素也换：摘要与原文不同就是一次真置换，不判「值不值」。
+    func testTrimOnlyElementIsSubstituted() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-sub-trim"
+        // 140 字上下的工具读数（codex 实测那条的量级），首尾各一个换行：
+        // 远低于 tool 折叠下限，`elementDigest` 只会把它 trim 一遍。
+        let short = "\n" + String(repeating: "读数一行", count: 34) + "\n"
+        XCTAssertLessThan(short.count, 1260, "用例本身要落在折叠下限之内")
+        let original: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "问1"),
+            message(role: "tool", text: short),
+            message(role: "user", text: "问2"),
+        ]
+
+        let substituted = try XCTUnwrap(try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: original, messages: original,
+            needIndex: 3, from: 0))
+
+        XCTAssertEqual(substituted.count, original.count, "元素数不变")
+        XCTAssertEqual(
+            substituted[2].object?["content"]?.string,
+            short.trimmingCharacters(in: .whitespacesAndNewlines),
+            "trim 与原文有差异就换：这正是拆掉的那道门之前会跳过的元素")
+        // 问句与 system 是锚点，永不改写。
+        XCTAssertEqual(substituted[0].object?["content"]?.string, "sys")
+        XCTAssertEqual(substituted[1].object?["content"]?.string, "问1")
+        XCTAssertEqual(substituted[3].object?["content"]?.string, "问2")
+    }
+
+    /// 同轮的大工具读数与小读数都换；元素数、顺序、role 都不变。
+    func testMixedElementsAreBothSubstituted() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-sub-mixed"
+        let long = String(repeating: "工具读数明细一行", count: 200)   // 1600 字
+        XCTAssertGreaterThan(long.count, 1260, "用例本身要超过 tool 折叠下限")
+        let short = "\n  ok  \n"
+        let original: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "问1"),
+            message(role: "tool", text: long),
+            message(role: "tool", text: short),
+            message(role: "user", text: "问2"),
+        ]
+
+        let substituted = try XCTUnwrap(try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: original, messages: original,
+            needIndex: 4, from: 0))
+
+        XCTAssertEqual(substituted.count, original.count, "元素数不变")
+        let folded = try XCTUnwrap(substituted[2].object?["content"]?.string)
+        XCTAssertLessThan(folded.count, long.count, "大读数照旧真缩短")
+        XCTAssertTrue(
+            folded.hasPrefix("[元素摘要·tool"),
+            "折过的要自报家门：\(folded.prefix(40))")
+        XCTAssertEqual(
+            substituted[3].object?["content"]?.string, "ok",
+            "小读数 trim 也换（拆门后不再让出工具位）")
+    }
+
+    /// 元素本来就是规范形态（trim 前后同字节）：一个都不换，也不落空摘要。
+    func testCanonicalElementIsLeftByteIdentical() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-sub-canonical"
+        let original: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "问1"),
+            message(role: "tool", text: "ok"),
+            message(role: "user", text: "问2"),
+        ]
+
+        let substituted = try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: original, messages: original,
+            needIndex: 3, from: 0)
+
+        XCTAssertNil(substituted, "摘要与原文同字节时没有可换的东西")
+    }
+}
