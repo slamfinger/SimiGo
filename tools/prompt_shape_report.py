@@ -39,7 +39,52 @@ def load(path):
 
 def tool_items(rec):
     return sum(1 for it in rec.get("items", [])
-               if it.get("kind") in TOOL_KINDS or it.get("role") == "tool")
+               if it.get("kind") in ("tool_call", "tool_result")
+               or it.get("kind") in TOOL_KINDS or it.get("role") == "tool")
+
+def edges(rows):
+    """依赖边：哪个调用（名字＋参数）→ 哪份结果（sha＋字数）→ 谁接着读它。
+
+    只读形状。同一个 call_id 在多次请求里重复出现时只报一次；参数正文不进
+    这里，只留前 120 字与 sha（见 PromptShapeProbe 的取舍）。
+    """
+    seen, out = set(), []
+    for ridx, rec in enumerate(rows):
+        calls = {}
+        items = rec.get("items", [])
+        for it in items:
+            if it.get("kind") == "tool_call" and it.get("callID"):
+                calls[it["callID"]] = it
+        for pos, it in enumerate(items):
+            if it.get("kind") not in ("tool_result",):
+                continue
+            # 老行没有 call_id（chat wire 的字段是 tool_call_id，第一版漏认）：
+            # 退回到「紧挨着的上一个调用」，那是它在数组里的位置证据。
+            call = calls.get(it.get("callID") or "")
+            if call is None:
+                call = next((c for c in reversed(items[:pos])
+                             if c.get("kind") == "tool_call"), {})
+            key = (call.get("callID") or pos, it.get("sha"))
+            if key in seen:
+                continue
+            seen.add(key)
+            head = call.get("argsHead") or "-"
+            # 消费者是「下一请求里那个读它的 assistant」，不是同一数组里的下一条。
+            nxt = next((x for r2 in rows[ridx + 1:ridx + 2]
+                        for x in r2.get("items", [])
+                        if x.get("role") == "assistant"), None)
+            if nxt is None and pos + 1 < len(items):
+                nxt = items[pos + 1]
+            out.append({
+                "call": call.get("callID") or it.get("callID"),
+                "tool": call.get("name") or it.get("name") or "-",
+                "args": (head[:60] + "…") if len(head) > 60 else head,
+                "result_chars": it.get("chars", 0),
+                "result_sha": it.get("sha"),
+                "consumer": (f"#{nxt.get('index')} {nxt.get('role') or nxt.get('kind')}"
+                             f" {nxt.get('sha') or '-'}") if nxt else "-",
+            })
+    return out
 
 def timeline(rows):
     print(f"  {'#':>3} {'time':8} {'msgs':>5} {'user':>4} {'asst':>4} {'tool':>4} "
@@ -58,7 +103,7 @@ def timeline(rows):
               f"{rec.get('replaced',0):>5} {rec.get('dropped',0):>5} "
               f"{('-' if pm is None else pm):>8} {w}")
 
-def verdict(rows):
+def verdict(rows, window=None):
     """给出四类实测结论，不做推断。"""
     out = []
     lost = [r for r in rows if (r.get("prevMissing") or 0) > 0]
@@ -72,12 +117,34 @@ def verdict(rows):
     if collapse:
         out.append(f"其中 {len(collapse)} 次是「工具项归零且元素变少」——突变候选："
                    + ", ".join(str(r.get("ts", ""))[11:19] for r in collapse))
+    folds = [r for r in rows if r.get("replaced", 0) > 0]
+    out.append(f"SimiGo 折叠（replaced>0）的请求 {len(folds)} 个，"
+               f"合计换入 {sum(r.get('replaced', 0) for r in folds)} 个元素摘要")
+    agent_only = [r for r in lost if r.get("replaced", 0) == 0]
+    if agent_only:
+        out.append(f"元素变少但 SimiGo 没有折叠的请求 {len(agent_only)} 个"
+                   "——那是客户端自己在删，不是我们删的"
+                   "（= agent 自己的压缩边界）")
     grow = [r for r in rows if (r.get("prevMissing") or 0) == 0
             and r.get("liveElements", 0) == 0]
     if grow:
         out.append(f"{len(grow)} 次请求没有任何可摘要元素（首轮或纯问句轮）")
     total_in = sum(r.get("chars", 0) for r in rows)
     out.append(f"这些请求的输入字符合计 {total_in:,}")
+    peak = max((r.get("chars", 0) for r in rows), default=0)
+    # 只报量级：字符→token 的比例取决于中英混排，别拿它当账。
+    line = f"最大单请求 {peak:,} 字（≈{peak // 2:,} token，量级）"
+    models = {r.get("model") for r in rows if r.get("model")}
+    if models:
+        line += f"，模型 {'/'.join(sorted(models))}"
+    if window:
+        # 窗口是模型的事实，由调用方给（`curl /v1/models` 的 simigo.context_window），
+        # 不在代码里写死 128K/256K——那是自设的门（owner 2026-12-03）。
+        fill = peak / (window * 2.0) * 100
+        line += f"，占窗口 {window:,} token 的 {fill:.2f}%"
+    else:
+        line += "，窗口未知（--window 传该模型真实上下文，别用固定 128K/256K 当门）"
+    out.append(line)
     return out
 
 def main():
@@ -85,6 +152,9 @@ def main():
     ap.add_argument("--file", default=os.environ.get("PROMPT_SHAPE_FILE", DEFAULT))
     ap.add_argument("--session", default=None, help="会话 id 前缀")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--window", type=int, default=None,
+                    help="所选模型的真实上下文窗口（token），取自 /v1/models 的 "
+                         "simigo.context_window；不传就只报字数")
     args = ap.parse_args()
     if not os.path.exists(args.file):
         print(f"没有探针文件：{args.file}", file=sys.stderr)
@@ -102,8 +172,14 @@ def main():
     for session, recs in by_session.items():
         print(f"\nsession={session}")
         timeline(recs)
-        for line in verdict(recs):
+        for line in verdict(recs, window=args.window):
             print(f"  · {line}")
+        graph = edges(recs)
+        if graph:
+            print(f"  · 依赖边 {len(graph)} 条（调用 → 结果 → 下一个元素）")
+            for e in graph:
+                print(f"      {e['tool']}({e['args']}) → {e['result_chars']} 字"
+                      f" {e['result_sha']} → {e['consumer']}")
     return 0
 
 if __name__ == "__main__":

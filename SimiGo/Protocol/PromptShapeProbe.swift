@@ -20,9 +20,14 @@ import Synchronization
 enum PromptShapeProbe {
     struct Item: Codable {
         let index: Int
-        /// message / function_call / function_call_output / custom_tool_call / other
+        /// message / tool_call / tool_result / function_call / …_output / other
         let kind: String
         let role: String?
+        /// 工具名。一次调用「查了什么」首先就是这个；结果一侧它随结果一起来。
+        let name: String?
+        /// 只有 tool_call：参数前 120 字（文件路径、命令），这是依赖边的可读一半。
+        let argsHead: String?
+        let argsSha: String?
         let chars: Int
         let sha: String
         let callID: String?
@@ -31,6 +36,9 @@ enum PromptShapeProbe {
     struct Record: Codable {
         let ts: String
         let session: String
+        /// 这次请求所选模型。上下文窗口是模型的事实，不是我们设的门：
+        /// 读数按模型折算（owner 2026-12-03），不在代码里写死 128K/256K。
+        let model: String?
         let messages: Int
         let roles: [String: Int]
         let items: [Item]
@@ -50,16 +58,42 @@ enum PromptShapeProbe {
 
     /// 一项的类型判定按 wire 上真有的字段来，不按角色猜：`function_call_output`
     /// 与普通 assistant 消息在客户端数组里长得不一样，但都可能很大。
+    ///
+    /// 工具那两项是**依赖证据**（owner 2026-12-03）：`tool_call` 记名字、参数
+    /// 前 120 字与参数 sha，`tool_result` 记 call_id 与结果 sha 和字数。于是
+    /// 「哪个调用、查了什么、回了多大」在形状里就闭合了，而结果正文一个字都
+    /// 不落盘——正文才是可能带密钥的那一半。
     static func items(in messages: [Any]) -> [Item] {
-        messages.enumerated().map { index, raw in
+        var out: [Item] = []
+        for (index, raw) in messages.enumerated() {
             let object = raw as? [String: Any]
             let type = object?["type"] as? String
             let role = object?["role"] as? String
+            if let calls = object?["tool_calls"] as? [[String: Any]], !calls.isEmpty {
+                for call in calls {
+                    let function = call["function"] as? [String: Any]
+                    let arguments = function?["arguments"] as? String ?? ""
+                    out.append(Item(
+                        index: index,
+                        kind: "tool_call",
+                        role: role,
+                        name: function?["name"] as? String,
+                        argsHead: String(
+                            arguments.prefix(120)
+                        ).replacingOccurrences(of: "\n", with: "⏎"),
+                        argsSha: String(
+                            TurnDigestText.sourceSHA256(arguments).prefix(8)),
+                        chars: arguments.count,
+                        sha: String(TurnDigestText.sourceSHA256(arguments).prefix(8)),
+                        callID: call["id"] as? String))
+                }
+                continue
+            }
             let kind: String
             if let type, type != "message" {
                 kind = type
             } else if type == "message" || role != nil {
-                kind = "message"
+                kind = role == "tool" ? "tool_result" : "message"
             } else {
                 kind = "other"
             }
@@ -67,20 +101,29 @@ enum PromptShapeProbe {
                 ?? ((object?["output"] as? String))
                 ?? ((object?["arguments"] as? String))
                 ?? ""
-            let callID = (object?["call_id"] as? String) ?? (object?["id"] as? String)
-            return Item(
+            // chat wire 用 `tool_call_id`，Responses wire 用 `call_id`；两个都认，
+            // 否则依赖边在 chat 这条线上根本连不起来（qoder/zcode 走这条）。
+            let callID = (object?["call_id"] as? String)
+                ?? (object?["tool_call_id"] as? String)
+                ?? (object?["id"] as? String)
+            out.append(Item(
                 index: index,
                 kind: kind,
                 role: role,
+                name: object?["name"] as? String,
+                argsHead: nil,
+                argsSha: nil,
                 chars: text.count,
                 sha: String(TurnDigestText.sourceSHA256(text).prefix(8)),
-                callID: callID)
+                callID: callID))
         }
+        return out
     }
 
     /// 追加一行。默认开：这是研究证据，不是调试开关；文件大小有上限，翻转即换代。
     static func record(
         session: String,
+        model: String? = nil,
         messages: [Any],
         roles: [String: Int],
         liveKeys: Set<String>,
@@ -101,6 +144,7 @@ enum PromptShapeProbe {
         let record = Record(
             ts: ISO8601DateFormatter().string(from: Date()),
             session: session,
+            model: model,
             messages: messages.count,
             roles: roles,
             items: recordedItems,
