@@ -169,8 +169,34 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
     public func frozenBlock(scope: String, userText: String, index: Int) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        if let held = frozen[scope]?[index], held.text == userText { return held.block }
-        return warmLoad(scope: scope, userText: userText, index: index)?.block
+        return held(scope: scope, userText: userText, index: index)?.block
+    }
+
+    /// The whole snapshot committed for THIS occurrence, or nil when it was
+    /// never rendered. A caller about to render the occurrence again must read
+    /// the frozen resolution, not only the block: the settlement declares the
+    /// retrieval the prompt was built from, and re-resolving the occurrence
+    /// writes a demand this request never rendered (measured on real zcode
+    /// traffic 2026-12-02: the fresh write retired the rendered demand as
+    /// SUPERSEDED, and the answer was refused at settlement).
+    public func frozenSnapshot(
+        scope: String, userText: String, index: Int
+    ) -> Snapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let held = held(scope: scope, userText: userText, index: index)
+        else { return nil }
+        return Snapshot(
+            block: held.block, resolution: held.resolution,
+            isReplay: true, candidateChanged: false)
+    }
+
+    /// Caller holds `lock`. Memory slot first, then the durable row (which is
+    /// re-inserted into memory). Same text at another index is a different
+    /// occurrence.
+    private func held(scope: String, userText: String, index: Int) -> Frozen? {
+        if let held = frozen[scope]?[index], held.text == userText { return held }
+        return warmLoad(scope: scope, userText: userText, index: index)
     }
 
     /// Test seam: how many (scope, index) snapshots are held.

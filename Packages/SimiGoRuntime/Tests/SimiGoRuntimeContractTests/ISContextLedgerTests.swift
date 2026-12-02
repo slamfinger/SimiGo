@@ -59,6 +59,26 @@ nonisolated final class ISContextLedgerTests: XCTestCase {
         XCTAssertFalse(again.candidateChanged)
     }
 
+    /// A caller that is about to render the same occurrence again can read the
+    /// frozen block AND its resolution without going through a fresh candidate.
+    /// 2026-12-02 (real zcode tool loop): re-resolving the occurrence wrote a
+    /// demand for the grown chat that retired the rendered one as SUPERSEDED, so
+    /// a good answer was refused at settlement (`reason=unknown`).
+    func testFrozenSnapshotCarriesTheSettlingResolution() {
+        let ledger = ISContextLedger()
+        _ = ledger.stabilize(
+            scope: "s", userText: "hello", index: 3, block: "FROZEN",
+            resolution: Self.resolution(demand: "demand-frozen"))
+        let held = ledger.frozenSnapshot(scope: "s", userText: "hello", index: 3)
+        XCTAssertEqual(held?.block, "FROZEN")
+        XCTAssertEqual(held?.resolution.demandID, "demand-frozen")
+        XCTAssertEqual(held?.resolution.retrievalSettlementID, "ret-1")
+        XCTAssertTrue(held?.isReplay == true)
+        // Never an occurrence: different text or a different index.
+        XCTAssertNil(ledger.frozenSnapshot(scope: "s", userText: "other", index: 3))
+        XCTAssertNil(ledger.frozenSnapshot(scope: "s", userText: "hello", index: 4))
+    }
+
     func testEmptyFirstRenderIsFrozenAsEmpty() throws {
         let ledger = ISContextLedger()
         let cold = ledger.stabilize(

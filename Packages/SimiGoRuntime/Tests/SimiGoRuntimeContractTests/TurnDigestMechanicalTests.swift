@@ -58,4 +58,36 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertFalse(out.digest.isEmpty)
         XCTAssertTrue(out.digest.contains("只有问题的轮次"))
     }
+
+    /// 元素摘要：短元素恒等（不做无收益改写），长元素头尾有界，同输入恒同输出。
+    /// 这三条是「元素键账本」按构造成立的前提：账 = 元素数，前缀字节稳定。
+    func testElementDigestIdentityForShortText() {
+        let short = "完整性已确认——clone 完整：115 个 .bas 拆分文件。"
+        XCTAssertEqual(TurnDigestText.elementDigest(role: "assistant", text: short), short)
+        XCTAssertEqual(TurnDigestText.elementDigest(role: "tool", text: short), short)
+    }
+
+    /// 结论不进摘要：真实的最终答复（千字以内）必须逐字保留，只有工具读数
+    /// 和超过 4000 字的文档级答案才折。云端审核 2026-12-02 点出的「中段不可
+    /// 恢复」在这里被挡住，而不是靠检索去补。
+    func testAssistantConclusionKeptVerbatim() {
+        let answer = String(repeating: "先给结论：替换成立，前缀稳定。", count: 80)  // ~1280 字
+        XCTAssertEqual(TurnDigestText.elementDigest(role: "assistant", text: answer), answer)
+        let doc = String(repeating: "这是一份很长的方案正文，段落编号会一直被引用。", count: 200)  // ~5200 字
+        let folded = TurnDigestText.elementDigest(role: "assistant", text: doc)
+        XCTAssertTrue(folded.contains("元素摘要"))
+        XCTAssertTrue(folded.contains(String(doc.prefix(3000))))
+    }
+
+    func testElementDigestBoundedAndDeterministic() {
+        let long = String(repeating: "drwxr-xr-x  27 user staff 864 Dec 2 02:47 .\n", count: 2000)
+        let first = TurnDigestText.elementDigest(role: "tool", text: long)
+        let second = TurnDigestText.elementDigest(role: "tool", text: long)
+        XCTAssertEqual(first, second)
+        XCTAssertLessThan(first.count, 2000, "工具读数必须被折掉才是摘要")
+        XCTAssertTrue(first.contains("元素摘要"))
+        let trimmed = long.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(first.hasSuffix(String(trimmed.suffix(240))), "尾巴要留住收尾行")
+        XCTAssertTrue(first.contains(String(trimmed.prefix(900))), "头要留住前几行")
+    }
 }

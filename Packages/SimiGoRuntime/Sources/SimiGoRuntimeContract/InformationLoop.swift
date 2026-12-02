@@ -43,6 +43,14 @@ public struct InformationLoop {
         /// as retrieved context (e.g. the user message being answered).
         public var excludeItemIDs: Set<String>
         public var limit: Int
+        /// A demand this request has already RENDERED into a model input (the
+        /// frozen injection for its occurrence). This resolve must never retire
+        /// it: measured on real zcode traffic 2026-12-02, a tool loop re-sending
+        /// one question resolved a newer demand for the grown chat, retired the
+        /// rendered one as SUPERSEDED, and the answer built from those bytes was
+        /// then refused at settlement. Only a resolution no model ever saw may
+        /// supersede one that was rendered.
+        public var retainingDemandID: String?
 
         public init(stateID: String? = nil, sessionID: String? = nil,
                     continuityID: String? = nil,
@@ -50,7 +58,8 @@ public struct InformationLoop {
                     requestIdentity: String? = nil, query: String,
                     rootIDs: [String] = [], includeRoots: Bool = true,
                     includeChat: Bool = true, chatSessionIDs: [String] = [],
-                    excludeItemIDs: Set<String> = [], limit: Int = 40) {
+                    excludeItemIDs: Set<String> = [], limit: Int = 40,
+                    retainingDemandID: String? = nil) {
             self.stateID = stateID
             self.sessionID = sessionID
             self.continuityID = continuityID
@@ -63,6 +72,7 @@ public struct InformationLoop {
             self.chatSessionIDs = chatSessionIDs
             self.excludeItemIDs = excludeItemIDs
             self.limit = limit
+            self.retainingDemandID = retainingDemandID
         }
     }
 
@@ -799,6 +809,7 @@ public struct InformationLoop {
                     sessionID: demand.sessionID, continuityID: demand.continuityID,
                     clientIdentityID: demand.clientIdentityID,
                     requestIdentity: requestIdentity,
+                    retainingDemandID: demand.retainingDemandID,
                     query: query,
                     rootIDs: demand.rootIDs, includeChat: demand.includeChat,
                     inputDigest: demandID, payload: payload,
