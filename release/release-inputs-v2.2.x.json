@@ -1153,6 +1153,10 @@
       "output": "SimiGo/Model/InferenceNodeCfg.swift"
     },
     {
+      "path": "SimiGo/Model/ModelContextWindow.swift",
+      "output": "SimiGo/Model/ModelContextWindow.swift"
+    },
+    {
       "path": "SimiGo/Model/ModelTypes.swift",
       "output": "SimiGo/Model/ModelTypes.swift"
     },
@@ -1237,8 +1241,16 @@
       "output": "SimiGo/Protocol/ManagedContinuationEntry.swift"
     },
     {
+      "path": "SimiGo/Protocol/PromptShapeProbe.swift",
+      "output": "SimiGo/Protocol/PromptShapeProbe.swift"
+    },
+    {
       "path": "SimiGo/Protocol/SettlementConsumptionEntry.swift",
       "output": "SimiGo/Protocol/SettlementConsumptionEntry.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/VolatileElementSessions.swift",
+      "output": "SimiGo/Protocol/VolatileElementSessions.swift"
     },
     {
       "path": "SimiGo/System/Detector.swift",
