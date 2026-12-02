@@ -2743,6 +2743,51 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 61 {
+            // v61：形状探针落库（owner 2026-12-03）。原来是 JSONL + 外部脚本读，
+            // 那是把一份证据放在了库外面：库里有账、有摘要、有结算，唯独工具
+            // 那一层没有落处——`chat_messages` 只有 user/assistant 两种角色，
+            // 工具元素只活在请求数组里。所以给它一张表，跟别的记录同一个地方，
+            // 一条 SQL 就能看，不需要第二个工具。
+            try transaction {
+                try rawExec( """
+                CREATE TABLE IF NOT EXISTS prompt_shapes(
+                    shape_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    model TEXT,
+                    window_tokens INTEGER,
+                    messages INTEGER NOT NULL,
+                    chars INTEGER NOT NULL,
+                    live_elements INTEGER NOT NULL,
+                    known_elements INTEGER NOT NULL,
+                    dropped INTEGER NOT NULL,
+                    replaced INTEGER NOT NULL,
+                    prev_missing INTEGER,
+                    prev_live INTEGER,
+                    reset INTEGER NOT NULL DEFAULT 0,
+                    first_user TEXT,
+                    window_start INTEGER,
+                    window_end INTEGER,
+                    items_json TEXT NOT NULL,
+                    roles_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS prompt_shapes_session
+                    ON prompt_shapes(session_id, recorded_at);
+                """)
+                try rawExec( """
+                CREATE VIEW IF NOT EXISTS prompt_shape_view AS
+                SELECT session_id, recorded_at, model, window_tokens, messages, chars,
+                       CASE WHEN window_tokens > 0
+                            THEN round(chars * 100.0 / (window_tokens * 2.0), 3)
+                            ELSE NULL END AS fill_pct,
+                       live_elements, replaced, dropped, prev_missing, reset, first_user
+                FROM prompt_shapes ORDER BY recorded_at;
+                """)
+                try recordMigrationRow(61, "simigo-prompt-shapes-v61")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2782,7 +2827,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 60
+    public static let currentSchemaVersion = 61
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -6226,6 +6271,114 @@ try apply(stmt)
                 }
             }
         }
+    }
+
+    /// 一条请求的形状：谁发的、多大、折叠了多少、上一轮丢了什么。
+    ///
+    /// 落库而不是落文件：`prompt_shapes` 与账、摘要、结算在同一处，
+    /// 读它不需要第二个工具（owner 2026-12-03）。
+    public func recordPromptShape(
+        sessionID: String, model: String?, windowTokens: Int?,
+        messages: Int, chars: Int, liveElements: Int, knownElements: Int,
+        dropped: Int, replaced: Int, prevMissing: Int?, prevLive: Int?,
+        reset: Bool, firstUser: String,
+        window: (start: Int, end: Int)?,
+        itemsJSON: String, rolesJSON: String
+    ) throws {
+        guard try tableExists("prompt_shapes") else { return }
+        try execBinding("""
+        INSERT INTO prompt_shapes(
+            session_id, recorded_at, model, window_tokens, messages, chars,
+            live_elements, known_elements, dropped, replaced, prev_missing,
+            prev_live, reset, first_user, window_start, window_end,
+            items_json, roles_json)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
+        """) { stmt in
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, Self.stamp(Date()))
+            if let model { try bind(stmt, 3, model) } else { sqlite3_bind_null(stmt, 3) }
+            if let windowTokens { try bind(stmt, 4, Int64(windowTokens)) }
+            else { sqlite3_bind_null(stmt, 4) }
+            try bind(stmt, 5, Int64(messages))
+            try bind(stmt, 6, Int64(chars))
+            try bind(stmt, 7, Int64(liveElements))
+            try bind(stmt, 8, Int64(knownElements))
+            try bind(stmt, 9, Int64(dropped))
+            try bind(stmt, 10, Int64(replaced))
+            if let prevMissing { try bind(stmt, 11, Int64(prevMissing)) }
+            else { sqlite3_bind_null(stmt, 11) }
+            if let prevLive { try bind(stmt, 12, Int64(prevLive)) }
+            else { sqlite3_bind_null(stmt, 12) }
+            try bind(stmt, 13, Int64(reset ? 1 : 0))
+            try bind(stmt, 14, firstUser)
+            if let window { try bind(stmt, 15, Int64(window.start)) }
+            else { sqlite3_bind_null(stmt, 15) }
+            if let window { try bind(stmt, 16, Int64(window.end)) }
+            else { sqlite3_bind_null(stmt, 16) }
+            try bind(stmt, 17, itemsJSON)
+            try bind(stmt, 18, rolesJSON)
+        }
+    }
+
+    /// 一张请求形状的一行读数。读数要能被人和别的工具直接取，所以给同步读取，
+    /// 不要求调用方自己写 SQL（owner 2026-12-03：证据在库里，一条查询就够）。
+    public struct PromptShapeRow: Sendable {
+        public let recordedAt: String
+        public let messages: Int
+        public let chars: Int
+        public let liveElements: Int
+        public let dropped: Int
+        public let replaced: Int
+        public let prevMissing: Int?
+        public let prevLive: Int?
+        public let reset: Bool
+        public let firstUser: String
+        public let windowStart: Int?
+        public let windowEnd: Int?
+        public let itemsJSON: String
+        public let rolesJSON: String
+    }
+
+    public func promptShapes(
+        sessionID: String, limit: Int = 200
+    ) throws -> [PromptShapeRow] {
+        guard try tableExists("prompt_shapes") else { return [] }
+        let stmt = try prepare("""
+        SELECT recorded_at, messages, chars, live_elements, dropped, replaced,
+               prev_missing, prev_live, reset, first_user, window_start,
+               window_end, items_json, roles_json
+        FROM prompt_shapes WHERE session_id=?
+        ORDER BY shape_id LIMIT ?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        try bind(stmt, 2, Int64(limit))
+        var out: [PromptShapeRow] = []
+        while try stepRowOrDone(stmt) {
+            func text(_ i: Int32) -> String {
+                sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
+            }
+            func optInt(_ i: Int32) -> Int? {
+                sqlite3_column_type(stmt, i) == SQLITE_NULL
+                    ? nil : Int(sqlite3_column_int64(stmt, i))
+            }
+            out.append(PromptShapeRow(
+                recordedAt: text(0),
+                messages: optInt(1) ?? 0,
+                chars: optInt(2) ?? 0,
+                liveElements: optInt(3) ?? 0,
+                dropped: optInt(4) ?? 0,
+                replaced: optInt(5) ?? 0,
+                prevMissing: optInt(6),
+                prevLive: optInt(7),
+                reset: (optInt(8) ?? 0) != 0,
+                firstUser: text(9),
+                windowStart: optInt(10),
+                windowEnd: optInt(11),
+                itemsJSON: text(12),
+                rolesJSON: text(13)))
+        }
+        return out
     }
 
     /// 清掉本会话里已经不在客户端数组中的元素摘要（owner 2026-12-03）。

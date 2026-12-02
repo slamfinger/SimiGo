@@ -1179,7 +1179,7 @@ extension HTTPServer {
         func emitShape(replaced: Int) {
             guard recordShape else { return }
             PromptShapeProbe.record(
-                session: sessionID,
+                db: db, session: sessionID,
                 model: model,
                 messages: original.map { $0.toAny() },
                 roles: roleCounts,
@@ -1382,7 +1382,7 @@ extension HTTPServer {
                 keeping: observation.firstUserChanged ? [] : liveKeys)) ?? 0
             if recordShape {
                 PromptShapeProbe.record(
-                    session: sessionID,
+                    db: db, session: sessionID,
                     model: model,
                     messages: original.map { $0.toAny() },
                     roles: Self.roleCounts(in: original),

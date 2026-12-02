@@ -5,8 +5,12 @@ import Synchronization
 /// Prompt 形状探针（owner 2026-12-03，对应云端建议的「实验 A」）。
 ///
 /// 记的是**这次请求送进模型的形状**，不是内容：每条输入项的类型、角色、
-/// 字符数、sha 前 8 位，加上元素折叠窗口与元素摘要的增减。一条请求一行
-/// JSONL，落在 `<managed>/logs/prompt_shape.jsonl`。
+/// 字符数、sha 前 8 位，加上元素折叠窗口与元素摘要的增减。一条请求一行，
+/// 落在库里的 `prompt_shapes`（v61）——和账、摘要、结算同一处。
+///
+/// 原来是 JSONL + 一个 py 脚本去读（owner 2026-12-03 否掉）：那是把证据放在
+/// 库外面，文件滚掉就没了，还要第二个工具才看得见。探针本来就该在
+/// SimiGo 的写入路径里，读它一条 SQL 就够。
 ///
 /// 要回答的问题只有一个：多轮工具调用结束时，客户端数组会不会塌成
 /// 「原始问题 + 最终答复」——`prev_missing`（上一请求里有、本请求没有的
@@ -31,33 +35,6 @@ enum PromptShapeProbe {
         let chars: Int
         let sha: String
         let callID: String?
-    }
-
-    struct Record: Codable {
-        let ts: String
-        let session: String
-        /// 这次请求所选模型。上下文窗口是模型的事实，不是我们设的门：
-        /// 读数按模型折算（owner 2026-12-03），不在代码里写死 128K/256K。
-        let model: String?
-        /// 所选模型的上下文窗口（token）。云端按声明 1M，本地未声明为 nil。
-        let windowTokens: Int?
-        let messages: Int
-        let roles: [String: Int]
-        let items: [Item]
-        let chars: Int
-        let liveElements: Int
-        let knownElements: Int
-        let dropped: Int
-        let replaced: Int
-        let windowStart: Int?
-        let windowEnd: Int?
-        /// 上一请求里有、本请求没有的元素数（元素键口径）。第一个请求为 nil。
-        let prevMissing: Int?
-        let prevLive: Int?
-        /// 首个 user 问句的指纹（sha8）。它变了就是另一段对话
-        /// （owner 2026-12-03）——那一次 `reset` 为真，易失记录整表作废。
-        let firstUser: String
-        let reset: Bool
     }
 
     /// 一项的类型判定按 wire 上真有的字段来，不按角色猜：`function_call_output`
@@ -124,8 +101,12 @@ enum PromptShapeProbe {
         return out
     }
 
-    /// 追加一行。默认开：这是研究证据，不是调试开关；文件大小有上限，翻转即换代。
+    /// 追加一行。默认开：这是研究证据，不是调试开关。
+    ///
+    /// 写不进去不阻断这一轮推理：探针是读数，不是判据。失败了 trace 里留一句，
+    /// 但请求照发——证据缺失不能变成服务不可用。
     static func record(
+        db: ESISDatabase,
         session: String,
         model: String? = nil,
         messages: [Any],
@@ -141,54 +122,28 @@ enum PromptShapeProbe {
         windowTokens: Int? = nil
     ) {
         let recordedItems = items(in: messages)
-        let record = Record(
-            ts: ISO8601DateFormatter().string(from: Date()),
-            session: session,
-            model: model,
-            windowTokens: windowTokens,
-            messages: messages.count,
-            roles: roles,
-            items: recordedItems,
-            chars: recordedItems.reduce(0) { $0 + $1.chars },
-            liveElements: liveKeys.count,
-            knownElements: known,
-            dropped: dropped,
-            replaced: replaced,
-            windowStart: window?.start,
-            windowEnd: window?.end,
-            prevMissing: previousKeys.map { $0.subtracting(liveKeys).count },
-            prevLive: previousKeys?.count,
-            firstUser: String(firstUser.prefix(8)),
-            reset: reset)
-
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(record) else { return }
-        append(line: data + Data([0x0A]))
-    }
-
-    private static let maxBytes = 8 * 1024 * 1024
-
-    private static func append(line: Data) {
-        let dir = ManagedPaths.logs
-        try? FileManager.default.createDirectory(
-            at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("prompt_shape.jsonl")
-        // 上限 8 MB 就换代：这是一份读数，不是一个数据库。翻掉的旧文件留一个
-        // `.1`，够人回看上一代，再多就该由人决定删不删。
-        if let size = try? FileManager.default
-            .attributesOfItem(atPath: url.path)[.size] as? Int,
-            size > maxBytes {
-            let old = dir.appendingPathComponent("prompt_shape.jsonl.1")
-            try? FileManager.default.removeItem(at: old)
-            try? FileManager.default.moveItem(at: url, to: old)
-        }
-        if let handle = try? FileHandle(forWritingTo: url) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: line)
-        } else {
-            try? line.write(to: url, options: .atomic)
+        guard let itemsData = try? encoder.encode(recordedItems),
+              let rolesData = try? encoder.encode(roles),
+              let itemsJSON = String(data: itemsData, encoding: .utf8),
+              let rolesJSON = String(data: rolesData, encoding: .utf8)
+        else { return }
+        do {
+            try db.recordPromptShape(
+                sessionID: session, model: model, windowTokens: windowTokens,
+                messages: messages.count,
+                chars: recordedItems.reduce(0) { $0 + $1.chars },
+                liveElements: liveKeys.count, knownElements: known,
+                dropped: dropped, replaced: replaced,
+                prevMissing: previousKeys.map { $0.subtracting(liveKeys).count },
+                prevLive: previousKeys?.count,
+                reset: reset, firstUser: String(firstUser.prefix(8)),
+                window: window,
+                itemsJSON: itemsJSON, rolesJSON: rolesJSON)
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[PROMPT_SHAPE] record_failed=\(error)")
         }
     }
 }

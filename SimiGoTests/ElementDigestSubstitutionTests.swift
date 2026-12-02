@@ -201,8 +201,10 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             "留下的应当是最后那个答复自己的摘要")
     }
 
-    /// 探针只落形状：消失的元素数由两轮键集差算出来，正文一个字都不进文件。
+    /// 探针只落形状：消失的元素数由两轮键集差算出来，正文一个字都不进库。
     func testProbeCountsVanishedElementsAndNeverWritesContent() throws {
+        let db = try openDatabase()
+        defer { db.close() }
         let session = "probe-\(UUID().uuidString)"
         func key(_ text: String) -> String {
             HTTPServer.elementKey(
@@ -214,33 +216,31 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             ["role": "assistant", "content": "中间结论"],
         ]
         PromptShapeProbe.record(
-            session: session, messages: messages,
+            db: db, session: session, messages: messages,
             roles: ["tool": 1, "assistant": 1],
             liveKeys: [key(secret), key("中间结论")], known: 2,
             dropped: 0, replaced: 0, window: (2, 3),
             firstUser: "aaaa", previousKeys: nil, reset: false)
         // 突变：工具轮消失，只剩一条答复。上一轮的两个键没了一个。
         PromptShapeProbe.record(
-            session: session, messages: [["role": "assistant", "content": "中间结论"]],
+            db: db, session: session,
+            messages: [["role": "assistant", "content": "中间结论"]],
             roles: ["assistant": 1],
             liveKeys: [key("中间结论")], known: 2,
             dropped: 1, replaced: 1, window: (1, 2),
             firstUser: "aaaa",
             previousKeys: [key(secret), key("中间结论")], reset: false)
 
-        let file = ManagedPaths.logs.appendingPathComponent("prompt_shape.jsonl")
-        let text = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertFalse(text.contains(secret), "探针不落内容")
-        let mine = try text.split(separator: "\n")
-            .filter { $0.contains(session) }
-            .map { try JSONDecoder().decode(
-                PromptShapeProbe.Record.self, from: Data($0.utf8)) }
+        let mine = try db.promptShapes(sessionID: session)
         XCTAssertEqual(mine.count, 2)
+        XCTAssertFalse(mine[0].itemsJSON.contains(secret), "探针不落内容")
         XCTAssertNil(mine[0].prevMissing, "第一条请求没有上一轮")
         XCTAssertEqual(mine[1].prevLive, 2)
         XCTAssertEqual(mine[1].prevMissing, 1, "消失的元素数 = 上一轮键集减去本轮")
-        XCTAssertEqual(mine[1].items.first?.kind, "message")
+        XCTAssertEqual(mine[1].dropped, 1)
+        XCTAssertTrue(mine[1].itemsJSON.contains("\"kind\":\"message\""))
         XCTAssertEqual(mine[1].windowStart, 1)
+        XCTAssertEqual(mine[1].windowEnd, 2)
     }
 
     /// 数组里没有历史（压缩/中断后回原窗口的样子）时，摘要也按数组回收。
