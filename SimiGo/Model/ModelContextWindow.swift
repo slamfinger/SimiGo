@@ -16,7 +16,25 @@ import SimiGoRuntimeContract
 enum ModelContextWindow {
     static let cloudDeclared = 200_000
 
+    /// Context windows the provider actually reported in `/v1/models`.
+    /// Recorded as fact only — no inference, no defaulting; a miss falls back
+    /// to the declared value above.
+    private static let reportedLock = NSLock()
+    private static var reported: [String: Int] = [:]
+
+    static func record(modelID: String, contextWindow: Int?) {
+        guard let contextWindow, contextWindow > 0 else { return }
+        reportedLock.lock()
+        defer { reportedLock.unlock() }
+        reported[ModelRouteID.normalize(modelID)] = contextWindow
+    }
+
     static func tokens(for modelID: String) -> Int? {
-        ModelRouteID.isCloud(modelID) ? cloudDeclared : nil
+        let normalized = ModelRouteID.normalize(modelID)
+        reportedLock.lock()
+        let reportedWindow = reported[normalized]
+        reportedLock.unlock()
+        if let reportedWindow { return reportedWindow }
+        return ModelRouteID.isCloud(normalized) ? cloudDeclared : nil
     }
 }

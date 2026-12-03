@@ -19,6 +19,16 @@ public enum ManagedPaths {
         if let override = env["SIMIGO_HOME"], !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).standardizingPath, isDirectory: true)
         }
+        // A test host must never write user state. Under XCTest without an
+        // explicit SIMIGO_HOME, use a per-process temp root so a suite that
+        // forgets `requireIsolatedRoots()` cannot write test turns into the
+        // production database. Explicit SIMIGO_HOME still wins (above).
+        if let testConfig = env["XCTestConfigurationFilePath"], !testConfig.isEmpty {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "simigo-xctest-\(ProcessInfo.processInfo.processIdentifier)",
+                    isDirectory: true)
+        }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".simigo", isDirectory: true)
     }
