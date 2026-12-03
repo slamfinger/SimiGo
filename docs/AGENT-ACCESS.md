@@ -462,6 +462,6 @@ curl -s $BASE/v1/models | jq '.simigo'
 - `GET /v1/simigo/search` / `POST /v1/simigo/search` 是同一 InformationLoop 的 HTTP 检索面；普通 Chat / Responses 请求本身也会自动检索 IS 并把已校验片段注入模型上下文。Agent 不需要 MCP 就能完成常规 IS 检索、Brief 读取和模型回答结算。MCP 工具保留为向后兼容入口，不再是 Cloud API / 本地 API 接入 IS 的前置依赖。
 - Chat Completions 与 Responses 继续经主线 L41 `IngressNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
 - 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为 `cloud:<provider-model>`，不会伪装成当前本地权重身份。
-- Digest 规则：本地模型已加载且推理空闲时，由本地模型生成高质量摘要；本地推理繁忙、已有本地请求排队、未加载或当前仅有 Cloud API / IS host 时，直接写确定性机械摘要。Cloud API 不承担 Digest 生成。两种摘要都经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。
+- Digest 规则：摘要恒为确定性机械抽提——零模型调用、毫秒级、不占 backend，不区分「本地模型是否空闲」。不存在「本地模型生成高质量摘要」，也不存在「机械先落、模型后到再升级」的候补（升级会把已折好的前缀打断一次）。机械摘要经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。
 
 待验收边界：该功能分支需要 macOS/Xcode CI 与真实本地模型、真实 Cloud API 的双路 E2E 验收。代码修改和测试用例不等同于构建通过、真机通过或发行完成。

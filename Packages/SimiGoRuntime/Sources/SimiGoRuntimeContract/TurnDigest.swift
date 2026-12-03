@@ -173,7 +173,9 @@ public enum TurnDigestText {
         /// so the next two rounds could not use it and the model said so.
         /// These lines are ours, not the model's, so dropping them is exact.
         func stripInjectionReceipts(_ text: String) -> String {
-            let markers = ["简报已注入", "协议已注入", "brief 原文", "[SimiGo"]
+            let markers = [
+                "简报已注入", "简报未注入", "协议已注入", "brief 原文", "[SimiGo",
+            ]
             let kept = text.components(separatedBy: .newlines).filter { line in
                 let head = line.trimmingCharacters(in: .whitespaces)
                 return !markers.contains { head.hasPrefix($0) }
@@ -184,11 +186,20 @@ public enum TurnDigestText {
         func firstSentence(_ text: String, limit: Int) -> String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return "" }
-            // 句边界：中文句号/问号/叹号或拉丁句点后随空白/结尾。
-            let enders: Set<Character> = ["。", "！", "？", "；", ".", "!", "?", ";", "\n"]
+            // 句边界：中文句号/问号/叹号直接断；拉丁标点只在后随空白或结尾
+            // 时才算句末——`127.0.0.1:8000`、`config.toml` 里的点，`!=` 里的
+            // 叹号不是句子（实测 2026-12-03：见点就断会吞掉主语）。
+            let cjkEnders: Set<Character> = ["。", "！", "？", "；", "\n"]
+            let latinEnders: Set<Character> = [".", "!", "?", ";"]
+            let chars = Array(trimmed)
             var sentence = ""
-            for ch in trimmed {
-                if enders.contains(ch) { break }
+            for i in chars.indices {
+                let ch = chars[i]
+                if cjkEnders.contains(ch) { break }
+                if latinEnders.contains(ch) {
+                    let next = i + 1 < chars.count ? chars[i + 1] : nil
+                    if next == nil || next!.isWhitespace { break }
+                }
                 sentence.append(ch)
                 if sentence.count >= limit { break }
             }
@@ -260,16 +271,29 @@ public enum TurnDigestText {
             counts[term, default: 0] += 1
             if firstSeen[term] == nil { firstSeen[term] = order; order += 1 }
         }
-        // CJK 连续段内滑窗 2–4 字，命中频次即候选词。
-        let cjkOnly = full.unicodeScalars.filter { $0.value >= 0x4E00 && $0.value <= 0x9FFF }
-        let cjk = String(String.UnicodeScalarView(cjkOnly))
-        for size in 2...4 {
-            guard cjk.count >= size else { continue }
-            var start = cjk.startIndex
-            while cjk.distance(from: start, to: cjk.endIndex) >= size {
-                let end = cjk.index(start, offsetBy: size)
-                note(String(cjk[start..<end]))
-                start = cjk.index(after: start)
+        // CJK 连续段内滑窗 2–4 字，命中频次即候选词。标点、拉丁词和换行都是
+        // 词的边界：跨边界滑窗会拼出原文不存在的词（`收到`+`收到`→`到收`，
+        // 实测 2026-12-03 占关键词 24%）。
+        var cjkRuns: [String] = []
+        var run = ""
+        for scalar in full.unicodeScalars {
+            if scalar.value >= 0x4E00 && scalar.value <= 0x9FFF {
+                run.unicodeScalars.append(scalar)
+            } else if !run.isEmpty {
+                cjkRuns.append(run)
+                run = ""
+            }
+        }
+        if !run.isEmpty { cjkRuns.append(run) }
+        for cjk in cjkRuns {
+            for size in 2...4 {
+                guard cjk.count >= size else { continue }
+                var start = cjk.startIndex
+                while cjk.distance(from: start, to: cjk.endIndex) >= size {
+                    let end = cjk.index(start, offsetBy: size)
+                    note(String(cjk[start..<end]))
+                    start = cjk.index(after: start)
+                }
             }
         }
         // 拉丁/数字词。
