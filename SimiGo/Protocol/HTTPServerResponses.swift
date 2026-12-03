@@ -2741,6 +2741,14 @@ extension HTTPServer {
         let rawInput =
             json["input"]
 
+        // L41：responses 面 IR 收敛观测——三面同一内部表达（fail-open 只记账）。
+        IngressIRTrace.emit("responses", Result {
+            try ResponsesIngressAdapter().adapt(
+                input: rawInput.map { JSONValue.any($0) } ?? .null,
+                instructions: json["instructions"] as? String,
+                tools: (json["tools"] as? [Any]).map { $0.map { JSONValue.any($0) } })
+        })
+
         var messages: [[String: Any]] = []
 
         if let instructions =

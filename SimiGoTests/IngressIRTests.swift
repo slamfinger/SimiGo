@@ -210,4 +210,40 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(a, b)
         XCTAssertTrue(a?.hasPrefix("{\"properties\":") == true)
     }
+
+    // MARK: - L41 三面入口的观测面（fail-open，只记账）
+
+    /// 记账成功路径：一条 `[INGRESS_IR]` 行，带 face、ok、16 位 ir sha 与消息/工具计数。
+    func testIngressIRTraceRecordsConvergedRequest() throws {
+        var lines: [String] = []
+        IngressIRTrace.sink = { lines.append($0) }
+        defer { IngressIRTrace.sink = nil }
+
+        IngressIRTrace.emit("chat", Result { try Self.chatConversation() })
+
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertTrue(line.hasPrefix("[INGRESS_IR] "), line)
+        XCTAssertTrue(line.contains("\"face\":\"chat\""), line)
+        XCTAssertTrue(line.contains("\"ok\":true"), line)
+        XCTAssertTrue(line.contains("\"messages\":5"), line)
+        XCTAssertTrue(line.contains("\"tools\":1"), line)
+        let marker = try XCTUnwrap(line.range(of: "\"ir_sha256_16\":\""))
+        XCTAssertEqual(line[marker.upperBound...].prefix(16).count, 16)
+    }
+
+    /// 记账失败路径：adapter 拒绝时不抛、不改请求行为，只落一条 ok=false。
+    func testIngressIRTraceIsFailOpen() {
+        var lines: [String] = []
+        IngressIRTrace.sink = { lines.append($0) }
+        defer { IngressIRTrace.sink = nil }
+
+        IngressIRTrace.emit("responses", Result {
+            try ResponsesIngressAdapter().adapt(
+                input: .array([.object(["type": .string("reasoning")])]), tools: [])
+        })
+
+        let line = lines.first ?? ""
+        XCTAssertTrue(line.contains("\"ok\":false"), line)
+        XCTAssertTrue(line.contains("\"face\":\"responses\""), line)
+    }
 }

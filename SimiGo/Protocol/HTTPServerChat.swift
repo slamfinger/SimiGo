@@ -4173,6 +4173,11 @@ extension HTTPServer {
                     )
         }
 
+        // L41：chat 面 IR 收敛观测——三面同一内部表达（fail-open 只记账）。
+        IngressIRTrace.emit("chat", Result {
+            try ChatCompletionsIngressAdapter().adapt(messages: messages, tools: tools)
+        })
+
         guard let toolChoice = ToolChoiceSelection.parse(json["tool_choice"]),
               isToolChoiceSelectionValid(toolChoice, tools: tools) else {
             return nil

@@ -345,6 +345,14 @@ extension HTTPServer {
         } else {
             arguments = [:]
         }
+        // L41：MCP 面 IR 收敛观测——一次 tools/call ＝ (name, arguments) 工具交互
+        // 片段（fail-open 只记账，不改变任何工具的分派行为）。
+        IngressIRTrace.emit("mcp", Result {
+            IRConversation(messages: [try MCPIngressAdapter().adaptCall(
+                name: name,
+                arguments: JSONValue.any(arguments),
+                callID: String(describing: id))], tools: [])
+        })
         do {
             // params._meta, clientInfo, and session_id never select identity.
             var scopedArguments = arguments
