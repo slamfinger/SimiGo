@@ -1311,21 +1311,10 @@ public final class Service: ObservableObject {
                 loading: loadingID, engine: info.kind == .gguf ? "llama" : "mlx")
         }
 
-        let expectedKind: ModelKind
-        switch backendSelection {
-        case .mlx: expectedKind = .mlx
-        case .llamaCpp: expectedKind = .gguf
-        case .cloudAPI:
-            await internalStartCloudAPI()
-            return
-        }
-
-        if info.kind != expectedKind {
-            let message = "❌ 模型类型不匹配：选择的是 \(backendSelection.displayName)，但模型是 \(info.backendName)"
-            Self.log(message, level: .error)
-            await fallBackToInformationSpaceHost(after: "模型类型不匹配（\(info.backendName)）")
-            return
-        }
+        // 引擎由权重决定：MLX 目录 → mlx，`.gguf` → llama.cpp。持久化下来的
+        // 「引擎选择」不挡在中间——选错引擎只该被自动纠正，不该变成一次拒绝。
+        let expectedKind: ModelKind = info.kind
+        backendSelection = info.kind == .gguf ? .llamaCpp : .mlx
 
         let node = inferenceNode
 

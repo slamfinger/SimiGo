@@ -120,8 +120,10 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                         // MLX 在拿到 generation gate 后置位；GGUF 在这里拿到的是
                         // 已 admission 的同一窗口，语义相同。转换失败不影响生成：
                         // 已被取消的请求由 client.cancel 收口，重复调用则忽略。
+                        // 同 NativeMLX：本地只有一个槽，客户端写死的本地名
+                        // 不决定装哪个权重——那是 SimiGo 的选择。
                         if let requestedModelID = requestConfig.requestedModelID,
-                           requestedModelID != alias {
+                           cloudRoutes.contains(modelID: requestedModelID) {
                             return try await cloudRoutes.generate(
                                 requestId: requestId,
                                 modelID: requestedModelID,

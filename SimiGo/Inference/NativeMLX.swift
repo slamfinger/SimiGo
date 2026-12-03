@@ -801,8 +801,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     bonjourEnabled: nodeConfiguration.bonjourEnabled,
                     digestCompactionDefaultKeep: engineCompactionDefaultKeep,
                     generateHandler: { [weak self] requestId, agentId, sessionId, branchId, messages, tools, config, onChunk, onToolCall, onReasoning in
+                        // 路由判据是「这个名字是不是云端路由」，不是「是不是
+                        // 我这个权重名」：本机只有一个本地槽，槽里装谁由 SimiGo
+                        // 的选择决定（点哪个装哪个），客户端写死的本地名不该
+                        // 把它换走。
                         if let requestedModelID = config.requestedModelID,
-                           requestedModelID != modelId {
+                           cloudRoutes.contains(modelID: requestedModelID) {
                             return try await cloudRoutes.generate(
                                 requestId: requestId,
                                 modelID: requestedModelID,
