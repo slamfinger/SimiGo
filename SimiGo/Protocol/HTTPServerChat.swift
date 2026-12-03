@@ -1081,11 +1081,22 @@ extension HTTPServer {
                     scope: sessionID, turnIndex: item.turnIndex, digest: item.digest)
             }
 
+            // 折了多少条是**实測**，不是声明：这个函数过去的日志无条件写
+            // `history_folded=1`，而 Qoder 那种「一条 user 在 1 号位、后面全是
+            // 工具腿」的数组，可折区间只有 system，实际折 0 条——日志却说折了
+            // 1（2026-12-03 23:18 实测 session 0e124ca9：substituted=1 而
+            // prompt_shapes.replaced=0）。读数要能当证据，就得数出来。
+            let foldableCount = (0..<needIndex).filter { index in
+                guard let role = messages[index].object?["role"]?.string else {
+                    return false
+                }
+                return role != "system" && role != "developer"
+            }.count
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "mode=is_only reason=\(reason) ledger=\(ledger.highest) "
                     + "covered=\(covered) brief=\(briefCount) dense=\(max(0, covered - briefCount)) "
-                    + "history_folded=1")
+                    + "history_folded=\(foldableCount)")
 
             // Do not copy Agent user/assistant/tool history into the machine prompt.
             // The current user input (including its freshly rendered IS context)
