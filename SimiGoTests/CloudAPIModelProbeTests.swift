@@ -68,6 +68,18 @@ final class CloudAPIModelProbeTests: XCTestCase {
         XCTAssertNil(ModelContextWindow.tokens(for: "mlx-community/window-probe-local"))
     }
 
+    /// Same id, different reports: the lookup cannot tell which profile spoke,
+    /// so the smaller window wins and the reading can only overstate occupancy.
+    func testSmallestReportedWindowWinsForTheSameID() {
+        _ = OpenAICompatibleClient.parseModels(
+            Data(#"{"data":[{"id":"window-probe-collide","context_window":500000}]}"#.utf8))
+        XCTAssertEqual(ModelContextWindow.tokens(for: "window-probe-collide"), 500_000)
+
+        _ = OpenAICompatibleClient.parseModels(
+            Data(#"{"data":[{"id":"window-probe-collide","context_window":1000000}]}"#.utf8))
+        XCTAssertEqual(ModelContextWindow.tokens(for: "window-probe-collide"), 500_000)
+    }
+
     func testModelEntryCarriesContextWindowOnlyWhenTheProviderReportedIt() throws {
         let profile = CloudAPIProfile(
             name: "Provider A",

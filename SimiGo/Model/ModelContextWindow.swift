@@ -26,7 +26,14 @@ enum ModelContextWindow {
         guard let contextWindow, contextWindow > 0 else { return }
         reportedLock.lock()
         defer { reportedLock.unlock() }
-        reported[ModelRouteID.normalize(modelID)] = contextWindow
+        // Keep the smallest window seen for an id. The lookup is keyed by model
+        // id only (that is how routing works), so two profiles reporting the
+        // same id would otherwise overwrite each other, and the last writer
+        // could turn the reading optimistic. A smaller denominator can only
+        // overstate occupancy, never hide it.
+        let key = ModelRouteID.normalize(modelID)
+        if let existing = reported[key], existing <= contextWindow { return }
+        reported[key] = contextWindow
     }
 
     static func tokens(for modelID: String) -> Int? {
