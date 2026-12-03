@@ -46,4 +46,32 @@ final class InformationPreparationDegradeTests: XCTestCase {
             }
         }
     }
+
+    /// `information_space_unavailable` 作为客户端可见错误已删除（owner
+    /// 2026-12-03：「又是这个门？彻底删除，不再需要！」）。钉住两件事：
+    /// 载体/需求错误不再回 503 让 agent 重连；只有真冲突（同一轮被并发改）
+    /// 还是 409。这条是防回潮的护栏，不是运行时的门。
+    func testInformationErrorsNoLongerMapTo503() {
+        let cases: [Error] = [
+            ESISDatabase.DatabaseError.sql("FOREIGN KEY constraint failed"),
+            ESISDatabase.InformationDemandError.retrievalSettlementUnavailable("is-retrieval:x"),
+            ESISDatabase.InformationDemandError.missingDemand("d1"),
+            ESISDatabase.InformationDemandError.producerSettlementUnavailable("s1"),
+        ]
+        for error in cases {
+            let failure = HTTPServer.clientFacingFailure(error)
+            XCTAssertNotEqual(failure.status, 503, "\(error) 不该再是 503")
+            XCTAssertNotEqual(
+                failure.type, "information_space_unavailable",
+                "\(error) 不该再是 information_space_unavailable")
+        }
+    }
+
+    func testDemandConflictStaysConflict() {
+        let failure = HTTPServer.clientFacingFailure(
+            ESISDatabase.InformationDemandError.advancementConflict(
+                demandID: "d1", existingSettlementID: "s1", requestedSettlementID: "s2"))
+        XCTAssertEqual(failure.status, 409)
+        XCTAssertEqual(failure.type, "information_demand_conflict")
+    }
 }

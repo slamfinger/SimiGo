@@ -1950,7 +1950,7 @@ extension HTTPServer {
                 }
             } catch {
                 failureReason = "information_preparation_error: \(error.localizedDescription)"
-                let failure = Self.clientFacingFailure(error, beforeGeneration: true)
+                let failure = Self.clientFacingFailure(error)
                 sendError(
                     failure.message,
                     status: failure.status,
@@ -1968,12 +1968,10 @@ extension HTTPServer {
                     hoistedReuse = try reusableAnswer(for: turn)
                 }
             } catch {
-                failureReason = "information_reuse_lookup_error"
-                let failure = Self.clientFacingFailure(error, beforeGeneration: true)
-                sendError(
-                    failure.message,
-                    status: failure.status, on: context.connection, context: context)
-                return
+                // 查询可复用答案失败 = 没有可复用的答案：本轮照常生成。
+                RuntimeTraceLogger.shared.trace(
+                    "[IS_DEGRADED] reason=reuse_lookup detail=\(String(describing: error))"
+                        + " action=generate")
             }
             let reuseWouldServe = hoistedReuse != nil
             if !reuseWouldServe {
