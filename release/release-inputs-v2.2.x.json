@@ -873,6 +873,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeDeclarativeResultContractTests.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeSHA256Tests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeSHA256Tests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NoReplyTurnTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NoReplyTurnTests.swift"
     },

@@ -626,9 +626,27 @@ enum NativeSHA256 {
         (value >> amount) | (value << (32 - amount))
     }
 
+    private static let hexAlphabet: [UInt8] = Array("0123456789abcdef".utf8)
+
+    /// `String(format: "%02x", …)` builds a C string per byte and cost ~19 µs
+    /// per digest: measured 2026-12-04, 400 k digests 7 740 ms that way and
+    /// 104 ms with a nibble table, identical output. The chat candidate loop
+    /// formats one digest per candidate row, so on the live space this was
+    /// 227 ms of a 1.65 s information-space phase.
+    private static func hexString<S: Sequence>(_ bytes: S) -> String
+    where S.Element == UInt8 {
+        var out: [UInt8] = []
+        out.reserveCapacity(64)
+        for byte in bytes {
+            out.append(hexAlphabet[Int(byte >> 4)])
+            out.append(hexAlphabet[Int(byte & 0x0f)])
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
     static func hexDigest(_ data: Data) -> String {
         #if canImport(CryptoKit)
-        return CryptoKit.SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return hexString(CryptoKit.SHA256.hash(data: data))
         #else
         return portableHexDigest(data)
         #endif
@@ -678,7 +696,15 @@ enum NativeSHA256 {
             state[4] = state[4] &+ e; state[5] = state[5] &+ f
             state[6] = state[6] &+ g; state[7] = state[7] &+ h
         }
-        return state.map { String(format: "%08x", $0) }.joined()
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(32)
+        for word in state {
+            bytes.append(UInt8((word >> 24) & 0xff))
+            bytes.append(UInt8((word >> 16) & 0xff))
+            bytes.append(UInt8((word >> 8) & 0xff))
+            bytes.append(UInt8(word & 0xff))
+        }
+        return hexString(bytes)
     }
 }
 

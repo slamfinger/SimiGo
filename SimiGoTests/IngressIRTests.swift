@@ -194,10 +194,134 @@ final class IngressIRTests: XCTestCase {
             input: .array([.object(["type": .string("reasoning")])]))) { error in
             XCTAssertEqual(error as? IngressAdapterError, .unsupportedInputItem("reasoning"))
         }
-        XCTAssertThrowsError(try adapter.adapt(
-            input: .string("q"), tools: [.object(["type": .string("web_search")])])) { error in
-            XCTAssertEqual(error as? IngressAdapterError, .unsupportedToolType("web_search"))
+    }
+
+    /// 没见过的工具类型不再让整面 IR 失明。IR 只回答「这个请求声明了什么」，
+    /// 认不出的类型按结构原样入 digest，名字取 name → function.name → 类型名。
+    func testResponsesAdapterPassesThroughUnknownToolTypes() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"),
+            tools: [
+                .object(["type": .string("local_shell")]),
+                .object([
+                    "type": .string("local_shell_call"),
+                    "name": .string("run"),
+                    "description": .string("run a command"),
+                    "env": .object(["cwd": .string("/tmp")]),
+                ]),
+            ])
+        XCTAssertEqual(conversation.tools.map(\.name), ["local_shell", "run"])
+        XCTAssertNil(conversation.tools[0].parametersJSON, "只有 type 的类型没有正文可收")
+        // canonicalJSON 走 JSONEncoder 默认，`/` 会被转义成 `\/`。
+        XCTAssertEqual(
+            conversation.tools[1].parametersJSON,
+            "{\"env\":{\"cwd\":\"\\/tmp\"}}")
+        XCTAssertEqual(conversation.tools[1].description, "run a command")
+    }
+
+    /// chat 面同一套：非 function 的 chat 工具也照原样收，不再 throw。
+    func testChatAdapterPassesThroughUnknownToolTypes() throws {
+        let conversation = try ChatCompletionsIngressAdapter().adapt(
+            messages: [.object(["role": .string("user"), "content": .string("q")])],
+            tools: [
+                .object(["type": .string("web_search")]),
+                .object([
+                    "type": .string("custom"),
+                    "function": .object(["name": .string("apply_patch")]),
+                    "format": .object(["syntax": .string("lark")]),
+                ]),
+            ])
+        XCTAssertEqual(conversation.tools.map(\.name), ["web_search", "apply_patch"])
+        XCTAssertNil(conversation.tools[0].parametersJSON)
+        // 只剥 type/name/description；`function` 壳不是这三个键之一，照原样留着。
+        XCTAssertEqual(
+            conversation.tools[1].parametersJSON,
+            "{\"format\":{\"syntax\":\"lark\"},\"function\":{\"name\":\"apply_patch\"}}")
+    }
+
+    /// codex 实际发的两种非 function 工具：custom（apply_patch，带 format、
+    /// 没有 schema）与内置 web_search。以前这两种让整面 IR 记 ok=false，
+    /// 观测点等于没接上（2026-12-04 实测每个请求都是
+    /// `unsupported tool type: custom`）。
+    func testResponsesAdapterAcceptsCustomAndBuiltinTools() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"),
+            tools: [
+                .object([
+                    "type": .string("custom"),
+                    "name": .string("apply_patch"),
+                    "description": .string("Apply a patch to files"),
+                    "format": .object([
+                        "type": .string("grammar"),
+                        "syntax": .string("lark"),
+                        "definition": .string("start: begin_patch hunk+ end_patch"),
+                    ]),
+                ]),
+                .object([
+                    "type": .string("web_search"),
+                ]),
+            ])
+        XCTAssertEqual(conversation.tools.map(\.name), ["apply_patch", "web_search"])
+        XCTAssertTrue(
+            conversation.tools[0].parametersJSON?.contains("\"syntax\":\"lark\"") == true,
+            "custom 的 format 照实收，不当成 JSON schema")
+        XCTAssertNil(conversation.tools[1].parametersJSON, "内置工具没有 schema")
+    }
+
+    /// codex 一次真实请求的工具面：1 个 custom（apply_patch）+ 10 个 namespace
+    /// 组（MCP 工具按组声明）+ 1 个 web_search。以前 custom 这一条就 throw，
+    /// 整面 IR 记 ok=false；只修 custom 的话下一行会变成 namespace 再 throw。
+    /// 全库实测：namespace 10 812 次、custom 1 130 次、web_search 1 117 次。
+    func testResponsesAdapterAcceptsCodexNamespaceGroups() throws {
+        var tools: [JSONValue] = [
+            .object([
+                "type": .string("custom"),
+                "name": .string("apply_patch"),
+                "description": .string("Apply a patch to files"),
+                "format": .object([
+                    "type": .string("grammar"),
+                    "syntax": .string("lark"),
+                    "definition": .string("start: begin_patch hunk+ end_patch"),
+                ]),
+            ])
+        ]
+        for group in ["mcp__simigo", "mcp__codex_app", "mcp__node_repl"] {
+            tools.append(.object([
+                "type": .string("namespace"),
+                "name": .string(group),
+                "description": .string("MCP tools for \(group)"),
+                "tools": .array([.object([
+                    "name": .string("search"),
+                    "description": .string("search the space"),
+                ])]),
+            ]))
         }
+        tools.append(.object(["type": .string("web_search")]))
+
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"), tools: tools)
+
+        XCTAssertEqual(
+            conversation.tools.map(\.name),
+            ["apply_patch", "mcp__simigo", "mcp__codex_app", "mcp__node_repl", "web_search"])
+        let group = conversation.tools[1]
+        // 组内清单的字段名没有在真实 payload 上验到，所以不猜字段：去掉
+        // type/name/description 之后的剩余结构原样收进 parametersJSON。
+        XCTAssertEqual(
+            group.parametersJSON,
+            "{\"tools\":[{\"description\":\"search the space\",\"name\":\"search\"}]}")
+        XCTAssertEqual(group.description, "MCP tools for mcp__simigo")
+    }
+
+    /// 什么都不剩的 namespace 组（只有 type 与 name）记 nil，不造假结构。
+    func testResponsesAdapterNamespaceWithoutBodyHasNoSchema() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"),
+            tools: [.object([
+                "type": .string("namespace"), "name": .string("mcp__simigo"),
+            ])])
+        XCTAssertEqual(conversation.tools.map(\.name), ["mcp__simigo"])
+        XCTAssertNil(conversation.tools[0].parametersJSON)
     }
 
     // MARK: - parameters schema 的 canonical 键序

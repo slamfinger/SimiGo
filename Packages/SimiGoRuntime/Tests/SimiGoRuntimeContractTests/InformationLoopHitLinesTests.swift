@@ -77,4 +77,21 @@ final class InformationLoopHitLinesTests: XCTestCase {
         XCTAssertEqual(tail.map(\.lineNo), [3], "中间空行占号")
         XCTAssertEqual(tail.first?.line, "needle here")
     }
+
+    /// 计分只数「哪些关键词出现过」，与 ICU 的 `localizedCaseInsensitiveContains`
+    /// 等价：ASCII 大小写折叠，同一关键词出现多次只算一次。
+    func testKeywordScoreCountsDistinctPresentKeywords() {
+        let text = Substring("Foo 中文 foo2 bar")
+        XCTAssertEqual(
+            InformationLoop.keywordScore(text, folded: [fold("foo")]), 1,
+            "同一个词出现两次只算一分")
+        XCTAssertEqual(
+            InformationLoop.keywordScore(
+                text, folded: [fold("FOO"), fold("中文"), fold("BAR"), fold("absent")]),
+            3)
+        XCTAssertEqual(InformationLoop.keywordScore(text, folded: []), 0)
+        XCTAssertEqual(
+            InformationLoop.keywordScore(Substring("ab"), folded: [fold("abc")]), 0,
+            "比正文长的词不命中")
+    }
 }

@@ -7,7 +7,6 @@ nonisolated public enum IngressAdapterError: Error, Equatable, Sendable, CustomS
     case unsupportedRole(String)
     case unsupportedContentPart(String)
     case unsupportedInputItem(String)
-    case unsupportedToolType(String)
     case missingField(String)
     case malformedMessage(String)
 
@@ -16,11 +15,35 @@ nonisolated public enum IngressAdapterError: Error, Equatable, Sendable, CustomS
         case .unsupportedRole(let role): return "unsupported role: \(role)"
         case .unsupportedContentPart(let type): return "unsupported content part type: \(type)"
         case .unsupportedInputItem(let type): return "unsupported input item type: \(type)"
-        case .unsupportedToolType(let type): return "unsupported tool type: \(type)"
         case .missingField(let field): return "missing required field: \(field)"
         case .malformedMessage(let detail): return "malformed message: \(detail)"
         }
     }
+}
+
+/// 非 function 的工具照原样收，不拒绝。
+///
+/// IR 是观测面，不是准入面：它只回答「这个请求声明了什么」。让一个观测面
+/// 因为「没见过这个类型」而整面返回 ok=false，等于自己把眼睛蒙上——生产
+/// 日志里为此瞎过 12 059 次（namespace 10 812 + custom 1 130 + web_search
+/// 1 117）。认不出的类型按结构原样入 digest：名字取 `name`→`function.name`
+/// →类型名，正文取剥掉 type/name/description 之后剩下的全部。
+private func opaqueToolSpec(
+    _ object: [String: JSONValue], type: String
+) -> IRToolSpec {
+    let name = object["name"]?.string
+        ?? object["function"]?.object?["name"]?.string
+        ?? type
+    var rest = object
+    rest.removeValue(forKey: "type")
+    rest.removeValue(forKey: "name")
+    rest.removeValue(forKey: "description")
+    return IRToolSpec(
+        name: name,
+        description: object["description"]?.string,
+        parametersJSON: rest.isEmpty
+            ? nil
+            : ChatCompletionsIngressAdapter.canonicalJSON(.object(rest)))
 }
 
 /// Read the optional OpenAI function strict flag without confusing the
@@ -120,9 +143,8 @@ nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
                 throw IngressAdapterError.malformedMessage("tools entry is not an object")
             }
             let type = object["type"]?.string ?? "function"
-            guard type == "function" else {
-                throw IngressAdapterError.unsupportedToolType(type)
-            }
+            // 非 function 的 chat 工具同样照原样收（见 opaqueToolSpec）。
+            guard type == "function" else { return opaqueToolSpec(object, type: type) }
             guard let function = object["function"]?.object else {
                 throw IngressAdapterError.missingField("tools.function")
             }
@@ -245,17 +267,48 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                 throw IngressAdapterError.malformedMessage("tools entry is not an object")
             }
             let type = object["type"]?.string ?? "function"
-            guard type == "function" else {
-                throw IngressAdapterError.unsupportedToolType(type)
+            switch type {
+            case "function":
+                guard let name = object["name"]?.string else {
+                    throw IngressAdapterError.missingField("tools.name")
+                }
+                return IRToolSpec(
+                    name: name,
+                    description: object["description"]?.string,
+                    parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                        object["parameters"]),
+                    strict: try strictFlag(object["strict"], field: "tools.strict"))
+            case "custom":
+                // codex 的 apply_patch 是 custom tool：有 name/description 和一段
+                // 语法格式（format），没有 JSON schema。形状照实收：format 的
+                // canonical JSON 放进 parametersJSON，不假装它是 schema。
+                guard let name = object["name"]?.string else {
+                    throw IngressAdapterError.missingField("tools.name")
+                }
+                return IRToolSpec(
+                    name: name,
+                    description: object["description"]?.string,
+                    parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                        object["format"]))
+            case "web_search":
+                // 宿主内置工具，没有 schema；名字本身就是要收的形状。
+                return IRToolSpec(
+                    name: object["name"]?.string ?? "web_search",
+                    description: object["description"]?.string,
+                    parametersJSON: nil)
+            case "namespace":
+                // codex 把 MCP 工具按组声明：type=namespace + 组名 + 说明 + 组内
+                // 工具清单（生产日志实测一次请求 10 组，全库 10 812 次）。
+                // 组内清单的字段名没有在真实 payload 上验到——codex 二进制里只有
+                // tool_namespace / namespace_description / tool_name 三个名字，
+                // 不知道数组叫 tools 还是别的。所以不猜：去掉 type/name/
+                // description 之后剩下的东西按 canonical JSON 原样收进
+                // parametersJSON，结构是什么就记什么，全空则记 nil。
+                return opaqueToolSpec(object, type: type)
+            default:
+                // 没见过的类型不拒绝，照原样收。见 opaqueToolSpec 的注释。
+                return opaqueToolSpec(object, type: type)
             }
-            guard let name = object["name"]?.string else {
-                throw IngressAdapterError.missingField("tools.name")
-            }
-            return IRToolSpec(
-                name: name,
-                description: object["description"]?.string,
-                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(object["parameters"]),
-                strict: try strictFlag(object["strict"], field: "tools.strict"))
         }
     }
 }

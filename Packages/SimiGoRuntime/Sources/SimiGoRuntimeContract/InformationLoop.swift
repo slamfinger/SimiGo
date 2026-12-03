@@ -409,7 +409,7 @@ public struct InformationLoop {
                         .enumerated()
                     where !line.isEmpty {
                         guard let snippet = Self.citationSnippet(
-                            in: line, folded: foldedKeywords, keywords: keywords)
+                            in: line, folded: foldedKeywords)
                         else { continue }
                         let occurrenceScope = NativeSHA256.hexDigest(Data(
                             "\(row.rootID)\n\(row.relativePath)\n\(sourceItemKeywordIdentity)".utf8))
@@ -458,7 +458,7 @@ public struct InformationLoop {
                 for (idx, line) in lines.enumerated() where !line.isEmpty {
                     guard emitted < 2, let byteHit = hits[idx] else { continue }
                     guard let snippet = Self.citationSnippet(
-                        in: line, folded: foldedKeywords, keywords: keywords,
+                        in: line, folded: foldedKeywords,
                         byteHit: byteHit)
                     else { continue }
                     emitted += 1
@@ -513,7 +513,7 @@ public struct InformationLoop {
                 for (idx, line) in lines.enumerated() where !line.isEmpty {
                     guard let byteHit = hits[idx] else { continue }
                     guard let snippet = Self.citationSnippet(
-                        in: line, folded: foldedKeywords, keywords: keywords,
+                        in: line, folded: foldedKeywords,
                         byteHit: byteHit)
                     else { continue }
                     appendScored(Item(
@@ -582,7 +582,7 @@ public struct InformationLoop {
                     body: row.content, foldedKeywords: foldedKeywords,
                     buckets: firstByteBuckets) {
                     guard let snippet = Self.citationSnippet(
-                        in: line, folded: foldedKeywords, keywords: keywords,
+                        in: line, folded: foldedKeywords,
                         byteHit: byteHit)
                     else { continue }
                     appendScored(Item(
@@ -613,7 +613,7 @@ public struct InformationLoop {
                     candidatesExamined += 1
                 }
                 guard let snippet = Self.citationSnippet(
-                    in: row.digest[...], folded: foldedKeywords, keywords: keywords)
+                    in: row.digest[...], folded: foldedKeywords)
                 else { return }
                 appendScored(Item(
                     itemID: identity, kind: "turn",
@@ -654,7 +654,7 @@ public struct InformationLoop {
                 candidatesExamined += 1
             }
             guard let snippet = Self.citationSnippet(
-                in: row.summary[...], folded: foldedKeywords, keywords: keywords)
+                in: row.summary[...], folded: foldedKeywords)
             else { return }
             appendScored(Item(
                 itemID: identity, kind: "settlement",
@@ -1563,7 +1563,7 @@ public struct InformationLoop {
     /// quoting its 240-character prefix injected text that never contained the
     /// query term at all.
     private static func citationSnippet(
-        in line: Substring, folded: [[UInt8]], keywords: [String], maxLength: Int = 240,
+        in line: Substring, folded: [[UInt8]], maxLength: Int = 240,
         byteHit: Int? = nil
     ) -> (text: String, score: Int)? {
         let text = String(line)
@@ -1573,10 +1573,7 @@ public struct InformationLoop {
         // scan already proved a match exists — unguarded callers (turn digests,
         // settlement summaries) still get nil-on-no-match below.
         if byteHit != nil, text.utf8.count <= maxLength {
-            let score = keywords.reduce(0) {
-                $0 + (text.localizedCaseInsensitiveContains($1) ? 1 : 0)
-            }
-            return (text, score)
+            return (text, Self.keywordScore(Substring(text), folded: folded))
         }
         // The match is located on UTF-8 bytes and only then mapped back to a
         // character offset: asking ICU for it cost 1.68 s on 405 surviving file
@@ -1596,10 +1593,41 @@ public struct InformationLoop {
                 ..< text.index(text.startIndex, offsetBy: endOffset)])
         if startOffset > 0 { snippet = "…" + snippet }
         if endOffset < total { snippet += "…" }
-        let score = keywords.reduce(0) {
-            $0 + (snippet.localizedCaseInsensitiveContains($1) ? 1 : 0)
+        return (snippet, Self.keywordScore(Substring(snippet), folded: folded))
+    }
+
+    /// 关键词命中数：在折叠字节上数，不再问 ICU。
+    ///
+    /// `localizedCaseInsensitiveContains` 在 405 行 / 2.25 MB 上实测 360 ms，
+    /// 同一段折叠字节扫描只要 7 ms（慢 51 倍）；引用窗口本来就 ≤240 字，切成
+    /// 字节是零头。ASCII 大小写与 ICU 等价；非 ASCII 按字节相等——中文没有
+    /// 大小写，ICU 那层在这里不带来任何额外命中。
+    static func keywordScore(_ text: Substring, folded: [[UInt8]]) -> Int {
+        guard !folded.isEmpty else { return 0 }
+        let bytes = Array(text.utf8)
+        var score = 0
+        for keyword in folded where Self.foldedContains(bytes, keyword) {
+            score += 1
         }
-        return (snippet, score)
+        return score
+    }
+
+    private static func foldedContains(_ bytes: [UInt8], _ keyword: [UInt8]) -> Bool {
+        guard !keyword.isEmpty, keyword.count <= bytes.count else { return false }
+        let last = bytes.count - keyword.count
+        var start = 0
+        while start <= last {
+            if foldedASCII(bytes[start]) == keyword[0] {
+                var matched = 1
+                while matched < keyword.count,
+                    foldedASCII(bytes[start + matched]) == keyword[matched] {
+                    matched += 1
+                }
+                if matched == keyword.count { return true }
+            }
+            start += 1
+        }
+        return false
     }
 
     // MARK: - Advancement
