@@ -13,6 +13,10 @@ struct Settings: View {
     @State private var cloudAPIModel = ""
     /// 引擎参数只在「刚选完本地模型」时展开，保存后收起（owner 2026-12-03）。
     @State private var showEngineParams = false
+    /// 面板里选模型只改这份草稿：看参数、改参数、存参数，都不装载。
+    /// 装载只由一级列表（菜单「启动 / 切换」）那一下决定。
+    @State private var draftConfig = ModelConfig()
+    @State private var draftModelPath = ""
     @State private var cloudAPIKey = ""
     @State private var cloudAPIStatus = ""
     @State private var cloudAPICredentialSaved = false
@@ -1281,7 +1285,11 @@ struct Settings: View {
     }
 
     /// 模型：一个列表装两边（云端是模型名，本地是 org/name），另有一条
-    /// 代称 `local` 指向此刻在服务的本地模型。选中的 id 才决定用哪个。
+    /// 代称 `local` 指向此刻在服务的本地模型。
+    ///
+    /// 这里选中的 id 只决定「参数区编辑谁」：不装载、不启动。点哪个启动哪个
+    /// 是一级列表（菜单「启动 / 切换」）的事——启动一次是十几 GB 的冷
+    /// prefill，不能让人翻看参数就付这笔账。
     private var modelCatalogSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -1318,17 +1326,14 @@ struct Settings: View {
             }
 
             Picker("模型", selection: $svc.selectedModelChoiceID) {
-                if svc.selectableModelChoices.isEmpty {
-                    Text("（未发现模型）").tag("")
-                }
+                Text(svc.selectableModelChoices.isEmpty ? "（未发现模型）" : "（未选择）")
+                    .tag("")
                 ForEach(svc.selectableModelChoices) { choice in
                     Text(modelChoiceLabel(choice)).tag(choice.id)
                 }
             }
             .onChange(of: svc.selectedModelChoiceID) { _, id in
-                guard !id.isEmpty else { return }
-                showEngineParams = true
-                Task { await svc.chooseModel(id: id) }
+                loadDraftConfig(id)
             }
 
             if showEngineParams, let engine = selectedLocalEngine {
@@ -1348,6 +1353,21 @@ struct Settings: View {
         return choice.engine
     }
 
+    /// 选中项的参数草稿：读这个模型自己的已存配置，读不到就按权重目录的
+    /// 推荐值。全程不碰正在服务的引擎。
+    private func loadDraftConfig(_ id: String) {
+        guard !id.isEmpty,
+              let plan = ModelHubCatalog.plan(for: id)
+        else {
+            draftModelPath = ""
+            showEngineParams = false
+            return
+        }
+        draftModelPath = plan.path
+        draftConfig = svc.editableModelConfig(forModelID: id) ?? ModelConfig()
+        showEngineParams = true
+    }
+
     /// 参数只在刚选完模型时出现，保存后收起：引擎跟着权重走，参数也就只在
     /// 「换到它」这一刻需要人看一眼。
     @ViewBuilder
@@ -1355,39 +1375,41 @@ struct Settings: View {
         Divider().padding(.vertical, 2)
         if engine == "mlx" {
             HStack(spacing: 12) {
-                paramRow("Temp", value: $svc.config.temperature, range: 0...2, step: 0.1)
-                paramRow("Top-P", value: $svc.config.topP, range: 0...1, step: 0.05)
-                intRow("Top-K", value: $svc.config.topK, width: 50)
+                paramRow("Temp", value: $draftConfig.temperature, range: 0...2, step: 0.1)
+                paramRow("Top-P", value: $draftConfig.topP, range: 0...1, step: 0.05)
+                intRow("Top-K", value: $draftConfig.topK, width: 50)
             }
             HStack(spacing: 12) {
-                paramRow("Min-P", value: $svc.config.minP, range: 0...0.3, step: 0.01)
-                intRow("Max Tokens", value: $svc.config.maxTokens, width: 60)
+                paramRow("Min-P", value: $draftConfig.minP, range: 0...0.3, step: 0.01)
+                intRow("Max Tokens", value: $draftConfig.maxTokens, width: 60)
             }
             HStack(spacing: 12) {
-                paramRow("Presence", value: $svc.config.presencePenalty, range: 0...2, step: 0.1)
-                paramRow("Repeat", value: $svc.config.repeatPenalty, range: 0.8...2, step: 0.05)
+                paramRow("Presence", value: $draftConfig.presencePenalty, range: 0...2, step: 0.1)
+                paramRow("Repeat", value: $draftConfig.repeatPenalty, range: 0.8...2, step: 0.05)
             }
             HStack(spacing: 16) {
-                Toggle("禁用思考", isOn: $svc.config.disableThinking)
-                Toggle("Trust Remote", isOn: $svc.config.trustRemoteCode)
+                Toggle("禁用思考", isOn: $draftConfig.disableThinking)
+                Toggle("Trust Remote", isOn: $draftConfig.trustRemoteCode)
             }
             HStack(spacing: 12) {
-                intRow("Speculative 草稿数", value: $svc.config.specDraftNMax, width: 60)
+                intRow("Speculative 草稿数", value: $draftConfig.specDraftNMax, width: 60)
             }
         } else {
             HStack(spacing: 12) {
-                intRow("GPU Layers", value: $svc.config.gpuLayers, width: 60)
-                intRow("Context", value: $svc.config.ctxSize, width: 60)
+                intRow("GPU Layers", value: $draftConfig.gpuLayers, width: 60)
+                intRow("Context", value: $draftConfig.ctxSize, width: 60)
             }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
-                Toggle("Jinja", isOn: $svc.config.jinja)
-                Toggle("FlashAttn", isOn: $svc.config.flashAttention)
-                Toggle("MTP", isOn: $svc.config.useMTP)
+                Toggle("Jinja", isOn: $draftConfig.jinja)
+                Toggle("FlashAttn", isOn: $draftConfig.flashAttention)
+                Toggle("MTP", isOn: $draftConfig.useMTP)
             }
         }
         HStack(spacing: 8) {
             Button("保存参数") {
-                svc.saveCurrentConfigAsModelDefault()
+                if !draftModelPath.isEmpty {
+                    svc.saveModelConfig(draftConfig, forModelID: svc.selectedModelChoiceID)
+                }
                 showEngineParams = false
             }
             .buttonStyle(.borderedProminent)

@@ -1127,8 +1127,9 @@ public final class Service: ObservableObject {
         Task { await refreshModelChoices() }
     }
 
-    /// 面板里选了哪个模型就挂哪个：云端的 id 只是把请求交给已注册的转发路由，
-    /// 本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
+    /// 一级列表（菜单「启动 / 切换」）点哪个就挂哪个：云端的 id 只是把请求交给
+    /// 已注册的转发路由，本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
+    /// 设置面板不走这里——那里选模型只为编辑参数，不装载。
     public func chooseModel(id: String) async {
         guard !id.isEmpty else { return }
         selectedModelChoiceID = id
@@ -1144,6 +1145,21 @@ public final class Service: ObservableObject {
             status = "❌ \(error)"
         }
         await refreshModelChoices()
+    }
+
+    /// 设置面板编辑某个本地模型的参数草稿：读它自己的已存配置，读不到就按
+    /// 权重目录的推荐值。纯读，不装载。
+    public func editableModelConfig(forModelID id: String) -> ModelConfig? {
+        guard let plan = ModelHubCatalog.plan(for: id) else { return nil }
+        return resolveConfig(for: plan.path)
+    }
+
+    /// 设置面板存参数：只写这个模型的配置，不启动、不碰正在服务的引擎。
+    /// 下一次从一级列表点它时，`resolveConfig` 会把这份配置带上。
+    public func saveModelConfig(_ config: ModelConfig, forModelID id: String) {
+        guard let plan = ModelHubCatalog.plan(for: id) else { return }
+        AppConfig.save(config, for: plan.path)
+        Self.log("💾 已保存模型配置: \(modelName(from: plan.path))（未装载）")
     }
 
     public func startSelected() async {
