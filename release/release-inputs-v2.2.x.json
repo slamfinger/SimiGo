@@ -1709,6 +1709,10 @@
       "output": "SimiGoTests/TopicSemanticCoordinatorTests.swift"
     },
     {
+      "path": "SimiGoTests/TraceProductionFilterTests.swift",
+      "output": "SimiGoTests/TraceProductionFilterTests.swift"
+    },
+    {
       "path": "SimiGoTests/TurnDigestAssignmentTests.swift",
       "output": "SimiGoTests/TurnDigestAssignmentTests.swift"
     },
