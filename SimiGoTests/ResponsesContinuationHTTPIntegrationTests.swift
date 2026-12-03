@@ -492,8 +492,19 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
         var lastError: Error?
         var responseData: Data?
         var httpResponse: HTTPURLResponse?
-        // A bounded retry absorbs the listener-ready race on a real socket.
-        for _ in 0..<3 {
+        // 失败后重试到截止时间，而不是只给 3 次机会。
+        //
+        // 原来是固定 200 ms 预热 + 3 次 ×250 ms 重试 = 不到 1 s 的预算。CI 上
+        // 这个预算会被吃掉：run 1790 的 testContinuationSurvivesUnforkableChildBranch
+        // 三次全部 ECONNREFUSED（错误码 61），报「authorized request never
+        // reached the server」。监听器多久就绪是运行时的读数，不是可以预先定死的
+        // 常量。上限放到 10 s：正常路径第一次就连上（本机实测 0.68 s，与改前
+        // 的 0.71 s 同量级），只有真慢的时候才等。
+        //
+        // 200 ms 预热保留：去掉它反而更糟——实测第一次连接会在监听器 accept
+        // 之前挂住约 10 s（同一个用例 0.71 s → 10.1 s），那是把竞态换了个方向。
+        let deadline = ContinuousClock.now + .seconds(10)
+        while httpResponse == nil {
             do {
                 let result = try await LOCALBAuthorizedE2E.send(
                     host: host, port: port, method: "POST",
@@ -501,11 +512,11 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
                     contentType: "application/json", body: payload)
                 responseData = result.0
                 httpResponse = result.1
-                break
             } catch let error as URLError
             where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
                 lastError = error
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard ContinuousClock.now < deadline else { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
         let sent = try XCTUnwrap(httpResponse, "authorized request never reached the server: \(String(describing: lastError))")
