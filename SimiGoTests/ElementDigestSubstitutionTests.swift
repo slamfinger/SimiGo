@@ -337,6 +337,46 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertLessThan(replacedText.count, reading.count)
     }
 
+    /// 单问句会话：历史段没有可折的元素，腿照样要换（owner 2026-12-03）。
+    ///
+    /// 实测 qoder 2026-12-03：一问 + 一长串工具轮，trunkEnd == needIndex，早退
+    /// 把尾部循环整条关掉——32 次请求 replaced 全 0，数组字符从 43k 单调爬到 49k，
+    /// 25 条工具腿全以生字节进 prompt。本例把「历史段不可折」和「本请求无事可
+    /// 做」分开：第一次生字节（永不改写），第二次起换摘要。
+    func testLegInSingleQuestionSessionIsReplacedOnceDigestKnown() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "leg-single-\(UUID().uuidString)"
+        let reading = String(repeating: "读数行\n", count: 400)
+        let array: [JSONValue] = [
+            .object(["role": .string("system"), "content": .string("sys")]),
+            .object(["role": .string("user"), "content": .string("问一")]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_1"),
+                "content": .string(reading),
+            ]),
+        ]
+        // 第一次：表里没有这只腿 → 数组一个字节都不改，摘要只算不换。
+        let first = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: array, messages: array, needIndex: 1)
+        XCTAssertEqual(first, array, "第一次必须原样发出")
+        XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
+                       "腿要在进数组时就登记，否则永远等不到第二次")
+
+        // 第二次：同一只腿随数组回来 → 换成摘要。
+        let second = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: array, messages: array, needIndex: 1)
+        let out = try XCTUnwrap(second, "单问句会话里腿的第二次必须换")
+        XCTAssertEqual(out.count, array.count, "替换不改数组形状")
+        XCTAssertEqual(out[0], array[0], "system 不动")
+        XCTAssertEqual(out[1], array[1], "问句一个字节都不动")
+        XCTAssertTrue(
+            try XCTUnwrap(out[2].object?["content"]?.string).hasPrefix("[leg "),
+            "换进去的是摘要")
+    }
+
     /// 数组里没有历史（压缩/中断后回原窗口的样子）时，摘要也按数组回收。
     ///
     /// 这条路径以前一个都不删：元素路径才 prune，而压缩后的请求根本走不到

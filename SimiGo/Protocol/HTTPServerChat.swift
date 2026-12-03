@@ -1267,7 +1267,16 @@ extension HTTPServer {
         // 哪次调用、结果正文的 sha 是什么。登记不改变发出去的字节。
         let legs = Self.elementLegs(in: original)
         if !legs.isEmpty {
-            try? db.storeElementLegs(sessionID: sessionID, legs: legs)
+            // 登记失败不能是静默的（实测 2026-12-03：qoder 会话一张腿都没落进来，
+            // `try?` 把原因吞了，读日志的人只看到「没登记」）。读数不是判据，
+            // 只把失败说出来。
+            do {
+                try db.storeElementLegs(sessionID: sessionID, legs: legs)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[ELEMENT_LEGS] session=\(RuntimeTraceLogger.short(sessionID))"
+                        + " store_failed legs=\(legs.count) error=\(error)")
+            }
         }
         let legKeys = Set(legs.map(\.key))
         let dropped = (try? db.pruneElementDigests(
@@ -1316,10 +1325,9 @@ extension HTTPServer {
                     + " agent_compacted=\(agentCompacted ? 1 : 0)"
                     + " elem_dropped=\(vanished)")
         }
-        guard start < end else {
-            emitShape(replaced: 0)
-            return nil
-        }
+        // 历史段没有可折的元素时（单问句会话：区间里只有 system），不早退。
+        // 折叠与「问句之后的腿」是两件事：历史段为空，本请求照样有可换的腿。
+        // 实测 2026-12-03 qoder：一条腿都没换，就是这个早退把尾部循环关掉了。
         // 折叠区间内的元素不受「见过才换」限制：它们在自己的那一轮已经以生
         // 字节送达过，所以这里能算就直接换。表里的摘要优先（它才是上一请求
         // 真正发出去的那串字节），本次新算的摘要只用于本请求里首次出现的元素。
@@ -1336,7 +1344,8 @@ extension HTTPServer {
         var legsReplaced = 0
         var legsBytesIn = 0
         var legsBytesOut = 0
-        for index in start..<end {
+        // max(start, end)：区间空时不崩；start 恒 <= end，这一层只是兜底。
+        for index in start..<max(start, end) {
             guard let role = original[index].object?["role"]?.string,
                   role == "assistant" || role == "tool" else { continue }
             let text = original[index].object?["content"]?.messageText ?? ""
@@ -1524,47 +1533,14 @@ extension HTTPServer {
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
             liveKeys: Self.elementKeys(in: original))
-        guard trunkEnd < needIndex else {
-            // 「客户端数组里没有可锚定的历史」本身就是一条读数（owner
-            // 2026-12-03）：agent 若在给出结论后丢掉中间工具轮，下一条请求
-            // 正好落在这里。探针先记，判据留在读数之后——不预设门。
-            //
-            // 但回收不等人：数组里没有的元素，摘要行就是无用行。压缩长上下文
-            // 或中断后回原窗口，中间过程本就不在数组里，删掉是恢复事实，不是
-            // 丢证据——机械摘要按内容重算字节相同。
-            let liveKeys = Self.elementKeys(in: original)
-            let legs = Self.elementLegs(in: original)
-            if !legs.isEmpty {
-                try? db.storeElementLegs(sessionID: sessionID, legs: legs)
-            }
-            let known = (try? db.elementDigests(sessionID: sessionID))?.count ?? 0
-            let dropped = (try? db.pruneElementDigests(
-                sessionID: sessionID,
-                keeping: observation.firstUserChanged
-                    ? [] : liveKeys.union(Set(legs.map(\.key))))) ?? 0
-            if recordShape {
-                PromptShapeProbe.record(
-                    db: db, session: sessionID,
-                    model: model,
-                    messages: original.map { $0.toAny() },
-                    roles: Self.roleCounts(in: original),
-                    liveKeys: liveKeys,
-                    known: known,
-                    dropped: dropped,
-                    replaced: 0,
-                    window: nil,
-                    firstUser: firstUserSHA,
-                    previousKeys: observation.previousKeys,
-                    reset: observation.firstUserChanged,
-                    windowTokens: windowTokens)
-            }
-            return digestISOnlyBaseline(
-                db: db, sessionID: sessionID, messages: messages,
-                needIndex: needIndex, reason: "no_anchorable_client_history")
-        }
         // 元素键替换（owner 2026-12-02）：每个 assistant/tool 元素各自一条机械
-        // 摘要，账与摘要一一对应。先按元素换；一个都换不掉时返回 nil，由下面的
-        // 问句折段路径接手（fail-open，两套不会同时改写同一请求）。
+        // 摘要，账与摘要一一对应。它只依赖「本请求数组里有什么」，跟历史段能
+        // 不能折无关——所以排在「有没有可锚定历史」之前。单问句会话
+        // （trunkEnd == needIndex）历史段没有可折的元素，但问句之后的腿照样要
+        // 换；这是「每个工具轮的小结论各带一条摘要进数组」的唯一路径。实测
+        // 2026-12-03 qoder：这层顺序把腿路径整条关掉，32 次请求 replaced 全 0。
+        // 一个都换不掉时返回 nil，由下面的问句折段路径接手（fail-open，两套
+        // 不会同时改写同一请求）。
         if let byElement = try elementSubstitutedMessages(
             db: db, sessionID: sessionID,
             original: original, messages: messages,
@@ -1573,6 +1549,13 @@ extension HTTPServer {
             observation: observation, firstUserSHA: firstUserSHA,
             windowTokens: windowTokens) {
             return byElement
+        }
+        // 走到这里说明本请求没有任何可换的元素：腿登记、回收、探针都已由
+        // 上面那次调用做完（含 replaced 读数），这里只决定历史段怎么渲染。
+        guard trunkEnd < needIndex else {
+            return digestISOnlyBaseline(
+                db: db, sessionID: sessionID, messages: messages,
+                needIndex: needIndex, reason: "no_anchorable_client_history")
         }
         let ledger = try db.turnLedger(sessionID: sessionID)
         func gateFail(_ reason: String) -> [JSONValue]? {
