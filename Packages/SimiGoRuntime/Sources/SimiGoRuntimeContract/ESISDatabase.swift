@@ -171,6 +171,52 @@ public final class ESISDatabase {
             .appendingPathComponent(url.lastPathComponent).path
     }
 
+    /// 打开既有载体时，整库 `integrity_check` 跑多勤。
+    ///
+    /// `integrity_check` 要走完整个载体的每一页。活库 2026-12-03 是 700 MB，
+    /// 单次 1.9 s；而服务端每个请求都自己开连接，实测每一轮对话因此白付
+    /// `db=1719ms`（`[PERF] prepare` 读数）。默认仍是 `.everyOpen`：契约测试
+    /// 把「开库时的锁竞争必须被看见」钉在这个行为上。产品进程显式选
+    /// `.memoized`——同一份全量检查，按载体路径每个 TTL 最多跑一次；其余
+    /// 开库仍做一次第 1 页探测（`sqlite_master`），非数据库依旧当场失败。
+    public enum OpenIntegrityPolicy: Sendable, Equatable {
+        case everyOpen
+        case memoized(ttl: TimeInterval)
+    }
+
+    private final class OpenIntegrityMemo: @unchecked Sendable {
+        private let lock = NSLock()
+        private var verifiedAt: [String: Date] = [:]
+
+        func isFresh(_ path: String, ttl: TimeInterval, now: Date = Date()) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let at = verifiedAt[path] else { return false }
+            return now.timeIntervalSince(at) < ttl
+        }
+
+        func record(_ path: String, now: Date = Date()) {
+            lock.lock()
+            defer { lock.unlock() }
+            verifiedAt[path] = now
+        }
+
+        func clear() {
+            lock.lock()
+            defer { lock.unlock() }
+            verifiedAt.removeAll()
+        }
+    }
+
+    private static let openIntegrityMemo = OpenIntegrityMemo()
+    /// 产品进程启动时设置一次；默认值保持契约测试依赖的逐次全量检查。
+    public static var openIntegrityPolicy: OpenIntegrityPolicy = .everyOpen
+
+    /// 忘掉「这条路径刚验过」的记忆，下一次打开重新跑全量检查。
+    public static func forgetOpenIntegrity(_ url: URL) {
+        openIntegrityMemo.clear()
+    }
+
     /// Open (and optionally create) the database at `url`, applying PRAGMAs.
     ///
     /// `busyTimeoutMS` 只为测试存在：契约测试要制造真正的 SQLITE_BUSY（锁被
@@ -195,8 +241,9 @@ public final class ESISDatabase {
         let accessFlag = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE
         var flags: Int32 = accessFlag | SQLITE_OPEN_NOFOLLOW
         if createIfNeeded { flags |= SQLITE_OPEN_CREATE }
+        let leafPath = Self.canonicalLeafPath(for: url)
         var db: OpaquePointer?
-        let rc = sqlite3_open_v2(Self.canonicalLeafPath(for: url), &db, flags, nil)
+        let rc = sqlite3_open_v2(leafPath, &db, flags, nil)
         guard rc == SQLITE_OK, let db else {
             let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "code \(rc)"
             if let db { sqlite3_close_v2(db) }
@@ -209,15 +256,22 @@ public final class ESISDatabase {
         try rawExec( "PRAGMA busy_timeout = \(busyTimeoutMS);")
         // Fail closed if an existing file is not a usable database. integrity_check
         // is read-only and preserves execution failures separately from corruption.
-        switch Self.integrityOutcome(handle) {
-        case .ok:
-            break
-        case .corrupted(let detail):
-            throw DatabaseError.notADatabase(
-                "integrity_check failed for \(url.lastPathComponent): \(detail)")
-        case .executionError(let primary, let extended, let message):
-            throw DatabaseError.executionFailure(
-                primary: primary, extended: extended, message: message)
+        // Under `.memoized` a recent full verdict is reused (see OpenIntegrityPolicy);
+        // the cheap page-1 probe still runs so a non-database never opens.
+        if Self.shouldRunFullIntegrityCheck(atPath: leafPath) {
+            switch Self.integrityOutcome(handle) {
+            case .ok:
+                break
+            case .corrupted(let detail):
+                throw DatabaseError.notADatabase(
+                    "integrity_check failed for \(url.lastPathComponent): \(detail)")
+            case .executionError(let primary, let extended, let message):
+                throw DatabaseError.executionFailure(
+                    primary: primary, extended: extended, message: message)
+            }
+            Self.openIntegrityMemo.record(leafPath)
+        } else {
+            try Self.probeSchemaReadable(handle, url: url)
         }
         if readOnly {
             // Diagnostics must not switch journal mode or write the store.
@@ -335,6 +389,44 @@ public final class ESISDatabase {
         /// SQLITE_LOCKED). An execution condition, never a corruption
         /// verdict; the SQLite result codes travel with it.
         case executionError(primary: Int32, extended: Int32, message: String)
+    }
+
+    private static func shouldRunFullIntegrityCheck(atPath path: String) -> Bool {
+        switch openIntegrityPolicy {
+        case .everyOpen:
+            return true
+        case .memoized(let ttl):
+            return !openIntegrityMemo.isFresh(path, ttl: ttl)
+        }
+    }
+
+    /// 第 1 页探测：不是数据库的文件在这里就失败，不再等一句业务语句
+    /// 撞上它。代价是一次 schema 读取，不是整库遍历。
+    private static func probeSchemaReadable(_ db: OpaquePointer, url: URL) throws {
+        var stmt: OpaquePointer?
+        let prepareRC = sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master;", -1, &stmt, nil)
+        guard prepareRC == SQLITE_OK else {
+            let primary = sqlite3_errcode(db)
+            let message = String(cString: sqlite3_errmsg(db))
+            if primary == SQLITE_NOTADB || primary == SQLITE_CORRUPT {
+                throw DatabaseError.notADatabase(
+                    "not a readable database for \(url.lastPathComponent): \(message)")
+            }
+            throw DatabaseError.executionFailure(
+                primary: primary, extended: sqlite3_extended_errcode(db), message: message)
+        }
+        defer { sqlite3_finalize(stmt) }
+        let stepRC = sqlite3_step(stmt)
+        guard stepRC == SQLITE_ROW || stepRC == SQLITE_DONE else {
+            let primary = sqlite3_errcode(db)
+            let message = String(cString: sqlite3_errmsg(db))
+            if primary == SQLITE_NOTADB || primary == SQLITE_CORRUPT {
+                throw DatabaseError.notADatabase(
+                    "not a readable database for \(url.lastPathComponent): \(message)")
+            }
+            throw DatabaseError.executionFailure(
+                primary: primary, extended: sqlite3_extended_errcode(db), message: message)
+        }
     }
 
     private static func integrityOutcome(_ db: OpaquePointer) -> IntegrityOutcome {
@@ -2807,6 +2899,26 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 63 {
+            // v63：检索投影的两个相关子查询缺索引（owner 2026-12-03 实测）。
+            //
+            // `forEachSearchableObjectRow` 的 SELECT 里有两条按行求值的子查询：
+            // 取该对象最新一条判断 `MAX(q.rowid) WHERE q.object_id=?`，以及
+            // 「是否已被取代」`EXISTS(... WHERE q.supersedes=?)`。project_notes
+            // 原来只有 (kind, recorded_at) 一条索引，两条都退化成逐行全表扫。
+            // planner 又因为这两条子查询放弃了 FTS、改成 `SCAN o`（66k 行）：
+            // 同一条 SQL 在活库上 6.68 s，加索引后 0.385 s，输出逐行相同。
+            try transaction {
+                try rawExec("""
+                CREATE INDEX IF NOT EXISTS idx_project_notes_object
+                    ON project_notes(object_id);
+                CREATE INDEX IF NOT EXISTS idx_project_notes_supersedes
+                    ON project_notes(supersedes);
+                """)
+                try recordMigrationRow(63, "simigo-project-notes-lookup-indexes-v63")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2860,7 +2972,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 62
+    public static let currentSchemaVersion = 63
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.

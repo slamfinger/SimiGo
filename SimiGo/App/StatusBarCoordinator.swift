@@ -1,10 +1,15 @@
 import AppKit
 import SwiftUI
 import Combine
+import SimiGoRuntimeContract
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 活库 700 MB：整库 integrity_check 单次 1.9 s，而服务端每个请求都
+        // 自己开连接。产品进程选记忆化——同一载体每 5 分钟全量验一次，
+        // 其余开库只做第 1 页探测。契约测试保持默认的逐次全量检查。
+        ESISDatabase.openIntegrityPolicy = .memoized(ttl: 300)
         // G1/G3 controlled headless gate (env-gated). Default GUI path unchanged:
         // only engages when SIMIGO_HEADLESS_ROLE is present, and fail-closes on an
         // unsupported role / missing parameters BEFORE any model work.
