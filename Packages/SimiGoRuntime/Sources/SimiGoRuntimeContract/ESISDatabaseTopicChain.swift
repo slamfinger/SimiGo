@@ -672,26 +672,63 @@ extension ESISDatabase {
         }
     }
 
-    public func topicSnapshot(topicID: String) throws -> TopicChainSnapshot? {
-        let genesisStmt = try prepare("""
+    /// The single read口 for topic identity: `topic_chains` **is** the genesis
+    /// (its paragraph is content-addressed and its triggers refuse UPDATE/DELETE).
+    /// Owner 2026-12-03: 话题链收到 genesis —— 不再有第二张 genesis 表。
+    public func topicGenesis(topicID: String) throws -> TopicGenesis? {
+        let stmt = try prepare("""
         SELECT topic_id, scope, client_identity_id, genesis_key, title,
                defining_paragraph_object_id, initial_question, reconstructed, created_at
           FROM topic_chains WHERE topic_id=?;
         """)
-        defer { sqlite3_finalize(genesisStmt) }
-        try bind(genesisStmt, 1, topicID)
-        guard try stepRowOrDone(genesisStmt) else { return nil }
-        func genesisText(_ index: Int32) -> String {
-            sqlite3_column_text(genesisStmt, index).map { String(cString: $0) } ?? ""
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, topicID)
+        guard try stepRowOrDone(stmt) else { return nil }
+        func text(_ index: Int32) -> String {
+            sqlite3_column_text(stmt, index).map { String(cString: $0) } ?? ""
         }
-        let genesisObjectID = genesisText(5)
-        let genesis = TopicGenesis(
-            topicID: genesisText(0), scope: genesisText(1),
-            clientIdentityID: genesisText(2), genesisKey: genesisText(3),
-            title: genesisText(4), definingParagraph: try topicText(genesisObjectID),
-            initialQuestion: sqlite3_column_type(genesisStmt, 6) == SQLITE_NULL ? nil : genesisText(6),
-            reconstructed: genesisText(7) == "1", createdAt: genesisText(8),
-            definingParagraphObjectID: genesisObjectID)
+        let objectID = text(5)
+        return TopicGenesis(
+            topicID: text(0), scope: text(1), clientIdentityID: text(2),
+            genesisKey: text(3), title: text(4),
+            definingParagraph: try topicText(objectID),
+            initialQuestion: sqlite3_column_type(stmt, 6) == SQLITE_NULL ? nil : text(6),
+            reconstructed: text(7) == "1", createdAt: text(8),
+            definingParagraphObjectID: objectID)
+    }
+
+    /// 同一 genesis 段落在同一身份下只建一次话题。分派器先查这里，再决定是否
+    /// `beginTopic`，避免"同段落不同首问"把整次发布撞成 genesis 冲突。
+    public func topicGenesisID(
+        scope: String = ESISDatabase.ownerNamespace,
+        clientIdentityID: String,
+        genesisKey: String
+    ) throws -> String? {
+        let stmt = try prepare("""
+        SELECT topic_id FROM topic_chains
+         WHERE scope=? AND client_identity_id=? AND genesis_key=? LIMIT 1;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, scope)
+        try bind(stmt, 2, clientIdentityID)
+        try bind(stmt, 3, genesisKey)
+        guard try stepRowOrDone(stmt) else { return nil }
+        return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
+    }
+
+    public func allTopicGenesisIDs() throws -> [String] {
+        let stmt = try prepare(
+            "SELECT topic_id FROM topic_chains ORDER BY created_at, topic_id;")
+        defer { sqlite3_finalize(stmt) }
+        var ids: [String] = []
+        while try stepRowOrDone(stmt) {
+            ids.append(sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? "")
+        }
+        return ids
+    }
+
+    public func topicSnapshot(topicID: String) throws -> TopicChainSnapshot? {
+        guard let genesis = try topicGenesis(topicID: topicID) else { return nil }
 
         let aliasStmt = try prepare("""
         SELECT alias_id, topic_id, alias_key, alias, recorded_at

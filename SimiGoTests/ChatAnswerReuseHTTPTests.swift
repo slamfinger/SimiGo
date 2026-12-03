@@ -901,19 +901,22 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         let chatSession = "is-only-chat-\(UUID().uuidString)"
         let responsesSession = "is-only-responses-\(UUID().uuidString)"
         let previousSubstitution = ProcessInfo.processInfo.environment["SIMIGO_DIGEST_PREFIX_SUBSTITUTION"]
-        let previousCheckpoint = ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS"]
+        // The dense window used to borrow the checkpoint interval. Since owner
+        // 2026-12-03 the checkpoint follows the model's context (200K) and this
+        // display window is its own knob, so the test sets that knob directly.
+        let previousDense = ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_DENSE_RECENT"]
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS", "1", 1)
+        setenv("SIMIGO_DIGEST_COMPACTION_DENSE_RECENT", "1", 1)
         defer {
             if let previousSubstitution {
                 setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", previousSubstitution, 1)
             } else {
                 unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
             }
-            if let previousCheckpoint {
-                setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS", previousCheckpoint, 1)
+            if let previousDense {
+                setenv("SIMIGO_DIGEST_COMPACTION_DENSE_RECENT", previousDense, 1)
             } else {
-                unsetenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS")
+                unsetenv("SIMIGO_DIGEST_COMPACTION_DENSE_RECENT")
             }
         }
 

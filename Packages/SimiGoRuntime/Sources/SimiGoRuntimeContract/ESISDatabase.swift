@@ -2919,6 +2919,52 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 64 {
+            // v64：轮次的中筛标签（turn_semantics）与话题范围的追加澄清。
+            // 这里**不另立话题身份表**：main 的 topic_chains 本身就是 genesis
+            //（defining_paragraph_object_id 内容寻址 + 不可变触发器）。owner
+            // 2026-12-03 裁定：话题链收到 genesis，归属仍只走主线那套
+            // topic_assignments。故本版只加两张挂在 topic_chains 上的附表。
+            //
+            // suggested_topic_id 是 brief 的分段键：连续落在同一话题的轮次合成
+            // 一个子项（owner 2026-12-03：不能每个 digest 行都建 brief）。它不
+            // 构成归属，故不设外键——归属由 topic_assignments 的显式动作决定。
+            try transaction {
+                try rawExec("""
+                CREATE TABLE IF NOT EXISTS topic_scope_clarification(
+                    clarification_id TEXT PRIMARY KEY,
+                    topic_id TEXT NOT NULL REFERENCES topic_chains(topic_id),
+                    clarification TEXT NOT NULL,
+                    source_refs_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS turn_semantics(
+                    turn_ref TEXT PRIMARY KEY,
+                    approximate_semantics TEXT NOT NULL,
+                    context_refs_json TEXT NOT NULL,
+                    suggested_topic_id TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_topic_scope_clarification_topic
+                    ON topic_scope_clarification(topic_id, created_at, clarification_id);
+                CREATE TRIGGER IF NOT EXISTS topic_scope_clarification_no_update
+                BEFORE UPDATE ON topic_scope_clarification BEGIN
+                    SELECT RAISE(ABORT, 'topic scope clarification is append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS topic_scope_clarification_no_delete
+                BEFORE DELETE ON topic_scope_clarification BEGIN
+                    SELECT RAISE(ABORT, 'topic scope clarification is append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS turn_semantics_no_update BEFORE UPDATE ON turn_semantics BEGIN
+                    SELECT RAISE(ABORT, 'turn semantics are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS turn_semantics_no_delete BEFORE DELETE ON turn_semantics BEGIN
+                    SELECT RAISE(ABORT, 'turn semantics are immutable');
+                END;
+                """)
+                try recordMigrationRow(64, "simigo-turn-semantics-v64")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2972,7 +3018,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 63
+    public static let currentSchemaVersion = 64
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.

@@ -585,6 +585,10 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicChain.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicSemantics.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicSemantics.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/EngineRecipe.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/EngineRecipe.swift"
     },
@@ -671,6 +675,18 @@
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SnapshotContract.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SnapshotContract.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticGenesis.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticGenesis.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticRouter.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticRouter.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticWire.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticWire.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TurnDigest.swift",
@@ -913,6 +929,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SpaceAssignmentRetryTests.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TopicSemanticGenesisTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TopicSemanticGenesisTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnDigestMechanicalTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnDigestMechanicalTests.swift"
     },
@@ -1019,6 +1039,10 @@
     {
       "path": "SimiGo/App/StatusBarCoordinator.swift",
       "output": "SimiGo/App/StatusBarCoordinator.swift"
+    },
+    {
+      "path": "SimiGo/App/TopicSemanticCoordinator.swift",
+      "output": "SimiGo/App/TopicSemanticCoordinator.swift"
     },
     {
       "path": "SimiGo/App/TurnDigestScheduler.swift",
@@ -1335,6 +1359,10 @@
     {
       "path": "SimiGoTests/CrossPathSettlementIdentityHTTPTests.swift",
       "output": "SimiGoTests/CrossPathSettlementIdentityHTTPTests.swift"
+    },
+    {
+      "path": "SimiGoTests/DigestPrefixCompactionPureTests.swift",
+      "output": "SimiGoTests/DigestPrefixCompactionPureTests.swift"
     },
     {
       "path": "SimiGoTests/DigestPrefixSubstitutionTests.swift",
@@ -1677,6 +1705,10 @@
       "output": "SimiGoTests/ToolGovernanceTests.swift"
     },
     {
+      "path": "SimiGoTests/TopicSemanticCoordinatorTests.swift",
+      "output": "SimiGoTests/TopicSemanticCoordinatorTests.swift"
+    },
+    {
       "path": "SimiGoTests/TurnDigestAssignmentTests.swift",
       "output": "SimiGoTests/TurnDigestAssignmentTests.swift"
     },
@@ -1923,6 +1955,10 @@
     {
       "path": "docs/decisions/ADR_TOKEN_PREFIX_REUSE_20261122.md",
       "output": "docs/decisions/ADR_TOKEN_PREFIX_REUSE_20261122.md"
+    },
+    {
+      "path": "docs/decisions/ADR_TOPIC_SEMANTIC_GENESIS_20261128.md",
+      "output": "docs/decisions/ADR_TOPIC_SEMANTIC_GENESIS_20261128.md"
     },
     {
       "path": "docs/decisions/ADR_WARM_DIGEST_SETTLE_TIME_20261123.md",

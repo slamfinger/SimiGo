@@ -1050,11 +1050,12 @@ extension HTTPServer {
                 }
                 : []
 
-            // The configured checkpoint interval is also the dense recent window.
-            // Keep at least one dense digest; everything older is represented by
-            // the bounded sparse Brief.
+            // Keep a small dense window of turns; everything older is represented
+            // by the bounded sparse Brief. The window is its own knob now — the
+            // checkpoint interval follows the model's context, not this display
+            // choice (owner 2026-12-03: 拆掉 8 轮/6000 字符的门).
             let denseKeep = min(
-                covered, max(1, RuntimeTuning.digestCompactionTriggerTurns))
+                covered, max(1, RuntimeTuning.digestCompactionDenseRecent))
             let briefCount = max(0, covered - denseKeep)
             var indexMessages: [JSONValue] = []
 
@@ -1727,6 +1728,9 @@ extension HTTPServer {
         }
         // Render-side memory first (ISContextLedger), self-healing from the
         // durable rows on any gap; the ledger aggregate stays coverage authority.
+        // 分段键：连续落在同一中筛话题的轮次合成 brief 的一个子项。空表 =
+        // 每一轮各自成项，渲染退回改动前的形状（前缀不重算）。
+        let semanticGroups = (try? db.turnSemanticGroups(sessionID: sessionID)) ?? [:]
         // A run is covered only when EVERY constituent ledger turn has a digest,
         // so a folded reuse turn still needs its own digest row. Longest
         // CONTIGUOUS covered run prefix bounds the fail-open cost (see above).
@@ -1891,10 +1895,12 @@ extension HTTPServer {
             if split > 0 {
                 // Only rounds that produced something are worth a brief; a
                 // no-reply round contributes an empty line to it otherwise.
-                let old = (1...split).compactMap { run -> (turnIndex: Int, digest: String)? in
-                    let digest = byIndex[runHeads[run - 1]]!
-                    return digest.isEmpty ? nil : (runHeads[run - 1], digest)
-                }
+                let old: [(turnIndex: Int, digest: String, group: String?)] =
+                    (1...split).compactMap { run in
+                        let head = runHeads[run - 1]
+                        guard let digest = byIndex[head], !digest.isEmpty else { return nil }
+                        return (turnIndex: head, digest: digest, group: semanticGroups[head])
+                    }
                 let blocks = (1...split).compactMap { sourceBlocks[runHeads[$0 - 1]] }
                 let budget = RuntimeTuning.digestCompactionBudgetChars
                 var brief: String?
