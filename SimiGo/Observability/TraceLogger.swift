@@ -112,15 +112,26 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
     /// 与 `AppKey.traceDiagnostics` 同一个键；这里不 import App 层，只借字面量。
     static let diagnosticsDefaultsKey = "simigo.traceDiagnostics"
 
-    /// 生产留档白名单：预填/生成耗时、预算判定、IS 分阶段耗时、引擎装载与内存。
-    /// 失败审计是"被拒绝的一轮"的记录而不是过程噪声，一并留下。
-    /// 其余（协议协商、digest 管线、工具治理、提示形状…）只在诊断档出现。
-    static let productionTags = [
-        "[PERF]", "[BUDGET]", "[IS_PHASE]", "[MLX]", "[MEM]", "[FAILURE_AUDIT]",
+    /// 生产只留"这一轮跑了多快、吃了多少"的四类读数（owner 2026-12-03 21:2x）：
+    /// `[MLX] prefill 17408/17408`、`[MLX] prefillStep=…`、
+    /// `[MLX] session=… ttft=… tps=… cacheEff=…`、`[MEM] … footprint=… swapUsed=…`、
+    /// `[PERF] prepare …`。
+    ///
+    /// 其余全部只在诊断档：协议协商（[PROTOCOL]）、digest 管线（[DIGEST_*]、
+    /// [ELEMENT_*]、[LEG_PREFIX]）、工具治理（[ADMIT]、[REJECT]）、提示形状
+    /// （[PROMPT_SHAPE]）、预算判定（[BUDGET]）、IS 分阶段（[IS_PHASE]）、
+    /// 生命周期（[LC]）与失败审计（[FAILURE_AUDIT]）。
+    /// 按前缀而不是按标签：`[MLX]` 底下池事件（memPool*/pool*/evict）是机制日志，
+    /// 不该跟着 prefill 一起进来。
+    static let productionPrefixes = [
+        "[PERF] ",
+        "[MEM] ",
+        "[MLX] prefill",  // 同时覆盖 `prefill 262/262` 与 `prefillStep=2048`
+        "[MLX] session=",
     ]
 
     static func keepsInProduction(_ message: String) -> Bool {
-        productionTags.contains { message.hasPrefix($0) }
+        productionPrefixes.contains { message.hasPrefix($0) }
     }
 
     /// 诊断档 trace：未开 verbose 时整行丢弃。
