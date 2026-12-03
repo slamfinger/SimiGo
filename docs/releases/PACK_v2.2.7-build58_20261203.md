@@ -29,7 +29,7 @@
 
 - `hdiutil verify` → VALID
 - 挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过；`flags=0x2(adhoc)`，TeamIdentifier 未设置（与 build 57 同形）
-- `redact_binary_paths.py`：`/Users/` 与 `mr.simi` 各 3,028 处等长擦除，leftover forbidden literals: none
+- `redact_binary_paths.py`：家目录前缀与用户名各 3,028 处等长擦除，leftover forbidden literals: none
 - DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`
 - **产物级点验**：DMG 内可执行文件里字符串「选择模型」出现 **0 次**（build 57 的二进制里还有）——这个按钮确实不在发出去的包里了，不只是源码删了
 - `swift test --package-path Packages/SimiGoRuntime`：690 tests / 0 failures（#408 分支上）

@@ -29,7 +29,7 @@
 
 - `hdiutil verify` → VALID
 - 挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过
-- `redact_binary_paths.py`：leftover forbidden literals: none（`/Users/` 与 `mr.simi` 各 3,028 处等长擦除）
+- `redact_binary_paths.py`：leftover forbidden literals: none（家目录前缀与用户名各 3,028 处等长擦除）
 - DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`
 - `swift test --package-path Packages/SimiGoRuntime`：690 tests / 0 failures（#410 分支上）
 
