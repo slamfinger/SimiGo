@@ -261,4 +261,78 @@ final class CloudAPIRuntimeTests: XCTestCase {
         XCTAssertEqual(function["strict"] as? Bool, true)
     }
 
+    /// 供应商发了 `[DONE]` 却没在最后一块里带 finish_reason：它已经声明
+    /// 「本轮结束」，那只是省略，不是我们收到半截流。读成 unconfirmed 会
+    /// 让客户端整轮作废（实测 codex：多轮工具腿后报
+    /// "Incomplete response returned, reason: generation_unconfirmed"）。
+    func testStreamEndingWithDoneButNoFinishReasonIsComplete() async throws {
+        StubSSEURLProtocol.body = Data("""
+        data: {"choices":[{"delta":{"content":"你好"},"finish_reason":null}]}
+
+        data: {"choices":[{"delta":{"content":"。"},"finish_reason":null}]}
+
+        data: [DONE]
+
+        """.utf8)
+        let provider = try StubSSEURLProtocol.makeProvider()
+        let result = try await provider.generate(
+            requestId: "done-no-reason",
+            messages: [.object(["role": .string("user"), "content": .string("hi")])],
+            tools: nil,
+            config: ModelConfig(),
+            onChunk: { _ in },
+            onToolCall: { _ in },
+            onReasoning: { _ in })
+        XCTAssertEqual(result.text, "你好。")
+        XCTAssertEqual(result.completion, .complete)
+    }
+
+    /// 没有 `[DONE]`、也没有 finish_reason：缺信号，不能读成成功。
+    func testStreamCutWithoutDoneStaysUnconfirmed() async throws {
+        StubSSEURLProtocol.body = Data("""
+        data: {"choices":[{"delta":{"content":"半句"},"finish_reason":null}]}
+
+        """.utf8)
+        let provider = try StubSSEURLProtocol.makeProvider()
+        let result = try await provider.generate(
+            requestId: "cut",
+            messages: [.object(["role": .string("user"), "content": .string("hi")])],
+            tools: nil,
+            config: ModelConfig(),
+            onChunk: { _ in },
+            onToolCall: { _ in },
+            onReasoning: { _ in })
+        XCTAssertEqual(result.completion, .unconfirmed)
+    }
+
+}
+
+/// 只回一段 SSE 的 stub：把「供应商怎么结束这一轮」变成可控输入。
+private final class StubSSEURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var body = Data()
+
+    static func makeProvider() throws -> CloudAPIGenerationProvider {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubSSEURLProtocol.self]
+        let profile = CloudAPIProfile(
+            baseURL: "https://api.example.com/v1",
+            model: "deepseek-v4.1-flash-1017")
+        return try CloudAPIGenerationProvider(
+            profile: profile, apiKey: "test-key",
+            session: URLSession(configuration: configuration))
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "text/event-stream"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

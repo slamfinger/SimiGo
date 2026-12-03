@@ -45,7 +45,7 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
 
     var activeRequestCount: Int { tasks.withLock { $0.count } }
 
-    init(profile: CloudAPIProfile, apiKey: String) throws {
+    init(profile: CloudAPIProfile, apiKey: String, session: URLSession? = nil) throws {
         try profile.validate()
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
@@ -55,13 +55,17 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         self.apiKey = trimmedKey
         endpoint = try profile.chatCompletionsURL()
 
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
-        configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 3600
-        configuration.timeoutIntervalForResource = 24 * 60 * 60
-        session = URLSession(configuration: configuration)
+        if let session {
+            self.session = session
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpCookieStorage = nil
+            configuration.urlCache = nil
+            configuration.httpShouldSetCookies = false
+            configuration.timeoutIntervalForRequest = 3600
+            configuration.timeoutIntervalForResource = 24 * 60 * 60
+            self.session = URLSession(configuration: configuration)
+        }
     }
 
     func generate(
@@ -393,6 +397,7 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         }
 
         let finishedAt = Date()
+        let delivered = !text.isEmpty || !drafts.isEmpty
         let completion: GenerationCompletion
         switch finishReason {
         case "stop", "tool_calls":
@@ -400,7 +405,23 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         case "length":
             completion = .capped
         default:
-            completion = .unconfirmed
+            // 供应商自己发了 `[DONE]`：这就是它声明的「本轮结束了」。这时
+            // finish_reason 缺一条只是它的省略，不是我们收到了半截流——把它
+            // 读成 unconfirmed 会让客户端整轮作废（实测：多轮工具腿之后
+            // codex 报 "Incomplete response returned, reason:
+            // generation_unconfirmed"，前几腿全白跑）。
+            // 真断流（没等到 [DONE]）仍然 unconfirmed：缺信号绝不读成成功。
+            if streamFinished, delivered {
+                RuntimeTraceLogger.shared.trace(
+                    "[CLOUD_STREAM] finish_reason=absent done=1"
+                        + " chars=\(text.count) tools=\(drafts.count) → complete")
+                completion = .complete
+            } else {
+                RuntimeTraceLogger.shared.trace(
+                    "[CLOUD_STREAM] finish_reason=absent done=\(streamFinished ? 1 : 0)"
+                        + " chars=\(text.count) tools=\(drafts.count) → unconfirmed")
+                completion = .unconfirmed
+            }
         }
 
         let usageReport: GenerationUsageReport? = usage.map { value in
@@ -448,7 +469,8 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         apiKey: String,
         model: String? = nil,
         displayName: String? = nil,
-        contextWindow: Int? = nil
+        contextWindow: Int? = nil,
+        session: URLSession? = nil
     ) throws {
         let trimmedModel = (model ?? profile.model)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -466,7 +488,8 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         self.providerModelID = trimmedModel
         self.displayName = displayName
         self.contextWindow = contextWindow
-        self.client = try OpenAICompatibleClient(profile: normalized, apiKey: apiKey)
+        self.client = try OpenAICompatibleClient(
+            profile: normalized, apiKey: apiKey, session: session)
     }
 
     private let displayName: String?
