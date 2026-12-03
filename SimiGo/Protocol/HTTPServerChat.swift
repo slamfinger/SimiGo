@@ -455,6 +455,34 @@ extension HTTPServer {
     /// Information-Space context block. A stable information scope is used when
     /// the client supplies no session: it groups stored chat only and never
     /// changes the protocol execution session feeding the model runtime.
+    /// 生成前读 IS 失败不再拒绝这一轮（owner 2026-12-03：受门控制就出错，门要拆）。
+    ///
+    /// 读不出来就没有可注入的块——退回客户端原始数组继续生成，这正是
+    /// 「不满足条件时恢复完整上下文」的意思。只吞载体/需求两类错误：
+    /// 参数错误（root_ids 不合法等）仍然照抛，那是客户端该修的东西。
+    ///
+    /// detail 用 `String(describing:)`，不是 `localizedDescription`：后者把
+    /// `.sql("FOREIGN KEY constraint failed")` 压成一句 `DatabaseError error 2`，
+    /// 于是 503 现场只剩一个序号，查不出是哪条语句。
+    nonisolated static func prepareInformationTurnDegrading(
+        _ fallback: [JSONValue],
+        _ prepare: () throws -> (messages: [JSONValue], turn: InformationTurn?)
+    ) throws -> (messages: [JSONValue], turn: InformationTurn?) {
+        do {
+            return try prepare()
+        } catch let error as ESISDatabase.DatabaseError {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_DEGRADED] reason=carrier detail=\(String(describing: error))"
+                    + " action=forward_without_block")
+            return (fallback, nil)
+        } catch let error as ESISDatabase.InformationDemandError {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_DEGRADED] reason=demand detail=\(String(describing: error))"
+                    + " action=forward_without_block")
+            return (fallback, nil)
+        }
+    }
+
     func prepareInformationTurn(
         json: [String: Any],
         headers: [String: String],
@@ -2709,12 +2737,14 @@ extension HTTPServer {
 
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
-            information = try prepareInformationTurn(
-                json: json, headers: headers, agentId: agentId, messages: messages,
-                clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                diagnosticRequestID: context.requestId,
-                toolChoice: config.toolChoice, tools: tools,
-                toolContinuation: Self.toolContinuation(messages, ingress: ingress))
+            information = try Self.prepareInformationTurnDegrading(messages) {
+                try prepareInformationTurn(
+                    json: json, headers: headers, agentId: agentId, messages: messages,
+                    clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
+                    diagnosticRequestID: context.requestId,
+                    toolChoice: config.toolChoice, tools: tools,
+                    toolContinuation: Self.toolContinuation(messages, ingress: ingress))
+            }
         } catch {
             MessageSignatureDiagnostics.setTerminalReason("prepare_information_turn_failed")
             let failure = Self.clientFacingFailure(error, beforeGeneration: true)
@@ -3342,12 +3372,14 @@ extension HTTPServer {
 
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
-            information = try prepareInformationTurn(
-                json: json, headers: headers, agentId: agentId, messages: messages,
-                clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                diagnosticRequestID: context.requestId,
-                toolChoice: config.toolChoice, tools: tools,
-                toolContinuation: Self.toolContinuation(messages, ingress: ingress))
+            information = try Self.prepareInformationTurnDegrading(messages) {
+                try prepareInformationTurn(
+                    json: json, headers: headers, agentId: agentId, messages: messages,
+                    clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
+                    diagnosticRequestID: context.requestId,
+                    toolChoice: config.toolChoice, tools: tools,
+                    toolContinuation: Self.toolContinuation(messages, ingress: ingress))
+            }
         } catch {
             MessageSignatureDiagnostics.setTerminalReason("prepare_information_turn_failed")
             let failure = Self.clientFacingFailure(error, beforeGeneration: true)

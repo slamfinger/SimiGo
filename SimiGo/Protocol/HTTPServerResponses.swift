@@ -1477,18 +1477,20 @@ extension HTTPServer {
             // settled IS (physical index + stored chat) and the verified
             // context fragment is prepended; the SAME turn object later
             // settles the produced result and advances that demand.
-            let information = try prepareInformationTurn(
-                json: json,
-                headers: headers,
-                agentId: parsed.agentId,
-                messages: continuationMessages,
-                sessionID: responsesInformationScope(
-                    parsed: parsed, json: json, headers: headers),
-                queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                    ?? Self.lastUserText(parsed.canonicalMessages),
-                clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                toolChoice: parsed.config.toolChoice, tools: parsed.tools,
-                toolContinuation: Self.isToolContinuation(parsed))
+            let information = try Self.prepareInformationTurnDegrading(continuationMessages) {
+                try prepareInformationTurn(
+                    json: json,
+                    headers: headers,
+                    agentId: parsed.agentId,
+                    messages: continuationMessages,
+                    sessionID: responsesInformationScope(
+                        parsed: parsed, json: json, headers: headers),
+                    queryOverride: Self.lastUserText(parsed.currentInputMessages)
+                        ?? Self.lastUserText(parsed.canonicalMessages),
+                    clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
+                    toolChoice: parsed.config.toolChoice, tools: parsed.tools,
+                    toolContinuation: Self.isToolContinuation(parsed))
+            }
             pendingInformationTurn = information.turn
             let turnMessages = information.messages
 
@@ -1930,18 +1932,22 @@ extension HTTPServer {
         if !parsed.esStateIDPresent {
             let information: (messages: [JSONValue], turn: InformationTurn?)
             do {
-                information = try prepareInformationTurn(
-                    json: json,
-                    headers: headers,
-                    agentId: parsed.agentId,
-                    messages: hoistedContinuationMessages,
-                    sessionID: responsesInformationScope(
-                        parsed: parsed, json: json, headers: headers),
-                    queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                        ?? Self.lastUserText(parsed.canonicalMessages),
-                    clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                    toolChoice: parsed.config.toolChoice, tools: parsed.tools,
-                    toolContinuation: Self.isToolContinuation(parsed))
+                information = try Self.prepareInformationTurnDegrading(
+                    hoistedContinuationMessages
+                ) {
+                    try prepareInformationTurn(
+                        json: json,
+                        headers: headers,
+                        agentId: parsed.agentId,
+                        messages: hoistedContinuationMessages,
+                        sessionID: responsesInformationScope(
+                            parsed: parsed, json: json, headers: headers),
+                        queryOverride: Self.lastUserText(parsed.currentInputMessages)
+                            ?? Self.lastUserText(parsed.canonicalMessages),
+                        clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
+                        toolChoice: parsed.config.toolChoice, tools: parsed.tools,
+                        toolContinuation: Self.isToolContinuation(parsed))
+                }
             } catch {
                 failureReason = "information_preparation_error: \(error.localizedDescription)"
                 let failure = Self.clientFacingFailure(error, beforeGeneration: true)
@@ -2113,18 +2119,20 @@ extension HTTPServer {
             if let hoistedInformation {
                 information = hoistedInformation
             } else {
-                information = try prepareInformationTurn(
-                    json: json,
-                    headers: headers,
-                    agentId: parsed.agentId,
-                    messages: continuationMessages,
-                    sessionID: responsesInformationScope(
-                        parsed: parsed, json: json, headers: headers),
-                    queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                        ?? Self.lastUserText(parsed.canonicalMessages),
-                    clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                    toolChoice: parsed.config.toolChoice, tools: parsed.tools,
-                    toolContinuation: Self.isToolContinuation(parsed))
+                information = try Self.prepareInformationTurnDegrading(continuationMessages) {
+                    try prepareInformationTurn(
+                        json: json,
+                        headers: headers,
+                        agentId: parsed.agentId,
+                        messages: continuationMessages,
+                        sessionID: responsesInformationScope(
+                            parsed: parsed, json: json, headers: headers),
+                        queryOverride: Self.lastUserText(parsed.currentInputMessages)
+                            ?? Self.lastUserText(parsed.canonicalMessages),
+                        clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
+                        toolChoice: parsed.config.toolChoice, tools: parsed.tools,
+                        toolContinuation: Self.isToolContinuation(parsed))
+                }
             }
             pendingInformationTurn = information.turn
             let turnMessages = information.messages

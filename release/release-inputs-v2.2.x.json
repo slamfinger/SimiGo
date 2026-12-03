@@ -1437,6 +1437,10 @@
       "output": "SimiGoTests/ISKVBindAuthorityTests.swift"
     },
     {
+      "path": "SimiGoTests/InformationPreparationDegradeTests.swift",
+      "output": "SimiGoTests/InformationPreparationDegradeTests.swift"
+    },
+    {
       "path": "SimiGoTests/InformationSpaceHostE2ETests.swift",
       "output": "SimiGoTests/InformationSpaceHostE2ETests.swift"
     },

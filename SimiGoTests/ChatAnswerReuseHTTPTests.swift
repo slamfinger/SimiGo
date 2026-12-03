@@ -277,8 +277,12 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
 
     // MARK: - IS preparation failures
 
+    /// 读不出 IS 不再是门（owner 2026-12-03）。这一条原来钉的是 503：
+    /// 「检索结算写不进去 → 不生成、不落 chat」。真机上这道门把 5 次重连
+    /// 变成整窗终止（会话 01a23851），所以契约改成：**降级转发**——
+    /// 照常生成，只是这一轮没有可注入的块、也不写结算。
     @MainActor
-    func testInformationSettlementFailureStopsBeforeGenerationAndChatPersistence() async throws {
+    func testInformationSettlementFailureDegradesToGenerationWithoutSettlement() async throws {
         let session = "is-failure-\(UUID().uuidString)"
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
@@ -299,18 +303,20 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             let outcome = try await dispatch(
                 session: session,
                 input: "Summarize the current registered workspace and its settled state.")
-            XCTAssertEqual(outcome.status, 503)
-            XCTAssertEqual(outcome.generate, 0,
-                           "retrieval persistence failure must stop before model generation")
+            XCTAssertEqual(outcome.status, 200,
+                           "读不出 IS 不该拒绝这一轮：降级转发，不是 503")
+            XCTAssertEqual(outcome.generate, 1,
+                           "降级后仍然生成——只是这一轮没有可注入的块")
             XCTAssertEqual(try db.count("chat_messages"), messagesBefore,
-                           "the pending user message is appended only after retrieval succeeds")
+                           "prepare 失败时用户消息没有落库，这一轮在 IS 里就是缺一轮")
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
-            XCTAssertEqual(try db.count("settlements"), settlementsBefore)
+            XCTAssertEqual(try db.count("settlements"), settlementsBefore,
+                           "降级不写结算：没有 turn 就没有可结算的东西")
         }
     }
 
     @MainActor
-    func testResponsesStreamingPreparationFailureReturns503BeforeSSEAndGeneration() async throws {
+    func testResponsesStreamingPreparationFailureStillStreamsWithoutBlock() async throws {
         let session = "responses-is-failure-\(UUID().uuidString)"
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
@@ -331,11 +337,11 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             let outcome = try await dispatchResponses(
                 session: session,
                 input: "Summarize the current registered workspace and its settled state.")
-            XCTAssertEqual(outcome.status, 503)
+            XCTAssertEqual(outcome.status, 200, "降级转发：SSE 照开，不是 503")
             let body = String(decoding: outcome.raw, as: UTF8.self)
-            XCTAssertFalse(body.contains("response.created"),
-                           "IS preparation must fail before the SSE event stream is committed")
-            XCTAssertEqual(outcome.generate, 0)
+            XCTAssertTrue(body.contains("response.created"),
+                          "这一轮照常进入生成阶段")
+            XCTAssertEqual(outcome.generate, 1)
             XCTAssertEqual(try db.count("chat_messages"), messagesBefore)
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore)
