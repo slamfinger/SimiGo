@@ -3,6 +3,7 @@ import CryptoKit
 import LOCALBCore
 import SimiGoRuntimeContract
 import Network
+import Synchronization
 
 /// SimiGo 本机 / 局域网共享 OpenAI-compatible HTTP Server
 ///
@@ -812,57 +813,126 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     private let port: Int
-    let modelId: String
     private let bindHost: String
     private let bonjourEnabled: Bool
-
-    let generateHandler: GenerateHandler
-    let forkBranchHandler: ForkBranchHandler
-    let continuationAdmission: ContinuationAdmissionHandler?
-    /// Post-generation settlement authority for the opt-in continuation
-    /// contract. Absent (nil) means any request that explicitly asks to
-    /// settle is refused fail-closed BEFORE generation.
-    let continuationSettlement: ContinuationSettlementHandler?
-    /// Zero-call settlement consumption authority for the typed
-    /// `settlement_consumption` opt-in. Absent (nil) means such a request is
-    /// refused fail-closed BEFORE any generation.
-    let settlementConsumption: SettlementConsumptionHandler?
-    /// Managed-continuation authority (`previous_es_state_id` +
-    /// `recompute_policy`). Absent (nil) means such a request is refused
-    /// fail-closed; the legacy continuation path is unaffected.
-    let managedContinuation: ManagedContinuationHandler?
-    /// What this backend actually wires, declared on every `/v1/models`
-    /// response so a client can ask before a call fails.
-    let authorityStatus: RuntimeAuthorityStatus
-    /// Producer identity for information-turn settlements. Absent only when the
-    /// runtime has no resolved model snapshot (headless/library callers).
-    let informationTurnProducer: InformationTurnProducerProvider?
-    /// Backend-declared digest-compaction default (owner 2026-11-28, L31):
-    /// sparse engine (maxTrimCount==0) and Cloud API declare 2; trimmable
-    /// engines declare 0. `nil` = the backend cannot answer (no local KV
-    /// authority): the renderer keeps the historical 0 and records it. The
-    /// explicit `SIMIGO_DIGEST_COMPACTION_KEEP` env value always wins.
-    let digestCompactionDefaultKeep: Int?
-    /// W4/A pre-generation budget gate. Absent (nil) means this server cannot
-    /// evaluate a prefill estimate: the turn runs ungoverned and the trace says
-    /// the gate was inactive — it is never reported as a refusal.
-    let requestBudget: RequestBudgetHandler?
-    /// Route 04 bounded request admission. At most `capacity` turns may be in
-    /// flight; additional turns wait in a bounded FIFO. Model generation is
-    /// still ordered by the runtime gate — this never widens MLX concurrency.
-    let requestAdmission: RequestAdmissionScheduler
-    let deleteBranchHandler: DeleteBranchHandler
-    let listBranchesHandler: ListBranchesHandler
-    let checkHealthHandler: CheckHealthHandler
-    private let cancelGenerationHandler: CancelGenerationHandler?
-    let capabilitiesProvider: (() -> ModelCapabilityContract?)?
-    /// Additional models routed through this listener (e.g. Cloud API). The
-    /// primary model remains the local runtime's modelId.
-    let additionalModelEntriesProvider: @Sendable () -> [[String: Any]]
-    /// UI 模型设置兜底：请求未显式指定的字段（采样/maxTokens/thinking/kvCache）
-    /// 落到 UI 值而非 ModelConfig 硬编码默认——模型页参数此前对协议请求不生效。
-    let baseConfigProvider: () -> ModelConfig
     private let requestLimits: RequestLimits
+
+    /// 回答请求的「后端」。监听器与连接属于 server 本身，后端可以整体替换：
+    /// 换模型只换这一份值，不 cancel listener、不动 connection 表，在飞的
+    /// 云端流不因为本地模型装载被切断。
+    public struct Backend: @unchecked Sendable {
+        var modelId: String
+        var generateHandler: GenerateHandler
+        var forkBranchHandler: ForkBranchHandler
+        var deleteBranchHandler: DeleteBranchHandler
+        var listBranchesHandler: ListBranchesHandler
+        var checkHealthHandler: CheckHealthHandler
+        var additionalModelEntriesProvider: @Sendable () -> [[String: Any]]
+        var cancelGenerationHandler: CancelGenerationHandler?
+        var capabilitiesProvider: (() -> ModelCapabilityContract?)?
+        var baseConfigProvider: () -> ModelConfig
+        /// Post-generation settlement authority for the opt-in continuation
+        /// contract. Absent (nil) means any request that explicitly asks to
+        /// settle is refused fail-closed BEFORE generation.
+        var continuationAdmission: ContinuationAdmissionHandler?
+        var continuationSettlement: ContinuationSettlementHandler?
+        /// Zero-call settlement consumption authority for the typed
+        /// `settlement_consumption` opt-in.
+        var settlementConsumption: SettlementConsumptionHandler?
+        var managedContinuation: ManagedContinuationHandler?
+        /// Producer identity for information-turn settlements. Absent only when
+        /// the runtime has no resolved model snapshot (headless/library callers).
+        var informationTurnProducer: InformationTurnProducerProvider?
+        /// Backend-declared digest-compaction default (owner 2026-11-28, L31).
+        /// `nil` = the backend cannot answer; the explicit
+        /// `SIMIGO_DIGEST_COMPACTION_KEEP` env value always wins.
+        var digestCompactionDefaultKeep: Int?
+        /// W4/A pre-generation budget gate. Absent (nil) means this backend
+        /// cannot evaluate a prefill estimate; the turn runs ungoverned.
+        var requestBudget: RequestBudgetHandler?
+        /// Route 04 bounded request admission.
+        var requestAdmission: RequestAdmissionScheduler
+        var kvRepresentationAvailable: CapabilityStatus
+
+        /// Availability is read off the wiring, not declared separately: a nil
+        /// handler IS the absence of that authority on this backend.
+        var authorityStatus: RuntimeAuthorityStatus {
+            RuntimeAuthorityStatus(
+                continuationAdmission: continuationAdmission == nil ? .unsupported : .supported,
+                continuationSettlement: continuationSettlement == nil
+                    ? .unsupported : .supported,
+                kvRepresentation: kvRepresentationAvailable,
+                settlementConsumption: settlementConsumption == nil
+                    ? .unsupported : .supported,
+                managedContinuation: managedContinuation == nil
+                    ? .unsupported : .supported)
+        }
+    }
+
+    /// NSLock-backed box: `Backend` carries non-Sendable closures, so it cannot
+    /// be handed in and out of `Mutex.withLock` (which requires a `sending`
+    /// result). A plain field under a lock keeps the read path cheap.
+    private final class BackendBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Backend
+        init(_ value: Backend) { self.value = value }
+        func get() -> Backend {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+        func set(_ value: Backend) {
+            lock.lock()
+            self.value = value
+            lock.unlock()
+        }
+    }
+
+    private let backendBox: BackendBox
+
+    var modelId: String { backendBox.get().modelId }
+    var generateHandler: GenerateHandler { backendBox.get().generateHandler }
+    var forkBranchHandler: ForkBranchHandler { backendBox.get().forkBranchHandler }
+    var deleteBranchHandler: DeleteBranchHandler { backendBox.get().deleteBranchHandler }
+    var listBranchesHandler: ListBranchesHandler { backendBox.get().listBranchesHandler }
+    var checkHealthHandler: CheckHealthHandler { backendBox.get().checkHealthHandler }
+    var additionalModelEntriesProvider: @Sendable () -> [[String: Any]] {
+        backendBox.get().additionalModelEntriesProvider
+    }
+    private var cancelGenerationHandler: CancelGenerationHandler? {
+        backendBox.get().cancelGenerationHandler
+    }
+    var capabilitiesProvider: (() -> ModelCapabilityContract?)? {
+        backendBox.get().capabilitiesProvider
+    }
+    var baseConfigProvider: () -> ModelConfig { backendBox.get().baseConfigProvider }
+    var continuationAdmission: ContinuationAdmissionHandler? {
+        backendBox.get().continuationAdmission
+    }
+    var continuationSettlement: ContinuationSettlementHandler? {
+        backendBox.get().continuationSettlement
+    }
+    var settlementConsumption: SettlementConsumptionHandler? {
+        backendBox.get().settlementConsumption
+    }
+    var managedContinuation: ManagedContinuationHandler? {
+        backendBox.get().managedContinuation
+    }
+    var informationTurnProducer: InformationTurnProducerProvider? {
+        backendBox.get().informationTurnProducer
+    }
+    var digestCompactionDefaultKeep: Int? { backendBox.get().digestCompactionDefaultKeep }
+    var requestBudget: RequestBudgetHandler? { backendBox.get().requestBudget }
+    var requestAdmission: RequestAdmissionScheduler { backendBox.get().requestAdmission }
+    var authorityStatus: RuntimeAuthorityStatus { backendBox.get().authorityStatus }
+
+    /// 整体替换后端。监听器与已接受的连接不受影响：在途请求在自己的连接里
+    /// 继续跑完，新请求从这一行之后落到新后端。
+    func install(_ backend: Backend) {
+        backendBox.set(backend)
+    }
+
+    var backendSnapshot: Backend { backendBox.get() }
 
     private let queue = DispatchQueue(
         label: "com.simigo.httpserver.connections",
@@ -1023,8 +1093,6 @@ public final class HTTPServer: @unchecked Sendable {
         requestLimits: RequestLimits = .production
     ) {
         self.port = port
-        self.modelId = modelId
-
         let normalizedHost =
             bindHost.trimmingCharacters(
                 in: .whitespacesAndNewlines
@@ -1036,42 +1104,37 @@ public final class HTTPServer: @unchecked Sendable {
             : normalizedHost
 
         self.bonjourEnabled = bonjourEnabled
-        self.generateHandler = generateHandler
-        self.forkBranchHandler = forkBranchHandler
-        self.deleteBranchHandler = deleteBranchHandler
-        self.listBranchesHandler = listBranchesHandler
-        self.checkHealthHandler = checkHealthHandler
-        self.additionalModelEntriesProvider = additionalModelEntriesProvider
-        self.cancelGenerationHandler = cancelGenerationHandler
-        self.capabilitiesProvider = capabilitiesProvider
-        self.baseConfigProvider = baseConfigProvider
-        self.continuationAdmission = continuationAdmission
-        self.continuationSettlement = continuationSettlement
-        self.settlementConsumption = settlementConsumption
-        self.managedContinuation = managedContinuation
-        // Availability is read off the wiring, not declared separately: a nil
-        // handler IS the absence of that authority on this backend.
-        self.authorityStatus = RuntimeAuthorityStatus(
-            continuationAdmission: continuationAdmission == nil ? .unsupported : .supported,
-            continuationSettlement: continuationSettlement == nil
-                ? .unsupported : .supported,
-            kvRepresentation: kvRepresentationAvailable,
-            settlementConsumption: settlementConsumption == nil
-                ? .unsupported : .supported,
-            managedContinuation: managedContinuation == nil
-                ? .unsupported : .supported)
-        self.informationTurnProducer = informationTurnProducer
-        self.digestCompactionDefaultKeep = digestCompactionDefaultKeep
-        self.requestBudget = requestBudget
-        self.requestAdmission = requestAdmission
-            ?? RequestAdmissionScheduler(limit: RuntimeTuning.requestConcurrencyLevel)
         self.requestLimits = requestLimits
+
+        let admission = requestAdmission
+            ?? RequestAdmissionScheduler(limit: RuntimeTuning.requestConcurrencyLevel)
         // Publish FIFO enqueue/cancel/grant/release transitions at their source.
         // Updating only after acquire() resumes misses requests still waiting.
-        self.requestAdmission.setSnapshotObserver { snapshot in
+        admission.setSnapshotObserver { snapshot in
             RuntimeStateReporter.shared.setAdmission(
                 active: snapshot.active, waiting: snapshot.waiting)
         }
+        self.backendBox = BackendBox(
+            Backend(
+                modelId: modelId,
+                generateHandler: generateHandler,
+                forkBranchHandler: forkBranchHandler,
+                deleteBranchHandler: deleteBranchHandler,
+                listBranchesHandler: listBranchesHandler,
+                checkHealthHandler: checkHealthHandler,
+                additionalModelEntriesProvider: additionalModelEntriesProvider,
+                cancelGenerationHandler: cancelGenerationHandler,
+                capabilitiesProvider: capabilitiesProvider,
+                baseConfigProvider: baseConfigProvider,
+                continuationAdmission: continuationAdmission,
+                continuationSettlement: continuationSettlement,
+                settlementConsumption: settlementConsumption,
+                managedContinuation: managedContinuation,
+                informationTurnProducer: informationTurnProducer,
+                digestCompactionDefaultKeep: digestCompactionDefaultKeep,
+                requestBudget: requestBudget,
+                requestAdmission: admission,
+                kvRepresentationAvailable: kvRepresentationAvailable))
     }
 
     /// Best-effort terminal fact for a failed HTTP generation attempt.

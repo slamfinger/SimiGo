@@ -30,7 +30,15 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
     private let config: ModelConfig
     private let backendConfig: BackendConfig
     private let cloudAPIRoutes: CloudAPIRouteRegistry
+    /// False when the process-lifetime gateway owns the only listener.
+    private let servesHTTP: Bool
     private let state = Mutex(State())
+
+    /// Backend view for the process-lifetime gateway: the same handler set this
+    /// runtime would have served on its own listener, minus the listener.
+    var gatewayBackend: HTTPServer.Backend? {
+        state.withLock { $0.server?.backendSnapshot }
+    }
 
     var isRunning: Bool { state.withLock { $0.running } }
     var isGenerating: Bool {
@@ -45,11 +53,13 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
     init(
         config: ModelConfig,
         backendConfig: BackendConfig,
-        cloudAPIRoutes: CloudAPIRouteRegistry = CloudAPIRouteRegistry()
+        cloudAPIRoutes: CloudAPIRouteRegistry = CloudAPIRouteRegistry(),
+        servesHTTP: Bool = true
     ) {
         self.config = config
         self.backendConfig = backendConfig
         self.cloudAPIRoutes = cloudAPIRoutes
+        self.servesHTTP = servesHTTP
     }
 
     func start(_ info: ModelInfo, port: Int) async throws {
@@ -203,13 +213,15 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     requestAdmission: RequestAdmissionScheduler(limit: admissionLimit)
                 )
             }
-            try LOCALBHostRuntime.applyDefault(
-                to: server,
-                bindHost: node.bindHost,
-                hostDirectory: nil,
-                plaintextCompatibilityPort: node.localCompatibilityPort
-            )
-            try await server.startAndWaitUntilReady()
+            if servesHTTP {
+                try LOCALBHostRuntime.applyDefault(
+                    to: server,
+                    bindHost: node.bindHost,
+                    hostDirectory: nil,
+                    plaintextCompatibilityPort: node.localCompatibilityPort
+                )
+                try await server.startAndWaitUntilReady()
+            }
 
             state.withLock {
                 $0.engine = engine
@@ -236,7 +248,8 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
             return snapshot
         }
         client?.cancelAll()
-        cloudAPIRoutes.cancelAll()
+        // Cloud routes belong to the process-lifetime gateway; unloading this
+        // engine must not cancel them.
         if let server {
             await MainActor.run { server.stop() }
         }

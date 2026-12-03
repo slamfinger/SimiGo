@@ -231,6 +231,8 @@ public protocol Runtime: AnyObject, Sendable {
     var isRunning: Bool { get }
     var isGenerating: Bool { get }
     var isInProcess: Bool { get }
+    /// 常驻网关的后端视图：本地引擎以 `servesHTTP: false` 装载时提供。
+    var gatewayBackend: HTTPServer.Backend? { get }
     func start(_ info: ModelInfo, port: Int) async throws
     func start(port: Int) async throws
     func stop() async
@@ -245,6 +247,10 @@ public extension Runtime {
         throw ServiceError.backendNotAvailable(
             "当前推理后端需要本地模型，不能使用无模型启动入口")
     }
+
+    /// 常驻网关的后端视图：本地引擎以 `servesHTTP: false` 装载时提供，
+    /// 由网关代持唯一的监听器。外部进程 / 云端路由没有这一份。
+    var gatewayBackend: HTTPServer.Backend? { nil }
 }
 
 // MARK: - External Process Runtime
@@ -613,6 +619,9 @@ public final class Service: ObservableObject {
     @Published public private(set) var cloudAPIDiscoveredModels: [String: [String]] = [:]
 
     private let runtimeState = Mutex<Runtime?>(nil)
+    /// 常驻网关：唯一监听器（/mcp、IS 路由、云端转发、本地引擎）由它持有。
+    /// 换本地模型只替换它背后的后端，不重建 listener、不动 connection 表。
+    private var hostRuntime: InformationSpaceRuntime?
     private let cloudAPIRoutes = CloudAPIRouteRegistry()
     private var healthTask: Task<Void, Never>?
     /// Invalidates delayed restart work as soon as a health loop is cancelled or replaced.
@@ -1215,52 +1224,64 @@ public final class Service: ObservableObject {
         }
     }
 
-    private func internalStartInformationSpaceService() async {
-        if isRunning || runtimeState.withLock({ $0 != nil }) {
-            Self.log("🔄 检测到旧服务在运行，自动停止旧服务...", level: .warning)
-            await stop()
+    /// 常驻网关的监听器只起一次：之后换模型只换它背后的后端。
+    /// 已经起来就原样返回，绝不为了"重启服务"把它 cancel 掉。
+    private func ensureHostListening() async -> InformationSpaceRuntime? {
+        let wantedPort = inferenceNode.port
+        if let hostRuntime, hostRuntime.listeningPort == wantedPort { return hostRuntime }
+        if let hostRuntime {
+            await hostRuntime.stop()
+            self.hostRuntime = nil
         }
-
         let node = inferenceNode
         let runtime = InformationSpaceRuntime(cloudAPIRoutes: cloudAPIRoutes)
-        runtimeState.withLock { $0 = runtime }
-        backendKind = nil
-
         do {
             try await runtime.start(port: node.port)
-            isRunning = true
-            hostMode = .informationSpace
-            status = cloudAPIRoutes.modelEntries.isEmpty
-                ? "● 运行中 (信息空间服务)"
-                : "● 运行中 (信息空间 + Cloud API)"
+            hostRuntime = runtime
             Self.log("[READY] \(node.apiBaseURLString) host=informationSpace")
-            startHealthCheck()
-            await refreshModelChoices()
-            // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
-            TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
-            // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
-            TurnDigestScheduler.replayPendingDigestsAtLaunch()
-            // 轮账与时间不吃模型：每次打开都该是齐的，不该等人点「开始」。
-            TurnDigestScheduler.backfillSourceTimesAtLaunch()
+            return runtime
         } catch {
             Self.log("❌ 信息空间服务启动失败: \(error.localizedDescription)", level: .error)
-            status = "❌ \(error.localizedDescription)"
+            await runtime.stop()
+            return nil
+        }
+    }
+
+    private func internalStartInformationSpaceService() async {
+        // 回到宿主后端 = 卸载本地引擎；监听器本身不动。
+        await stopLocalEngine()
+        guard let host = await ensureHostListening() else {
+            status = "❌ 信息空间服务启动失败"
             isRunning = false
             hostMode = .idle
-            await runtime.stop()
-            runtimeState.withLock { $0 = nil }
+            return
         }
+        // No local engine behind the gateway: the listener itself stays up.
+        host.installLocalBackend(nil)
+        runtimeState.withLock { $0 = nil }
+        backendKind = nil
+        isRunning = true
+        hostMode = .informationSpace
+        status = cloudAPIRoutes.modelEntries.isEmpty
+            ? "● 运行中 (信息空间服务)"
+            : "● 运行中 (信息空间 + Cloud API)"
+        startHealthCheck()
+        await refreshModelChoices()
+        // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
+        TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
+        // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
+        TurnDigestScheduler.replayPendingDigestsAtLaunch()
+        // 轮账与时间不吃模型：每次打开都该是齐的，不该等人点「开始」。
+        TurnDigestScheduler.backfillSourceTimesAtLaunch()
     }
 
     /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
     /// only thing that lets the discovery list say "loading" instead of
     /// "on_disk" while the engines hand over — see `ModelArbitration`.
     private func internalStart(path: String, loadingID: String? = nil) async {
-        if isRunning || runtimeState.withLock({ $0 != nil }) {
-            Self.log("🔄 检测到旧模型在运行，自动卸载旧模型...", level: .warning)
-            await stop()
-            ModelArbitration.stopServing()
-        }
+        // 只卸载旧引擎：常驻监听器不跟着动，在飞的云端流不受影响。
+        await stopLocalEngine()
+        ModelArbitration.stopServing()
 
         guard !path.isEmpty else {
             ModelArbitration.fail()
@@ -1315,7 +1336,8 @@ public final class Service: ObservableObject {
         switch info.kind {
         case .mlx:
             runtime = NativeMLX(
-                info: info, config: currentConfig, cloudAPIRoutes: cloudAPIRoutes)
+                info: info, config: currentConfig, cloudAPIRoutes: cloudAPIRoutes,
+                servesHTTP: false)
 
         case .gguf:
             let backendConfig = BackendConfig.llama
@@ -1329,7 +1351,7 @@ public final class Service: ObservableObject {
 
             runtime = ManagedGGUFRuntime(
                 config: resolvedConfig, backendConfig: backendConfig,
-                cloudAPIRoutes: cloudAPIRoutes)
+                cloudAPIRoutes: cloudAPIRoutes, servesHTTP: false)
         }
 
         runtimeState.withLock {
@@ -1338,6 +1360,13 @@ public final class Service: ObservableObject {
 
         do {
             try await runtime.start(info, port: node.port)
+
+            // 网关：监听器若还没起就先起它，然后把这份引擎的后端装上去。
+            // 从这里往后 8000 上的 listener 与已有连接都没有被动过。
+            guard let gateway = await ensureHostListening() else {
+                throw ServiceError.backendNotAvailable("信息空间网关没有起来")
+            }
+            gateway.installLocalBackend(runtime.gatewayBackend)
 
             let statusLabel = info.backendName
             isRunning = true
@@ -1455,15 +1484,8 @@ public final class Service: ObservableObject {
         // 归零前先记住是否真有运行实体：停两次（stopModelService 后再调
         // stop）此前会打两遍「服务已停止」，第二遍是空操作噪音。
         let wasRunning = isRunning || runtimeState.withLock { $0 != nil }
-        let runtime = runtimeState.withLock { state -> Runtime? in
-            let runtime = state
-            state = nil
-            return runtime
-        }
-
-        if let runtime {
-            await runtime.stop()
-        } else if backendKind == .gguf {
+        await stopLocalEngine()
+        if backendKind == .gguf {
             let node = inferenceNode
             _ = await cleanupOwnedProcessesOnPort(
                 node.configuredPort,
@@ -1474,6 +1496,12 @@ public final class Service: ObservableObject {
         malloc_zone_pressure_relief(nil, 0)
         RuntimeTraceLogger.shared.flush()
 
+        // 显式停止 = 连网关一起停（用户按停止 / 退出 / 换端口）。
+        // 换本地模型走的是 `internalStart`，那条路只卸载引擎、不动监听器。
+        if let host = hostRuntime {
+            hostRuntime = nil
+            await host.stop()
+        }
         isRunning = false
         hostMode = .idle
         backendKind = nil
@@ -1486,6 +1514,22 @@ public final class Service: ObservableObject {
 
         if wasRunning {
             Self.log("✅ 服务已停止，显存/内存已清空", level: .info)
+        }
+    }
+
+    /// 只卸载本地引擎。监听器与已接受的连接属于常驻网关，一律不动——
+    /// 换模型 / 卸模型都不能切断一条在飞的云端流。
+    private func stopLocalEngine() async {
+        // 先把网关换回宿主后端，再停引擎：引擎的 HTTPServer 外壳与网关共用
+        // 同一个 admission scheduler，先停外壳会把它一起关掉。
+        hostRuntime?.installLocalBackend(nil)
+        let runtime = runtimeState.withLock { state -> Runtime? in
+            let runtime = state
+            state = nil
+            return runtime
+        }
+        if let runtime {
+            await runtime.stop()
         }
     }
 
