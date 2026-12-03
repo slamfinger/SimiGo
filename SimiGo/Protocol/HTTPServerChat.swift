@@ -2106,7 +2106,34 @@ extension HTTPServer {
         producedToolCalls: Bool = false
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        guard !text.isEmpty else {
+            // A leg that only asked for a tool answers the SAME question with a
+            // tool request; the round's answer arrives in a later leg. It is not
+            // a round: commit its rows so the pending turn does not terminalize
+            // as `failed` and land a no-reply digest row, but never take a turn
+            // number. Same rule the responses wire already applies
+            // (`[SETTLE_SKIP] wire=responses reason=tool_leg`). Measured on qoder
+            // 0e124ca9 2026-12-03: one question, 10 ledger rows — turn 1 held the
+            // tool-args JSON, turns 2–8 and 10 were empty, only turn 9 was the
+            // answer.
+            guard producedToolCalls else { return nil }
+            do {
+                _ = try turn.db.commitChatTurn(
+                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                    assistantText: "", model: turn.modelID, createdAt: Date(),
+                    eligibility: turn.eligibility, requestID: turn.requestID)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[CHAT_COMMIT_REJECT] wire=chat reason=\"\(error)\" "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
+                throw error
+            }
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=chat reason=tool_leg "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return nil
+        }
         // Non-settled turns remain ordinary conversation history, but a final
         // ordinary answer commits only with its authoritative ES/IS rows.
         if turn.eligibility != .ordinary || !completion.isSettleable || producedToolCalls {
