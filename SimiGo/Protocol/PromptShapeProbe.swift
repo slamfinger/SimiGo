@@ -2,34 +2,34 @@ import Foundation
 import SimiGoRuntimeContract
 import Synchronization
 
-/// Prompt 形状探针（owner 2026-12-03，对应云端建议的「实验 A」）。
+/// Prompt-shape probe for the request payload sent to the model.
 ///
-/// 记的是**这次请求送进模型的形状**，不是内容：每条输入项的类型、角色、
-/// 字符数、sha 前 8 位，加上元素折叠窗口与元素摘要的增减。一条请求一行，
-/// 落在库里的 `prompt_shapes`（v61）——和账、摘要、结算同一处。
+/// Records the shape of the request sent to the model, not its content: each input
+/// item's type, role, char count, and 8-char sha prefix, plus element-fold window and
+/// summary deltas. One row per request in `prompt_shapes`, beside ledger, settlement.
 ///
-/// 原来是 JSONL + 一个 py 脚本去读（owner 2026-12-03 否掉）：那是把证据放在
-/// 库外面，文件滚掉就没了，还要第二个工具才看得见。探针本来就该在
-/// SimiGo 的写入路径里，读它一条 SQL 就够。
+/// Evidence lives in the database write path, not in JSONL read by a separate script:
+/// rotated files lose it, and a second tool is required to see it. The probe belongs in
+/// SimiGo's write path; one SQL query is enough to read it.
 ///
-/// 要回答的问题只有一个：多轮工具调用结束时，客户端数组会不会塌成
-/// 「原始问题 + 最终答复」——`prev_missing`（上一请求里有、本请求没有的
-/// 元素数）就是这次突变的实测读数。假设不写死，读数说话。
+/// Answers one question: after multi-turn tool calls, does the client array collapse to
+/// "original question + final answer"? `prev_missing` counts elements present in the
+/// previous request but absent here; the reading decides, not a hardcoded hypothesis.
 ///
-/// 只记形状不记内容：工具读数可能含密钥，形状足够回答形状问题。
+/// Shape only, never content: tool output can contain secrets; shape suffices.
 ///
-/// 记录点是「本请求确实走到了摘要折叠」的渲染路径（元素路径与无可锚历史
-/// 路径各一处）。关闭摘要折叠时它一行都不写——那时没有摘要生命周期可测，
-/// 记下来的形状也解释不了任何替换。
+/// The record point is the render path where this request actually reaches summary
+/// folding: one on the element path and one on the no-anchor-history path. With folding
+/// off, it writes nothing: no summary lifecycle to measure or replacement to explain.
 enum PromptShapeProbe {
     struct Item: Codable {
         let index: Int
         /// message / tool_call / tool_result / function_call / …_output / other
         let kind: String
         let role: String?
-        /// 工具名。一次调用「查了什么」首先就是这个；结果一侧它随结果一起来。
+        /// Tool name: the first answer to what a call queried; results carry it too.
         let name: String?
-        /// 只有 tool_call：参数前 120 字（文件路径、命令），这是依赖边的可读一半。
+        /// `tool_call` only: first 120 arg chars (paths, commands) for dep edges.
         let argsHead: String?
         let argsSha: String?
         let chars: Int
@@ -37,13 +37,13 @@ enum PromptShapeProbe {
         let callID: String?
     }
 
-    /// 一项的类型判定按 wire 上真有的字段来，不按角色猜：`function_call_output`
-    /// 与普通 assistant 消息在客户端数组里长得不一样，但都可能很大。
+    /// Classifies item by wire fields, not role: `function_call_output` and assistant
+    /// messages look different in the client array but both can be large.
     ///
-    /// 工具那两项是**依赖证据**（owner 2026-12-03）：`tool_call` 记名字、参数
-    /// 前 120 字与参数 sha，`tool_result` 记 call_id 与结果 sha 和字数。于是
-    /// 「哪个调用、查了什么、回了多大」在形状里就闭合了，而结果正文一个字都
-    /// 不落盘——正文才是可能带密钥的那一半。
+    /// Tool items are dependency evidence: `tool_call` records name, first 120 argument
+    /// chars, and argument sha; `tool_result` records call_id, result sha, char count.
+    /// This closes which call, what it queried, and how large the result is, while the
+    /// result body never lands on disk; the body is the half that may hold secrets.
     static func items(in messages: [Any]) -> [Item] {
         var out: [Item] = []
         for (index, raw) in messages.enumerated() {
@@ -82,8 +82,8 @@ enum PromptShapeProbe {
                 ?? ((object?["output"] as? String))
                 ?? ((object?["arguments"] as? String))
                 ?? ""
-            // chat wire 用 `tool_call_id`，Responses wire 用 `call_id`；两个都认，
-            // 否则依赖边在 chat 这条线上根本连不起来（qoder/zcode 走这条）。
+            // Chat wire uses `tool_call_id`, Responses uses `call_id`; accept both, or
+            // dependency edges cannot connect on the chat wire used by qoder/zcode.
             let callID = (object?["call_id"] as? String)
                 ?? (object?["tool_call_id"] as? String)
                 ?? (object?["id"] as? String)
@@ -101,10 +101,10 @@ enum PromptShapeProbe {
         return out
     }
 
-    /// 追加一行。默认开：这是研究证据，不是调试开关。
+    /// Appends one row. On by default: this is research evidence, not a debug switch.
     ///
-    /// 写不进去不阻断这一轮推理：探针是读数，不是判据。失败了 trace 里留一句，
-    /// 但请求照发——证据缺失不能变成服务不可用。
+    /// A write failure does not block inference: the probe is a reading, not a verdict.
+    /// It logs a trace line, but the request still sends: evidence loss is not outage.
     static func record(
         db: ESISDatabase,
         session: String,

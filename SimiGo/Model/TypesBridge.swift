@@ -1,6 +1,6 @@
 import Foundation
 
-/// 极简 JSON 值类型定义
+/// Minimal JSON value type: models arbitrary JSON without Foundation bridging.
 nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringConvertible {
     case string(String)
     case number(Double)
@@ -61,17 +61,18 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         return s
     }
 
-    /// Chat message `content` 的**规范文本形态**，全仓唯一一份。
+    /// Canonical text form of a chat message `content`; the single source of truth.
     ///
-    /// OpenAI wire 允许同一语义两种表示（`"text"` 与 `[{"type":"text",…}]`）。
-    /// 引擎侧一直按本形态展平（`makeChatMessages`），但 pre-engine 的取值点
-    /// 曾各自写 `["content"]?.string`，multipart 请求在那里读出 nil/0，导致
-    /// 整轮绕过 IS 治理且 `prefillStep` 规模估读空（2026-10-28 真实模型
-    /// 窗口实证：26K multipart 「你好」 est=0、IS 早退）。任何读 content
-    /// 文本的新代码走这里，不要再加形态分支。
+    /// OpenAI wire permits two representations of the same content semantics:
+    /// `"text"` and `[{"type":"text",…}]`. The engine side flattens both via
+    /// `makeChatMessages`, so pre-engine readers must use this accessor rather than
+    /// `["content"]?.string`: multipart content is not a string, and reading it as
+    /// one yields nil/0, which bypasses IS governance and empties the `prefillStep`
+    /// size estimate. New code that reads content text uses this accessor and adds
+    /// no form branches.
     ///
-    /// 非文本 part（`image_url` 一类）今日无消费方，其 `text` 缺失即跳过——
-    /// 与展平进引擎后的可见性一致；对这类 part 的显式拒绝是另一次裁定。
+    /// Non-text parts (`image_url`) have no consumer; missing `text` is skipped,
+    /// matching visibility after flattening into the engine. Rejection is separate.
     public var messageText: String {
         switch self {
         case .string(let value): return value
@@ -88,14 +89,15 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         }
     }
 
-    /// 问句文本：只取文本块。
+    /// Question text: text blocks only; tool calls and results are not the question.
     ///
-    /// `messageText` 是引擎看到的规范形态，非文本 part 只要带 `text` 也会拼
-    /// 进去——那是给模型看的。问句不是：工具调用/结果块是模型或远端 API 的
-    /// 自主行为，不是客户端问的。把它们拼进问句，同一句提问就会算出第二个
-    /// 哈希（实测 2026-12-01 02:24 会话 fe81aa：`Tool Bash:` 尾巴把同一问题
-    /// 拆成 t7/t8 两轮，两轮结论还互相矛盾）。渲染照旧走 `messageText`，字节
-    /// 不变；只有问句侧改走这里，前缀不受影响。
+    /// `messageText` is the canonical engine view: non-text parts are included when
+    /// they carry `text`, because that is what the model sees. Question identity is
+    /// not the same: tool calls and results are autonomous model or remote-API
+    /// behavior, not the client's question. Including them gives the same question
+    /// a second hash when the tool tail changes, e.g. a `Tool Bash:` suffix.
+    /// Rendering keeps using `messageText`, byte for byte; only the question side
+    /// uses this accessor, so the prefix is unaffected.
     public var questionText: String {
         guard case .array(let values) = self else { return messageText }
         return values.compactMap { item -> String? in
@@ -105,18 +107,18 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         }.joined()
     }
 
-    /// 将 Foundation Any（来自 JSON 反序列化）规整为 JSONValue
+    /// Normalizes a Foundation `Any` from JSON deserialization into `JSONValue`.
     public static func any(_ value: Any?) -> JSONValue {
         guard let value else { return .null }
         switch value {
         case let s as String:
             return .string(s)
         case let n as NSNumber:
-            // JSON 布尔按 CFBoolean 类型 ID 严格判别。不能用 `as? Bool`：
-            // 该条件转型对数值型 NSNumber(0/1) 也会成功，会把客户端 JSON
-            // 数字折叠成布尔（MessagesConversionEquivalenceTests 差分实证，
-            // 2026-09-29）。JSONSerialization 的布尔恒为 CFBoolean、数值
-            // 恒为 CFNumber，类型 ID 判别对两条来源都精确。
+            // JSON booleans are identified strictly by CFBoolean type ID. Do not use
+            // `as? Bool`: that conditional cast also succeeds for numeric
+            // NSNumber(0/1) and would fold client JSON numbers into booleans.
+            // JSONSerialization represents booleans as CFBoolean and numbers as
+            // CFNumber, so the type-ID check is exact for both sources.
             if CFGetTypeID(n) == CFBooleanGetTypeID() {
                 return .bool(n.boolValue)
             }
@@ -146,13 +148,13 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
     }
 }
 
-/// 解析后的工具调用结构
+/// Parsed tool-call structure.
 nonisolated public struct ParsedToolCall: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let arguments: [String: JSONValue]
-    /// arguments 的 JSON 字符串形态。构造时渲染一次；此前是无缓存计算属性，
-    /// 每次访问全量重序列化（Responses 流式路径单次调用访问 3 次）。
+    /// JSON string form of `arguments`, rendered once at construction; reserializing
+    /// on every access is costly because the Responses streaming path reads it 3 times.
     public let argumentsJSON: String
 
     public init(id: String, name: String, arguments: [String: JSONValue]) {
@@ -174,8 +176,8 @@ nonisolated public struct ParsedToolCall: Codable, Equatable, Sendable {
         return "{}"
     }
 
-    /// argumentsJSON 是派生值，不进 Codable wire——契约保持 id/name/arguments
-    /// 三字段，与缓存引入前的编码形态逐字节一致。
+    /// `argumentsJSON` is derived and excluded from the Codable wire: the contract
+    /// keeps exactly `id`, `name`, `arguments`, so encoded bytes stay unchanged.
     private enum CodingKeys: String, CodingKey {
         case id, name, arguments
     }
@@ -189,7 +191,7 @@ nonisolated public struct ParsedToolCall: Codable, Equatable, Sendable {
     }
 }
 
-/// GFTokenizer 兼容命名空间
+/// GFTokenizer compatibility namespace.
 nonisolated public enum GFTokenizer {
     nonisolated public struct FunctionDefinition: Codable, Equatable, Sendable {
         public let name: String

@@ -1,9 +1,9 @@
 import Foundation
 import Synchronization
 
-/// V1.6 S5：执行血统（外审十轮红线在先——Session / Execution / Branch /
-/// Checkpoint / Trace 五身份保持分离；本文件只描述**单次 execution 的
-/// 生命周期与关联**，不吞并其他身份对象，不做任何执行决策）。
+/// Execution lineage: Session, Execution, Branch, Checkpoint, and Trace remain
+/// distinct identities. This file describes only one execution's lifecycle and
+/// associations; it does not absorb other identity objects or make execution decisions.
 
 public enum ExecutionStatus: String, Sendable {
     case running
@@ -21,21 +21,20 @@ public struct ExecutionRecord: Sendable {
     public var status: ExecutionStatus
     public let startedAt: Date
     public var completedAt: Date?
-    /// 成功落盘 checkpoint 的存储键（performSave 成功后关联）
+    /// Storage key of the persisted checkpoint; set only after performSave succeeds.
     public var checkpointKey: String?
 }
 
-/// 分支派生事件（BranchFork v1 provenance）——parent/child 均为
-/// **storageKey 级**分支寻址，语义是"checkpoint 从哪个分支复制而来"，
-/// **不是** execution→execution lineage（当前 fork 不产生执行级父子）。
-/// （外审十一轮 P2-2：语义钉死，防误读为执行血统。）
+/// Branch fork event: parent and child are addressed at the storageKey level,
+/// meaning which branch a checkpoint was copied from. This is not
+/// execution→execution lineage; a fork produces no execution-level parent/child.
 public struct BranchForkEvent: Sendable, Hashable {
     public let parent: String
     public let child: String
     public let at: Date
 }
 
-/// 有界血统日志（每 Runtime 实例一份；FIFO 淘汰）。只记录与查询。
+/// Bounded per-Runtime lineage log with FIFO eviction; append and query only.
 nonisolated public final class ExecutionLineage: @unchecked Sendable {
     private struct Storage {
         var records: [ExecutionRecord] = []
@@ -75,8 +74,8 @@ nonisolated public final class ExecutionLineage: @unchecked Sendable {
         }
     }
 
-    /// 分支派生事件：仅在整个 fork（save→copy→load）成功后记录——
-    /// 失败的 fork 不留 parent→child 假 provenance。
+    /// Branch fork event: recorded only after the entire fork (save→copy→load)
+    /// succeeds; a failed fork leaves no false parent→child provenance.
     public func recordFork(parent: String, child: String) {
         lock.withLock { storage in
             storage.forks.append(

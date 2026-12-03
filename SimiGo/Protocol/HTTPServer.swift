@@ -5,21 +5,21 @@ import SimiGoRuntimeContract
 import Network
 import Synchronization
 
-/// SimiGo 本机 / 局域网共享 OpenAI-compatible HTTP Server
+/// SimiGo local / LAN-shared OpenAI-compatible HTTP server
 ///
-/// 设计边界：
-/// - 负责 HTTP/TCP、OpenAI JSON、SSE、连接生命周期、Responses 状态链与请求取消。
-/// - 不负责 generation queue / KV cache / prefix cache / tool execution。
-/// - NativeMLX.generate(...) 是唯一推理入口。
-/// - 同一 Session 的并发一致性由 NativeMLX.SessionGenerationGate 负责。
+/// Design boundaries:
+/// - Owns HTTP/TCP, OpenAI JSON, SSE, connection lifetime, Responses, cancellation.
+/// - Does not own generation queue / KV cache / prefix cache / tool execution.
+/// - NativeMLX.generate(...) is the only inference entry point.
+/// - NativeMLX.SessionGenerationGate enforces one Session's concurrency.
 ///
-/// Session / KV 分层原则：
+/// Session / KV layering principles:
 ///
-/// 1. HTTPServer 只负责确定“这个请求属于哪个逻辑 Session”。
-/// 2. HTTPServer 不根据 messages 猜测 Session。
-/// 3. HTTPServer 不为了 KV reuse 主动压缩不同请求的 SessionId。
-/// 4. Physical KV 是否复用，由 NativeMLX / KV Runtime 根据真实 token prefix、
-///    tool fingerprint、runtime lineage 等条件决定。
+/// 1. HTTPServer only decides which logical Session a request belongs to.
+/// 2. HTTPServer must not infer a Session from messages.
+/// 3. HTTPServer must not collapse SessionIds across requests for KV reuse.
+/// 4. NativeMLX / KV Runtime decides Physical KV reuse from the real token prefix,
+///    tool fingerprint, and runtime lineage.
 ///
 /// OpenAI Chat / Completions：
 ///
@@ -31,13 +31,13 @@ import Synchronization
 ///             ↓
 ///     request-scoped session
 ///
-/// 不再存在：
+/// Forbidden:
 ///
 ///     messages
 ///        ↓
 ///     deriveStableSessionId()
 ///        ↓
-///     强行合并 Session
+///     forced Session merging
 ///
 /// Responses：
 ///
@@ -53,9 +53,9 @@ import Synchronization
 ///         ↓
 /// StoredResponse(newResponseId)
 ///
-/// StoredResponse 只保存协议层逻辑历史，不保存 Physical KV。
-/// Physical KV 是否复用由 NativeMLX 自己依据真实 token prefix /
-/// tool fingerprint / runtime lineage 决定。
+/// StoredResponse holds only protocol-level logical history, never Physical KV.
+/// NativeMLX alone decides Physical KV reuse from the real token prefix,
+/// tool fingerprint, and runtime lineage.
 public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Public Types
@@ -122,9 +122,9 @@ public final class HTTPServer: @unchecked Sendable {
         _ sessionId: String
     ) -> (live: [String], checkpoints: [String])
 
-    /// W4/A pre-generation budget gate. Called AFTER the information turn is
-    /// prepared (IS injection applied) and BEFORE any SSE head or model work.
-    /// Returns the rendered-prompt verdict; the runtime owns the counting.
+    /// Pre-generation budget gate. Called AFTER the information turn is prepared
+    /// (IS injection applied) and BEFORE any SSE head or model work. Returns the
+    /// rendered-prompt verdict; the runtime owns the counting.
     public typealias RequestBudgetHandler = @Sendable (
         _ requestId: String,
         _ agentId: String?,
@@ -291,9 +291,8 @@ public final class HTTPServer: @unchecked Sendable {
         }
 
         /// "METHOD /path" of the request in flight, bound once at dispatch so a
-        /// rejection can name the route it refused. A [REJECT] line without a
-        /// route sent the operator to the client's error string (external review
-        /// 2026-12-02, note 17A7470E item b).
+        /// rejection can name the route it refused. Without a route, a [REJECT]
+        /// line is indistinguishable from the client's own error string.
         var requestLine: String? {
             stateLock.withLock { _requestLine }
         }
@@ -319,14 +318,14 @@ public final class HTTPServer: @unchecked Sendable {
         /// claim its final settlement; outbound sends remain blocked by `_closed`.
         private var _detachedByClient = false
 
-        /// 孤儿轮让位用：detach 时被取出的请求任务另行留存一份，供
-        /// 「另一个生成已在等引擎」时在 token 边界停止本轮（ADR 补充）。
-        /// 一次性取走，避免重复取消。
+        /// Orphan-turn yield: a task taken by detach is kept separately so this turn
+        /// can stop at a token boundary while another generation waits on the engine.
+        /// Taken exactly once so cancellation is not repeated.
         private var _detachedRequestTask: Task<Void, Never>?
 
-        /// 让位与结算认领互斥：一旦孤儿任务被取走准备取消，本轮就不能再
-        /// claim 结算。两件事在同一把锁里判定，谁先到谁定局；否则
-        /// 「生成刚返回、让位恰好同时发生」会既取消又结算。
+        /// Yield and settlement claim are mutually exclusive: once an orphan task is
+        /// taken for cancellation, this turn cannot claim settlement. One lock decides
+        /// both; first-come wins, otherwise a returning turn cancels and settles.
         private var _detachedTaskTaken = false
 
         /// Slice 8: this request's continuation admission result. Set by the
@@ -334,17 +333,17 @@ public final class HTTPServer: @unchecked Sendable {
         /// SAME request — never looked up again from mutable ES state.
         private var _continuationBinding: ContinuationRequestBinding?
 
-        /// 生成期对端关闭监听（2026-10-15 孤儿推理收口）。
-        /// NWConnection 对客户端优雅关闭（FIN）不产生 state 变化，只在
-        /// receive 侧以 EOF 浮出；此前检测全靠出站 send 错误（流式）或
-        /// 心跳，非流式路径在整段生成期间零出站字节——客户端关掉后推理
-        /// 会空转到自然结束。生成期挂一条 1 字节 receive：EOF/错误即
-        /// terminate → cancelGeneration；由 accept() 注入回调。
+        /// Peer-close watcher during generation: accept() injects a callback that arms
+        /// a 1-byte receive. A graceful client close (FIN) on NWConnection changes no
+        /// state; it surfaces only as EOF on the receive side. Outbound send errors
+        /// cover streaming, but a non-streaming path sends zero bytes for the whole
+        /// generation, so a closed client would let inference spin to natural
+        /// completion. EOF or error on the watcher → terminate → cancelGeneration.
         private var _peerCloseWatcherArmed = false
         var onPeerClosed: (@Sendable () -> Void)?
 
-        /// 出站真实数据（headers / chunk / 事件）最后一次发送的时刻。
-        /// SSE 心跳据此判断当前是否处于静默窗口。
+        /// Time the last real outbound data (headers / chunk / event) was sent.
+        /// SSE heartbeat uses it to decide whether the stream is in a silent window.
         private let outboundActivity = Locked(Date())
 
         init(
@@ -354,8 +353,8 @@ public final class HTTPServer: @unchecked Sendable {
             self.connection = connection
             self.key = ObjectIdentifier(connection)
             self.transportSecurity = transportSecurity
-            // 短字节串 ID（8 hex）：仅作取消映射字典键 / X-Request-Id / trace
-            // 展示，本机单用户量级下碰撞可忽略，紧凑 trace 不再拖全量 UUID。
+            // Short 8-hex ID: cancellation-map key / X-Request-Id / trace display.
+            // Local single-user scale: collisions negligible; traces skip UUIDs.
             self.requestId =
                 "req-\(UUID().uuidString.prefix(8).lowercased())"
             self.sendQueue = DispatchQueue(
@@ -422,8 +421,8 @@ public final class HTTPServer: @unchecked Sendable {
 
         @discardableResult
         func markGenerationStarted() -> Bool {
-            // started=原语义（closed 时 false，调用方据此放弃）；
-            // armWatcher 独立——重复 start（容错路径）只挂一条监听。
+            // started stays false once closed; callers abort on it;
+            // armWatcher is independent: repeated start (tolerant path) arms one watcher.
             let outcome: (started: Bool, armWatcher: Bool) =
                 stateLock.withLock {
                     guard !_closed else {
@@ -440,7 +439,7 @@ public final class HTTPServer: @unchecked Sendable {
                     return (true, true)
                 }
 
-            // receive 注册不能在 stateLock 内做（回调可能立即入队重入）。
+            // receive registration must not hold stateLock: callbacks may re-enter.
             if outcome.armWatcher {
                 armPeerCloseWatch()
             }
@@ -448,9 +447,9 @@ public final class HTTPServer: @unchecked Sendable {
             return outcome.started
         }
 
-        /// 路线 04：排队等准入期间也要感知对端断连。此阶段生成尚未开始
-        /// （`_generationStarted=false`），断连必须取消请求并从队列摘除，
-        /// 而不是走 detach 让无人消费的轮次占住引擎窗口。
+        /// A queued request must still observe peer disconnect. Generation has not
+        /// started (`_generationStarted=false`), so a disconnect cancels the request and
+        /// dequeues it rather than detach, letting an unconsumed turn hold the engine.
         func armPeerCloseWatchWhileWaiting() {
             let armed: Bool = stateLock.withLock {
                 guard !_closed, !_peerCloseWatcherArmed else {
@@ -473,9 +472,9 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// 挂起 1 字节 receive 直到本连接生成结束。任何非空入站数据
-        /// （客户端提前管道化）不视为断连，续听；EOF / 错误才触发回调。
-        /// 自身 cancel（正常收尾）产生的 ECANCELED 由 active 判定拦下。
+        /// Holds a 1-byte receive until this connection's generation ends. Non-empty
+        /// inbound data (early client pipelining) is not a disconnect; only EOF or
+        /// error fires the callback. Self-cancel ECANCELED is filtered by active.
         private func armPeerCloseWatch() {
             connection.receive(
                 minimumIncompleteLength: 1,
@@ -491,8 +490,8 @@ public final class HTTPServer: @unchecked Sendable {
                     || (isComplete && (data?.isEmpty ?? true))
 
                 let active: Bool = stateLock.withLock {
-                    // 监听存活即可判定。排队期（尚未开始生成）同样需要
-                    // 在 EOF 时取消请求并退出队列；收尾路径会清掉该标志。
+                    // Listener liveness decides. Before generation starts, queued EOF
+                    // must cancel the request and dequeue; cleanup clears the flag.
                     guard
                         !self._closed,
                         self._peerCloseWatcherArmed
@@ -531,8 +530,8 @@ public final class HTTPServer: @unchecked Sendable {
             try await RuntimeLifecycleCoordinator.shared.transition(requestID: requestId, to: .queued)
         }
 
-        /// 统一终止入口：defer 中无法 await，以独立 Task 汇入协调器（幂等）。
-        /// 失败路径必须给出 P0-1 分类 reason；未显式分类时按连接状态回落。
+        /// Unified termination: defer cannot await, so a Task feeds the idempotent
+        /// coordinator. Failures must classify a reason; else connection state.
         func finishLifecycle(success: Bool, failureReason: String? = nil) {
             // A-2 grant lifetime is this request, not a table size. Every
             // endpoint funnels its completion, failure and cancellation here,
@@ -553,8 +552,8 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// P0-1 失败分类：runtime shutdown > 客户端断连（detached 单列） >
-        /// 关闭但未 detach > 引擎内部取消。
+        /// Failure classification precedence: runtime shutdown > client disconnect
+        /// (detached is separate) > closed without detach > engine-internal cancel.
         func cancellationFailureReason() -> String {
             stateLock.withLock {
                 if _cancelledByRuntime { return "cancelled_by_runtime" }
@@ -564,8 +563,8 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// 是否还有一件可以在断连后继续跑完的生成。读取即判断；真正的
-        /// 落地由 `closeAndTakeRequestTask(detach:…)` 在同一把锁内完成。
+        /// Whether one generation can still finish after disconnect. Reading decides;
+        /// `closeAndTakeRequestTask(detach:…)` commits under the same lock.
         var canDetachGeneration: Bool {
             stateLock.withLock {
                 _generationStarted && !_cancellationSignalled
@@ -604,7 +603,7 @@ public final class HTTPServer: @unchecked Sendable {
         /// Why `claimCompletedTurnSettlement` would refuse, in the same lock.
         /// A silent `return` on that guard is indistinguishable from a turn
         /// that never generated: both end as `state=failed committed=0` with no
-        /// settle trace, which cost a full session on 2026-12-01 to localise.
+        /// settle trace.
         func settlementClaimRefusal() -> String {
             stateLock.withLock {
                 if _cancelledByRuntime { return "cancelled_by_runtime" }
@@ -617,15 +616,15 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// 另一个请求是否已在生成窗口内（含排队等引擎）。孤儿轮让位判据
-        /// 只读它：有别的生成在等引擎，孤儿的答案已无人消费。
+        /// Whether another request is in the generation window, including queued for
+        /// the engine. Orphan yield reads this alone: its answer has no consumer.
         var generationStarted: Bool {
             stateLock.withLock {
                 _generationStarted && !_closed
             }
         }
 
-        /// 一次性取走 detach 时留存的请求任务；取走后再次调用返回 nil。
+        /// Takes the detach-retained request task once; later calls return nil.
         func takeDetachedRequestTask() -> Task<Void, Never>? {
             stateLock.withLock {
                 guard _detachedByClient, !_settlementClaimed,
@@ -639,7 +638,7 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// Runtime shutdown / 配置重载时标记：取消责任在 Runtime 而非客户端。
+        /// Marks runtime shutdown or config reload: Runtime, not the client, cancels.
         func markCancelledByRuntime() {
             stateLock.withLock {
                 _cancelledByRuntime = true
@@ -658,10 +657,10 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// ADR 2026-10-30：客户端断连时本轮生成可以继续跑完（detached）。
-        /// `detach` 只在「生成已开始、未被任何取消征用、连接尚未关闭、且
-        /// 调用方拿到孤儿名额」时成立。名额在同一把锁内判定，避免两个断连
-        /// 同时读到「还有空位」而各留下一个孤儿。
+        /// A client disconnect may let the current generation finish (detached).
+        /// `detach` holds only if generation started, no cancel claims it, connection
+        /// is open, and the caller takes an orphan slot. Slot admission is checked in
+        /// one lock so two disconnects cannot both see an open slot and leave orphans.
         func closeAndTakeRequestTask(
             cancelGeneration: Bool,
             detach: Bool = false,
@@ -817,9 +816,9 @@ public final class HTTPServer: @unchecked Sendable {
     private let bonjourEnabled: Bool
     private let requestLimits: RequestLimits
 
-    /// 回答请求的「后端」。监听器与连接属于 server 本身，后端可以整体替换：
-    /// 换模型只换这一份值，不 cancel listener、不动 connection 表，在飞的
-    /// 云端流不因为本地模型装载被切断。
+    /// The request-answering backend. Listener and connections belong to the server, so
+    /// replacing the backend swaps only this value: no listener cancel, no connection
+    /// table change, and in-flight cloud streams survive local model loading.
     public struct Backend: @unchecked Sendable {
         var modelId: String
         var generateHandler: GenerateHandler
@@ -843,12 +842,12 @@ public final class HTTPServer: @unchecked Sendable {
         /// Producer identity for information-turn settlements. Absent only when
         /// the runtime has no resolved model snapshot (headless/library callers).
         var informationTurnProducer: InformationTurnProducerProvider?
-        /// Backend-declared digest-compaction default (owner 2026-11-28, L31).
-        /// `nil` = the backend cannot answer; the explicit
-        /// `SIMIGO_DIGEST_COMPACTION_KEEP` env value always wins.
+        /// Backend-declared digest-compaction default. `nil` = the backend
+        /// cannot answer; the explicit `SIMIGO_DIGEST_COMPACTION_KEEP` env value
+        /// always wins.
         var digestCompactionDefaultKeep: Int?
-        /// W4/A pre-generation budget gate. Absent (nil) means this backend
-        /// cannot evaluate a prefill estimate; the turn runs ungoverned.
+        /// Pre-generation budget gate. Absent (nil) means this backend cannot
+        /// evaluate a prefill estimate; the turn runs ungoverned.
         var requestBudget: RequestBudgetHandler?
         /// Route 04 bounded request admission.
         var requestAdmission: RequestAdmissionScheduler
@@ -926,8 +925,8 @@ public final class HTTPServer: @unchecked Sendable {
     var requestAdmission: RequestAdmissionScheduler { backendBox.get().requestAdmission }
     var authorityStatus: RuntimeAuthorityStatus { backendBox.get().authorityStatus }
 
-    /// 整体替换后端。监听器与已接受的连接不受影响：在途请求在自己的连接里
-    /// 继续跑完，新请求从这一行之后落到新后端。
+    /// Replaces backend wholesale. Listener and accepted connections are unaffected;
+    /// in-flight requests finish in their connections; new requests use new backend.
     func install(_ backend: Backend) {
         backendBox.set(backend)
     }
@@ -997,16 +996,16 @@ public final class HTTPServer: @unchecked Sendable {
     /// (identity corrupt / index corrupt / mismatch / …), recorded by the
     /// transport policy so start() propagates the ORIGINAL failure instead
     /// of flattening every cause into transportIdentityMissing. A recorded
-    /// failure takes PRIORITY over any previously-configured identity: a
-    /// re-applied policy decision on a reused server instance must never be
-    /// bypassed by a stale cached identity. If a separate loopback compatibility
-    /// port was explicitly configured, only the LAN listener is withheld while
-    /// that local endpoint remains available.
+    /// failure takes PRIORITY over any configured identity: a re-applied
+    /// policy decision on a reused server instance must never be bypassed by a
+    /// stale cached identity. If a separate loopback compatibility port is
+    /// explicitly configured, only the LAN listener is withheld while that
+    /// local endpoint remains available.
     private var localbTransportDecisionFailure: LOCALBStatus?
 
     /// Called by LOCALBTransportPolicy.apply for .failClosed decisions.
-    /// Recording a failure ALSO clears any previously-configured identity —
-    /// the latest decision owns the server state.
+    /// Recording a failure ALSO clears any configured identity — the latest
+    /// decision owns the server state.
     public func recordLOCALBTransportFailure(
         _ status: LOCALBStatus,
         plaintextCompatibilityPort: Int? = nil
@@ -1384,13 +1383,12 @@ public final class HTTPServer: @unchecked Sendable {
             // invalid, preserve only the explicitly configured loopback API;
             // never substitute plaintext on the LAN-facing port.
             //
-            // What changed and why (owner decision D7C3D1AA, #295 single-port
-            // doctrine): a LAN bind without a usable TLS identity now refuses
-            // to start instead of silently degrading to loopback-only, because
-            // the shipped configuration never sets a compatibility port — the
-            // degraded mode was the norm, not the exception. The fallback
-            // branches below keep the explicit `plaintextCompatibilityPort`
-            // opt-in for callers that configure one themselves.
+            // A LAN bind without a usable TLS identity refuses to start instead
+            // of silently degrading to loopback-only, because the shipped
+            // configuration never sets a compatibility port; degraded mode would
+            // otherwise be the norm, not the exception. The fallback branches
+            // below keep the explicit `plaintextCompatibilityPort` opt-in for
+            // callers that configure one.
             if let failure = localbTransportDecisionFailure {
                 if plaintextCompatListener != nil {
                     print(
@@ -1581,10 +1579,10 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        // 生成期对端关闭监听回调（EOF 路径与 state 失败路径共用 terminate）。
-        // r= 展示 6 位短 ID，与 [LC] 行可直连（2026-09-19 展示惯例）。
-        // 回调自 receive completion（@Sendable、连接队列）进入：
-        // terminate 是 MainActor 隔离，经 Task 跳演员执行，此时无锁持有。
+        // Peer-close listener callback in generation; the EOF path and state-failure
+        // path share terminate. r= prints a 6-character short ID that joins [LC] lines.
+        // The callback enters from receive completion (@Sendable, connection queue);
+        // terminate is MainActor-isolated, so a Task hop runs it with no lock held.
         context.onPeerClosed = { [weak self, weak context] in
             guard let context else {
                 return
@@ -1603,11 +1601,11 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        // V1.6.1（事件 B 修复，2026-09-19）：每连接独立串行队列——
-        // 原实现全部连接共享一条串行队列，单个连接回调卡死（os_state
-        // dispatch_sync 等主事件，事件 B 3/3 复现）即冻结全部连接 I/O
-        // 与监听回调 → 服务全局无响应。隔离后卡死仅影响该连接自身，
-        // 其余连接与监听不受牵连。
+        // Each connection owns a serial queue. A blocking callback on one connection
+        // (for example os_state dispatch_sync waiting on a main-actor event) must not
+        // freeze all connection I/O and listener callbacks, which would make the
+        // service globally unresponsive. With per-connection isolation, a block stalls
+        // only that connection; other connections and the listener keep running.
         connection.start(queue: DispatchQueue(
             label: "com.simigo.httpserver.conn.\(context.key)"))
 
@@ -1695,16 +1693,16 @@ public final class HTTPServer: @unchecked Sendable {
         }
     }
 
-    // terminate 为模块默认 MainActor 隔离（勿显式标注：隐性隔离下既有
-    // 连接队列调用点无警告，显式化会翻成硬警告）。本方法由连接队列
-    // 回调进入时须跳主演员执行（见 onPeerClosed 注释）。
+    // terminate uses module-default MainActor isolation; do not annotate it explicitly:
+    // explicit isolation makes connection-queue call sites hard warnings. Entries from
+    // connection-queue callbacks must hop to the main actor (see onPeerClosed).
     //
-    // ADR 2026-10-30: detach is client-disconnect-only. A running local prefill
-    // is hardware work; a remote watchdog is not its semantic end. If the detached
-    // generation reaches its completed-turn boundary without cancellation/yield,
-    // it may claim and persist the answer, but the closed connection remains
-    // fail-closed for outbound events. Manual cancel, Runtime shutdown and a
-    // contended orphan yield do not acquire this settlement claim.
+    // detach is client-disconnect-only. A running local prefill is hardware work;
+    // a remote watchdog is not its semantic end. If the detached generation
+    // reaches its completed-turn boundary without cancellation/yield, it may claim
+    // and persist the answer, but the closed connection remains fail-closed for
+    // outbound events. Manual cancel, Runtime shutdown and a contended orphan yield
+    // do not acquire this settlement claim.
     func terminate(
         _ context: ConnectionContext,
         cancelGeneration: Bool,
@@ -1728,14 +1726,14 @@ public final class HTTPServer: @unchecked Sendable {
         }
 
         if result.detached {
-            // 登记在途孤儿：detach 后连接已移出 `connections`，重试请求
-            // 无法再通过它找到孤儿——而让位必须发生在预填循环内部
-            // （见 yieldDetachedOrphansForContention）。
+            // Orphans are registered here: detach removes the connection from
+            // `connections`, so retry requests cannot find the orphan through it;
+            // must yield inside prefill loop (see yieldDetachedOrphansForContention).
             connectionLock.withLock {
                 detachedOrphans[context.key] = context
             }
 
-            // 名额随任务结束归还；任务在取出前已结束（或不存在）时立即归还。
+            // The slot returns on task end; at once if the task ended or is absent before dequeue.
             if let task = result.requestTask {
                 Task { [weak self] in
                     _ = await task.value
@@ -1761,8 +1759,8 @@ public final class HTTPServer: @unchecked Sendable {
         context.connection.cancel()
     }
 
-    /// 客户端已经消失（断连 / 发送失败 / 心跳失败）：本轮 detach 继续跑完。
-    /// 手动取消与 Runtime 停止不经过这里，仍走 `terminate(cancelGeneration:)`。
+    /// Client gone (disconnect / send failure / heartbeat failure): detach and run on.
+    /// Manual cancel and runtime shutdown use `terminate(cancelGeneration:)` instead.
     func terminateForClientGone(_ context: ConnectionContext) {
         terminate(
             context,
@@ -1771,30 +1769,31 @@ public final class HTTPServer: @unchecked Sendable {
         )
     }
 
-    /// 断连后允许继续跑完的生成上限（ADR 2026-10-30）。本机是单模型串行
-    /// 生成，孤儿不是并发，而是「前台已走、后台仍在付冷 prefill」。上限 1
-    /// 保证断连风暴不会把全局 generation gate 排成一串无人消费的 prefill；
-    /// 超过上限的断连按旧语义取消。
+    /// Cap on generations that may run to completion after a disconnect. The host runs
+    /// one model serially, so an orphan is not concurrency but a foreground that left
+    /// while the background still pays a cold prefill. A cap of 1 stops a disconnect
+    /// storm from queueing unconsumed prefills on the gate; the rest are cancelled.
     ///
-    /// 路线 04 裁定：请求并发等级不改变这个上限。等级放宽的是「在途请求
-    /// 数」，而孤儿占的是唯一的引擎执行窗口；把上限跟着等级放大只会让
-    /// 无人消费的 prefill 排在真实请求前面。
+    /// The request concurrency tier does not change this cap. The tier relaxes the
+    /// number of in-flight requests, but an orphan occupies the single engine
+    /// execution window; scaling the cap with the tier would only put unconsumed
+    /// prefills ahead of real requests.
     private static let maxDetachedRequests = 1
 
     private let detachedLock = NSLock()
     private var detachedInFlight = 0
-    /// detach 记账的结构化视图（2026-11-06）：判定读这里，不解析 `[DETACH]` 文本。
+    /// Structured view of detach bookkeeping: decisions read this, not `[DETACH]` text.
     struct DetachedSnapshot: Sendable, Equatable {
-        /// 当前在册、仍持有可能被让位的引擎窗口的孤儿数。
+        /// Orphans currently registered that still hold an engine window that may be yielded.
         let active: Int
-        /// 累计登记次数（本轮被接受继续跑完的断连）。
+        /// Cumulative registrations: disconnects accepted to run to completion.
         let registered: Int
-        /// 累计因超过名额而被拒绝继续的断连（按旧语义取消）。
+        /// Cumulative disconnects refused continuation past the cap; these are cancelled.
         let refused: Int
-        /// 累计因竞争主动让出引擎的次数。
+        /// Cumulative engine yields made voluntarily under contention.
         let yielded: Int
-        /// 最近登记继续跑的孤儿请求（短 id，最多 8 个）——保留
-        /// “哪个请求 detach 了”这一身份信息，替代原先从 `[DETACH] r=` 反读。
+        /// Recently registered orphan requests that keep running (short ids, at most 8).
+        /// Keeps the identity of which request detached.
         let ids: [String]
     }
 
@@ -1815,13 +1814,12 @@ public final class HTTPServer: @unchecked Sendable {
         )
     }
 
-    /// 在途断连孤儿（`detachedByClient` 且仍持有引擎）。让位要抢在预填
-    /// 提交之前发生：vendor 的前缀证明 `interruptedPrefixBoundary()` 只在
-    /// 「本轮尚未提交」时成立，预填结束、提交之后再取消一律
-    /// `ledgerDisagrees`（rows ≠ ledger 0）→ 已付的 prefill 全丢，下一轮
-    /// 只能 rebuild。旧仓 2026-10-30 的真机对照正好两种都在：预填中被取消
-    /// 那次 `memPoolCapture tokens=24408` 成立并让重试 `memPoolHit`；预填
-    /// 完成后再取消那次 `memPoolCaptureRefused rows 26439 ≠ ledger 0`。
+    /// In-flight disconnect orphans (`detachedByClient` and still holding the engine).
+    /// A yield must land before the prefill commits: the vendor's prefix proof
+    /// `interruptedPrefixBoundary()` holds only while this round is uncommitted;
+    /// cancelling after the prefill finishes and commits always gives
+    /// `ledgerDisagrees` (rows ≠ ledger 0), losing the whole paid prefill so the next
+    /// round can only rebuild.
     private var detachedOrphans: [ObjectIdentifier: ConnectionContext] = [:]
 
     private func beginDetachedRequest(_ context: ConnectionContext) -> Bool {
@@ -1851,30 +1849,35 @@ public final class HTTPServer: @unchecked Sendable {
         }
     }
 
-    /// 孤儿轮让位（ADR 2026-10-30 补充裁定；2026-11-24 同题例外）：断连后
-    /// 本轮默认跑完；若此刻已有「异题」请求进入生成窗口（等待或正在用引擎），
-    /// 孤儿的答案已无人消费，在下一个 token 边界停止它：走标准取消接线，
-    /// 引擎按 #134/#136 的判据决定可证明前缀的保留，协议层仍然 fail-closed
-    /// （不结算、不提交）。同题重试（同 promptDigest）不让位——它正是孤儿
-    /// 答案的消费者：孤儿跑完结算后，重试在准入前由 reusableAnswer 亚秒
-    /// serve（零模型调用）。杀掉孤儿反而逼重试重付冷 prefill，在「超时即
-    /// 重发」的客户端下形成无轮可完成的 livelock（qoder build23 实测 5 次
-    /// 重试全 committed=0）。没人在等、或只有同题重试在等时语义不变——照常跑完。
+    /// Orphan yield: after a disconnect this round runs to completion by default; if a
+    /// request with a different question has entered the generation window (waiting or
+    /// using the engine), nobody will consume the orphan's answer, so stop it at the
+    /// next token boundary through the standard cancellation wiring. The engine keeps
+    /// the provable prefix per its own criteria, and the protocol layer stays
+    /// fail-closed (no settlement, no commit). A retry with the same promptDigest does
+    /// not yield — it is the orphan's consumer: once the orphan settles, the retry is
+    /// served by reusableAnswer before admission in under a second (zero model calls).
+    /// Killing the orphan forces the retry to pay a cold prefill again, which under a
+    /// client that resends on timeout becomes a livelock where no round ever completes.
+    /// With nobody waiting, or only same-question retries waiting, the round runs to
+    /// completion.
     nonisolated func stopDetachedOrphanIfContended(_ context: ConnectionContext) {
         guard context.detachedByClient else { return }
         guard orphanShouldYield(context) else { return }
         stopDetachedOrphan(context)
     }
 
-    /// 有新请求开始排队等引擎：在途孤儿若为异题立刻让位。
+    /// New request queues for the engine: an in-flight orphan of another question yields.
     ///
-    /// 与 `stopDetachedOrphanIfContended` 的区别只在触发时机——那一支要等
-    /// 孤儿自己吐出第一个 chunk，而此刻预填早已结束并提交，取消只会把
-    /// 已付的 prefill 变成 `memPoolCaptureRefused`。这里在重试进入准入
-    /// 队列时就取消，取消点落在预填循环的 chunk 边界（`forEachChunk` 的
-    /// 唯一取消点），前缀可证明，重试才可能靠内存池只补算剩余部分。
-    /// `incomingDigest` 是尚未入队的新竞争者（yield 在 acquire 之前调用）；
-    /// 同题重试不让位（见 orphanShouldYield）。
+    /// The only difference from `stopDetachedOrphanIfContended` is when it fires:
+    /// that path waits until the orphan emits its first chunk, when the prefill has
+    /// already finished and committed and a cancel only turns the paid prefill into
+    /// `memPoolCaptureRefused`. Here the cancel happens as the retry enters the
+    /// admission queue, so the cancellation point falls on a chunk boundary of the
+    /// prefill loop (the sole cancellation point of `forEachChunk`); the prefix stays
+    /// provable and the retry can reuse the memory pool to compute only the rest.
+    /// `incomingDigest` is the new contender not yet enqueued (the yield runs before
+    /// acquire); same-question retries do not yield (see orphanShouldYield).
     nonisolated func yieldDetachedOrphansForContention(incomingDigest: String?) {
         let orphans = connectionLock.withLock { Array(detachedOrphans.values) }
         for orphan in orphans {
@@ -1896,11 +1899,13 @@ public final class HTTPServer: @unchecked Sendable {
         )
     }
 
-    /// 孤儿是否该让位竞争。只有异题、或 digest 无法判定（缺失/过期）才让位
-    /// （fail-safe 回旧语义）；竞争者全是同题（同 promptDigest）则不让位。
-    /// detach 后本连接已移出 `connections`，故这里看到的活生成就是「别人」；
-    /// 排队等准入的请求尚未 `markGenerationStarted()`，须由准入队列等待名单
-    /// 补上。`incomingDigest` 是准入排队那一刻显式传入、尚未入队的新竞争者。
+    /// Whether an orphan should yield to contention. It yields only for a different
+    /// question, or when the digest cannot be decided (missing/stale), which is
+    /// fail-safe; when every contender is the same question (same promptDigest) it
+    /// does not yield. After detach this connection is out of `connections`, so a live
+    /// generation seen here belongs to someone else; requests queueing for admission
+    /// have not yet called `markGenerationStarted()`, so the admission queue's wait
+    /// list supplies them. `incomingDigest` is the contender passed in at queueing.
     nonisolated private func orphanShouldYield(
         _ orphan: ConnectionContext, incomingDigest: String? = nil) -> Bool {
         let orphanDigest = RequestBudgetController.shared.promptDigest(
@@ -1912,11 +1917,11 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
         let waiting = requestAdmission.waitingRequestIDs()
-        // 无竞争者 → 跑完：这是孤儿窗口的原语义，不得因 digest 缺失反转成
-        // 「无条件让位」。suspend/resume 窗口探针跳过 remember
-        // （model_not_loaded），孤儿 digest 为 nil；此刻若无条件让位，会杀掉
-        // 无人竞争的孤儿（qoder build28 00:55:55 实证：被杀时重试还在 IS
-        // prepare，尚未入队）。有竞争者时 nil 仍 fail-safe 让位（旧语义）。
+        // No contender → run to completion: this is the orphan window's semantics and
+        // must not invert to "yield unconditionally" just because the digest is absent.
+        // suspend/resume window probes skip remember (model_not_loaded), leaving the
+        // orphan digest nil; yielding then kills an uncontended orphan whose retry is
+        // still in IS prepare, not yet enqueued. With a contender, nil still yields.
         if live.isEmpty && waiting.isEmpty { return false }
         for other in live {
             let digest = RequestBudgetController.shared.promptDigest(requestID: other.requestId)
@@ -1956,8 +1961,8 @@ public final class HTTPServer: @unchecked Sendable {
             return .provider
         }
         context.armPeerCloseWatchWhileWaiting()
-        // 本请求即将占用引擎窗口：在途孤儿在预填阶段就让位，别让它把
-        // 已付的 prefill 跑完再被杀掉（那一段前缀已不可证明，见
+        // This request is about to take the engine window: an in-flight orphan yields at
+        // prefill, rather than finishing a paid prefill and then being killed (see below).
         // yieldDetachedOrphansForContention）。
         yieldDetachedOrphansForContention(
             incomingDigest: RequestBudgetController.shared.promptDigest(
@@ -1969,8 +1974,8 @@ public final class HTTPServer: @unchecked Sendable {
 
         switch result {
         case .admitted(let ticket):
-            // agent/branch 随准入行一起落（2026-11-06）：原 `[PROTOCOL] arrive`
-            // 就是为这两项存在，合并后每请求仍是一行可追溯身份。
+            // agent/branch land with the admission row: each request keeps one traceable
+            // identity line, which is what `[PROTOCOL] arrive` exists to provide.
             RuntimeTraceLogger.shared.trace(
                 "[ADMIT] grant r=\(RuntimeTraceLogger.short(context.requestId)) endpoint=\(endpoint)"
                     + " agent=\(context.agentId ?? "default")"
@@ -2015,26 +2020,26 @@ public final class HTTPServer: @unchecked Sendable {
     ) {
         guard case .local(let ticket) = slot else { return }
         requestAdmission.release(ticket)
-        // 只留“谁释放了”。level/active/waiting 与 release 自身的含义重复，
-        // 真值在 `state/runtime.json` 的 admission 字段里。释放与 LC 的
-        // RELEASED 同刻成对出现，默认档降为 verbose；grant/reject/cancel 照留。
+        // Keep only "who released": level/active/waiting duplicate release; the truth
+        // lives in the admission field of `state/runtime.json`. Release pairs with LC's
+        // RELEASED, so it is verbose by default; grant/reject/cancel stay.
         RuntimeTraceLogger.shared.traceVerbose(
             "[ADMIT] release r=\(RuntimeTraceLogger.short(ticket.requestId)) endpoint=\(endpoint)")
     }
 
     // MARK: - SSE Heartbeat
 
-    /// 长上下文静默窗口保活（2026-09-12）。
+    /// Keepalive for the long-context silent window.
     ///
-    /// 流式响应从 headers/首事件到第一个 token 之间没有出站字节
-    /// （16k token 冷预填充可达 50s+），客户端流闲置看门狗会判死连接重连；
-    /// 孤儿推理又因静默期没有 send 失败而无法被感知，占住全局 generation
-    /// gate，重试请求全部排队——表现为「重新连接 N/10、后台推理进行中」。
+    /// A streaming response emits no bytes between headers/first event and first token
+    /// (16k-token cold prefill can take 50s+), so the client stream watchdog kills
+    /// the connection; the orphan inference also goes undetected since silence yields no
+    /// send failure, holding the global generation gate while every retry queues.
     ///
-    /// 心跳在静默窗口注入 SSE 注释行（": ..."，规范要求解析器忽略），
-    /// 同时让死连接在下一个心跳浮出 send 错误 → terminate → 取消生成、
-    /// 释放 gate。有真实数据出站时不注入。仅流式 handler 使用，
-    /// handler 返回时必须 cancel 返回的 Task。
+    /// The heartbeat injects an SSE comment line (": ...", which the spec requires
+    /// parsers to ignore) during silence, and surfaces a dead connection's send error at
+    /// next heartbeat → terminate → cancel generation, release the gate. It is not
+    /// injected while real data flows. Streaming only; cancel the returned Task.
     func startSSEHeartbeat(
         for context: ConnectionContext,
         interval: TimeInterval = 5,
@@ -2077,11 +2082,11 @@ public final class HTTPServer: @unchecked Sendable {
                         return
                     }
 
-                    // 心跳不 touchOutboundActivity：它不是数据，
-                    // 下一个 interval 的静默判定不应被自己抹平。
-                    // makeEvent 提供协议内真实事件时优先发事件——
-                    // 前端看门狗按「事件静默」计数，注释行满足不了它
-                    // （2026-09-13 dense/MoE 长预填双双 ~605-671s 被断实测）。
+                    // Heartbeat does not touchOutboundActivity: it is not data, so it
+                    // must not flatten the next interval's silence check. If makeEvent
+                    // supplies a real in-protocol event, send the event instead — the
+                    // frontend watchdog counts event silence; comment lines do not
+                    // satisfy.
                     if let makeEvent, let event = makeEvent() {
                         context.connection.send(
                             content: event,
@@ -2159,12 +2164,12 @@ public final class HTTPServer: @unchecked Sendable {
         case denied(reason: String)
     }
 
-    /// Owner ruling 2026-11-05 (S2): the plaintext loopback compatibility
-    /// surface serves protected routes WITHOUT the proof ceremony only for
-    /// this explicit allowlist. P-BRANCH-CONTROL is deliberately absent —
-    /// branch operations always run the full challenge → proof → consume
-    /// ceremony, on loopback too. The compatibility surface is never a
-    /// shortcut, and permissions added later do not silently join it.
+    /// The plaintext loopback compatibility surface serves protected routes
+    /// WITHOUT the proof ceremony only for this explicit allowlist.
+    /// P-BRANCH-CONTROL is deliberately absent: branch operations always run
+    /// the full challenge → proof → consume ceremony, on loopback too. The
+    /// compatibility surface is never a shortcut, and permissions added later
+    /// do not silently join it.
     nonisolated static let localbPlaintextLoopbackPermissions: Set<LOCALBPermission> = [
         .inference, .informationRead, .srsWrite
     ]
@@ -2202,7 +2207,7 @@ public final class HTTPServer: @unchecked Sendable {
              ("POST", "/v1/simigo/roots"),
              ("POST", "/v1/simigo/is/reconcile"),
              ("POST", "/v1/simigo/is/declare-reuse"),
-             // 产品自己的钩子写 IS：笔记与轮次都是 SRS 写入，与 MCP 同一条权限。
+             // Product hooks write IS as MCP does: notes and turns are SRS writes.
              ("POST", "/v1/simigo/notes"),
              ("POST", "/v1/simigo/chats/rounds"),
              ("POST", "/mcp"), ("GET", "/mcp"):
@@ -2211,31 +2216,29 @@ public final class HTTPServer: @unchecked Sendable {
              ("POST", "/chat/completions"),
              ("POST", "/v1/completions"),
              ("POST", "/completions"),
-             // 选哪个本地模型跑 = 推理的一部分，但它会拆掉别人的执行状态，
-             // 所以不走 open：明文回环按 P-INFERENCE 放行，TLS 侧照常要证明。
+             // Model selection is inference but tears down others' execution state,
+             // so it skips open: plaintext loopback passes (P-INFERENCE), TLS must prove.
              ("POST", "/v1/simigo/models/load"),
              ("POST", "/v1/responses"):
             return .protected(permission: .inference)
         case ("POST", "/v1/branches/fork"),
              ("POST", "/v1/branches/delete"),
              ("POST", "/v1/branches/list"):
-            // Owner ruling 2026-11-05 (S2): branch operations carry their own
-            // least-privilege permission. This supersedes the B3 2026-10-16
-            // outright denial — with a dedicated permission the routes are
-            // protected: never open, never part of P-INFERENCE, and
-            // unauthorized clients are refused at challenge issuance and at
-            // dispatch by the same registry validation as every other
-            // protected route.
+            // Branch operations carry their own least-privilege permission.
+            // With a dedicated permission the routes are protected: never
+            // open, never part of P-INFERENCE, and unauthorized clients are
+            // refused at challenge issuance and at dispatch by the same
+            // registry validation as every other protected route.
             return .protected(permission: .branchControl)
         default:
             if method == "GET", routePath.hasPrefix("/v1/models/") {
                 return .protected(permission: .informationRead)
             }
-            // MCP 客户端的 OAuth 发现探测（RFC 9728 / RFC 8414）。这些路径本来
-            // 就不存在，该答 404；答 403 LOCALB_ROUTE_UNKNOWN 会被客户端读成
-            // 「鉴权失败」，据此进授权/重试循环。实测 2026-12-02 20:38:54 一轮
-            // 连打 7 条（/.well-known/oauth-protected-resource、/mcp/.well-known/
-            // openid-configuration …）。放行到路由开关，由它如实答 404。
+            // MCP OAuth discovery probes (RFC 9728 / RFC 8414).
+            // These paths do not exist and must answer 404; answering 403
+            // LOCALB_ROUTE_UNKNOWN makes the client read an auth failure and
+            // drive the authorization/retry loop. Pass them to the route switch,
+            // which answers 404 truthfully.
             if method == "GET", routePath.contains("/.well-known/") {
                 return .open
             }
@@ -2602,12 +2605,12 @@ public final class HTTPServer: @unchecked Sendable {
         return nil
     }
 
-    /// 本次 HTTP 请求在没有明确 Session 时使用的独立 Session。
+    /// The standalone Session this HTTP request uses when no explicit Session is given.
     ///
-    /// 注意：
-    /// - 这是 execution/session identity，不是 KV identity。
-    /// - 不参与跨请求 KV reuse 判断。
-    /// - 每次调用都会生成新的 UUID。
+    /// Note:
+    /// - This is execution/session identity, not KV identity.
+    /// - It does not participate in cross-request KV reuse decisions.
+    /// - Every call generates a new UUID.
     func makeRequestScopedSessionId(
         requestNamespace: String
     ) -> String {
@@ -2624,23 +2627,23 @@ public final class HTTPServer: @unchecked Sendable {
         let source: String
     }
 
-    /// OpenAI Chat / Completions 的 Identity Resolution。
+    /// Identity Resolution for OpenAI Chat / Completions.
     ///
-    /// 核心原则：
+    /// Core principles:
     ///
-    /// 1. 显式 session_id / conversation_id / headers：
-    ///    原样保留（只做长度规范化和 topology 解析）。
+    /// 1. Explicit session_id / conversation_id / headers:
+    ///    Preserved as-is (only length normalization and topology parsing).
     ///
     /// 2. Codex thread_id：
-    ///    保留为 Codex thread session。
+    ///    Kept as the Codex thread session.
     ///
-    /// 3. 不再使用 user 作为 Session。
+    /// 3. `user` is not used as a Session.
     ///
-    /// 4. 不再根据 messages 前缀生成 Session。
+    /// 4. A Session is not generated from a `messages` prefix.
     ///
-    /// 5. 没有明确 Session 时，每个 HTTP request 使用独立 Session。
+    /// 5. Without an explicit Session, each HTTP request gets its own Session.
     ///
-    /// 6. KV reuse 不在这里做，由 NativeMLX / KV Runtime 决定。
+    /// 6. KV reuse is decided by NativeMLX / KV Runtime, not here.
     func resolveExecutionIdentity(
         from json: [String: Any],
         headers: [String: String]
@@ -2705,16 +2708,16 @@ public final class HTTPServer: @unchecked Sendable {
 
         // 3. No explicit Session.
         //
-        // 这里绝对不能再从 messages 推导。
+        // A Session must never be derived from `messages` here.
         //
-        // 每个 HTTP request 独立。
+        // Each HTTP request is independent.
         //
-        // NativeMLX 后续仍可以：
+        // NativeMLX can still do the following:
         // - token prefix match
         // - tool fingerprint match
         // - physical KV reuse
         //
-        // 因此不需要人为合并 Session。
+        // Sessions therefore need no manual merging.
         let requestSessionId =
             makeRequestScopedSessionId(
                 requestNamespace: "openai"
@@ -2734,9 +2737,9 @@ public final class HTTPServer: @unchecked Sendable {
         )
     }
 
-    /// 统一打印 OpenAI Execution Identity。
+    /// Logs the OpenAI Execution Identity in one place.
     ///
-    /// 这条日志非常重要：
+    /// This log line is important:
     ///
     /// [SimiGo Protocol] [EXECUTION]
     /// endpoint=chat.completions
@@ -2746,19 +2749,19 @@ public final class HTTPServer: @unchecked Sendable {
     /// session=...
     /// branch=...
     ///
-    /// 用于验证：
-    /// - 两个不同 request 是否真的拿到不同 Session。
-    /// - 是否存在意外 Session canonicalization。
+    /// It verifies:
+    /// - Whether two different requests get distinct Sessions.
+    /// - Whether any unexpected Session canonicalization occurs.
     func printExecutionIdentity(
         endpoint: String,
         context: ConnectionContext,
         stream: Bool? = nil
     ) {
-        // 到达锚点不再单独落一行（2026-11-06）：`[LC] … to=RUNNING` 与
-        // `[ADMIT] grant` 已经逐请求覆盖，独立 arrive 行是同一事实的第三份
-        // 抄写；到达与否的**判定**改由 `RuntimeLifecycleCoordinator.state(of:)`
-        // 回答（例如取消链测试），不再要求测试 grep 日志。
-        // 机器判定需要的信息（r=/s=/agent/branch/stream）保留在协议行上。
+        // No separate arrive line: `[LC] … to=RUNNING` and `[ADMIT] grant`
+        // cover each request; a third arrive line would duplicate the same fact.
+        // `RuntimeLifecycleCoordinator.state(of:)` answers whether arrival happened
+        // (for example in cancellation-chain tests), so tests must not grep logs.
+        // r=/s=/agent/branch/stream stay on the protocol line.
 
         print(
             "[SimiGo Protocol] " +
@@ -2823,16 +2826,16 @@ public final class HTTPServer: @unchecked Sendable {
     /// A malformed or unknown explicit model is rejected instead of silently
     /// executing against whichever backend happens to be primary.
     ///
-    /// 带废弃 `cloud:` 前缀的旧 id 在这里剥掉再查目录（owner 2026-12-02：云端
-    /// 直接用大模型名），并留痕——老配置不因一次改名就整轮打回。判路由不再看
-    /// 前缀，看 id 里有没有 `/`（见 `ModelRouteID`）。
+    /// A `cloud:` prefix is stripped before directory lookup and the strip is logged:
+    /// cloud uses the bare model name, so one rename must not reject an entire round.
+    /// Routing checks for `/` in the id, not the prefix (see `ModelRouteID`).
     func requestedModelID(from json: [String: Any]) -> String? {
         guard json.keys.contains("model") else { return modelId }
         guard let raw = json["model"] as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = ModelRouteID.normalize(trimmed)
-        // 代称 `local` 在入口就解析成此刻在服务的模型：下游的归属/摘要/分支
-        // 判据看到的都是真实 id，代称不会漏进账本。
+        // Resolve `local` at entry to the serving model: downstream attribution,
+        // summary, and branch checks see real ids; the alias never reaches the ledger.
         let requested = normalized == ModelRouteID.localAlias
             ? (ModelArbitration.current.loaded ?? normalized)
             : normalized
@@ -2865,14 +2868,14 @@ public final class HTTPServer: @unchecked Sendable {
         from json: [String: Any]
     ) -> ModelConfig {
 
-        // UI 模型设置为兜底（2026-09-13）：请求未显式指定的字段落 UI 值，
-        // 显式字段仍覆盖 UI——模型页采样参数此前只落 ModelConfig 硬编码
-        // 默认（1.0/0.9/20），对协议请求完全不生效。
+        // UI model settings are the fallback: fields the request leaves unset take
+        // UI values, while explicit fields override them. Sampling parameters on the
+        // model page apply to protocol requests rather than ModelConfig defaults.
         var config = baseConfigProvider()
         config.requestedModelID = requestedModelID(from: json) ?? modelId
 
-        // 客户端真写了才算数：`requestedMaxTokens` 只在显式给定时非 nil，云端
-        // 转发据此决定带不带 `max_tokens`（不给就走供应商自己的默认）。
+        // Only an explicit client value counts: `requestedMaxTokens` is non-nil only
+        // when set; cloud forwarding then sends `max_tokens`, else provider default.
         config.requestedMaxTokens = nil
         if let maxTokens =
             json["max_completion_tokens"] as? Int
@@ -2949,7 +2952,7 @@ public final class HTTPServer: @unchecked Sendable {
             config.disableThinking = true
         }
 
-        // P0-5 验收入口：请求级 KV 配置（kvFingerprint 变更 → 旧缓存失效）。
+        // Request-level KV config: a `kvFingerprint` change invalidates the old cache.
         if let kvObj = json["kvCache"] as? [String: Any] {
             var settings = KVCacheSettings()
             if let strategy = kvObj["strategy"] as? String {
@@ -3127,8 +3130,8 @@ public final class HTTPServer: @unchecked Sendable {
         return true
     }
 
-    /// OpenAI 风格错误体构造（2026-10-16 从 sendError 提取，行为不变）：
-    /// 非流式 keepalive 模式头已恒 200，错误需以同构体承载。
+    /// Builds an OpenAI-style error body: non-streaming keepalive mode always returns
+    /// status 200, so errors must be carried in a body with the same shape.
     func errorBody(
         message: String,
         status: Int,
@@ -3194,10 +3197,9 @@ public final class HTTPServer: @unchecked Sendable {
         errorKind: String? = nil,
         reasonCode: String? = nil
     ) {
-        // A rejected request used to leave no trace at all: measured
-        // 2026-12-02, ZCode's 400 was invisible in the log and the only way to
-        // find it was the client's own error string. One line, so the next
-        // rejection is diagnosable from the server side.
+        // A rejected request is otherwise invisible server-side; one log line
+        // makes each rejection diagnosable without relying on the client's
+        // error string.
         if status >= 400 {
             RuntimeTraceLogger.shared.trace(
                 "[REJECT] status=\(status) r=\(RuntimeTraceLogger.short(context.requestId))"
@@ -3218,7 +3220,7 @@ public final class HTTPServer: @unchecked Sendable {
         )
     }
 
-    // MARK: - W4/A request budget gate
+    // MARK: - Request budget gate
 
     /// `X-Simigo-Deadline-Ms`: a positive value overrides this request's
     /// budget. Absent, malformed or ≤ 0 falls back to the local setting — a
@@ -3245,7 +3247,7 @@ public final class HTTPServer: @unchecked Sendable {
 
     /// Takes the budget verdict as an OBSERVATION. There is no gate.
     ///
-    /// The gate is gone (owner 2026-12-01: 预算门没有意义，拆掉). It used to
+    /// No budget gate: it imposes no useful constraint on this path.
     /// answer "will this prefill fit the wall-clock budget" and write a 503
     /// `prefill_budget_exceeded` when it estimated it would not. Two things
     /// retired it: the estimate cannot see a proven prefix-pool credit or a
@@ -3382,9 +3384,9 @@ public final class HTTPServer: @unchecked Sendable {
         static let maxTargetBytes = 8_192
         static let maxMethodBytes = 16
 
-        // RFC 9112 §5.1 token characters. Field names are case-
-        // insensitive, so BOTH cases are valid raw tokens; the parser
-        // normalizes to lower-case after validation.
+        // RFC 9112 token characters. Field names are case-insensitive, so
+        // both cases are valid raw tokens; the parser normalizes to
+        // lower-case after validation.
         private static let tokenNameCharacters = Set(
             "abcdefghijklmnopqrstuvwxyz"
                 + "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -3402,11 +3404,11 @@ public final class HTTPServer: @unchecked Sendable {
                 throw HTTPServerError.payloadTooLarge
             }
 
-            // Strict request-line parsing (RFC 9112 §3): exactly three
-            // SP-separated components. Empty subsequences are NOT omitted,
-            // so leading, trailing, or doubled spaces yield a wrong part
-            // count (or an empty method/version token) and are rejected —
-            // never silently normalized.
+            // Strict request-line parsing (RFC 9112): exactly three
+            // SP-separated components. Empty subsequences are NOT omitted, so
+            // leading, trailing, or doubled spaces yield a wrong part count
+            // (or an empty method/version token) and are rejected — never
+            // silently normalized.
             let requestParts = requestLine.split(
                 separator: " ",
                 omittingEmptySubsequences: false
@@ -3465,11 +3467,11 @@ public final class HTTPServer: @unchecked Sendable {
                     throw HTTPServerError.badRequest("Malformed header")
                 }
 
-                // RFC 9112 §5.1: whitespace between a header field name
-                // and the colon MUST be rejected. The RAW name is validated
-                // as a token first (SP/HTAB are not token characters);
-                // only then is the case normalized. Illegal whitespace is
-                // never trimmed into acceptance.
+                // RFC 9112: whitespace between a header field name and the
+                // colon MUST be rejected. The RAW name is validated as a token
+                // first (SP/HTAB are not token characters); only then is the
+                // case normalized. Illegal whitespace is never trimmed into
+                // acceptance.
                 let rawName = String(line[..<colon])
                 guard !rawName.isEmpty,
                       tokenNameCharacters.isSuperset(of: rawName)

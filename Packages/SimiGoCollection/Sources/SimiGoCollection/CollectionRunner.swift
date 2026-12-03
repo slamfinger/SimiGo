@@ -8,8 +8,8 @@ public struct CollectionConfiguration: Sendable {
     /// inside the Qoder tree.
     public let stateDirectory: URL
     public let pollInterval: TimeInterval
-    /// 首次见到文件时的处理策略。默认 `.skipExisting`（不回溯既有内容）；
-    /// 采集桥传 `.readExisting`，选目录即采集该目录已有的会话。
+    /// First-sight policy for a file. Defaults to `.skipExisting`: existing content is
+    /// not backfilled; the ingest bridge passes `.readExisting` to ingest on pick.
     public let baselinePolicy: BaselinePolicy
     /// Invalid explicit environment configuration. The runner refuses to
     /// acquire a lease or create state while this value is non-nil.

@@ -2,21 +2,21 @@ import Foundation
 import CryptoKit
 import Network
 
-/// SimiGo 本机 / 局域网共享 OpenAI-compatible HTTP Server
+/// SimiGo OpenAI-compatible HTTP server shared on localhost / LAN
 ///
-/// 设计边界：
-/// - 负责 HTTP/TCP、OpenAI JSON、SSE、连接生命周期、Responses 状态链与请求取消。
-/// - 不负责 generation queue / KV cache / prefix cache / tool execution。
-/// - NativeMLX.generate(...) 是唯一推理入口。
-/// - 同一 Session 的并发一致性由 NativeMLX.SessionGenerationGate 负责。
+/// Design boundaries:
+/// - Owns HTTP/TCP, OpenAI JSON, SSE, connections, Responses state, cancellation.
+/// - Does not own the generation queue / KV cache / prefix cache / tool execution.
+/// - NativeMLX.generate(...) is the only inference entry point.
+/// - NativeMLX.SessionGenerationGate enforces concurrency consistency per Session.
 ///
-/// Session / KV 分层原则：
+/// Session / KV layering principles:
 ///
-/// 1. HTTPServer 只负责确定“这个请求属于哪个逻辑 Session”。
-/// 2. HTTPServer 不根据 messages 猜测 Session。
-/// 3. HTTPServer 不为了 KV reuse 主动压缩不同请求的 SessionId。
-/// 4. Physical KV 是否复用，由 NativeMLX / KV Runtime 根据真实 token prefix、
-///    tool fingerprint、runtime lineage 等条件决定。
+/// 1. HTTPServer only determines which logical Session a request belongs to.
+/// 2. HTTPServer does not infer the Session from messages.
+/// 3. HTTPServer does not collapse SessionIds across requests to enable KV reuse.
+/// 4. NativeMLX / KV Runtime decides whether Physical KV is reused based on the actual
+///    token prefix, tool fingerprint, runtime lineage, and related conditions.
 ///
 /// OpenAI Chat / Completions：
 ///
@@ -28,13 +28,13 @@ import Network
 ///             ↓
 ///     request-scoped session
 ///
-/// 不再存在：
+/// Prohibited:
 ///
 ///     messages
 ///        ↓
 ///     deriveStableSessionId()
 ///        ↓
-///     强行合并 Session
+///      Forced Session merging.
 ///
 /// Responses：
 ///
@@ -50,9 +50,9 @@ import Network
 ///         ↓
 /// StoredResponse(newResponseId)
 ///
-/// StoredResponse 只保存协议层逻辑历史，不保存 Physical KV。
-/// Physical KV 是否复用由 NativeMLX 自己依据真实 token prefix /
-/// tool fingerprint / runtime lineage 决定。
+/// StoredResponse stores only protocol-level logical history, never Physical KV.
+/// NativeMLX decides whether to reuse Physical KV from the actual token prefix /
+/// tool fingerprint / runtime lineage.
 
 extension HTTPServer {
     /// `/v1/completions` is a declared compatibility passthrough, not a managed
@@ -204,8 +204,8 @@ extension HTTPServer {
             return
         }
 
-        // 冷预填充静默窗口保活；handler 收口时取消。
-        // makeEvent：静默期发协议内真实事件（空 text delta）。
+        // Keeps the cold-prefill silence window alive; cancelled on handler close.
+        // makeEvent: emits a real in-protocol event (empty text delta) during silence.
         let heartbeat = startSSEHeartbeat(for: context, makeEvent: { [weak self] in
             guard let self else { return nil }
             let chunk: [String: Any] = [
@@ -233,8 +233,8 @@ extension HTTPServer {
 
         var modelCallAttempted = false
         do {
-            // P0-3 补位：RUNNING 由推理 gate 闭包置位，协议层必须先完成
-            // CREATED→QUEUED，否则 gate 闭包撞非法迁移、请求被当作取消静默丢弃。
+            // RUNNING is set by the inference gate closure; protocol layer must first
+            // complete CREATED→QUEUED; an illegal transition silently drops the call.
             try await context.transitionToQueued()
 
             guard
@@ -325,8 +325,8 @@ extension HTTPServer {
             isSuccess = true
 
         } catch is CancellationError {
-            // 取消契约：SSE 头已发出且客户端仍在连接时必须给出终态
-            // （error chunk + [DONE] + close），否则客户端将无限等待。
+            // Cancellation contract: once SSE headers are sent and the client remains
+            // connected, send error chunk + [DONE] + close, or client waits forever.
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
             _ = HTTPServer.recordHTTPFailureAudit(
@@ -356,7 +356,7 @@ extension HTTPServer {
             )
 
         } catch NativeMLXValidationError.contextDemandExceeded(let demand, let budget) {
-            // CONTEXT SAFETY：SSE 头已发出，以可识别错误类型收尾。
+            // CONTEXT SAFETY: SSE headers are sent; finish with a recognizable error.
             failureReason = "context_demand_exceeded: \(demand)>\(budget)"
             _ = HTTPServer.recordHTTPFailureAudit(
                 executionID: "http:\(context.requestId):\(UUID().uuidString.lowercased())",
@@ -510,8 +510,8 @@ extension HTTPServer {
 
         await context.registerLifecycle()
 
-        // 非流式长静默窗口保活（2026-10-16；机制与实测档案见
-        // startNonStreamingKeepalive，三个非流式 handler 共用）。
+        // Non-streaming long-silence keepalive; shared by three non-streaming handlers
+        // via startNonStreamingKeepalive.
         let keepalive = startNonStreamingKeepalive(
             context: context
         )
@@ -607,7 +607,7 @@ extension HTTPServer {
             isSuccess = true
 
         } catch is CancellationError {
-            // 取消契约：keepalive 头未提交时客户端仍连接必须给 HTTP 终态。
+            // Cancel contract: uncommitted keepalive headers need HTTP terminal state.
             keepalive.settle()
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
@@ -630,7 +630,7 @@ extension HTTPServer {
             )
 
         } catch NativeMLXValidationError.contextDemandExceeded(let demand, let budget) {
-            // CONTEXT SAFETY：头未提交（快失败路径）直接给 HTTP 400 终态。
+            // CONTEXT SAFETY: uncommitted headers (fast-fail) end with HTTP 400.
             keepalive.settle()
             failureReason = "context_demand_exceeded: \(demand)>\(budget)"
             _ = HTTPServer.recordHTTPFailureAudit(

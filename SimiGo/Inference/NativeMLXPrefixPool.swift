@@ -4,37 +4,36 @@ import MLXLMCommon
 import SimiGo2Experimental
 import SimiGoRuntimeContract
 
-/// Route B 前缀池协调器（SIMIGO17_PREFIX_POOL 门 B-4）——跨会话内容寻址
-/// KV 共享在产品日常路径的接缝。
+/// Prefix pool coordinator: cross-session content-addressed KV sharing
+/// sits at the seam of the product's daily path.
 ///
-/// **架构术语红线（beta.3 审计裁定，2026-09-27；状态更新 2026-09-28）**：
-/// poolHit / poolBind / poolTokenHit 证明的是 **Representation Reuse
-/// （跨会话找到并消费已存在的前缀表示，免重算）**，不是
-/// **Execution-State Fork（fork point 处 parent/child 共享同一
-/// Representation 的绑定）**。两词不得混用：Branch API 的 fork 仍是
-/// 「分支 checkpoint fork」v1。状态更新：FORK-3 已从 GA 候选落地为
-/// 实现（STEP-8 Binding 类型化 / STEP-9 daily-path 绑定 / STEP-10
-/// forkSessionBranch 插件），共享前缀经济性由 admission 层承载；
-/// forkSessionBranch 保持 checkpoint fork 语义，不转成 poolBind。
+/// Architecture terminology boundary: poolHit / poolBind / poolTokenHit prove
+/// **Representation Reuse** — a cross-session existing prefix representation is
+/// found and consumed without recomputation — not **Execution-State Fork**,
+/// where parent and child bind the same Representation at a fork point.
+/// The two terms must not be conflated: the Branch API's fork remains a
+/// branch checkpoint fork. Shared-prefix economics is carried by the admission
+/// layer; forkSessionBranch keeps checkpoint-fork semantics and never becomes
+/// poolBind.
 ///
-/// **所有权/生命周期边界**：poolBind 后，内存 KV 归消费方 ChatSession
-/// **独占**（自盘物化的独立副本，池从不持有活内存）；池只拥有磁盘
-/// artifact + 声明登记。三条生命周期线：内存侧=既有会话 LRU/
-/// warmTokenBudget/session.clear；登记侧=池 LRU（logical-token budget +
-/// physical-byte budget，任一超限即 LRU 驱逐并删除磁盘 artifact）；
-/// 驱逐对活会话零影响——副本独立。
-/// 绑定登记侧=ExecutionBindingRegistry（STEP-9/10）：deleteSessionBranch
-/// 显式 detach；forkSessionBranch 只登记 child 绑定，不 supersede parent。
+/// Ownership/lifecycle: after poolBind, in-memory KV belongs **exclusively** to
+/// the consuming ChatSession (independent disk-materialized copy; the pool
+/// never holds live memory); the pool owns only disk artifact + declaration
+/// registration. Memory = session LRU / warmTokenBudget / session.clear;
+/// registration = pool LRU (logical-token + physical-byte budgets; exceeding
+/// either evicts and deletes the disk artifact, leaving live sessions untouched).
+/// ExecutionBindingRegistry: deleteSessionBranch detaches; forkSessionBranch
+/// registers only the child binding, never supersedes the parent.
 ///
-/// 语义（与 E 线 Execution State 原则一致）：逻辑会话按内容消费物理
-/// KV 表示，不按会话身份独占。三步链全程对账（P-I1）：
-///   admission   存储边界哈希 == 对来方消息流重算的链哈希（池内核）
-///   load        快照 sidecar 声明 == 条目声明（适配器，不符即删条目
-///               + 响亮 throw——绝不静默续算）
-///   export      轮末把已处理消息流 + 新鲜 KV 快照注册为新边界
+/// Semantics: logical sessions consume physical KV by content, not by
+/// session identity. Three-step chain, reconciled at every step:
+///   admission  stored boundary hash == chain hash from incoming stream (pool core)
+///   load       sidecar declaration == entry declaration (adapter; mismatch
+///              deletes the entry and throws loudly — never resumes silently)
+///   export     turn end registers processed stream + KV snapshot as new boundary
 ///
-/// 先级：同会话活复用（cacheEff=1.00 那条健康路径）永远第一优先；
-/// 池只接住「换会话 key / 重启后」的冷重建。
+/// Priority: same-session live reuse (the cacheEff=1.00 healthy path) always
+/// comes first; the pool catches only cold rebuilds after key change/restart.
 nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
     static let shared = NativeMLXPrefixPool()
 
@@ -47,12 +46,12 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
     /// does not (a restored session re-binds on its poolBind).
     let bindings = ExecutionBindingRegistry()
 
-    // MARK: - Structured pool ledger (2026-11-06)
+    // MARK: - Structured pool ledger
 
-    /// 池事件的结构化留档：`[MLX] poolHit/poolBind/...` 文本行是给人看的
-    /// 事后证据；真机验收要断言「这一轮到底导出/命中/掐断在哪个边界」，
-    /// 应当读这里的类型化记录，而不是从日志文本反解。日志可以改格式、可以
-    /// 被降噪，判定不能因此失效。
+    /// Structured record of pool events: the `[MLX] poolHit/poolBind/...` text
+    /// lines are human-facing evidence; acceptance must assert which boundary
+    /// exported/hit/aborted this turn by reading these typed records, not by
+    /// parsing log text. Log format and denoising can change; verdicts cannot.
     enum PoolEventKind: String, Sendable {
         case export
         case exportFailed
@@ -74,22 +73,22 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         let seq: Int
         let at: Date
         let kind: PoolEventKind
-        /// 会话 traceKey（`child/main` 这类）；无会话归属时为 `-`。
+        /// Session traceKey (such as `child/main`); `-` when there is no session.
         let session: String
-        /// 边界 token 数（export/capture/tokenHit）；消息级事件为 0。
+        /// Boundary token count (export/capture/tokenHit); 0 for message-level events.
         let tokens: Int
-        /// 消息级事件的覆盖消息数；token 级事件为 0。
+        /// Message count covered by a message-level event; 0 for token-level events.
         let messages: Int
-        /// 失败原因 / 补充说明；成功路径为空。
+        /// Failure reason / supplemental note; empty on the success path.
         let detail: String
     }
 
     private var poolEvents: [PoolEvent] = []
     private var poolEventSeq = 0
-    /// 只留最近这些条：验收关心“本轮之后发生了什么”，不是长期流水。
+    /// Keep only recent entries: acceptance cares about this turn, not long-term history.
     private static let poolEventWindow = 128
 
-    /// 记录一条池事件。调用方要么已在 `lock` 内，要么不持有（见 `note`）。
+    /// Record a pool event. Caller holds `lock` or holds none (see `note`).
     private func appendLocked(_ event: PoolEvent) {
         poolEvents.append(event)
         if poolEvents.count > Self.poolEventWindow {
@@ -97,7 +96,7 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         }
     }
 
-    /// 记录一条池事件（自取锁）。
+    /// Record a pool event (takes the lock itself).
     func note(
         _ kind: PoolEventKind, session: String = "-", tokens: Int = 0,
         messages: Int = 0, detail: String = ""
@@ -111,21 +110,21 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// 当前游标。之后发生的事件 `seq` 都大于它。
+    /// Current cursor. Events that happen later have a greater `seq`.
     func eventCursor() -> Int {
         lock.lock()
         defer { lock.unlock() }
         return poolEventSeq
     }
 
-    /// 游标之后（窗口内）的事件，按发生顺序。
+    /// Events after the cursor (within the window), in occurrence order.
     func events(after cursor: Int) -> [PoolEvent] {
         lock.lock()
         defer { lock.unlock() }
         return poolEvents.filter { $0.seq > cursor }
     }
 
-    /// 测试/验收：清空留档（池的持久状态在磁盘上，不动）。
+    /// Testing/acceptance: clears the in-memory archive; the pool's persistent state lives on disk and stays untouched.
     func resetEventLedger() {
         lock.lock()
         poolEvents.removeAll()
@@ -153,9 +152,10 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
     /// Token-boundary deduplication is derived from the authoritative pool
     /// registration at export time. A local shadow set would outlive LRU/byte
     /// eviction and suppress a later re-export after the artifact had vanished.
-    /// 上一次 token 边界导出失败的错误签名（生产降噪，2026-09-29）：同一
-    /// 能力态只报一次首轮聚合失败；错误集变化或出现成功（能力态翻转）后
-    /// 重新武装。negative-capability cache 可复用此签名。
+    /// Error signature of the last token-boundary export failure: one capability
+    /// state reports its first aggregate failure once; the signature re-arms when
+    /// the error set changes or a success flips the capability state. The
+    /// negative-capability cache reuses this signature.
     private var exportFailureSignature: String?
 
     /// The namespace is for PHYSICAL KV compatibility only. Producer/model identity
@@ -186,15 +186,16 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
                 tokenBudget: RuntimeTuning.prefixPoolTokenBudget,
                 physicalByteBudget: RuntimeTuning.prefixPoolPhysicalByteBudget))
         self.store = store
-        // 重启 warm：磁盘边界重新注册进池。声明式注册——P-I1 在 admission
-        // 对来方消息流重算，坏声明只会 miss。
+        // Restart warm: disk boundaries are re-registered into the pool. Registration
+        // is declarative — admission recomputes over the incoming message stream, so a
+        // bad declaration can only miss.
         if let count = try? store.rescan() {
             RuntimeTraceLogger.shared.trace("[MLX] poolRescan entries=\(count)")
         }
         return store
     }
 
-    /// 冷重建前的池查询。返回已对账的命中（覆盖消息数 = tokenCount/PrefixMessageChain.wordsPerMessage）。
+    /// Pre-rebuild pool lookup; hit spans tokenCount/PrefixMessageChain.wordsPerMessage
     func admit(
         modelID: String, kvFingerprint: String?, thinkingDisabled: Bool,
         engineIdentity: SettlementIdentityBinding.Identity,
@@ -217,29 +218,29 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         return result
     }
 
-    /// 命中装载（适配器内完成 sidecar 对账；失败即抛+条目自愈）。
+    /// Hit loading: adapter reconciles the sidecar; failure throws, entry self-heals.
     func load(_ admission: PrefixAdmission) async throws -> PromptCacheSnapshot {
         try await makeStore().load(admission)
     }
 
-    /// B-6/#136：安装 token 级前缀查找钩子（模型加载时一次）。
+    /// Installs the token-level prefix lookup hook; called once at model load.
     ///
-    /// 组合顺序＝**内存池优先、磁盘池兜底**，两池各答各的问题：
-    ///   内存池（#136）＝同一未完成执行的续接——被取消轮次由引擎证明出的
-    ///     前缀边界，采纳要求 ES 身份逐字相等（见 `PrefixMemoryPool`）；
-    ///   磁盘池（B-6）＝已结算的跨执行复用——同步闭包内池对账（token 链）
-    ///     → sidecar 对账 → 快照装载，任一失败自愈 + nil。
-    ///     本钩子执行的是物理 token-prefix cache lookup，不是 ES/IS 绑定恢复
-    ///     入口：不调用 `checkBindAuthority`，其结果只表示物理前缀缓存命中，
-    ///     不构成续接绑定授权，也不能单独作为 governed artifact restore 的
-    ///     证据（owner 2026-11-16 裁定登记的接受边界；仍受物理身份隔离与
-    ///     前缀匹配条件约束）。ES/IS 语义绑定仍由消息级 admission/binding
-    ///     路径负责（见 `NativeMLX` A-2 前置权威）。
-    /// 两池都关闭时不安装：钩子为 nil ⇒ 上游 `.prefillAll` 全量 prefill，
-    /// 与迁移前逐字节一致。
+    /// Order: memory pool first, disk pool fallback; each answers a different question:
+    ///   memory pool = continuation of the same unfinished execution: the prefix
+    ///     boundary the engine proved at a cancelled turn, adopted only on verbatim
+    ///     ES identity match (see `PrefixMemoryPool`);
+    ///   disk pool = settled cross-execution reuse: pool reconciliation (token chain)
+    ///     → sidecar reconciliation → snapshot load; any failure self-heals to nil.
+    /// The hook is a physical token-prefix cache lookup, not an ES/IS binding restore:
+    /// it never calls `checkBindAuthority`, and a hit means only that the physical
+    /// prefix cache matched — no continuation binding authority, and never sole
+    /// evidence for a governed artifact restore (physical identity isolation and
+    /// prefix-match conditions still apply). ES/IS semantic binding stays with the
+    /// message-level admission/binding path (see `NativeMLX`). With both pools off
+    /// the hook stays nil ⇒ upstream `.prefillAll` prefills in full, byte-identical.
     ///
-    /// 命名空间绑定**基配置**指纹；非基 kvSettings 的会话既不导出也不捕获
-    /// （登记的 beta 边界：跨 plan 类的静默误装不可能发生）。
+    /// Fingerprint of the namespace-binding base config; sessions with non-base
+    /// kvSettings are never exported or captured; cross-plan mis-install impossible.
     func installHook(
         modelID: String, kvFingerprint: String?, thinkingDisabled: Bool,
         engineIdentity: SettlementIdentityBinding.Identity
@@ -286,15 +287,16 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         }
     }
 
-    /// 安装时的基配置命名空间；捕获只接受与它相等的会话。
+    /// Base-config namespace at install time; capture accepts only equal sessions.
     private var installedNamespace: PrefixPoolNamespace?
 
-    /// #136：取消点的边界捕获——唯一入口是引擎自己的证明。
+    /// Boundary capture at the cancel point; only the engine's own proof may enter.
     ///
-    /// 必须在驱逐（`session.clear()`）之前调用；`interruptedPrefixBoundary()`
-    /// 证明不了边界就抛类型化错误，这里只把原因记成一行
-    /// `memPoolCaptureRefused`——「物理 cache 里还有对象」从来不是恢复证据。
-    /// 返回实际入账的 token 数（0 = 未入账），供调用方观测。
+    /// Must be called before eviction (`session.clear()`).
+    /// `interruptedPrefixBoundary()` throws a typed error when it cannot prove a
+    /// boundary; here the reason is only recorded as one `memPoolCaptureRefused`
+    /// line — objects still in the physical cache are never recovery evidence.
+    /// Returns the token count actually booked (0 = none booked) for the caller.
     func captureInterruptedPrefix(
         _ session: ChatSession,
         modelID: String, kvFingerprint: String?, thinkingDisabled: Bool,
@@ -333,7 +335,7 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
                     + " es=\(esStateID.map { String($0.suffix(12)) } ?? "-")")
             return entry.tokenCount
         } catch let error as ChatSession.InterruptedPrefixBoundaryError {
-            // 不能恢复——按原因记录，不伪造 PASS，也不动既有驱逐。
+            // Not recoverable: log the reason, never fake a PASS, keep the eviction.
             note(.captureRefused, session: traceKey, detail: error.description)
             RuntimeTraceLogger.shared.trace(
                 "[MLX] memPoolCaptureRefused session=\(traceKey) reason=\(error.description)")
@@ -346,8 +348,8 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         }
     }
 
-    /// B-6：轮末 token 边界导出——全量 + 2048 网格（best-effort，已导出
-    /// 的边界不重写）。
+    /// Turn-end token-boundary export: full set plus a 2048 grid, best-effort;
+    /// boundaries already exported are never rewritten.
     func exportTokenBoundaries(
         modelID: String, kvFingerprint: String?, thinkingDisabled: Bool,
         engineIdentity: SettlementIdentityBinding.Identity,
@@ -365,18 +367,18 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
             boundaries.append(grid)
             grid += 2048
         }
-        // #4（2026-09-29 效率审查）：一次 cumulative 算出全部前缀位置的链哈希，
-        // 各边界查表取值。取代此前「每个边界切片拷贝 + 全量重哈希」——去重
-        // 检查原在重哈希之后，稳定会话每轮对全部已导出边界重复付费（237k
-        // 实测 40.4ms/轮，随深度平方增长）。cumulative[i] = hash(tokens[0...i])
-        // 与逐边界 PrefixChain.hash(tokens[0..<count]) 逐值相等
-        // （PrefixBoundaryHashEquivalenceTests 差分锁定）；slice 只在未导出
-        // 边界上创建（store.export 的输入）。dedup 键 / grid / 池语义 /
-        // 遥测均不变。
+        // One cumulative pass computes chain hashes for every prefix position; each
+        // boundary then reads its value from the table. Slicing and re-hashing per
+        // boundary is quadratic in depth and repays the full cost every turn on a
+        // stable session, so slices are built only for not-yet-exported boundaries
+        // (the input to store.export). cumulative[i] = hash(tokens[0...i]) equals
+        // PrefixChain.hash(tokens[0..<count]) for each boundary
+        // (PrefixBoundaryHashEquivalenceTests locks the equivalence); dedup keys,
+        // grid, pool semantics and telemetry are unchanged.
         let cumulative = PrefixChain.cumulative(tokenIds)
-        // 失败聚合（2026-09-29 降噪）：逐边界失败只累积，轮末按错误集签名
-        // 决定是否发一行聚合——同一能力态（如该模型 noCacheAvailable）不
-        // 逐轮重复，签名变化或全 succeeding 轮重新武装。
+        // Failures aggregate: per-boundary errors accumulate; at turn end the error-set
+        // signature decides whether a single line is emitted, so the same capability
+        // state is not re-reported and a changed signature or success re-arms it.
         var failedCounts: [Int] = []
         var failedErrs: Set<String> = []
         for count in boundaries {
@@ -417,8 +419,8 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
                 note(
                     .tokenExportFailed, tokens: failedCounts.min() ?? 0,
                     detail: signature)
-                // first/last 按边界值升序（boundaries 数组以全量边界开头，
-                // 尝试序≠升序；2026-09-30 实证 count=3 first=4638 last=4096）。
+                // first/last ascend by boundary value: boundaries starts with the full
+                // set, but attempt order is not ascending — never infer order from it.
                 RuntimeTraceLogger.shared.trace(
                     "[MLX] poolTokenExportFailed count=\(failedCounts.count)"
                         + " first=\(failedCounts.min() ?? 0) last=\(failedCounts.max() ?? 0)"
@@ -447,15 +449,15 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
             let ref = Self.representationRef(
                 namespace: namespace, boundaryHash: entry.boundaryHash,
                 boundLength: entry.tokenCount, contentDigest: entry.contentDigest)
-            // bind 每次调用 generation 单调 +1（registry B-R3）——轮末重绑
-            // 行里的 bindingGen 是纯递增计数器噪音（2026-09-29 降噪），
-            // 只保留在 restore（poolBind）/ fork 位点。绑定居于 registry。
+            // Each bind call increments generation monotonically; `bindingGen` is
+            // meaningful only at restore (poolBind) and fork sites, so turn-end
+            // rebind rows must not carry it. Binding state lives in the registry.
             _ = bindings.bind(
                 executionID: executionID, runtimeAddress: "live:\(executionID)", ref: ref)
-            // A-2 写侧：把这轮导出的表示按逻辑分支登记，供本轮结算读取。
-            // 结算在 generate 返回之后运行，而这里的导出是 awaited 的，所以
-            // 「结算时读到的表示」一定出自这一轮。登记的是内容声明（模型
-            // 身份 + KV 指纹 + 边界长度 + 链哈希），落库时只写其摘要。
+            // Write side: register this round's exported representation per logical
+            // branch for settlement, which runs after generate returns. This export is
+            // awaited, so settlement reads only this round. The registration declares
+            // content: model, KV fingerprint, boundary length, chain hash; digest only.
             if let branchID {
                 rememberRepresentation(
                     SettlementKVBinding.Representation(
@@ -585,11 +587,11 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         }
     }
 
-    /// #136/§II.3：本轮 ES 权威的一次**只读**取值。在 generate 函数作用域取
-    /// 一次，同时喂磁盘准入与内存采纳。bind 站点用的是注销式 `consume`，
-    /// 在它之后再查第二次必然拿到 `.notGoverned`＝自造放行；所以内存侧只能
-    /// 消费这同一个快照，不许自己再查。只读不注销也保证磁盘路径的注销时机
-    /// 与本改动之前逐字节一致。
+    /// One read-only read of this round's ES authority, taken once in generate's
+    /// scope and fed to both disk admission and memory adoption. The bind site uses
+    /// the consuming `consume`; a second query after it must return `.notGoverned`
+    /// (a self-granted pass), so memory must consume this snapshot, not re-query.
+    /// Read-only without consuming preserves disk-path consume timing exactly.
     func peekBindAuthority(esStateID: String) -> ISKVBindAuthority.Lookup {
         ISKVBindAuthority.shared.peek(esStateID: esStateID)
     }
@@ -613,10 +615,10 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
             engineIdentity: engineIdentity)
     }
 
-    /// 将快照的 KV 层截断到 claimed 边界（Gate C/D：artifact 是候选，
-    /// claimed boundLength 定义可用边界；因果 KV 保证行 [0..<T] 恰为
-    /// 共享前缀）。不可安全切片（非 KVCacheSimple / 携带模型 state）
-    /// → nil = 候选拒绝，回退精确冷路径。
+    /// Truncate the snapshot's KV layers to the claimed boundary: the artifact is a
+    /// candidate; claimed boundLength defines the usable boundary; causal KV makes
+    /// rows [0..<T] exactly the shared prefix. Unsafe to slice (not KVCacheSimple /
+    /// carries model state) → nil rejects it, falling back to the exact cold path.
     static func truncatedSnapshot(
         _ snapshot: PromptCacheSnapshot, to tokenCount: Int
     ) -> PromptCacheSnapshot? {

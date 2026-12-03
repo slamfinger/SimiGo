@@ -2,12 +2,12 @@ import Foundation
 import CryptoKit
 import SimiGoRuntimeContract
 
-/// W4/A — 请求预算快速失败（owner 2026-10-29 裁定 Q1=(a)/Q2/Q3=503）。
+/// Request budget fails fast; an over-budget turn returns 503.
 ///
-/// 判定的是「这一轮预填在当前预算内是否来得及」，不是「模型能不能答」。
-/// 三个身份必须同时匹配才允许共享速度样本：模型、tokenizer、聊天模板。
-/// 无匹配样本时**不伪造**速度：要么用同身份校准记录，要么用同一渲染后
-/// prompt 的历史观测，否则门未生效（如实记录，禁止报作已拦截）。
+/// Checks whether this turn's prefill fits the current budget, not whether the model can answer.
+/// Speed samples require matching model, tokenizer, and chat template identities.
+/// With no match, do not fabricate speed; use same-identity calibration or historical
+/// observations for the same rendered prompt, else mark the gate inactive, never blocked.
 
 // MARK: - Verdict
 
@@ -83,12 +83,12 @@ public struct RequestBudgetVerdict: Sendable {
     /// a fresh decision. Requirement 5: a repeated over-budget payload must not
     /// redo the full render/estimate before being refused again.
     public let cached: Bool
-    /// #136/W4: the memory-pool prefix boundary this verdict credited — the
-    /// longest entry that passed the SAME gate adoption uses (namespace, ES
-    /// identity, chain-hash reconcile, bind authority). Zero whenever anything
-    /// about the candidate fails to prove out, so the estimate falls back to a
-    /// full cold prefill. A candidate merely existing is never credit. No
-    /// default value on purpose: every construction site must state the credit.
+    /// The memory-pool prefix boundary this verdict credited: the longest entry
+    /// that passed the same gate adoption uses (namespace, ES identity,
+    /// chain-hash reconcile, bind authority). Zero whenever anything about the
+    /// candidate fails to prove out, so the estimate falls back to a full cold
+    /// prefill. A candidate merely existing is never credit. No default value on
+    /// purpose: every construction site must state the credit.
     public let memoryMatchedTokens: Int
 
     public var isReject: Bool {
@@ -134,11 +134,11 @@ public final class RequestBudgetController: @unchecked Sendable {
 
     public static let shared = RequestBudgetController()
 
-    /// owner 2026-12-01：预算门没有意义，拆掉。prefill 时长不再是准入条件，
-    /// 也没有「撤回的拒绝」这回事——503 路径、`gate=withdrawn` 记账和
-    /// `enforced=0` 后缀都已删除。判定、estMs 与样本仍计算并 trace，只作读数。
-    /// 未关闭项：它算不出内存池已证明的前缀与检查点恢复，#138 的样本污染
-    /// 也仍在——这些是读数可信度问题，不再是准入问题。
+    /// Prefill duration is not an admission condition; there is no withdrawn-rejection state.
+    /// The 503 path, `gate=withdrawn` accounting, and `enforced=0` suffix are absent.
+    /// Verdict, estMs, and samples are still computed and traced as readouts only.
+    /// Open limits: cannot account for memory-pool-proven prefix or checkpoint restore,
+    /// and sample contamination remains; both affect readout trust, not admission.
     private struct RateKey: Hashable {
         let identity: RequestBudgetIdentity
         let bucket: String
@@ -166,28 +166,28 @@ public final class RequestBudgetController: @unchecked Sendable {
     private struct CachedReject {
         let verdict: RequestBudgetVerdict
         let at: Date
-        /// Evidence revision the refusal was derived from (#138). A newer
+        /// Evidence revision the refusal was derived from. A newer
         /// sample/observation/calibration seed makes this refusal stale: the
         /// next decide re-derives instead of replaying it for the rest of the
-        /// TTL. A fixed TTL alone let a single bad early measurement suppress
-        /// legitimate retries long after better evidence existed.
+        /// TTL. A fixed TTL alone would let one bad early measurement suppress
+        /// legitimate retries after better evidence exists.
         let evidenceEpoch: UInt64
     }
 
-    /// 最近 K 笔；P10 只用这几笔（owner 裁定：最近 K 笔 P10 + 时间衰减）。
+    /// Recent K samples only; P10 uses these recent K with time decay.
     private static let sampleWindow = 8
-    /// 2h 内的样本按原值；更老的样本按 1.25× 耗时折算（更悲观），
-    /// 超过 7 天直接不参与——机器换页/温度变化后老读数不再代表当前。
+    /// Samples within 2h keep their value; older samples are scaled by 1.25x (more pessimistic).
+    /// Samples older than 7 days are excluded: paging and thermal changes make old readings stale.
     private static let freshSampleAge: TimeInterval = 2 * 3600
     private static let maxSampleAge: TimeInterval = 7 * 24 * 3600
     private static let staleSamplePenalty = 1.25
-    /// 同一 payload 的观测保留 30 min：足够覆盖 #121 的 0.2s 重试节奏。
+    /// Observations for the same payload are kept 30 min: enough to cover the 0.2s retry cadence.
     private static let observationTTL: TimeInterval = 1800
-    /// 重复拒绝命中缓存，不再渲染/分词（要求 5）。
+    /// A repeated rejection hits the cache, skipping rendering and tokenization.
     private static let rejectCacheTTL: TimeInterval = 600
-    /// 校准记录（§6 产物）最长使用 30 天。
+    /// Calibration records are used for at most 30 days.
     private static let calibrationMaxAge: TimeInterval = 30 * 24 * 3600
-    /// 样本少时提高安全边际；样本足量后回到设计值。
+    /// Small sample counts raise the safety margin; sufficient samples return to the design value.
     private static let fewSampleCount = 3
     private static let fewSampleMargin = 1.5
     private static let steadyMargin = 1.25
@@ -203,9 +203,9 @@ public final class RequestBudgetController: @unchecked Sendable {
     /// Bumped whenever the evidence a verdict can be derived from changes
     /// (new rate sample, new per-payload observation, calibration seeds).
     private var evidenceEpoch: UInt64 = 0
-    /// 判定留档（2026-11-06）：`[BUDGET]` 文本行是给人看的事后证据；判定
-    /// 本身以类型化记录留在进程内，验收/校准读这里。日志格式可以变、可以被
-    /// 降噪，但判定不能因此变得不可读——那是把副作用当状态机。
+    /// The `[BUDGET]` text line is human-facing after-the-fact evidence; the verdict itself
+    /// stays in-process as a typed record, which acceptance and calibration read. Log format
+    /// may change or be noise-filtered, but the verdict must not become unreadable.
     private var verdictRecords: [VerdictRecord] = []
     private var verdictSerial: UInt64 = 0
 
@@ -213,23 +213,23 @@ public final class RequestBudgetController: @unchecked Sendable {
 
     // MARK: Structured verdict ledger
 
-    /// 一次预算判定的完整留档。字段与 `RequestBudgetVerdict` 同源，不重新
-    /// 推导——这里只是把它按到达顺序存下来。
+    /// Full archive of one budget verdict. Fields come from `RequestBudgetVerdict` and are not
+    /// re-derived; this stores them in arrival order.
     public struct VerdictRecord: Sendable {
         public let serial: UInt64
         public let requestID: String
         public let verdict: RequestBudgetVerdict
-        /// 冷桶是本轮全量渲染 token；热桶是活会话没覆盖的 delta。
+        /// Cold: full rendered tokens this turn. Hot: delta not covered by the live session.
         public let fullTokens: Int
         public let deltaTokens: Int
         public let at: Date
     }
 
-    /// 只留最近这些条：留档是为了验收能读到“本轮之后的判定”，不是长期流水。
+    /// Keep only recent entries: acceptance reads post-turn verdicts here, not a long-term log.
     private static let verdictWindow = 64
 
-    /// 记录一次判定。`serial` 单调递增，调用方先取 `verdictCursor()`，
-    /// 再用 `verdicts(after:)` 取自己那一轮。
+    /// Records one verdict. `serial` is monotonic; callers take `verdictCursor()` first,
+    /// then use `verdicts(after:)` to read their own turn.
     public func recordVerdict(
         requestID: String,
         verdict: RequestBudgetVerdict,
@@ -249,14 +249,14 @@ public final class RequestBudgetController: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// 当前留档游标。之后发生的判定 `serial` 都大于它。
+    /// Current archive cursor. Every verdict recorded later has a larger `serial`.
     public var verdictCursor: UInt64 {
         lock.lock()
         defer { lock.unlock() }
         return verdictSerial
     }
 
-    /// 游标之后（含窗口内）的判定，按到达顺序。
+    /// Decisions for entries past the cursor (window entries included), in arrival order.
     public func verdicts(after serial: UInt64) -> [VerdictRecord] {
         lock.lock()
         defer { lock.unlock() }
@@ -265,9 +265,9 @@ public final class RequestBudgetController: @unchecked Sendable {
 
     // MARK: Recording
 
-    /// 真实预填完成后写入样本。`tokens` 必须是本轮真正预填的 token 数
-    /// （冷 = 全量；热 = delta，即 promptTokens - cacheHitTokens），
-    /// `seconds` 必须是引擎报的 promptTime（没有则用墙钟）。
+    /// Writes the sample after real prefill completes. `tokens` must be the tokens
+    /// actually prefilled this round (cold = full; hot = delta = promptTokens -
+    /// cacheHitTokens); `seconds` must be the engine's promptTime, else wall clock.
     public func recordPrefillSample(
         identity: RequestBudgetIdentity,
         bucket: String,
@@ -290,7 +290,7 @@ public final class RequestBudgetController: @unchecked Sendable {
         persistCalibrationIfNeeded()
     }
 
-    /// 失败/取消轮的观测：用于「同一 payload 不被当成全新请求」。
+    /// Failed/cancelled-round observations: keeps the same payload from reading as new.
     public func recordObservedAttempt(
         identity: RequestBudgetIdentity,
         bucket: String,
@@ -305,7 +305,7 @@ public final class RequestBudgetController: @unchecked Sendable {
         guard !promptDigest.isEmpty, total > 0 else { return }
         let key = Self.observationKey(identity: identity, digest: promptDigest)
         lock.lock()
-        // 同 payload 最新一次观测覆盖旧的：客户端重试的就是同一条。
+        // Latest observation for a payload supersedes older ones: a retry is the same request.
         observations[key] = Observation(
             processed: processed, total: total, elapsed: max(0, elapsed),
             at: now, requestID: requestID, completed: completed, bucket: bucket)
@@ -340,14 +340,14 @@ public final class RequestBudgetController: @unchecked Sendable {
     /// `tokens` is the counted prefill work for this turn BEFORE any memory-pool
     /// credit (cold = whole rendered prompt, hot = the delta).
     /// `memoryMatchedTokens` is the credit the caller proved against the
-    /// in-memory prefix pool (#136): that many leading tokens are already
-    /// represented by a boundary that passed the ADOPTION gate, so this turn
-    /// actually pays `tokens - credit`. The subtraction lives here, in one
-    /// place, so no estimate can be built from the full prompt while a refusal
-    /// cache key or projection uses the shortened one. Callers pass 0 unless
-    /// the whole gate passed — an unproven candidate never shortens anything,
-    /// and a credit can never claim the entire prompt (at least one token is
-    /// always estimated as work).
+    /// in-memory prefix pool: that many leading tokens are already represented
+    /// by a boundary that passed the ADOPTION gate, so this turn actually pays
+    /// `tokens - credit`. The subtraction lives here, in one place, so no
+    /// estimate is built from the full prompt while a refusal cache key or
+    /// projection uses the shortened one. Callers pass 0 unless the whole gate
+    /// passed — an unproven candidate never shortens anything, and a credit can
+    /// never claim the entire prompt (at least one token is always estimated as
+    /// work).
     public func decide(
         identity: RequestBudgetIdentity,
         bucket: String,
@@ -388,9 +388,9 @@ public final class RequestBudgetController: @unchecked Sendable {
         let epoch = evidenceEpoch
         pruneLocked(now: now)
         if let cached, cached.evidenceEpoch != epoch {
-            // #138: the evidence this refusal was derived from has changed.
-            // Replay would keep blocking on a measurement that no longer
-            // holds; drop it and decide again on the current evidence.
+            // The evidence this refusal was derived from has changed. Replay
+            // would keep blocking on a measurement that no longer holds; drop
+            // it and decide again on the current evidence.
             rejectCache.removeValue(forKey: cacheKey)
         }
         lock.unlock()
@@ -401,15 +401,15 @@ public final class RequestBudgetController: @unchecked Sendable {
             return cached.verdict.withCached()
         }
 
-        // R2/R3：同一 payload 的真实观测优先于任何速度推测。观测只在同
-        // 桶内可比——热轮的 delta 速率不能拿去推算随后被逐出后的冷预填。
+        // Real observations of a payload outrank any speed estimate, and only compare
+        // within one bucket: a hot delta rate cannot project a later cold prefill.
         if let observation, observation.bucket == bucket,
             now.timeIntervalSince(observation.at) <= Self.observationTTL
         {
             if !observation.completed, observation.processed > 0, observation.elapsed > 0 {
-                // 未完成轮：观测到的耗时只是下界，按已处理比例外推**本轮真正
-                // 要付的那一段**——内存池已证明的边界不再计入待预填 token，
-                // 否则取消→重试闭环会被上一轮的全量观测永远判死（W4）。
+                // Unfinished round: observed time is a lower bound, so scale it by the processed
+                // fraction to the segment this round truly pays — bounds the memory pool already
+                // proved no longer count as pending tokens, else the cancel→retry loop never clears.
                 let projected = observation.elapsed * Double(remaining)
                     / Double(observation.processed)
                 let measuredRate = Double(observation.processed) / observation.elapsed
@@ -453,7 +453,7 @@ public final class RequestBudgetController: @unchecked Sendable {
             }
         }
 
-        // R1/R3：匹配身份的速率样本（内存 + 校准记录）。
+        // Rate samples for matching identities, from memory and calibration records.
         let merged = (liveSamples + seeds).sorted { $0.at > $1.at }
         let usable = merged.prefix(Self.sampleWindow).map { sample -> Sample in
             guard now.timeIntervalSince(sample.at) > Self.freshSampleAge else { return sample }
@@ -464,7 +464,7 @@ public final class RequestBudgetController: @unchecked Sendable {
         }.filter { now.timeIntervalSince($0.at) <= Self.maxSampleAge }
 
         guard !usable.isEmpty else {
-            // R4：门未生效。不得伪装成拦截，也不得用假样本填充。
+            // Gate not in effect: it must not report a block, nor be filled with fake samples.
             return verdict(
                 .insufficientSamples, tokens: tokens, estimatedMs: 0,
                 budgetMs: budgetMs, prefillBudgetMs: prefillBudgetMs,
@@ -498,10 +498,10 @@ public final class RequestBudgetController: @unchecked Sendable {
 
     // MARK: Budget math
 
-    /// `prefill_budget = budget - reserve`。reserve 给生成留时间：
-    /// `max_tokens` 是上限不是耗时预测，若不封顶，4096 的默认上限会
-    /// 把任何请求都判成超预算。因此封顶 15s，并以下限 20 tok/s 作为
-    /// 保守假设（这是安全假设，不是性能常数）。
+    /// `prefill_budget = budget - reserve`; reserve keeps time for generation.
+    /// `max_tokens` is a cap, not a duration estimate: uncapped, the default 4096
+    /// would mark any request over budget. The reserve is therefore capped at 15s,
+    /// assuming a floor of 20 tok/s — a safety assumption, not a performance constant.
     static func prefillBudgetMs(budgetMs: Int, maxTokens: Int) -> Int {
         let tokenCap = max(0, maxTokens)
         let projected = Double(tokenCap) / 20.0 * 1000
@@ -573,7 +573,7 @@ public final class RequestBudgetController: @unchecked Sendable {
         }
     }
 
-    // MARK: Calibration record (§6)
+    // MARK: Calibration record
 
     private struct CalibrationFile: Codable {
         struct Record: Codable {
@@ -597,8 +597,8 @@ public final class RequestBudgetController: @unchecked Sendable {
         ManagedPaths.managedRoot().appendingPathComponent("budget-calibration.json")
     }
 
-    /// §6 校准与真机运行共用同一份记录：校准跑出来的实测速率在重启后
-    /// 仍能让第一笔请求有据可判，而不是必然落到「样本不足放行」。
+    /// Calibration and live runs share one record: rates measured during calibration
+    /// still let the first request after a restart be judged instead of allowed by default.
     private func loadCalibrationIfNeeded(now: Date) {
         lock.lock()
         let alreadyLoaded = calibrationLoaded
@@ -632,7 +632,7 @@ public final class RequestBudgetController: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// 首次判定前调用，把 §6 校准记录读进来。
+    /// Called before the first decision; loads the calibration records.
     public func prepare(now: Date = Date()) {
         loadCalibrationIfNeeded(now: now)
     }
@@ -707,10 +707,10 @@ public final class RequestBudgetController: @unchecked Sendable {
 
 // MARK: - Post-load warm-up
 
-/// #138 — the first prefill that completes after a model load pays the
-/// engine's first-run cost (kernel compilation, weight residency). That
-/// timing is not throughput: feeding it into the P10 window drags the rate
-/// down to the cold-start floor and the gate then refuses legitimate large
+/// The first prefill that completes after a model load pays the engine's
+/// first-run cost (kernel compilation, weight residency). That timing is not
+/// throughput: admitting it to the rate window drags the measured rate down
+/// to the cold-start floor, and the gate then refuses legitimate large
 /// prompts for as long as those samples stay in the window. The warm-up turn
 /// is consumed once per load cycle and neither seeds the rate window nor
 /// leaves a "completed" observation for its payload.
@@ -738,8 +738,8 @@ struct PostLoadWarmupTracker: Sendable {
 // MARK: - Prompt digest
 
 public enum RequestBudgetDigest {
-    /// 渲染后 token 序列的 SHA256。token id 已隐含 tokenizer 与模板，
-    /// 因此同 digest + 同模型身份 = 同一份会被引擎读取的输入。
+    /// SHA256 of the rendered token sequence. Token ids already imply tokenizer and
+    /// template, so same digest + same model identity = the same engine input.
     public static func of(tokens: [Int32], model: String) -> String {
         var hasher = SHA256()
         hasher.update(data: Data(model.utf8))

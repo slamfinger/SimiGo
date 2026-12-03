@@ -1,32 +1,32 @@
 import Foundation
 
-/// 模型 id 的路由判据（owner 2026-12-02）。全仓只此一份：app 侧的协议解析、
-/// 设置面板、引擎选择，和包内的 IS 路由归属都读它。
+/// Routing criterion for a model id. Single source of truth: app-side protocol parsing,
+/// settings panel, engine selection, and in-package IS route attribution all read it.
 ///
-/// 云端就用大模型名本身（`deepseek-v4.1-flash-1017`），本地模型是 HuggingFace
-/// 的 `org/name` 形、中间必带 `/`（`mlx-community/Qwen3-Coder-30B-A3B-4bit`，
-/// 由缓存目录 `models--<org>--<repo>` 按 `--` 拆开后用 `/` 连回来）。所以判路由
-/// 看有没有 `/` 就够，既不需要 `cloud:` 前缀，也不需要查目录。
+/// Cloud uses the model name itself (`deepseek-v4.1-flash-1017`); a local model is
+/// the HuggingFace `org/name` form, e.g. `mlx-community/Qwen3-Coder-30B-A3B-4bit`,
+/// rebuilt from the cache directory `models--<org>--<repo>` by splitting on `--`
+/// and joining with `/`. Routing needs only a `/` test: no `cloud:` prefix or lookup.
 ///
-/// 为什么去掉前缀：`cloud:` 里的冒号会让 codex 的 OTEL 拒收整个 tag——实测
+/// The colon in `cloud:` makes codex's OTEL reject the entire tag, e.g. `
 /// `metrics histogram [codex.turn.token_usage] failed: tag value contains
-/// invalid characters: cloud:deepseek-v4.1-flash-1017`，token 用量、轮数、hook
-/// 耗时等指标全部丢弃，而 owner 要的正是「只算节省多少 token」。冒号在 URL 路径
-/// 里还得转义成 `%3A`，去掉后这个隐患一并消失。
+/// invalid characters: cloud:deepseek-v4.1-flash-1017`: token usage, turn counts,
+/// and hook latency metrics are all dropped; the goal: count only tokens saved.
+/// The colon in a URL path must be escaped as `%3A`; the hazard then disappears.
 ///
-/// 旧 id 带 `cloud:` 的照收：`normalize` 剥掉前缀再查目录并留痕，老配置不因一次
-/// 改名就整轮打回。IS 侧历史不受影响——5 条复用契约要求的 model 摘要与任何现有
-/// 云端 id 都不匹配（2026-12-02 全表比对），改名不作废既有可复用成果；
-/// `chat_messages.model` / `turn_digests.model` 里的旧值只追加不改写。
+/// `cloud:` ids stay accepted: `normalize` strips `cloud:`, resolves the directory,
+/// records a trace, and a rename never rejects a round or invalidates reuse.
+/// IS history unaffected: `chat_messages.model` / `turn_digests.model` are append-only,
+/// never rewritten; model digest required by 5 reuse contracts matches no cloud id.
 public enum ModelRouteID {
-    /// 信息空间宿主的伪模型 id：它不是模型，不能推理，也不属于任何一侧。
+    /// IS host pseudo-model id: not a model, cannot infer, belongs to neither side.
     public static let informationSpace = "simigo-information-space"
-    /// 本机的「当前模型」代称（owner 2026-12-03）。硬件的限制是同一时刻只有
-    /// 一个本地引擎在服务，所以 Agent 配置里不需要出现许多本地 org/name：
-    /// 写这一个名字，SimiGo 把它解析成此刻在服务的那个模型。换模型是设置面板
-    /// 的事，不是每个客户端配置的事。
+    /// Alias for this machine's "current model". Hardware allows only one local engine
+    /// to serve at a time, so Agent config needs no list of local org/name entries:
+    /// this one name suffices; SimiGo resolves it to the model serving now. Changing
+    /// models is a settings-panel concern, not a per-client config concern.
     public static let localAlias = "local"
-    /// 已废弃的云端前缀。只用于把老 id 收敛到新判据，不再对外发布。
+    /// Cloud prefix only to normalize legacy ids to the current criterion; unpublished.
     public static let legacyCloudPrefix = "cloud:"
 
     public static func normalize(_ raw: String) -> String {

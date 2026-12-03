@@ -2,22 +2,22 @@ import Foundation
 import SimiGoCollection
 import SimiGoRuntimeContract
 
-/// 设置里的「外部信息采集」：按文档结构识别格式，把已结束的会话写进
+/// "External Ingestion": detects format by document shape and imports finished sessions.
 /// Information Space。
 ///
-/// 识别不是按扩展名——真实导出常常没有扩展名，而旁边的附件挂着误导性的
-/// 扩展名（协议里 `SnapshotTranscriptSource.recognizes` 已经写明这一点）。
-/// 每个适配器只认自己那一份结构；认不出就当不是它的文件，继续下一个。
+/// Detection ignores file extensions: real exports often lack one, while adjacent
+/// attachments carry misleading ones (per `SnapshotTranscriptSource.recognizes`).
+/// Each adapter recognizes only its own structure; on no match, skip to the next adapter.
 ///
-/// 写入走外部轮次合同（`recordExternalTurn` / `recordExternalResponse` /
-/// `verifyExternalTurn`），与 Qoder 采集桥同一条路：没有 ES 结算，因为
-/// 那些模型调用不是 SimiGo 执行的。幂等键是源身份，同一份文件重跑不追加。
+/// Writes use `recordExternalTurn` / `recordExternalResponse` / `verifyExternalTurn`:
+/// the external-turn contract, same as the Qoder bridge. No ES settlement: not SimiGo's
+/// model calls. Idempotency keys are source identities, so reruns append nothing.
 ///
-/// 两处「重跑不追加」不是同一件事，缺一不可：
-/// - 源身份幂等（request id）挡住**同一适配器**对同一文件的重复读；
-/// - 内容去重挡住**另一个载体**已经写过的同一段对话。Qoder 采集桥读的是
-///   Qoder 自己的会话存储，而导出的 Markdown 是同一会话的派生视图——两者
-///   的源身份天然不同，只有内容能把它们对上。
+/// Two "rerun appends nothing" guarantees are distinct and both are required:
+/// - source-identity idempotency (request id) blocks **same-adapter** file re-reads;
+/// - content deduplication blocks the same conversation from **another carrier**.
+///   The Qoder bridge reads Qoder's session store, while exported Markdown is a derived
+///   view; their source identities inherently differ, so only content matches them.
 final class MultiFormatCollection {
 
     struct Report: Sendable {
@@ -50,8 +50,8 @@ final class MultiFormatCollection {
         }
     }
 
-    /// 单个 JSON 文档的上限。真实导出远小于它；超过的当附件/二进制处理，
-    /// 不读。Markdown 会话导出不走这个上限——它按流分块读。
+    /// Size cap for one JSON document. Real exports are far smaller; larger files are
+    /// treated as attachments/binary. Markdown exports bypass cap and stream-read.
     private static let maxDocumentBytes = 64 * 1024 * 1024
 
     private let databaseURL: URL
@@ -63,8 +63,8 @@ final class MultiFormatCollection {
 
     func importDirectory(_ root: URL) throws -> Report {
         var report = Report()
-        // 本机已知的 SQLite 会话库不属于任何导出目录，但它同样是一次性
-        // 历史采集的对象：先读它，再扫目录。
+        // The local SQLite session store is outside every export directory, but it is
+        // still a one-time history-ingestion target: read it, then scan directories.
         try importOpenCode(into: &report)
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
         guard let walker = FileManager.default.enumerator(
@@ -81,8 +81,8 @@ final class MultiFormatCollection {
         return report
     }
 
-    /// opencode 把会话放在自己的 SQLite 库里，选目录采不到它。库不存在就
-    /// 静默跳过——没装 opencode 不是一次采集失败。
+    /// opencode sessions live in its own SQLite database, outside directory selection.
+    /// A missing database is skipped silently; opencode absence is not a failure.
     private func importOpenCode(into report: inout Report) throws {
         let url = OpenCodeSource.defaultDatabaseURL()
         guard OpenCodeSource.recognizes(at: url) else { return }
@@ -96,7 +96,7 @@ final class MultiFormatCollection {
     }
 
     private func ingest(_ url: URL, size: Int, into report: inout Report) throws {
-        // Markdown 会话导出：流式读，先于体积上限判断。
+        // Markdown session exports are read as a stream before the size-cap check.
         if MarkdownSessionSource.recognizesPrefix(at: url) {
             let snapshot = try MarkdownSessionSource.readSnapshot(at: url)
             try deliver(
@@ -107,7 +107,7 @@ final class MultiFormatCollection {
             report.skippedOversize += 1
             return
         }
-        // SQLite 会话库由 `importOpenCode` 走数据库通道读取，字节扫描读不懂它。
+        // `importOpenCode` reads SQLite via the database path; byte scans miss it.
         let ext = url.pathExtension.lowercased()
         guard ext != "db", ext != "sqlite", ext != "sqlite3" else { return }
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
@@ -128,8 +128,8 @@ final class MultiFormatCollection {
         report.perFormat[format, default: 0] += turns.count
         report.turns += turns.count
         for turn in turns {
-            // 一个文件可以装多个会话：按每个 turn 自己的 session 家族取索引，
-            // 否则第一个会话的答案会把第二个会话的同一句话误判成重复。
+            // A file can hold multiple sessions: index by each turn's session family,
+            // else a first-session answer marks the second's sentence as duplicate.
             let dedupe = try dedupeIndex(for: turn.sessionKey)
             if dedupe.containsExact(prompt: turn.promptText, answer: turn.answerText) {
                 report.skippedDuplicates += 1
@@ -152,8 +152,8 @@ final class MultiFormatCollection {
         let turns: [CollectedTurn]
     }
 
-    /// 识别顺序即优先级：AI Studio 与 DeepSeek 的顶层键互斥，flat 导出
-    /// 认 `messages` 数组，放在最后，避免把别的结构当消息列表读。
+    /// Detection order is priority: AI Studio and DeepSeek top-level keys are exclusive,
+    /// and flat exports match `messages` last, so other shapes aren't read as messages.
     private func read(data: Data, url: URL) throws -> Recognized? {
         if RolloutSource.recognizes(data) {
             let importResult = try RolloutSource.readSnapshot(at: url)
@@ -261,8 +261,8 @@ final class MultiFormatCollection {
     /// for the same project (`qoder:<project>/<session>`): those are the same
     /// conversation delivered by a different carrier.
     private static func dedupePrefixes(forSessionKey key: String) -> [String] {
-        // `codex-<uuid>` 的另一半是显式写入时用过的短 id（`codex-<uuid 前 8 位>`，
-        // 见 `simigo_chat_round` 的调用方）。短 id 是长 id 的前缀，LIKE 一并覆盖。
+        // Explicit writes also use a short id (`codex-<first 8 of uuid>`, see the
+        // `simigo_chat_round` caller). Short id prefixes long id, so LIKE covers both.
         if key.hasPrefix("codex-") {
             let id = key.dropFirst("codex-".count)
             return [key, "codex-" + String(id.prefix(8))]

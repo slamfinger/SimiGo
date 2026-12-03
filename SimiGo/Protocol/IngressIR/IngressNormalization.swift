@@ -1,19 +1,19 @@
 import Foundation
 
-/// 三面 ingress 的唯一归一化入口（L41 接入层）。
+/// Sole normalization entry point for the three ingress surfaces.
 ///
-/// wire 不重造（ADR 00142793：L1 用事实标准）：Chat Completions 与 Responses
-/// 解析层继续按原形状把消息交给既有管线；本层只负责把「同一请求」在三面各写
-/// 一遍的语义形状收敛成一个 `IRConversation`，让下游有一个可比较、可渲染、
-/// 可复算的表示。
+/// Wire shapes are not redefined: the Chat Completions and Responses parsers keep
+/// handing messages to the existing pipeline in their original shapes. This layer
+/// only converges the three per-surface spellings of one request into a single
+/// `IRConversation` so downstream has a comparable, renderable, recomputable form.
 ///
-/// Responses 线在解析层已落成 chat-form messages（ADR_INGRESS_CANONICAL_IR
-/// §一.5），所以它与 chat 共用 `ChatCompletionsIngressAdapter`：两条线在此合流。
+/// The Responses parser already yields chat-form messages, so it shares
+/// `ChatCompletionsIngressAdapter` with chat: the two lines merge here.
 ///
-/// 失败策略：adapter 对最小集外形状 fail-closed（抛错）；本层把错误折成 nil，
-/// 因为 wire 侧今天仍可能合法携带无消费方的形状（image part 等）——「请求是否
-/// 接受」由既有解析器决定，不在这里改判。调用方拿到 nil 时沿用原 wire 判定，
-/// 不得把 nil 当「无 tool 交互」之类的负结论。
+/// Failure policy: the adapter is fail-closed and throws on shapes outside the minimal
+/// set; this layer folds those errors to nil, because the wire may legally carry shapes
+/// with no consumer (image parts). Whether a request is accepted stays with the existing
+/// parser; callers fall back to the wire verdict and must not read nil as "no tool use".
 nonisolated public enum IngressSurface: String, Sendable, Equatable {
     case chatCompletions = "chat.completions"
     case responses
@@ -29,12 +29,12 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
         self.conversation = conversation
     }
 
-    /// 语义面字节：同一 conversation 恒同（sortedKeys、紧凑 UTF-8）。
+    /// Semantic bytes: identical for the same conversation (sortedKeys, compact UTF-8).
     public func canonicalBytes() throws -> Data {
         try conversation.canonicalBytes()
     }
 
-    /// 片段末条的文本面（MCP content 块从这里渲染）。
+    /// Text surface of the fragment's last entry (MCP content blocks render from here).
     public var renderedText: String? {
         guard case .text(let text)? = conversation.messages.last?.content?.first else {
             return nil
@@ -42,7 +42,7 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
         return text
     }
 
-    /// Chat Completions wire：messages（string／parts 双形态）＋tools（嵌套 function）。
+    /// Chat Completions wire: messages (string or parts) plus tools (nested function).
     public static func chat(
         messages: [JSONValue], tools: [JSONValue]?
     ) -> IngressNormalization? {
@@ -53,7 +53,7 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
         return IngressNormalization(surface: .chatCompletions, conversation: conversation)
     }
 
-    /// Responses wire：解析层给出的就是 chat-form messages，故复用同一 adapter。
+    /// Responses wire: the parser yields chat-form messages, so the same adapter applies.
     public static func responses(
         chatFormMessages: [JSONValue], tools: [JSONValue]?
     ) -> IngressNormalization? {
@@ -64,7 +64,7 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
         return IngressNormalization(surface: .responses, conversation: conversation)
     }
 
-    /// MCP tools/call：非会话型，一段 (call → result) 工具交互片段。
+    /// MCP tools/call: non-conversational — one (call → result) tool-interaction fragment.
     public static func mcp(
         name: String, arguments: JSONValue, callID: String, resultText: String? = nil
     ) -> IngressNormalization? {
@@ -78,14 +78,14 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
 }
 
 extension IRConversation {
-    /// tool 续跑判定，三面共用同一语义。wire 版（`HTTPServer.isCurrentToolContinuation`）
-    /// 只在本层拿不到 IR 时回落。
+    /// Tool-continuation decision, same semantics on all three surfaces. The wire version
+    /// (`HTTPServer.isCurrentToolContinuation`) is the fallback when IR is unavailable here.
     public var continuesToolExchange: Bool {
         tailAfterLastUser.contains { $0.role == .tool || !($0.toolCalls ?? []).isEmpty }
     }
 
-    /// 末条 user 之后是否已有 tool 结果（不含 assistant 的 tool_calls）。
-    /// Responses 的 tool-continuation 判定用这一条（chat 用上面的全量形态）。
+    /// Whether a tool result already follows the last user turn, excluding assistant
+    /// tool_calls. The Responses tool-continuation check uses this; chat uses the full form.
     public var tailHasToolResult: Bool {
         tailAfterLastUser.contains { $0.role == .tool }
     }
@@ -100,8 +100,8 @@ extension IRConversation {
         return tail
     }
 
-    /// chat-form 渲染：与 `ChatCompletionsIngressAdapter` 互为逆映射的最小面。
-    /// 供「归一化幂等」自测（归一→渲染→再归一必须逐字节同）与接线前对比。
+    /// chat-form rendering: minimal surface inverse to `ChatCompletionsIngressAdapter`,
+    /// for the idempotence test (normalize → render → normalize must be byte-identical).
     public func renderChatMessages() -> [JSONValue] {
         messages.map { message in
             var object: [String: JSONValue] = ["role": .string(message.role.rawValue)]
@@ -133,7 +133,7 @@ extension IRConversation {
         }
     }
 
-    /// chat-form 工具表渲染（同上，嵌套 function 形态）。
+    /// chat-form tool-table rendering, mirroring the above with the nested function shape.
     public func renderChatTools() -> [JSONValue] {
         tools.map { spec in
             var function: [String: JSONValue] = ["name": .string(spec.name)]

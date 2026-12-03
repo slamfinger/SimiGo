@@ -168,9 +168,9 @@ extension HTTPServer {
         var hits: [String] = []
         var scanned = 0
         for root in scoped where hits.count < limit {
-            // 根目录常带符号链接前缀（/var 与 /private/var、临时目录都是），
-            // 枚举器给的是真实路径。按字面拼 "/" 剥前缀会剥不掉，于是调用方
-            // 拿到绝对路径，`note.txt:2:` 这种定位就没了。两边都先还原。
+            // Roots often carry a symlink prefix (/var vs /private/var, temp dirs too),
+            // but the enumerator returns the real path. Stripping a literal "/" fails,
+            // leaves an absolute path; `note.txt:2:` offsets vanish. Normalize both first.
             let base = root.url.standardizedFileURL.resolvingSymlinksInPath().path
             guard let walker = FileManager.default.enumerator(
                 at: root.url, includingPropertiesForKeys: [.isRegularFileKey],

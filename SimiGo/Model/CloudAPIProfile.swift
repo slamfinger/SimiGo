@@ -33,8 +33,8 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
         try endpoint(appending: "/chat/completions")
     }
 
-    /// 同一个前缀下的另一个端点。两条地址由同一段校验拼出来，免得探测地址
-    /// 和推理地址各自漂移（之前的手写拼接会拼出 `/v1/chat/models`）。
+    /// The other endpoint under the same prefix. Both the probe and inference addresses
+    /// come from one validated segment; hand concatenation yields `/v1/chat/models`.
     private func endpoint(appending suffix: String) throws -> URL {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: trimmed),
@@ -73,8 +73,8 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
         _ = try chatCompletionsURL()
     }
 
-    /// 探测用的目录地址：`<base>/models`。模型名不再由这里决定——它是供应商
-    /// 自己报的清单，`model` 只是探测不可用时的兜底。
+    /// Probe catalog address: `<base>/models`. The model name is not decided here; the
+    /// provider's own list, and `model` is only a fallback when probing is unavailable.
     func modelsURL() throws -> URL {
         try endpoint(appending: "/models")
     }

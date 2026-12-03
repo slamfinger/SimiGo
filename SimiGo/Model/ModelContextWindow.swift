@@ -1,18 +1,18 @@
 import Foundation
 import SimiGoRuntimeContract
 
-/// 模型上下文窗口的**已知事实**，不是我们设的门。
+/// A **known fact** about the model context window, not a limit we impose.
 ///
-/// - 云端：owner 2026-12-03 改按 200K 算。依据是 agent 客户端给用户的提示：
-///   上下文越长 token 越贵，它的默认长上下文档位就设在 200K。SimiGo 若按 1M
-///   算比例，读出来的占用永远接近 0，和 agent 真正会压缩的位置对不上——两把
-///   尺子量同一件事，必须以会动手的那一把为准。供应商若在 `/v1/models` 里报了
-///   `context_window`（见 `CloudAPIRuntime.parseModels`），以报的为准；这里只是
-///   没有更好来源时的声明值。
-/// - 本地：没有声明就不写数。猜一个数，第二天就变成判据。
+/// - Cloud: 200K is the reference because the agent client warns that longer context
+///   costs more and its default long-context tier is 200K. Against 1M, reported
+///   occupancy stays near zero and misses where the agent actually compresses; the
+///   same quantity must use the ruler the agent acts on. A provider-reported
+///   `context_window` in `/v1/models` (see `CloudAPIRuntime.parseModels`) wins;
+///   this is only the declared value when no better source exists.
+/// - Local: no declaration means no number; a guess becomes a criterion.
 ///
-/// 用它算的是「digest 替换后离窗口还有多远」，以及报告里的占用比例；
-/// 不拿它当压缩触发器的硬阈值——触发仍看 agent 自己的压缩边界。
+/// It measures remaining window after digest replacement and report occupancy;
+/// it is not a hard compression trigger—the agent's compression boundary decides.
 enum ModelContextWindow {
     static let cloudDeclared = 200_000
 

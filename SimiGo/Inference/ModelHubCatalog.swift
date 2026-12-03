@@ -100,9 +100,9 @@ enum ModelHubCatalog {
         // old one is unloaded before the new one starts.
         let arbitration = ModelArbitration.current
         var out: [[String: Any]] = []
-        // 代称条目排在最前：它不代表某一份权重，只代表「此刻在服务的本地
-        // 模型」。硬件同一时刻只让一个引擎在服务，所以 Agent 配置写死这一个
-        // 名字就够，不必随模型名一起改。
+        // Alias entries come first: an alias names no weight set, only the local
+        // model serving right now. Hardware serves one engine at a time, so the
+        // Agent config hardcodes this one name and never tracks model names.
         var alias: [String: Any] = [
             "id": ModelRouteID.localAlias,
             "object": "model",
@@ -143,26 +143,26 @@ enum ModelHubCatalog {
         return out
     }
 
-    /// 代称解析：`local` → 此刻在服务的本地模型 id。别的名字原样返回。
+    /// Alias resolution: `local` → local model serving now; other names pass through.
     static func resolveAlias(_ id: String) -> String? {
         guard ModelRouteID.normalize(id) == ModelRouteID.localAlias else { return nil }
         return ModelArbitration.current.loaded
     }
 
     enum LocalServe: Sendable, Equatable {
-        /// 已经在服务，可以直接推理。
+        /// Already serving, so it can be inferred on directly.
         case serving(String)
-        /// 在盘上但不在内存：切换已经替你开起来了（一次冷 prefill）。
+        /// On disk but not in memory: the switch is already started (one cold prefill).
         case switching(String)
-        /// 代称但在盘上找不到任何可装载的模型。
+        /// Alias, but no loadable model found on disk.
         case nothingOnDisk
     }
 
-    /// 请求落在一个本地模型上时，让它「现在就能服务」或「已经在装载」。
+    /// When a request lands on a local model, it must serve now or already be loading.
     ///
-    /// 装载是几十秒到几分钟的物理事实，不能拿请求挂着等；但也不该把
-    /// 「POST /v1/simigo/models/load 再轮询」当成客户端的义务——那个门让
-    /// codex 整轮失败。这里由 SimiGo 自己把切换开起来，只把代价讲清楚。
+    /// Loading spans tens of seconds to minutes, so a request must not hang on it;
+    /// but "POST /v1/simigo/models/load then poll" is no client obligation either —
+    /// that gate fails whole codex turns. SimiGo opens the switch and states the cost.
     static func localServe(_ rawID: String) -> LocalServe {
         let id = ModelRouteID.normalize(rawID)
         let arbitration = ModelArbitration.current
@@ -209,11 +209,12 @@ enum ModelHubCatalog {
         defer { lock.unlock() }
         if let cache, now.timeIntervalSince(cache.at) < ttl { return cache.scan }
         let scan = build(roots: roots)
-        // 护栏，不是门（owner 2026-12-02 的路由判据是 id 形状：带 `/` 是本地
-        // org/name，不带就是云端模型名）。操作者自选目录里「深度 1」的模型会得到
-        // 一个裸名 id（`ggufs`、`qwen3-8b-q4`），这种 id 按形状会被读成云端路由：
-        // 面板上点它会去启动 Cloud API 而不是本地引擎。这里只留痕，不动发现结果
-        // ——要不要给这类 id 补命名空间是 owner 的裁定，不该由扫描器悄悄决定。
+        // Guardrail, not a gate: the routing criterion is id shape — an id with `/` is
+        // a local org/name, without it a cloud model name. Models at depth 1 of an
+        // operator-chosen directory get a bare id (`ggufs`, `qwen3-8b-q4`), which by
+        // shape reads as a cloud route: clicking it in the panel starts the Cloud API
+        // instead of the local engine. This only logs; discovery results stay untouched
+        // — whether such ids need a namespace is not the scanner's call to make.
         let bare = scan.found.map(\.id).filter { !$0.contains("/") }
         if !bare.isEmpty {
             RuntimeTraceLogger.shared.trace(
@@ -239,8 +240,8 @@ enum ModelHubCatalog {
         var found: [Found] = []
         var ids = Set<String>()
         var plans: [String: Plan] = [:]
-        /// 走过一次的真实路径：操作者常把模型目录做成软链（权重留在别的卷上），
-        /// 要跟，但只跟一次——否则一个环就能让一次扫描跑到天亮。
+        /// A real path already walked: operators often make the model directory a
+        /// symlink (weights on another volume); follow it once, or a cycle never ends.
         var visited = Set<String>()
 
         func record(
@@ -316,9 +317,9 @@ enum ModelHubCatalog {
                 let name = child.lastPathComponent
                 let values = try? child.resourceValues(forKeys: [.isDirectoryKey])
                 guard values?.isDirectory == true else { continue }
-                // 用本层目录拼路径，不用枚举器给的那个：macOS 会把
-                // `/var/...` 报成 `/private/var/...`，同一个模型因此可能有两
-                // 个写法，id 反查就永远对不上。
+                // Build the path from this level's directory, not the enumerator's:
+                // macOS reports `/var/...` as `/private/var/...`, so one model would
+                // have two spellings and id reverse lookup would never match.
                 let childURL = dir.appendingPathComponent(name, isDirectory: true)
                 if name.hasPrefix("models--") {
                     // A Hugging Face repo, wherever the cache root is nested.

@@ -1,23 +1,23 @@
 import Foundation
 
-/// `project_notes.recorded_at` 的纪元归一。
+/// Normalize `project_notes.recorded_at` to one epoch so timestamps are comparable.
 ///
 /// The column contract is `ESISDatabase.stamp(_:)`: Apple reference seconds
 /// (2001-01-01), written with 17 significant digits so a `Date` round-trips
-/// bit-identically. Nine rows recorded on 2026-11-27 by a session that
-/// hand-rolled its own `INSERT` carry Unix seconds (1970-01-01) instead
-/// (defects FDC884A7 / BFC75162). The ledger is append-only and those rows are
-/// the evidence, so they are never rewritten: every read normalizes them, at
-/// the single row decoder and in the SQL that compares the column.
+/// bit-identically. A writer that hand-rolls its own `INSERT` can put Unix
+/// seconds (1970-01-01) in the same column instead. The ledger is append-only
+/// and those rows are the evidence, so they are never rewritten: every read
+/// normalizes them, at the single row decoder and in the SQL that compares the
+/// column.
 ///
-/// The discriminator is the clock, not a constant: a note cannot legitimately
-/// be recorded far in the future, so a value that outruns `now` by more than a
-/// day is not a reference stamp and gets shifted back. A fixed cutoff would be
-/// simpler and wrong — reference seconds pass 1e9 in 2032-09, from which day
-/// every well-formed row would be silently shifted 31 years into the past.
-/// Reading the rule off the clock keeps it true for rows written after that
-/// date too, and leaves the residual ambiguity where it belongs: 31 years from
-/// now, when the two epochs finally overlap, only these nine legacy rows are
+/// The discriminator is the clock, not a constant: a note cannot legitimately be
+/// recorded far in the future, so a value that outruns `now` by more than a day
+/// is not a reference stamp and gets shifted back. A fixed cutoff would be
+/// simpler and wrong — reference seconds eventually pass the largest Unix second
+/// a fixed cutoff can accept, from which day every well-formed row would be
+/// silently shifted decades into the past. Reading the rule off the clock stays
+/// correct for later rows and leaves the residual ambiguity where it belongs:
+/// when the two epochs overlap, only rows written by that hand-rolled path are
 /// affected, and by then they are history rather than the live head.
 /// Non-numeric values (legacy ISO-8601 rows, which `parseISO8601` still
 /// accepts) are left untouched.

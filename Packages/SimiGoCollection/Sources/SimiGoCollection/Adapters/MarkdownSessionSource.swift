@@ -12,10 +12,10 @@ import Foundation
 ///    here ever materialises the document.
 /// 2. It does not delimit deliberation from the reply. `#### Thinking` is the
 ///    only heading inside an assistant block, and the reply follows the
-///    deliberation inside that same section — measured over the corpus: of 596
-///    rounds, 494 have assistant prose only inside `#### Thinking` and 14 have
-///    prose outside it. A reply therefore cannot be separated from its
-///    reasoning by structure. The adapter keeps the **tail** of the block
+///    deliberation inside that same section — in the corpus almost every round
+///    has assistant prose only inside `#### Thinking`, with only a handful
+///    outside it. A reply therefore cannot be separated from its reasoning by
+///    structure. The adapter keeps the **tail** of the block
 ///    (replies end the block) up to `maxAnswerCharacters`, and says so in a
 ///    diagnostic instead of pretending the boundary was observed.
 ///
@@ -70,9 +70,9 @@ public enum MarkdownSessionSource: SnapshotTranscriptSource {
         var hasher = SHA256()
         var builder = Builder(
             path: path, sessionID: url.deletingPathExtension().lastPathComponent)
-        // 字节缓冲按行切分，每个读块只压缩一次。逐行 `removeSubrange` 会让
-        // 每个 1 MB 块搬移 O(n²) 字节——实测同一份 137 MB 导出要 73 秒；
-        // 进程内扫描 + 每块一次压缩后降到秒级。
+        // Split the byte buffer by line and compress each read block only once.
+        // Per-line `removeSubrange` shifts O(n²) bytes per 1 MB block, so an
+        // in-process scan with one compression per block keeps the cost linear.
         var buffer: [UInt8] = []
         buffer.reserveCapacity(2 << 20)
         while true {

@@ -54,11 +54,10 @@ public struct InformationLoop {
         public var limit: Int
         /// A demand this request has already RENDERED into a model input (the
         /// frozen injection for its occurrence). This resolve must never retire
-        /// it: measured on real zcode traffic 2026-12-02, a tool loop re-sending
-        /// one question resolved a newer demand for the grown chat, retired the
-        /// rendered one as SUPERSEDED, and the answer built from those bytes was
-        /// then refused at settlement. Only a resolution no model ever saw may
-        /// supersede one that was rendered.
+        /// it: a tool loop re-sending one question can resolve a newer demand for
+        /// the grown chat, and retiring the rendered one as SUPERSEDED would make
+        /// the answer built from those bytes fail at settlement. Only a resolution
+        /// no model ever saw may supersede one that was rendered.
         public var retainingDemandID: String?
 
         public init(stateID: String? = nil, sessionID: String? = nil,
@@ -122,7 +121,7 @@ public struct InformationLoop {
         }
     }
 
-    /// Codable for the durable rendering-snapshot row (ADR 2026-11-22): the
+    /// Codable for the durable rendering-snapshot row: the
     /// frozen resolution travels with the frozen block so a warm-loaded replay
     /// settles against the retrieval the prompt was actually built from.
     public struct Resolution: Codable, Equatable, Sendable {
@@ -142,11 +141,11 @@ public struct InformationLoop {
         public let changedSourceIDs: [String]
         /// Compatibility projection for callers that used the previous name.
         public var staleItemIDs: [String] { changedSourceIDs }
-        /// 这些关键词没走索引：trigram 需要 3 个字符，1–2 字的词回落 LIKE 全扫。
-        /// 空数组 = 本次全部关键词都走了索引。它是给人看的路况，不是命中质量。
+        /// Index miss: trigram needs 3 chars; 1–2-char terms use `LIKE` full scan.
+        /// Empty = every keyword is indexed. It reports the query path, not hit quality.
         public let unindexedTerms: [String]
-        /// 0 命中时的机器可读原因；非空结果一律为空。旧快照没有这三个字段，
-        /// 因此保持可选并让解码回退到当前求值给出的读数。
+        /// Machine-readable reason for zero hits; empty whenever results are non-empty.
+        /// Optional so decoding falls back to the reading from the current evaluation.
         public let emptyReason: String?
         public let candidatesExamined: Int?
         public let echoExcluded: Int?
@@ -190,7 +189,7 @@ public struct InformationLoop {
         let staleItemIDs: [String]
         let includeChat: Bool
         let evaluatedAtUTC: String
-        /// 可选：老结果没有这个字段，解码成 nil（不改动既有结果的 digest）。
+        /// Optional: absent field decodes to nil; existing result digest unchanged.
         let unindexedTerms: [String]?
         let emptyReason: String?
         let candidatesExamined: Int?
@@ -278,7 +277,7 @@ public struct InformationLoop {
         var candidatesExamined = 0
         var echoExcluded = 0
 
-        // 秒表只回答「这几秒花在哪个来源上」，不参与任何判据。
+        // The stopwatch only answers which source the seconds went to; it feeds no predicate.
         let phaseClock = DispatchTime.now().uptimeNanoseconds
         func markPhase(_ name: String) {
             guard let phaseObserver else { return }
@@ -316,20 +315,20 @@ public struct InformationLoop {
             }
         }
         let keywords = Self.keywords(in: query)
-        // 本轮问话的指纹：同一条问题已经作为 chat 行落库时，它就是回声，
-        // 不是可注入的外部事实。注入候选按内容哈希与 turn ledger 的
-        // question_sha256 双路剔除，见下方 chat 候选循环。
+        // Fingerprint of this question: once the same question is stored as a chat
+        // row it is an echo, not injectable external fact. Injection candidates are
+        // dropped by content hash and turn ledger `question_sha256`; see chat loop below.
         let questionSHA256 = TurnDigestText.sourceSHA256(query)
         let echoMessageIDs = try database.chatEchoMessageIDs(
             questionSHA256: questionSHA256)
-        // 路况：哪些关键词用不上 trigram 索引（1–2 字）。它只描述这一次查询
-        // 走了哪条路，不进 demand 身份——同一 query 的命中不会因为这条路而变。
+        // Query path: which keywords miss the trigram index (1–2 chars). It records only
+        // this query's path, not demand identity; the same query's hits do not change.
         let unindexedTerms = keywords.filter { !ESISDatabase.isFTSEligible($0) }
         // Every citation below is a line that must mention a keyword, and the
         // case-insensitive Unicode scan that decides it is the most expensive
-        // thing in this function: measured 2026-11-09 on the live space, 38 MB
-        // of chat over 806k lines cost 36 s with it and 0.2 s baselined by the
-        // byte-level skip. The skip folds ASCII only, so it is exact for
+        // thing in this function: a 38 MB chat body over 806k lines costs tens of
+        // seconds with it and a fraction of a second behind the byte-level skip.
+        // The skip folds ASCII only, so it is exact for
         // caseless scripts (CJK, the bulk here) and for ASCII text; the citation
         // itself is still sliced by `citationSnippet`.
         let foldedKeywords = keywords.map { Array($0.utf8).map(Self.foldedASCII) }
@@ -435,12 +434,12 @@ public struct InformationLoop {
             }
         }
 
-        // 已索引事实本体。is_search_indexed 覆盖结算载荷/摘要，以及它们所
-        // 携带的同一份事实正文（见 migration v58）。按来源等级排序时这些
-        // object 条目高于 chat 副本；identity 作用域之外不开放这条读口。
+        // Indexed fact bodies. `is_search_indexed` covers settlement payloads and
+        // their summaries plus the same fact text (migration v58). These objects
+        // rank above chat copies by source tier; closed outside identity scope.
         //
-        // 判断不走这条投影：投影里每一代 brief 都是一条独立对象，多词查询时
-        // 会把现行判断挤出去。判断按 kind 单独取最新一条，见 projectNotesMatchingAny。
+        // Judgments skip this projection: each brief generation is an object, so multi-term
+        // queries evict the current one; fetch per kind, newest (`projectNotesMatchingAny`).
         markPhase("roots")
         try database.projectNotesMatchingAny(terms: keywords, limit: limit)
             .forEach { note in
@@ -468,8 +467,8 @@ public struct InformationLoop {
                         lineText: snippet.text, sourceSHA256: note.objectID),
                                  score: snippet.score)
                 }
-                // 命中的词跨行或落在超长行里时引用窗口取不到，判断本身仍要给
-                // 出去：它是判断，不是可有可无的一条事实。
+                // When a hit spans lines or sits in an overlong line, the quote window cannot be
+                // extracted; the judgment is still emitted: it is a judgment, not an optional fact.
                 if emitted == 0 {
                     let head = note.claim.split(separator: "\n")
                         .first.map(String.init) ?? note.claim
@@ -489,10 +488,10 @@ public struct InformationLoop {
                 guard !demand.excludeItemIDs.contains("object:\(row.objectID)")
                 else { return }
                 candidatesExamined += 1
-                // 项目判断（brief / contract / status …）也在这条投影里。它必须
-                // 被当成判断引用：kind 说明这是判断而不是普通事实，locator 给
-                // note_id 让人能 --open 回原文；已经被后来判断取代的那条不删，
-                // 但标成 note-superseded，免得一段作废的判断被当成现值。
+                // Project judgments (brief / contract / status …) are in this projection. They must
+                // be cited as judgments: `kind` marks a judgment, not a plain fact; `locator`
+                // gives `note_id` for `--open` back to the source; a superseded judgment is kept
+                // but marked `note-superseded`, so a void judgment is not read as the current value.
                 let noteKind = row.noteKind.map {
                     $0.split(separator: "@").first.map(String.init) ?? $0
                 }
@@ -502,9 +501,9 @@ public struct InformationLoop {
                 let itemLocator = row.noteID.map {
                     "note:\(noteKind ?? "note"):\($0)"
                 } ?? "object:\(row.objectID)"
-                // 切行不是热点：实测 1.2k–1.5k 条候选（15 MB）的字素簇切行只占
-                // ~0.1 s；同一个查询 9 s 里 8.9 s 是 SQL（见 v63 索引）。
-                // 字节切行的改写试过，反而慢 0.9 s（多一次整段拷贝），已撤回。
+                // Line splitting is not the bottleneck: splitting 1.2k–1.5k candidates (15 MB) into
+                // grapheme clusters costs ~0.1 s, while SQL accounts for 8.9 s of a 9 s query.
+                // Byte-wise splitting adds a full copy and is slower, so grapheme splitting stays.
                 let lines = row.content.split(
                     separator: "\n", omittingEmptySubsequences: false)
                 let hits = Self.lineHits(
@@ -553,11 +552,11 @@ public struct InformationLoop {
                 try Self.checkCancellation()
                 guard !demand.excludeItemIDs.contains(row.itemID) else { return }
                 candidatesExamined += 1
-                // 回声排除：本轮的提问自身已落成一条 chat；同题面的历史
-                // 副本（同内容哈希）与同 request 的 ledger 行都不是事实。
-                // 有本轮 session 时只排本 session 的同题面行——换一个 session
-                // 检索旧会话的同题面记录仍是合法资料；owner 全域检索（无
-                // session）才按题面全局排。
+                // Echo exclusion: this turn's question is already stored as a chat row; copies of the
+                // same question (same content hash) and ledger rows for the same request are not facts.
+                // With a current session, only same-question rows in this session are excluded—another
+                // session's records of the same question remain valid material; only owner-wide search
+                // (no session) excludes the question globally.
                 let isEcho = row.contentSHA256 == questionSHA256
                     || echoMessageIDs.contains(row.messageID)
                 if isEcho,
@@ -574,10 +573,10 @@ public struct InformationLoop {
                     throw ESISDatabase.DatabaseError.sourceChangedWhileBeingRead(
                         path: row.itemID)
                 }
-                // 只切命中的行（owner 2026-12-03）。此前先 `split` 出全部行再
-                // 逐行扫：实测真实候选 42.5 MB / 121 万行，切行本身 1.17 s，
-                // 而命中的只有 3%。行边界是 ASCII '\n'，边界处切字节永远是
-                // 合法 UTF-8，所以命中行可以事后只切那一段。
+                // Only matching lines are split. Splitting all candidates costs 1.17 s for 42.5 MB /
+                // 1.21M lines while only 3% match, so splitting is deferred to the matched lines.
+                // Line boundaries are ASCII '\n', and a cut at a boundary is always valid UTF-8,
+                // so a matched line can be split afterwards without re-scanning the whole buffer.
                 for (lineNo, line, byteHit) in Self.hitLines(
                     body: row.content, foldedKeywords: foldedKeywords,
                     buckets: firstByteBuckets) {
@@ -678,9 +677,9 @@ public struct InformationLoop {
         // a delimiter grammar. The stream digests below are independently
         // length-prefixed, so a newline or separator inside a path/session ID
         // cannot repartition two different source inventories into the same basis.
-        // 已索引事实对象（is_search_indexed）不进 basis：它是结算/聊天/文件
-        // 这些已计入来源的派生投影，把它折进身份会让「一次纯检索侧改动」
-        // 本身改变 demand 哈希（L65：结算写入后精确重复不再可复用）。
+        // Indexed fact objects (`is_search_indexed`) do not enter the basis: they are derived
+        // projections of counted sources; folding them into identity would let a retrieval-only
+        // change alter the demand hash and break exact-repeat reuse after a settlement write.
         let chatScopeMode: String
         if !demand.includeChat {
             chatScopeMode = "disabled"
@@ -691,11 +690,10 @@ public struct InformationLoop {
         }
         let canonicalObject: [String: Any] = [
             "schema": "simigo.information-demand/basis-v9",
-            // 求值器身份也是 basis。v3 结果格式上线时没动 basis，旧行（v2 载荷）
-            // 与同一 id 的新求值对不上，`cachedResolution` 每次只能判「缓存与
-            // 当前求值不一致」——那一窗每一轮都降级、永远拿不到上下文，旧包
-            // 上更直接是 503。把 result/ranking 两个版本折进 id 之后，算法一
-            // 变就是新 id，旧行自然不再被读到，不需要谁来判它「过期」。
+            // Evaluator identity is part of the basis. Folding the `result`/`ranking` versions into
+            // the id makes any algorithm change a new id, so rows with the old id are never read
+            // and need no explicit expiry. Otherwise `cachedResolution` sees cache and current
+            // evaluation disagree, degrades every turn in that window, and never obtains context.
             "evaluator": [
                 "result": Self.resultSchema,
                 "ranking": Self.rankingSchema,
@@ -1039,8 +1037,8 @@ public struct InformationLoop {
     /// The unanswered case is the tool loop: each continuation leg commits its
     /// question and narration without settling. If those rows re-entered the
     /// demand's own retrieval, every leg's candidate would drift, the frozen
-    /// block would refresh, and the KV prefix would cold-prefill (measured
-    /// accept11: frozenRefresh=1 per leg, commonPrefix 681B, ttft 2.4-3.1s).
+    /// block would refresh and the KV prefix would cold-prefill — one frozen
+    /// refresh per leg, a sub-kilobyte common prefix, and seconds of TTFT.
     /// Excluding the self-reference keeps the candidate byte-stable across legs
     /// while the reuse gate still reads the current demand (#7 freshness).
     public func answerReuseExclusions(sessionID: String, query: String) throws -> Set<String> {
@@ -1076,8 +1074,8 @@ public struct InformationLoop {
         for row in try database.chatIndexRows(sessionIDs: [sessionID]) {
             excluded.insert(row.itemID)
         }
-        // 这些消息的正文在检索投影里也是一条 object 候选；只排 chat 行会让
-        // 同一段回答换一个身份（object:）重新注入。
+        // The body of these messages is also an object candidate in the retrieval
+        // projection, so dropping only chat rows re-injects the same answer as object:.
         for objectID in try database.chatContentObjectIDs() {
             excluded.insert("object:\(objectID)")
         }
@@ -1172,12 +1170,11 @@ public struct InformationLoop {
     /// The question carried inside an agent request.
     ///
     /// Agent clients prepend their own envelope to the user turn — skills list,
-    /// memory index, date — inside tagged blocks. Measured 2026-10-29 on a real
-    /// managed request: the trailing user message was 16,276 bytes, the actual
-    /// question was its last line, and term extraction read the envelope's first
-    /// 12 tokens ("system", "reminder", "following", "skills", …). The top-30
-    /// hits were greeting settlements and LUA sources; the question's own
-    /// subject never contributed a term. The envelope is not information: it
+    /// memory index, date — inside tagged blocks. A real managed request carries
+    /// a trailing user message of 16k+ bytes whose actual question is its last
+    /// line; term extraction off the front reads the envelope's opening tokens
+    /// ("system", "reminder", "following", "skills", …) and the question's own
+    /// subject never contributes a term. The envelope is not information: it
     /// repeats on every turn of every session.
     ///
     /// Removal is by block, not by position, so a client that appends its
@@ -1224,9 +1221,9 @@ public struct InformationLoop {
     /// expanded into overlapping bigrams. Ranking uses the number of distinct
     /// terms a line contains, which stays deterministic for settlement.
     ///
-    /// The question sits at the END of a client envelope (measured 2026-10-29:
-    /// a 16,276-byte user turn, the question on its last line), so terms are
-    /// taken from the tail first. A wrapper that survives `retrievalQuery` then
+    /// The question sits at the END of a client envelope (a 16k+ byte user turn
+    /// with the question on its last line), so terms are taken from the tail
+    /// first. A wrapper that survives `retrievalQuery` then
     /// cannot own the term list. Ordering only decides which terms survive the
     /// limit — the canonical demand string sorts them, so settlement stays
     /// deterministic.
@@ -1244,11 +1241,10 @@ public struct InformationLoop {
         }
         // Terms break on punctuation, except the three separators that make a
         // written identifier one word: `ES-IS`, `PAPER_V1`, `a/b`. Splitting on
-        // them used to turn `ES-IS` into `es` and `is`, and `is` matched most
-        // English in the space — a six-term demand over the live space dragged
-        // 38.8 MB of chat into the line scan and cost 12.7 s, with 130k lines
-        // reaching the snippet builder (measured 2026-11-10). The same term set
-        // over the same query keeps 7.0 MB.
+        // them yields fragments like `es` and `is`, and `is` matches most English
+        // in the space — a six-term demand then drags tens of megabytes of chat
+        // into the line scan and hundreds of thousands of lines into the snippet
+        // builder, while the same term set over the same query stays under 10 MB.
         var separators = CharacterSet.whitespacesAndNewlines
         separators.formUnion(.punctuationCharacters)
         separators.remove(charactersIn: "-_/")
@@ -1260,9 +1256,9 @@ public struct InformationLoop {
             if part.unicodeScalars.allSatisfy({ $0.isASCII }) || chars.count <= 2 {
                 if chars.count >= 2, accept(part) { identifiers.append(part) }
             } else {
-                // 长中文提问从尾部倒序取词，2 字滑窗很容易把 12 个额度占满，
-                // 把 "Item 007 segment" 这样的标识符挤出去（L65 实测：整句
-                // 问话里事实条目进不了候选）。标识符/英文词先占额度，滑窗兜底。
+                // A long Chinese query is scanned from the tail with a 2-char sliding window,
+                // which alone fills all 12 slots and evicts identifiers such as "Item 007
+                // segment"; identifiers and English words claim slots first, window fills rest.
                 if accept(part) { bigrams.append(part) }
                 var start = 0
                 while start + 2 <= chars.count,
@@ -1280,17 +1276,17 @@ public struct InformationLoop {
         return Array(out.prefix(limit))
     }
 
-    /// 事实正文优先于结算结论，结论优先于会话摘要。否定性结算及其
-    /// v58 事实正文投影排在肯定性事实之后，但**仍在** turn/chat 之上：
-    /// 「确实没有」本身是权威结论，把它压到会话回声之下会让正确答案
-    /// 沉底——那是本条要治的病，不是治法。
+    /// Fact bodies rank above settlement conclusions, conclusions above chat
+    /// summaries. Negative settlements and their fact-body projections rank after
+    /// positive facts but still above turn/chat: "it is indeed absent" is an
+    /// authoritative conclusion, and sinking it below chat echo hides the answer.
     private static func sourceTier(_ item: Item) -> Int {
         if (item.kind == "settlement" || item.kind == "object"),
            isNegativeFinding(item.lineText) {
             return 2
         }
         switch item.kind {
-        // 判断是「这个项目已经定下的事」，排在任何一条原始事实之前。
+        // A settled project decision ranks ahead of every raw fact.
         case "note", "note-superseded": return -1
         case "object", "file": return 0
         case "settlement": return 1
@@ -1312,11 +1308,11 @@ public struct InformationLoop {
         storedRankingSchema != Self.rankingSchema || stored == evaluated
     }
 
-    /// 0 命中的可解释原因。空字符串表示有命中（或没有失败）。
-    /// - no_query_terms：查询没有留下可用词。
-    /// - all_candidates_were_echoes：命中的候选全部是本轮提问自身的 chat 回声。
-    /// - no_index：作用域里没有任何可检索来源/候选。
-    /// - below_score_threshold：有候选，但没有一行通过引用窗口（分数不足）。
+    /// Explainable cause of a zero-hit result; empty means hits (or no failure).
+    /// - no_query_terms: the query left no usable terms.
+    /// - all_candidates_were_echoes: every hit is a chat echo of this turn's query.
+    /// - no_index: the scope holds no searchable source or candidate.
+    /// - below_score_threshold: candidates exist but none clears the citation window.
     static func emptyReason(
         hits: [Item], keywords: [String], candidates: Int, echoExcluded: Int
     ) -> String? {
@@ -1339,8 +1335,8 @@ public struct InformationLoop {
 
     /// Byte offset of the earliest position where any keyword can match, or nil
     /// when the line mentions none. This is the only scan a line pays before the
-    /// citation is built: 806k chat lines over 38 MB cost 0.9 s here and 36 s
-    /// when the same question is asked of ICU per line (measured 2026-11-09).
+    /// citation is built: 806k chat lines over 38 MB cost under a second here
+    /// and tens of seconds when the same question is asked of ICU per line.
     ///
     /// Boundary: this folds ASCII case and nothing else. A non-ASCII character
     /// that case-folds onto an ASCII letter (Kelvin sign onto `k`, long s onto
@@ -1391,9 +1387,9 @@ public struct InformationLoop {
     /// Why this is not just the generic overload: `bytes[i]` on a generic
     /// `RandomAccessCollection` is a `subscript.read` accessor dispatched through
     /// the protocol witness table, and that accessor allocates a yield buffer per
-    /// element. Sampled 2026-12-02 with a settled-file basis of 40 MB: `resolve`
-    /// cost 19.7 s per turn, `resolve` retried to ~39 s, and the profile was
-    /// dominated by `_xzm_xzone_malloc_tiny` / `_xzm_free_main` under
+    /// element. With a settled-file basis of 40 MB, `resolve` costs ~20 s per turn
+    /// and ~40 s on retry, with the profile dominated by
+    /// `_xzm_xzone_malloc_tiny` / `_xzm_free_main` under
     /// `Collection.subscript.read`. The byte semantics below are identical to the
     /// generic form — same folding, same earliest-offset rule, same nil on miss.
     private static func firstMatch(
@@ -1425,12 +1421,12 @@ public struct InformationLoop {
         return best
     }
 
-    /// 只切命中的行：行边界从一次二进制走查里取得，未命中的行不产生 Substring。
+    /// Slices only hit lines from one binary pass; misses produce no Substring.
     ///
-    /// `lineHits` 要求调用方先 `split` 出全部行——实测真实候选 42.5 MB /
-    /// 121 万行时，切行 1.17 s，命中 3%。行边界是 ASCII '\n'，边界处切字节
-    /// 永远是合法 UTF-8，所以只切命中那几段就够了。编号与 `split` 口径一致
-    /// （空行也占号），命中位置同样是行内最早的匹配。
+    /// `lineHits` requires the caller to `split` all lines first: on a 42.5 MB /
+    /// 1.21M-line candidate, splitting takes 1.17 s while 3% of lines hit. Line
+    /// boundaries are ASCII '\n', so a byte cut is always valid UTF-8 and only hit
+    /// spans need slicing; numbering matches `split` and hits are the earliest match.
     static func hitLines(
         body: String, foldedKeywords: [[UInt8]], buckets: [[Int]]
     ) -> [(lineNo: Int, line: Substring, hit: Int)] {
@@ -1439,21 +1435,21 @@ public struct InformationLoop {
         body.utf8.withContiguousStorageIfAvailable { buffer in
             guard let base = buffer.baseAddress else { return }
             let n = buffer.count
-            // 第一遍：行尾字节偏移（不含 '\n'）。
+            // First pass: byte offset of each line end, excluding '\n'.
             var ends: [Int] = []
             ends.reserveCapacity(n / 40 + 1)
             var i = 0
             while i < n {
-                // `\r\n` 是 Swift 的一个 Character，`split(separator: "\n")`
-                // 不会在它中间断开（InformationLoopTests 的 CRLF 用例钉住
-                // 了这一点）。行边界只认前面不是 '\r' 的 '\n'。
+                // `\r\n` is a single Character in Swift, so `split(separator: "\n")` never
+                // breaks inside it; a line boundary is a '\n' whose preceding byte is not
+                // '\r'.
                 if base[i] == 10, i == 0 || base[i - 1] != 13 {
                     ends.append(i)
                 }
                 i += 1
             }
             ends.append(n)
-            // 第二遍：每行第一次命中就停，只切这一行。
+            // Second pass: stop at each line's first hit and slice only that line.
             var lineStart = 0
             for (lineIdx, lineEnd) in ends.enumerated() {
                 var hit: Int? = nil
@@ -1488,8 +1484,8 @@ public struct InformationLoop {
     }
 
     /// One byte walk over the whole body replaces a `firstMatch` call per line.
-    /// Measured on the live space: 786k candidate lines, only 1.2% mention any
-    /// keyword — the other 98.8% should pay nothing. Line byte ranges come from
+    /// On the live space only ~1% of candidate lines mention any keyword; the
+    /// other 99% must pay nothing. Line byte ranges come from
     /// the same `split` output the citation loop iterates, so CRLF grapheme
     /// clusters (which `split(separator: "\n")` keeps inside a line) and empty
     /// lines keep their exact numbering. A keyword that would cross a line
@@ -1559,9 +1555,8 @@ public struct InformationLoop {
     /// A citation must contain the match that justified it, so scoring and the
     /// quoted text come from the same bounded window: the snippet is centred on
     /// the first keyword occurrence and every counted keyword is visible in it.
-    /// Measured 2026-10-30: matching the whole 2,447-character rollout line and
-    /// quoting its 240-character prefix injected text that never contained the
-    /// query term at all.
+    /// Matching a whole 2,400-character rollout line and quoting its 240-character
+    /// prefix would inject text that never contains the query term at all.
     private static func citationSnippet(
         in line: Substring, folded: [[UInt8]], maxLength: Int = 240,
         byteHit: Int? = nil
@@ -1596,12 +1591,12 @@ public struct InformationLoop {
         return (snippet, Self.keywordScore(Substring(snippet), folded: folded))
     }
 
-    /// 关键词命中数：在折叠字节上数，不再问 ICU。
+    /// Keyword hit count: counted on folded bytes without consulting ICU.
     ///
-    /// `localizedCaseInsensitiveContains` 在 405 行 / 2.25 MB 上实测 360 ms，
-    /// 同一段折叠字节扫描只要 7 ms（慢 51 倍）；引用窗口本来就 ≤240 字，切成
-    /// 字节是零头。ASCII 大小写与 ICU 等价；非 ASCII 按字节相等——中文没有
-    /// 大小写，ICU 那层在这里不带来任何额外命中。
+    /// `localizedCaseInsensitiveContains` takes 360 ms over 405 lines / 2.25 MB;
+    /// the same folded-byte scan takes 7 ms (51x faster). The citation window is
+    /// ≤240 characters, so byte slicing is negligible; ASCII folding matches ICU,
+    /// and non-ASCII compares by bytes — Chinese has no case for ICU to fold.
     static func keywordScore(_ text: Substring, folded: [[UInt8]]) -> Int {
         guard !folded.isEmpty else { return 0 }
         let bytes = Array(text.utf8)

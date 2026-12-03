@@ -672,9 +672,9 @@ extension ESISDatabase {
         }
     }
 
-    /// The single read口 for topic identity: `topic_chains` **is** the genesis
+    /// The single read path for topic identity: `topic_chains` **is** the genesis.
     /// (its paragraph is content-addressed and its triggers refuse UPDATE/DELETE).
-    /// Owner 2026-12-03: 话题链收到 genesis —— 不再有第二张 genesis 表。
+    /// Topic chains receive genesis directly; no second genesis table exists.
     public func topicGenesis(topicID: String) throws -> TopicGenesis? {
         let stmt = try prepare("""
         SELECT topic_id, scope, client_identity_id, genesis_key, title,
@@ -697,8 +697,8 @@ extension ESISDatabase {
             definingParagraphObjectID: objectID)
     }
 
-    /// 同一 genesis 段落在同一身份下只建一次话题。分派器先查这里，再决定是否
-    /// `beginTopic`，避免"同段落不同首问"把整次发布撞成 genesis 冲突。
+    /// A genesis paragraph creates one topic per identity. The dispatcher checks here
+    /// before `beginTopic`, so a new first question cannot cause a genesis conflict.
     public func topicGenesisID(
         scope: String = ESISDatabase.ownerNamespace,
         clientIdentityID: String,

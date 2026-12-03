@@ -71,8 +71,8 @@ struct SettingsGapLine: View {
                 Button("开始") { onStart() }
             }
         }
-        // 时间那几格如果只剩导入批次，点「开始」也补不出来：它们的时刻在源
-        // 导出里，不在库里的任何一列。说出来，比让人反复点一次要好。
+        // "Start" cannot fill time cells that only the import batch carries — their
+        // timestamps live in the source export, not in a stored column; report the gap.
         if let gaps, gaps.times > 0, SourceTimeExport.directory == nil {
             Text("其中 \(gaps.times) 轮时间要 AI Studio／深寻的导出目录：先「信息采集…」选一次。")
                 .font(.caption2)

@@ -1,17 +1,22 @@
 import Foundation
 
-/// 工具腿的机械摘要（v2）：分段、分类、选段、带引用坐标渲染。
+/// Mechanical digest for tool legs: segment, classify, select, render with
+/// citation coordinates.
 ///
-/// 目标不是「用更少的字表达同样的意思」，而是「用更少的字保住同样的决定」。
-/// 一条工具腿能承载的事实是封闭的五类：状态、错误、规模、位置、结论。
-/// 闭集可以枚举，所以这里不需要通用文本压缩器，也不需要任何模型调用。
+/// The goal is not to say the same thing in fewer words but to preserve the same
+/// decisions in fewer words. A tool leg can carry a closed set of five facts:
+/// status, error, scale, location, conclusion. A closed set can be enumerated,
+/// so no general-purpose text compressor and no model call is needed here.
 ///
-/// 三条不变式由测试守着：
-/// 1. 纯函数——同一输入恒得同一输出（排序不依赖哈希遍历序）；
-/// 2. 幂等——对摘要再摘要得自身；
-/// 3. 引用可对账——每行坐标都落在原文行号内，且正文是原文该行的片段。
+/// Three invariants are held by tests:
+/// 1. Pure — the same input always yields the same output, and ordering never
+///    depends on hash traversal order.
+/// 2. Idempotent — digesting a digest returns it unchanged.
+/// 3. Citations reconcile — every line coordinate falls inside the source's line
+///    range and the body is a fragment of that source line.
 ///
-/// 认不出的形状退回「头 900 / 尾 240」：那是兜底，不是默认。
+/// An unrecognised shape falls back to head 900 / tail 240; that is the safety
+/// net, not the default.
 public enum MechanicalDigest {
     public static let version = 2
     static let totalBudget = 1200
@@ -38,17 +43,17 @@ public enum MechanicalDigest {
         var merged = false
     }
 
-    // MARK: - 入口
+    // MARK: - Entry
 
     public static func toolDigest(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        // 幂等：已经是摘要就原样返回，不再折第二遍。
+        // Idempotent: an existing digest is returned as is, never folded twice.
         guard !trimmed.hasPrefix("[leg ") else { return trimmed }
 
         let lines = trimmed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let fallback = headTailDigest(trimmed)
-        // 短腿恒等：省下的字节抵不过一次改写。
+        // Short legs are identity: the bytes saved do not pay for a rewrite.
         guard lines.count >= minLines, trimmed.count > fallback.count else {
             return trimmed.count > fallback.count ? fallback : trimmed
         }
@@ -66,7 +71,8 @@ public enum MechanicalDigest {
                 : shorter(digest, than: trimmed, fallback: fallback)
         case .code:
             let digest = codeDigest(lines, bytes: trimmed.utf8.count)
-            // 一段没有结构行的代码片段，给结构表等于给空表：退回头尾。
+            // A code fragment with no structural lines would yield an empty
+            // structure table, so fall back to head/tail.
             return digest.isEmpty ? fallback
                 : shorter(digest, than: trimmed, fallback: fallback)
         case .log, .prose: break
@@ -83,7 +89,9 @@ public enum MechanicalDigest {
                             count: end - index + 1, kind: classify(lines[index])))
             index = end + 1
         }
-        // 非连续的同模板合并进第一次出现的位置：后出现的只计数，不再占行。
+        // Non-contiguous runs of the same template fold into the first
+        // occurrence; later ones only add to its count instead of taking a
+        // line.
         var firstByTemplate: [String: Int] = [:]
         for i in runs.indices {
             if let first = firstByTemplate[runs[i].template] {
@@ -95,13 +103,16 @@ public enum MechanicalDigest {
         }
 
         let meaningful = runs.indices.filter { !runs[$0].merged && runs[$0].kind != .noise }
-        // 允许为空：只有进度输出的腿，不该占掉前缀里的一千字。
+        // Emptiness is allowed: a leg of progress output alone should not
+        // consume a thousand characters of the prefix.
         guard !meaningful.isEmpty else {
             return "[leg v\(version) lines=\(lines.count) bytes=\(trimmed.utf8.count)] 无结论（仅进度输出）"
         }
-        // 分段抽取只对「日志形状」成立：重复、括号前缀、行首 path:line 是三条
-        // 可测的形状证据。散文（文档、ADR、说明）没有这三样，走头尾兜底——
-        // 把一篇文档压成几行「完成/通过」是误导，不是压缩。
+        // Segmentation applies only to log-shaped legs, where repetition,
+        // bracket prefixes and leading path:line are measurable shape evidence.
+        // Prose (documents, ADRs, explanations) has none of the three and takes
+        // the head/tail fallback: compressing a document into a few
+        // "done/passed" lines misleads rather than compresses.
         guard logShaped(runs: runs, lines: lines) else { return fallback }
 
         var picked = Set<Int>()
@@ -116,10 +127,11 @@ public enum MechanicalDigest {
         take(.conclusion, 3)
         take(.evidence, 6)
         take(.citation, 3)
-        // 这条腿干的是什么：先给一行上下文。
+        // What this leg did: one line of context first.
         if let first = meaningful.first { picked.insert(first) }
-        // 纯重复输出（目录列表、构建流水）没有结论也没有证据：
-        // 取出现次数最多的几类行，替模型说清「这条腿吐了什么」。
+        // Pure repetition (directory listings, build streams) carries neither a
+        // conclusion nor evidence: keep the most frequent line shapes so the
+        // model can still tell what the leg emitted.
         if picked.count < 3 {
             let byCount = meaningful.sorted { lhs, rhs in
                 if runs[lhs].count != runs[rhs].count { return runs[lhs].count > runs[rhs].count }
@@ -160,11 +172,13 @@ public enum MechanicalDigest {
         if rendered.count > totalBudget {
             rendered = String(rendered.prefix(totalBudget)) + "…"
         }
-        // 折不动就不折。
+        // If it will not fold, do not fold.
         return shorter(rendered, than: trimmed, fallback: fallback)
     }
 
-    /// 三条专用抽取共用的收口：比原文短才用；否则退回头尾；头尾也不划算就原样。
+    /// Shared closing for the three specialised extractions: use it only when
+    /// shorter than the source, otherwise fall back to head/tail, and keep the
+    /// source verbatim when even that does not pay.
     static func shorter(_ candidate: String, than text: String, fallback: String) -> String {
         if candidate.count < text.count { return candidate }
         return fallback.count < text.count ? fallback : text
@@ -172,9 +186,10 @@ public enum MechanicalDigest {
 
     enum Shape { case code, search, diff, markdown, log, prose }
 
-    /// 形状判定只数可测的特征，不看内容像什么：
-    /// diff 看 `@@` 与 `+++`；search 看行首 `path:line:`；code 看行号前缀；
-    /// log 看重复/括号前缀/行首 path:line；其余按散文处理。
+    /// Shape detection counts measurable features only, never what the content
+    /// resembles: diff by `@@` and `+++`, search by leading `path:line:`, code by
+    /// a line-number prefix, log by repetition, bracket prefixes or leading
+    /// path:line. Everything else is treated as prose.
     static func shape(_ lines: [String]) -> Shape {
         let nonEmpty = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         guard !nonEmpty.isEmpty else { return .prose }
@@ -189,11 +204,13 @@ public enum MechanicalDigest {
         }
         if hunks >= 3 || (hunks >= 1 && fileHeaders >= 2) { return .diff }
         if hits >= 5, hits * 10 >= nonEmpty.count * 3 { return .search }
-        // 文档先于代码判定：带行号的 Markdown 也满足「编号行 ≥ 8」，
-        // 但它的价值在目录，不在声明行。
+        // Documents are tested before code: numbered Markdown also satisfies
+        // "numbered lines >= 8", but its value is the table of contents, not the
+        // declaration lines.
         if headings >= 4 { return .markdown }
-        // 行号带缺口也常见（读文件工具只给命中行编号），所以只要求数量，
-        // 不要求比例；没有结构行时 codeDigest 会返回空、退回兜底。
+        // Gaps in line numbers are normal because read tools number only the
+        // matched lines, so only the count is required, not a ratio. With no
+        // structural line, `codeDigest` returns empty and the fallback applies.
         if numbered >= 8 { return .code }
         return .log
     }
@@ -203,7 +220,7 @@ public enum MechanicalDigest {
         return line
     }
 
-    /// `#`/`##` 标题。`#include`、`#import` 与 `#!/` 不算。
+    /// A `#`/`##` heading. `#include`, `#import` and `#!/` do not count.
     static func isHeading(_ body: String) -> Bool {
         let s = body.trimmingCharacters(in: .whitespaces)
         guard s.hasPrefix("#") else { return false }
@@ -216,11 +233,12 @@ public enum MechanicalDigest {
         return next == " " || next == "#"
     }
 
-    // MARK: - 渲染
+    // MARK: - Rendering
 
-    // MARK: 形状专用抽取
+    // MARK: Shape-specific extraction
 
-    /// 读文件：只留结构行（断言/类型/函数/标题），行号取原文里那个，不是数组序号。
+    /// Read-file legs: keep structural lines only (assertions, types, functions,
+    /// headings), with the source's own line numbers rather than array indices.
     static func codeDigest(_ lines: [String], bytes: Int) -> String {
         var decls: [(Int, String)] = []
         var maxNumber = 0
@@ -239,18 +257,18 @@ public enum MechanicalDigest {
         var out = header(lineCount: lines.count, bytes: bytes)
         let span = numbered > 0 ? "行号 1-\(maxNumber)，" : ""
         out += "\n[规模] \(span)\(decls.count) 条结构行"
-        // 结构行太少说明这是一段函数体/窗口切片：给两端定个位，
-        // 否则摘要里只剩「这里没有声明」。
+        // Too few structural lines means a function body or window slice: pin
+        // both ends, otherwise the digest says only "no declarations here".
         if decls.count <= 2 {
             let filled = lines.indices.filter {
                 !body(of: lines[$0]).trimmingCharacters(in: .whitespaces).isEmpty
             }
             for i in [filled.first, filled.last].compactMap({ $0 }) where i >= 0 {
                 let text = body(of: lines[i]).trimmingCharacters(in: .whitespaces)
-                // 纯标签（`</system-reminder>` 这类）不定位任何东西。
+                // Pure tags such as `</system-reminder>` locate nothing.
                 guard !text.isEmpty, !(text.hasPrefix("<") && text.hasSuffix(">")) else { continue }
                 let n = number(at: i, in: lines)
-                // 已经在声明表里的行不再重复一次。
+                // Lines already in the declaration table are not repeated.
                 guard !decls.contains(where: { $0.0 == n }) else { continue }
                 out += "\n[边界 L\(n)] \(cap(text))"
             }
@@ -266,7 +284,8 @@ public enum MechanicalDigest {
         return out
     }
 
-    /// 文档：目录 + 每节第一行实质内容。标题是作者写下的结构，不是猜的。
+    /// Documents: table of contents plus the first substantive line of each
+    /// section. Headings are structure the author wrote, not a guess.
     static func markdownDigest(_ lines: [String], bytes: Int) -> String {
         let budget = 2600
         var out = header(lineCount: lines.count, bytes: bytes)
@@ -297,12 +316,14 @@ public enum MechanicalDigest {
         return out + "\n[规模] \(sections) 个标题"
     }
 
-    /// 行号取原文那个；没有编号就用数组序号（= 读者能数的行）。
+    /// Use the source's line number when present, otherwise the array index,
+    /// which is the line a reader can count to.
     static func number(at index: Int, in lines: [String]) -> Int {
         splitLineNumber(lines[index])?.0 ?? (index + 1)
     }
 
-    /// 搜索命中：逐条保留原行（`path:line: 正文`），每文件最多两条，先给规模。
+    /// Search hits: keep the original `path:line: body` lines, at most two per
+    /// file, with the scale stated first.
     static func searchDigest(_ lines: [String], bytes: Int) -> String {
         var hits: [(at: Int, path: String, line: Int, raw: String)] = []
         var order: [String] = []
@@ -327,7 +348,8 @@ public enum MechanicalDigest {
         return out
     }
 
-    /// diff：规模（增删、hunk 数）＋文件标记＋每个 hunk 的头部，不贴正文。
+    /// Diff: scale (additions, deletions, hunk count), file markers and each
+    /// hunk header; the bodies are not pasted.
     static func diffDigest(_ lines: [String], bytes: Int) -> String {
         var added = 0
         var removed = 0
@@ -359,7 +381,8 @@ public enum MechanicalDigest {
         "[leg v\(version) lines=\(lineCount) bytes=\(bytes)]"
     }
 
-    /// `path:line:正文`（grep -n / ripgrep）。路径必须像路径，行号必须是数字。
+    /// `path:line:body` as printed by grep -n or ripgrep. The path must look like
+    /// a path and the line number must be numeric.
     static func searchHit(_ line: String) -> (path: String, line: Int)? {
         let parts = line.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
         guard parts.count == 3, let number = Int(parts[1]), number > 0 else { return nil }
@@ -369,7 +392,8 @@ public enum MechanicalDigest {
         return (path, number)
     }
 
-    /// 行首 `123<tab>` / `123: ` / `123| ` 的行号前缀。时间戳 `12:30` 不会命中。
+    /// A leading line-number prefix of `123<tab>`, `123: ` or `123| `. A
+    /// timestamp such as `12:30` does not match.
     static func splitLineNumber(_ line: String) -> (Int, String)? {
         var i = line.startIndex
         while i < line.endIndex, line[i] == " " { i = line.index(after: i) }
@@ -387,7 +411,8 @@ public enum MechanicalDigest {
             guard next < line.endIndex, line[next] == " " else { return nil }
         }
         guard let number = Int(line[i..<j]), number > 0 else { return nil }
-        // 保留缩进：结构行判定要用它，`let`/`var` 只有顶格才算结构。
+        // Indentation is preserved because structural detection needs it:
+        // `let`/`var` count only at column zero.
         var rest = String(line[line.index(after: j)...])
         if separator == ":", rest.hasPrefix(" ") { rest.removeFirst() }
         return (number, rest)
@@ -401,11 +426,13 @@ public enum MechanicalDigest {
         "module ", "namespace ", "package ", "fn ",
         "func(", "sub ", "property ", "case ",
     ]
-    /// 顶格才算结构的弱声明：函数体里到处是它们。
+    /// Weak declarations that count only at column zero; function bodies are
+    /// full of them.
     static let weakDeclarationPrefixes = ["let ", "var ", "const "]
 
-    /// 结构行：Markdown 标题，或缩进 ≤4 的声明行。缩进深的不算——
-    /// 函数体里的赋值不该出现在结构表里。
+    /// A structural line is a Markdown heading or a declaration indented at most
+    /// four spaces. Deeper indentation does not count: assignments inside a
+    /// function body do not belong in a structure table.
     static func isDeclaration(_ body: String) -> Bool {
         let trimmed = body.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, trimmed.count > 2 else { return false }
@@ -429,7 +456,7 @@ public enum MechanicalDigest {
         return out
     }
 
-    /// 行内超长按词边界裁，不切在标识符中间。
+    /// Over-long lines are cut at word boundaries, never inside an identifier.
     static func cap(_ text: String) -> String {
         guard text.count > lineCap else { return text }
         let cut = text.index(text.startIndex, offsetBy: lineCap)
@@ -447,11 +474,13 @@ public enum MechanicalDigest {
             + String(text.prefix(headChars)) + "\n…\n" + String(text.suffix(tailChars))
     }
 
-    // MARK: - 分类
+    // MARK: - Classification
 
     static func logShaped(runs: [Run], lines: [String]) -> Bool {
         let active = runs.filter { !$0.merged }
-        // 用连续跨度而不是累计次数：合并只让 count 变大，跨过 6 不代表有重复。
+        // Use the contiguous run length rather than the accumulated count:
+        // merging only raises the count, and crossing 6 does not imply
+        // repetition.
         if (active.map { $0.lastLine - $0.firstLine + 1 }.max() ?? 0) >= 6 { return true }
         let brackets = lines.filter {
             $0.trimmingCharacters(in: .whitespaces).hasPrefix("[")
@@ -460,8 +489,9 @@ public enum MechanicalDigest {
         return lines.contains(where: strictFileLine)
     }
 
-    /// 行首就是 `path:line`（路径里不含空格）。日志每条错误都长这样；
-    /// 散文里提到 `Foo.swift:41` 时前面还有句子，不会命中。
+    /// The line starts with `path:line` and the path holds no space. Every error
+    /// line in a log looks like this; prose mentioning `Foo.swift:41` has a
+    /// sentence in front of it and does not match.
     static func strictFileLine(_ line: String) -> Bool {
         let s = line.trimmingCharacters(in: .whitespaces)
         guard !s.hasPrefix("[") else { return false }
@@ -543,8 +573,9 @@ public enum MechanicalDigest {
         return markers.contains(where: s.contains)
     }
 
-    /// 尾部形如 `:123` 或 `:123:45`，且冒号前有路径形状（含 `/` 或 `.` 与字母）。
-    /// 时间戳 `05:07:16` 没有路径形状，被挡掉。
+    /// The tail looks like `:123` or `:123:45` and the text before the colon has
+    /// path shape (a `/` or `.` plus letters). A timestamp such as `05:07:16` has
+    /// no path shape and is rejected.
     static func fileLine(_ s: String) -> Bool {
         let parts = s.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count >= 2 else { return false }

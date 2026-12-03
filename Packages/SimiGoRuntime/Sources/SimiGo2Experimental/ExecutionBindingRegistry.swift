@@ -5,8 +5,8 @@ import Foundation
 // Zero-MLX. The registry API takes NO artifact/store parameters — a
 // fork is O(binding metadata) by construction (zero-checkpoint-copy is
 // structural, not tested-in).
-// 身份纪律（IDENT-1 F1/F6）：execution identity 与 runtime address 在此
-// 均为不透明字符串； RepresentationRef 内不含任何执行身份（R-I3）。
+// Execution identity and runtime address stay opaque strings: callers must not parse
+// or order them, and RepresentationRef embeds no execution identity.
 
 /// Gate A — content/physical identity of one Representation
 /// (immutable; deterministic; no Execution identity inside, R-I3).

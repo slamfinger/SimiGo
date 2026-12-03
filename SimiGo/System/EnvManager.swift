@@ -81,10 +81,10 @@ public final class EnvManager: ObservableObject {
     }
 
     /// Probed once per process: "the file exists and is executable" is not the
-    /// same question as "it starts". Measured 2026-11-10 on this machine: the
-    /// installed `bin/llama-server` was a 49_984-byte shell whose libraries the
-    /// build/prune cycle had already deleted, so `fileExists && isExecutable`
-    /// said ready while `--version` died on `@rpath/libllama-server-impl.dylib`.
+    /// same question as "it starts". An installed `bin/llama-server` can be a
+    /// thin shell whose libraries the build/prune cycle has deleted, so
+    /// `fileExists && isExecutable` says ready while `--version` dies on
+    /// `@rpath/libllama-server-impl.dylib`.
     private var llamaServerProbeResult: Bool?
 
     public var hasLlamaServer: Bool {
@@ -108,8 +108,8 @@ public final class EnvManager: ObservableObject {
         if hasLlamaServer {
             statusMessage = "llama.cpp 就绪"
         } else if Self.findSystemLlamaServer() != nil {
-            // 文件在、权限在，但起不来：窗口只报"未安装"会让人去重装，报"无法启动"
-            // 才会让人去按升级。
+            // File exists and is permitted, but startup fails: reporting "not installed"
+            // sends users to reinstall, so report "cannot start" to route them to upgrade.
             statusMessage = "llama.cpp 已安装但无法启动（缺依赖库，请升级重建）"
         } else {
             statusMessage = "仅 Native MLX 可用，llama.cpp 未安装"
@@ -121,13 +121,13 @@ public final class EnvManager: ObservableObject {
         commandLog = ""
     }
 
-    /// 收尾凭据：每动作一次换号，旧的定时器醒来发现号变了就不再清屏——
-    /// 否则上一个命令的 8 秒到点，会把下一个命令正跑着的日志擦掉。
+    /// Completion token: each action gets a new id, so a stale timer sees the change
+    /// and skips clearing; otherwise its 8-second deadline erases the running log.
     private var settleToken = 0
 
-    /// 收尾：终端状态和日志说的是「刚才发生了什么」，不是当前状态。
-    /// 成功就自己收（状态回「就绪」、日志清掉，不用关窗重开）；
-    /// 失败留着——错误要能读、能复制，自动消失等于把证据藏起来。
+    /// Completion: terminal status and log describe the last run, not current state.
+    /// Success clears itself: status returns to ready and the log is cleared.
+    /// Failure persists: errors must stay readable and copyable, never auto-hide.
     private func settle(_ finished: String, after seconds: UInt64 = 8) {
         settleToken += 1
         let token = settleToken
@@ -287,9 +287,9 @@ public final class EnvManager: ObservableObject {
     }
 
     // MARK: - llama.cpp Environment Setup
-    /// - Parameter force: 强制重建（设置里的「升级」、菜单的「更新已装二进制」）。
-    ///   默认 false 时，已安装且可执行的 `bin/llama-server` 直接满足依赖——
-    ///   首次运行向导与离线重跑都靠这一条避免白克隆一次上游。
+    /// - Parameter force: Force a rebuild (settings Upgrade, menu Update Binary).
+    ///   Default false: an installed `bin/llama-server` satisfies the dependency,
+    ///   so first-run setup and offline reruns skip a pointless upstream clone.
     public func setupEnvironment(force: Bool = false) async {
         // Dispatch by the selected engine's KIND. Native MLX needs no external
         // binary; external servers (ollama / LM Studio / slang) are ADOPTED, not
@@ -323,8 +323,8 @@ public final class EnvManager: ObservableObject {
         // offline re-run) would force a fresh clone of upstream.
         let installedLlama = "\(Self.binDir)/llama-server"
         if force {
-            // 显式升级：已有构建不构成理由。此前「升级」按钮也会走到下面那条
-            // 短路，于是按下去等于什么都没做（owner 2026-11-09 报）。
+            // Explicit upgrade: an existing build must not short-circuit the rebuild,
+            // or the Upgrade button does nothing.
             if fm.fileExists(atPath: installedLlama) {
                 appendCommandLog("🔄 升级模式：忽略已安装的 llama-server，按锁定版本重建。")
             }
@@ -367,8 +367,8 @@ public final class EnvManager: ObservableObject {
             let source = ManagedPaths.sources.appendingPathComponent("llama.cpp").path
             let build = ManagedPaths.build.appendingPathComponent("llama.cpp").path
 
-            // 网络重试：github 连接间歇性失败（HTTP2 framing / 443 超时实测），
-            // 检出与更新各给 4 次机会（间隔 5s）。
+            // Network retry: GitHub fails intermittently (HTTP/2 framing, 443 timeouts);
+            // checkout and update each get 4 attempts with a 5s interval.
             func networkStep(_ label: String, _ body: () async throws -> Void) async throws {
                 var lastError: Error?
                 for attempt in 1 ... 4 {
@@ -428,9 +428,9 @@ public final class EnvManager: ObservableObject {
                     // `@rpath/libllama-server-impl.dylib` and friends, which sit next
                     // to it in `build/bin`. Copying only the shell and then pruning
                     // `build/` (cachePathsToRemoveAfterBuild) leaves the installed
-                    // binary dying in dyld — measured 2026-11-10. So the libraries
-                    // come along, and `@executable_path` is added so they resolve
-                    // from `bin/` instead of from a directory that no longer exists.
+                    // binary dying in dyld. So the libraries come along, and
+                    // `@executable_path` is added so they resolve from `bin/`
+                    // instead of from a directory that no longer exists.
                     let libraries = Self.installSharedLibraries(from: binPath, into: Self.binDir)
                     if !libraries.isEmpty {
                         let rpathAdded = Self.addExecutablePathRPath(toBinaryAt: targetBin)
@@ -481,19 +481,20 @@ public final class EnvManager: ObservableObject {
             // install (binary + libraries) is self-sufficient on its own. Failing
             // here keeps `build/` on disk, so a retry does not need a fresh clone.
             // One probe answers both questions: does the install start, and what
-            // does it say it is. `llamaServerRuns` used to throw that output away
-            // into `nullDevice`, and the engine identity ledger needs exactly it —
-            // so the install path must not spawn `--version` twice (spec §3.1).
+            // does it say it is. `llamaServerRuns` must return that output rather
+            // than discard it into `nullDevice`, because the engine identity
+            // ledger needs it, and the install path must not spawn `--version`
+            // twice.
             let probe = Self.probeLlamaServerVersion(targetBin)
             guard probe.ran else {
                 throw NSError(domain: "EnvManager", code: 502, userInfo: [NSLocalizedDescriptionKey:
                     "llama-server 安装后无法启动（依赖库没有随二进制落地）。已保留构建缓存，未清理，可直接重试。"])
             }
             appendCommandLog("✅ 安装校验：bin/llama-server --version 可执行。")
-            // 引擎身份账本的安装行：只有这里同时握有 pin（`pinned`）与刚落地的
-            // 二进制 + dylib 集合，所以 commit → build → 摘要这一环在这一行接上
-            // （spec §3 写点 2，闭合 A-13）。`resolver` 留空：安装不经过那四级回落，
-            // 写一个枚举外的值会让「落到哪一级」这个字段失去口径（spec §2）。
+            // Engine identity ledger install row: only here are the pin (`pinned`) and the
+            // newly landed binary + dylib set available, so the commit → build → digest
+            // chain joins in this row. `resolver` stays empty: install bypasses the
+            // four-level fallback; an out-of-enum value would void that field's meaning.
             EngineIdentityLedger.record(
                 reason: EngineIdentityLedger.Reason.installVerify,
                 executablePath: targetBin,
@@ -501,11 +502,11 @@ public final class EnvManager: ObservableObject {
                 selfReport: .probed(probe.text))
             llamaServerProbeResult = nil
 
-            // "构建完成后删除缓存只保留二进制": the installed binary already lives in
-            // binDir, so drop exactly the cache set the recipe declares (single
-            // source of truth — a recipe that names other cache dirs is honored) and
-            // never a path the recipe did not list. bin/ is not in that set, so the
-            // retained binary can never be pruned.
+            // Post-build cleanup keeps the binary and nothing else: the installed
+            // binary already lives in binDir, so drop exactly the cache set the
+            // recipe declares (single source of truth — a recipe that names other
+            // cache dirs is honored) and never a path the recipe did not list.
+            // bin/ is not in that set, so the retained binary can never be pruned.
             appendCommandLog("🧹 构建完成，清理缓存仅保留二进制…")
             for rel in llamaRecipe.cachePathsToRemoveAfterBuild {
                 precondition(!rel.hasPrefix("/") && !rel.contains(".."),
@@ -556,7 +557,7 @@ public final class EnvManager: ObservableObject {
         let binTarget = Self.binDir + "/hf"
         if let existing = Self.findHFTool(), existing != binTarget {
             // Adopt, but still expose it in the managed bin so the installed
-            // environment is self-describing (owner 2026-10-26: hf 默认安装).
+            // The environment is self-describing: hf is installed by default.
             if Self.linkHFTool(existing, at: binTarget) {
                 return ["status": "already_present", "path": binTarget, "target": existing]
             }
@@ -718,9 +719,8 @@ public final class EnvManager: ObservableObject {
     ///
     /// The build path is fail-closed without a pinned `llama.cpp` ref; an
     /// operator-supplied manifest is never overwritten. When none exists, this
-    /// writes the default lock file pinning llama.cpp to the commit already
-    /// validated in the user's real environment (2026-10-18, build 11720,
-    /// `0878f7c3…`) — self-bootstrap without upstream drift.
+    /// writes the default lock file pinning llama.cpp to `0878f7c3…`, so the
+    /// build self-bootstraps without upstream drift.
     public func ensureDefaultEngineManifest() -> [String: Any] {
         let url = ManagedPaths.manifests.appendingPathComponent(EngineRegistry.manifestName)
         if FileManager.default.fileExists(atPath: url.path) {
@@ -761,9 +761,9 @@ public final class EnvManager: ObservableObject {
         // 0) Version-locked engine manifest (operator manifest wins; the
         //    default pins llama.cpp to the validated commit).
         report["engine_manifest"] = ensureDefaultEngineManifest()
-        // 1) hf CLI first: it is a small default component, and putting it
-        //    behind a multi-minute llama.cpp build made a fresh install look
-        //    like hf was never provisioned (owner 2026-10-26).
+        // 1) hf CLI first: it is a small default component; ordering it
+        //    behind a multi-minute llama.cpp build makes a fresh install look
+        //    like hf was never provisioned.
         report["hf"] = await bootstrapHFTool()
         // 2) Directory tree + llama.cpp (reuses the shipped, version-locked
         //    recipe path incl. cache pruning).
@@ -784,8 +784,8 @@ public final class EnvManager: ObservableObject {
         //
         //    The probe reads the file keychain; a fresh code signature makes
         //    SecurityAgent demand approval first. That wait must not run on the
-        //    main actor — it froze launch for a minute and outlived the
-        //    inference listener startup deadline (2026-11-21 install).
+        //    main actor: it blocks launch and outlives the inference listener
+        //    startup deadline.
         report["localb"] = await Self.localbStatusReport()
         report["finished_at"] = ISO8601DateFormatter().string(from: Date())
         return report
@@ -819,8 +819,8 @@ public final class EnvManager: ObservableObject {
 
     /// Install an external binary from a URL: download to a temp cache,
     /// verify it is a Mach-O executable, move it into the managed bin
-    /// (0755), then DELETE the download cache (owner 2026-10-26: 选择后
-    /// 自动安装、转移并清理缓存). Named by the URL's last path component.
+    /// (0755), then DELETE the download cache after the selection is moved into place.
+    /// Named by the URL's last path component.
     @MainActor
     public func installExternalBinary(
         from url: URL,
@@ -890,13 +890,12 @@ public final class EnvManager: ObservableObject {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    /// 显式升级 llama.cpp：不管当前选中的是哪个引擎、也不管 bin/ 里有没有
-    /// 构建，都按锁定版本重建一次，完成后恢复原来的引擎选择。
+    /// Explicitly upgrade llama.cpp: rebuild once at the locked version regardless of
+    /// the selected engine or existing bin/ build, then restore the original selection.
     ///
-    /// 必须走这一条而不是直接 `setupEnvironment(force:)`：`setupEnvironment`
-    /// 开头按 selectedEngineID 分派，选中 Native MLX 时会直接 return
-    /// 「内置，无需外部依赖」，压根到不了 llama.cpp 的构建路径
-    /// （owner 2026-11-09：「升级」按钮按下去没反应）。
+    /// Must use this path, not `setupEnvironment(force:)`: `setupEnvironment` dispatches
+    /// on selectedEngineID first and returns "built-in, no external dependency" for
+    /// Native MLX, so it never reaches the llama.cpp build path.
     public func upgradeLlamaCpp() async {
         let previous = selectedEngineID
         selectedEngineID = "llama.cpp"
@@ -910,8 +909,8 @@ public final class EnvManager: ObservableObject {
     /// per-tool report.
     public func updateInstalledBinaries() async -> [String: Any] {
         var report: [String: Any] = [:]
-        // llama.cpp: rebuild from the (locked) recipe via force. 不再先删二进制——
-        // 先前那版删完再重建，一旦克隆/编译失败，手上就没有可用的 llama-server 了。
+        // llama.cpp: rebuild from the locked recipe via force. Do not delete the binary
+        // first — a failed clone or compile would leave no usable llama-server.
         let llama = ManagedPaths.bin.appendingPathComponent("llama-server")
         if FileManager.default.fileExists(atPath: llama.path) {
             await upgradeLlamaCpp()
@@ -929,10 +928,9 @@ public final class EnvManager: ObservableObject {
         return report
     }
 
-    /// Import an operator-supplied external binary into the managed bin
-    /// (owner 2026-10-26 install flow): copied verbatim, mode 0755. A name
-    /// collision with a DIFFERENT source file is refused; re-importing the
-    /// same bytes is a no-op.
+    /// Import an operator-supplied external binary into the managed bin:
+    /// copied verbatim, mode 0755. A name collision with a DIFFERENT source
+    /// file is refused; re-importing the same bytes is a no-op.
     @discardableResult
     public func addExternalBinary(at sourceURL: URL) -> [String: Any] {
         let fm = FileManager.default
@@ -1019,12 +1017,12 @@ public final class EnvManager: ObservableObject {
             try db.upsertRoot(
                 rootID: rootID, category: "work", displayName: standardized,
                 locatorType: "path", status: "registered")
-            // 注册即结算：按路径+摘要建立物理索引，不拷贝文件内容
+            // Registration settles by path + digest: index physically, never copy content.
             let settle = try db.settleWorkRootContents(
                 rootID: rootID, rootURL: URL(fileURLWithPath: standardized),
                 carryText: false)
-            // 注册即导入清单：目录里每个文件按（目录，文件名）落一行，标题取文件名。
-            // 二进制文件也落档（内容为空）——这是"目录内文件路径和文件名复核"。
+            // Registration imports a manifest: each directory file gets one row keyed by
+            // (directory, filename) titled by filename; binaries record empty content.
             let names = try db.importDirectoryNames(
                 rootID: rootID, rootURL: URL(fileURLWithPath: standardized))
             NotificationCenter.default.post(name: Self.workRootsDidChange, object: nil)
@@ -1124,9 +1122,9 @@ public final class EnvManager: ObservableObject {
             process.terminationHandler = { process in
                 let handle = pipe.fileHandleForReading
                 handle.readabilityHandler = nil
-                // 竞态修复（2026-09-30）：置 nil 与进程退出之间管道里可能还压着
-                // 最后一块输出——直接 resume 会把收尾总结行整个丢掉。先排干再
-                // 恢复 continuation（Task 入队在 resume 之前，实践中先于收尾行）。
+                // Between setting nil and process exit, the pipe may still hold the last
+                // output chunk; resuming directly would drop the final summary line. Drain
+                // first, then resume the continuation (Task enqueues before resume).
                 let residual = handle.availableData
                 if !residual.isEmpty, let text = String(data: residual, encoding: .utf8) {
                     let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1165,11 +1163,11 @@ public final class EnvManager: ObservableObject {
     /// Run `<path> --version` once and report BOTH facts: whether it ran, and what
     /// it printed verbatim. `--version` is the cheapest question that still loads
     /// every dependency, so a missing `@rpath` library is caught here instead of at
-    /// the first inference request. Measured 2026-11-10: 0.077 s on the pinned build.
+    /// the first inference request.
     ///
-    /// `ran` keeps the exact contract `llamaServerRuns` has always had — executable,
-    /// exit 0, inside the timeout — and is deliberately independent of whether
-    /// anything was printed, so no health verdict changes (spec §6).
+    /// `ran` keeps the exact contract `llamaServerRuns` has: executable, exit 0,
+    /// inside the timeout, and is deliberately independent of whether anything
+    /// was printed, so no health verdict changes.
     static func probeLlamaServerVersion(_ path: String, timeout: TimeInterval = 10)
         -> (ran: Bool, text: String?)
     {

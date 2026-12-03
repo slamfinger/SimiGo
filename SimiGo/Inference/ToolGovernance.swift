@@ -1,16 +1,17 @@
 import Foundation
 
 /// P1-3 Tool Governance Contract v1
-/// （docs/decisions/TOOL_GOVERNANCE_CONTRACT.md，基线 6ba28f0 冻结）
+/// Governed by docs/decisions/TOOL_GOVERNANCE_CONTRACT.md (frozen).
 ///
-/// Runtime 层工具治理：backend 只上报"模型产生了 tool call"；
-/// 允许/验证/拒绝/派发/结果/失败的判定与记录在此层，与具体 backend 解耦。
+/// Runtime tool governance: the backend only reports that the model emitted a tool call;
+/// allow/validate/reject/dispatch/result/failure decisions and records live here,
+/// decoupled from any specific backend.
 ///
-/// 层边界：Backend observation ≠ Runtime governance fact ≠ Tool execution fact。
+/// Layer boundary: backend observation ≠ runtime governance fact ≠ tool execution fact.
 ///
-/// 发射策略 v1.1（2026-09-29 附则）：正常路径只发 TOOL_RESULT 摘要一行
+/// Emission policy: the happy path emits one TOOL_RESULT summary line;
 /// （durMs=REQUESTED→RESULT observed wall time）；REQUESTED/VALIDATED/DISPATCHED
-/// 中间行折叠；REJECTED/FAILED/anomaly 永远展开。
+/// intermediate lines fold; REJECTED/FAILED/anomaly always expand.
 
 nonisolated public enum ToolGovernanceEvent: String, Sendable {
     case requested = "TOOL_REQUESTED"
@@ -25,36 +26,36 @@ nonisolated public enum ToolGovernanceState: String, Sendable {
     case requested
     case validated
     case dispatched
-    case rejected   // 终态（governance rejection）
-    case result     // 终态（成功）
-    case failed     // 终态（执行失败）
+    case rejected   // terminal: governance rejection
+    case result     // terminal: succeeded
+    case failed     // terminal: execution failed
 }
 
 nonisolated public enum ToolGovernanceCode: String, Sendable {
-    // REJECTED（治理阶段）
+    // REJECTED (governance phase)
     case unknownTool = "unknown_tool"
     case invalidArguments = "invalid_arguments"
     case capabilityNotAllowed = "capability_not_allowed"
     case policyDenied = "policy_denied"
     case runtimeBusy = "runtime_busy"
-    // FAILED（执行阶段）
+    // FAILED (execution phase)
     case executionError = "execution_error"
-    // 跨阶段（按生命周期位置归属事件）
+    // cross-phase; events are attributed by lifecycle position
     case cancelled
     case timeout
 }
 
-/// 一次工具调用的生命周期记录。
+/// Lifecycle record of a single tool call.
 nonisolated public struct ToolInvocation: Sendable {
     public let generationId: String
     public let tool: String
     public var state: ToolGovernanceState
     public var argumentsRaw: String?
-    /// 工具在 SimiGo 外部执行（如 Codex client）→ 记录为 observed result；
-    /// Runtime 内部执行器执行 → executed。v1 无内部执行器，恒为 observed。
+    /// Tool runs outside SimiGo (e.g. a Codex client) → observed result;
+    /// a runtime-internal executor would give executed; none exists, so observed.
     public var resultObserved: Bool
-    /// REQUESTED 时刻——v1.1 降噪后 REQUESTED/VALIDATED 中间行折叠进
-    /// TOOL_RESULT 摘要（durMs），这是 duration 的唯一定时锚。
+    /// The REQUESTED instant: REQUESTED/VALIDATED intermediate lines fold into
+    /// the TOOL_RESULT summary (durMs), the only timing anchor for duration.
     public var requestedAt: Date
 
     public init(
@@ -74,8 +75,9 @@ nonisolated public struct ToolInvocation: Sendable {
     }
 }
 
-/// Runtime 层工具治理状态机。
-/// 非法转移不被伪造为其他终态——记录为 anomaly 并保持原状态（可诊断）。
+/// Runtime tool governance state machine.
+/// Illegal transitions are never faked into another terminal state: they are
+/// recorded as an anomaly with the state left unchanged, keeping diagnosis.
 public final class ToolGovernance: @unchecked Sendable {
     private let lock = NSLock()
     private var invocations: [String: ToolInvocation] = [:]
@@ -187,9 +189,9 @@ public final class ToolGovernance: @unchecked Sendable {
         )
         _ = pruneExpiredLocked(now: Date())
         lock.unlock()
-        // v1.1 降噪：fresh REQUESTED 不再逐行发射（中间转移序列由状态机
-        // 唯一决定，终态摘要可无损回放序列；中间时间戳折叠为 durMs）。
-        // 重复 REQUESTED（dup_tc）仍立即展开。
+        // A fresh REQUESTED emits no line of its own: the state machine fixes
+        // the transition sequence, so the terminal summary replays it losslessly
+        // (durMs carries timing); a repeated REQUESTED (dup_tc) still expands.
     }
 
     // MARK: - ② VALIDATED / REJECTED / DISPATCHED
@@ -214,8 +216,8 @@ public final class ToolGovernance: @unchecked Sendable {
         )
     }
 
-    /// v1 预留：SimiGo 无内部工具执行器，当前不产生。
-    /// 未来接入内部 executor 时，handoff 之后调用。
+    /// Reserved for an internal tool executor; SimiGo has none, so this never
+    /// occurs. An internal executor, when present, is invoked after handoff.
     public func dispatched(requestId: String, generationId: String, toolCallId: String) {
         transition(
             requestId: requestId, generationId: generationId, toolCallId: toolCallId,
@@ -223,9 +225,9 @@ public final class ToolGovernance: @unchecked Sendable {
         )
     }
 
-    // MARK: - ③ RESULT / FAILED（终态）
+    // MARK: - ③ RESULT / FAILED (terminal states)
 
-    /// 外部执行观测：tool result 由客户端回传（function_call_output）。
+    /// External execution observation: the client returns the tool result (function_call_output).
     public func resultObserved(
         requestId: String,
         generationId: String,
@@ -267,8 +269,8 @@ public final class ToolGovernance: @unchecked Sendable {
         invocation.resultObserved = true
         invocations[toolCallId] = invocation
         lock.unlock()
-        // v1.1 摘要行：正常路径的唯一定时锚——durMs 是 REQUESTED→RESULT
-        // observed 的 wall time（含外部执行 + 客户端回传，不做拆分估算）。
+        // The only timing anchor on the normal path: durMs is the wall time from
+        // REQUESTED to observed RESULT, covering external execution and client return.
         emitLine(
             event: .result,
             requestId: requestId,
@@ -280,8 +282,8 @@ public final class ToolGovernance: @unchecked Sendable {
         )
     }
 
-    /// Runtime 内部执行器失败（预留；v1 无内部执行器）。
-    /// 执行阶段失败（DISPATCHED → FAILED）。治理阶段拒绝走 rejected()。
+    /// Runtime internal executor failure; reserved, as no internal executor exists.
+    /// Execution-phase failure (DISPATCHED → FAILED); governance rejection → rejected().
     public func failed(
         requestId: String,
         generationId: String,
@@ -295,10 +297,10 @@ public final class ToolGovernance: @unchecked Sendable {
         )
     }
 
-    // MARK: - 异常（孤儿/未知/重复）
+    // MARK: - Anomalies (orphan / unknown / duplicate)
 
-    /// 生成收尾扫描：未终态 invocation 记录为 orphan anomaly。
-    /// 不伪造 FAILED——"没有终态"与"工具执行失败"是不同事实。
+    /// Finalization scan: an invocation without a terminal state is recorded as an
+    /// orphan anomaly, never as FAILED — "no terminal state" is not "tool failure".
     public func reportOrphans(requestId: String) {
         lock.lock()
         _ = pruneExpiredLocked(now: Date())
@@ -325,11 +327,11 @@ public final class ToolGovernance: @unchecked Sendable {
         )
     }
 
-    // MARK: - 内部
+    // MARK: - Internal
 
-    /// 人类扫读用紧凑 id：本行特有的前缀在这里剥掉，长度口径交给
-    /// `RuntimeTraceLogger.short`（与 [LC] / [PROTOCOL] 行同源，可直接对照；
-    /// 完整 id 见关联请求）。
+    /// Compact id for human scanning: this line's own prefix is stripped here, and
+    /// width is left to `RuntimeTraceLogger.short` so ids line up with [LC] /
+    /// [PROTOCOL] rows; the full id appears on the associated request.
     private nonisolated static func short(_ id: String) -> String {
         if id.isEmpty { return "-" }
         var value = id
@@ -375,8 +377,8 @@ public final class ToolGovernance: @unchecked Sendable {
         invocation.state = target
         invocations[toolCallId] = invocation
         lock.unlock()
-        // v1.1 降噪：validated/dispatched 属正常中间转移，折叠不发射；
-        // rejected/failed 终态与一切异常照常展开。
+        // Noise reduction: validated and dispatched are ordinary intermediate
+        // transitions, folded and never emitted; rejected/failed and anomalies expand.
         emitLine(
             event: event,
             requestId: requestId, generationId: generationId,
@@ -412,8 +414,8 @@ public final class ToolGovernance: @unchecked Sendable {
         emit(line)
     }
 
-    /// 状态内省：行折叠后，中间转移的事实核验从 trace 行转为状态查询
-    /// （契约测试与诊断用）。
+    /// State introspection: since intermediate transitions are folded, their facts are
+    /// verified by state query instead of trace lines (contract tests, diagnostics).
     public func state(of toolCallId: String) -> ToolGovernanceState? {
         lock.lock()
         defer { lock.unlock() }
@@ -429,7 +431,7 @@ public final class ToolGovernance: @unchecked Sendable {
         case (.requested, .validated),
              (.validated, .dispatched),
              (.validated, .rejected),
-             (.requested, .rejected),      // dispatch 前取消（规则 4）
+             (.requested, .rejected),      // cancelled before dispatch (rule 4)
              (.dispatched, .result),
              (.dispatched, .failed):
             return true

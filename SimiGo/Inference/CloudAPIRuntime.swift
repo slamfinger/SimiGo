@@ -2,8 +2,9 @@ import Foundation
 import Synchronization
 import SimiGoRuntimeContract
 
-/// 供应商 `/models` 清单里的一条：id 是它自己的叫法，其余事实是它自己报的。
-/// 没报就留空——缺上下文长度不等于 128k，只等于「不知道」。
+/// One entry in the provider's `/models` list: `id` is the provider's own name,
+/// and every other fact is only what the provider itself reports.
+/// Absent means empty: a missing context length is not 128k, it is "unknown".
 nonisolated struct ProbedCloudModel: Sendable, Equatable {
     let id: String
     var displayName: String?
@@ -134,10 +135,10 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
             "top_p": config.topP,
             "presence_penalty": config.presencePenalty,
         ]
-        // 上限只转发客户端真提过的（owner 2026-12-03 拆门）：`config.maxTokens`
-        // 是本地推理参数、默认 4096，塞给云端等于替供应商定预算——上游照着它
-        // 收尾，客户端就收到 incomplete/`max_output_tokens`。不写这个字段，供
-        // 应商按自己的默认走。
+        // Forward a token limit only when the client set one: `config.maxTokens`
+        // is a local inference parameter (default 4096), so sending it to a cloud
+        // provider would set that provider's budget and truncate the reply to
+        // incomplete/`max_output_tokens`. Omit the field; the provider defaults.
         if let requested = config.requestedMaxTokens {
             body["max_tokens"] = requested
         }
@@ -172,13 +173,13 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         return request
     }
 
-    /// 用 SimiGo 自己保存的 Key 问供应商「你有哪些模型」。Agent 永远看不到
-    /// 这把 Key，也不需要知道供应商是谁——它只认 `/v1/models` 里出来的 id。
+    /// Asks the provider which models it has, using the Key SimiGo itself holds.
+    /// The Agent never sees that Key or the provider; it only knows `/v1/models` ids.
     ///
-    /// 远端清单是「供应商说它有什么」，不等于「这个账号能用什么」：ZCode 的
-    /// provider 重构就把远端模型发现整个删了，改成 Host 声明、Agent 只消费
-    /// 下行配置。SimiGo 这里保留探测，是因为清单本来就该由持有 Key 的一端给，
-    /// 但只认供应商自己报的 id 和它自己报的事实，缺的一律留空，不猜。
+    /// The remote list is what the provider says it has, not what this account
+    /// can use. Probing stays here because the list belongs to the side holding
+    /// the Key, but only provider-reported ids and provider-reported facts are
+    /// accepted: anything missing stays empty rather than being guessed.
     static func probeModels(
         profile: CloudAPIProfile, apiKey: String
     ) async throws -> [ProbedCloudModel] {
@@ -207,14 +208,15 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         return parseModels(data)
     }
 
-    /// 供应商的清单按 OpenAI 兼容形状给：`{"data":[{"id":"…"}]}`。也接受
-    /// `{"models":[…]}` 和顶层数组，条目可以是字符串或带 id/name 的对象——
-    /// 「兼容」在真实供应商那里从来不是严格的一种形状。顺序保留供应商的
-    /// 顺序，重复的 id 只留第一次。
+    /// Providers emit the list in an OpenAI-compatible shape:
+    /// `{"data":[{"id":"…"}]}`. `{"models":[…]}` and a top-level array are also
+    /// accepted, and an entry may be a string or an object with id/name —
+    /// "compatible" is never one strict shape across real providers. Provider
+    /// order is preserved and duplicate ids keep only their first occurrence.
     ///
-    /// 顺手把几家真实供应商在这条清单里会报的事实读出来（上下文长度尤其
-    /// 重要：ZCode 的迁移文档专门写过「只有字符串 id 时 contextWindow 会落到
-    /// 128k 兜底值」这个坑）。字段名各家不同，没有就是没有。
+    /// Also reads the facts real providers report in this same list. Context
+    /// length matters most: a string-only id must not fall back to a 128k
+    /// default. Field names differ per provider; absent means absent.
     static func parseModels(_ data: Data) -> [ProbedCloudModel] {
         guard let root = try? JSONSerialization.jsonObject(with: data) else { return [] }
         let entries: [Any]
@@ -265,7 +267,7 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         return models
     }
 
-    /// 只要 id 的那一面（面板与测试读它）。事实另外走 `parseModels`。
+    /// The ids-only view the panel and tests read; facts go through `parseModels`.
     static func parseModelIDs(_ data: Data) -> [String] {
         parseModels(data).map(\.id)
     }
@@ -281,8 +283,8 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         let request = try Self.makeRequest(
             profile: profile, apiKey: apiKey,
             messages: messages, tools: tools, config: config)
-        // 出向预算事实：`-` 就是没带（供应商默认）。读日志即可判定这次是
-        // 「客户端要的上限」还是「SimiGo 替它定的」——后者不应再出现。
+        // Outbound budget fact: `-` means none sent (provider default). The log
+        // alone shows whether the limit was the client's; SimiGo must not set it.
         RuntimeTraceLogger.shared.trace(
             "[CLOUD_REQ] model=\(profile.model)"
                 + " max_tokens=\(config.requestedMaxTokens.map(String.init) ?? "-")"
@@ -405,12 +407,11 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         case "length":
             completion = .capped
         default:
-            // 供应商自己发了 `[DONE]`：这就是它声明的「本轮结束了」。这时
-            // finish_reason 缺一条只是它的省略，不是我们收到了半截流——把它
-            // 读成 unconfirmed 会让客户端整轮作废（实测：多轮工具腿之后
-            // codex 报 "Incomplete response returned, reason:
-            // generation_unconfirmed"，前几腿全白跑）。
-            // 真断流（没等到 [DONE]）仍然 unconfirmed：缺信号绝不读成成功。
+            // The provider sent `[DONE]` itself: that is its own declaration that
+            // the turn is over. A missing finish_reason here is its omission, not a
+            // truncated stream — reading it as unconfirmed voids the client's whole
+            // turn and discards every tool leg already spent on it.
+            // No `[DONE]` means truncation, still unconfirmed: silence is not success.
             if streamFinished, delivered {
                 RuntimeTraceLogger.shared.trace(
                     "[CLOUD_STREAM] finish_reason=absent done=1"
@@ -451,19 +452,19 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
 
 
 /// A configured Cloud API generation target. The Agent-facing ID is the
-/// provider's model name itself — no `cloud:` prefix (owner 2026-12-02). It
-/// still cannot collide with a local model ID, and now by construction rather
-/// than by naming: every local ID is a HuggingFace `org/name` path and thus
-/// contains `/`, which a provider model name never does (`ModelRouteID`).
-/// Requests sent upstream continue to use the provider's exact configured model.
+/// provider's model name itself — no `cloud:` prefix. It cannot collide with
+/// a local model ID by construction: every local ID is a HuggingFace
+/// `org/name` path and thus contains `/`, which a provider model name never
+/// does (`ModelRouteID`). Requests sent upstream use the provider's exact
+/// configured model.
 nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     let profile: CloudAPIProfile
     let routeModelID: String
     let providerModelID: String
     private let client: OpenAICompatibleClient
 
-    /// `model` 为空时用 profile 里手工填的那个；探测到的清单里每一条各建一个
-    /// provider，路由 id 就是清单里的原名本身。
+    /// An empty `model` uses the one filled in by hand in the profile; every entry
+    /// in the probed list becomes its own provider, routed by its original id.
     init(
         profile: CloudAPIProfile,
         apiKey: String,
@@ -503,8 +504,8 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
             "kv_representation": "unsupported",
             "local_kv_continuation": false,
         ]
-        // 供应商报了上下文长度就照实转述；没报就没有这一项——不要让下游
-        // 把「不知道」当成一个具体的数（ZCode 那边就吃过 128k 兜底值的亏）。
+        // Pass the context length through only when the provider reports it;
+        // otherwise omit it so downstream never reads "unknown" as a number.
         if let contextWindow {
             simigo["context_window"] = contextWindow
         }
@@ -548,8 +549,8 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
 /// URLSession task after a profile change.
 nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     private struct State {
-        /// 实际生效的声明，按模型名本身索引。声明几条，`/v1/models`
-        /// 就多出几条——不同 Agent 可以各选各的。
+        /// The declarations actually in effect, keyed by model name itself. Each
+        /// declaration adds one more entry to `/v1/models`, so Agents can pick.
         var providers: [String: CloudAPIGenerationProvider] = [:]
         var active: [String: CloudAPIGenerationProvider] = [:]
     }
@@ -562,8 +563,8 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
         install(provider.map { [$0] } ?? [])
     }
 
-    /// 整体替换声明表。在途请求不受影响：它们在自己的 `active` 槽里握着
-    /// 接受它们的那份 provider，取消仍然打得到原来的 URLSession 任务。
+    /// Replaces the whole declaration table. In-flight requests keep the provider
+    /// they were accepted by in their `active` slot, so cancel still reaches it.
     func install(_ providers: [CloudAPIGenerationProvider]) {
         var table: [String: CloudAPIGenerationProvider] = [:]
         for provider in providers {
@@ -584,8 +585,8 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
         state.withLock { $0.providers.keys.sorted() }
     }
 
-    /// 未指定 model 时的落点。列表有顺序就没意义，取字典序第一条，免得
-    /// 每次配置变更后默认模型悄悄换人。
+    /// Fallback when no model is specified: the lexicographically first name, so
+    /// the default model never silently changes when the list is reordered.
     var defaultModelID: String? {
         modelIDs.first
     }
@@ -708,11 +709,11 @@ final class CloudAPIRuntime: Runtime, @unchecked Sendable {
                 modelId: profile.model,
                 bindHost: node.bindHost,
                 bonjourEnabled: node.bonjourEnabled,
-                // Owner 2026-11-28 (L31): digest compaction defaults ON for the
-                // Cloud API backend. Arm B is a rendering-layer prompt
-                // compression, independent of KV cache — fewer prompt tokens
-                // directly mean lower provider cost and shorter prefill, so
-                // "no local KV to inspect" is not a reason to keep it off.
+                // Digest compaction defaults ON for the Cloud API backend:
+                // it is rendering-layer prompt compression, independent of KV
+                // cache. Fewer prompt tokens directly mean lower provider cost
+                // and shorter prefill, so "no local KV to inspect" is not a
+                // reason to keep it off.
                 digestCompactionDefaultKeep: 2,
                 generateHandler: { requestId, _, _, _, messages, tools, config,
                     onChunk, onToolCall, onReasoning in

@@ -15,14 +15,14 @@ import SimiGo2Experimental
 /// the Branch Fork protocol, moved verbatim from NativeMLX.swift to keep the
 /// generation file navigable. Pure file move; no logic changes.
 extension NativeMLX {
-    // MARK: - Session KV Cache Persistence（官方 saveCache / loadPromptCacheSnapshot 透传）
+    // MARK: - Session KV Cache Persistence (upstream saveCache/loadPromptCacheSnapshot)
 
-    /// 把某逻辑分支当前会话的官方 KV cache 快照保存到磁盘，
-    /// 并写入消息级 transcript sidecar（`<name>.meta.json`）。
-    /// cache 文件格式由官方 saveCache 定义，SimiGo 不自定义。
+    /// Persists the current session's upstream KV cache snapshot for a logical branch
+    /// to disk and writes the message-level transcript sidecar (`<name>.meta.json`).
+    /// Cache format is owned by upstream saveCache; SimiGo must not redefine it.
     ///
-    /// 与 gate 互斥：保存期间同 Key 的生成请求串行等待。
-    /// 返回 cache 文件 URL；transcript sidecar 与其同目录同名（.meta.json）。
+    /// Holds gate: generation requests for the same Key wait until saving completes.
+    /// Returns cache file URL; sidecar is `<name>.meta.json` in the same directory.
     @discardableResult
     public func saveSessionCache(
         agentId: String? = nil,
@@ -65,12 +65,12 @@ extension NativeMLX {
         }
     }
 
-    /// checkpoint 落盘内核（无 gate）——公开 saveSessionCache 包 gate 使用；
-    /// roll-forward 路径在 generate 持 gate 期间直接调用，避免 gate 重入死锁。
-    /// Streamed SHA-256 over a file (O(chunk) memory). Checkpoint content
-    /// identity must never pull a multi-GiB representation into RAM for
-    /// hashing (STEP-10 review, 2026-09-28): lifecycle-boundary operation,
-    /// never in the generation hot path.
+    /// Checkpoint core without the gate; saveSessionCache wraps it with the gate.
+    /// roll-forward calls it directly under generate's gate so re-entering the
+    /// gate cannot deadlock.
+    /// Streams SHA-256 over a file in O(chunk) memory: checkpoint content
+    /// identity must never pull a multi-GiB representation into RAM, and this
+    /// lifecycle-boundary operation must stay out of the generation hot path.
     nonisolated static func sha256HexOfFile(at url: URL, chunkBytes: Int = 4 << 20) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -99,21 +99,21 @@ extension NativeMLX {
             at: directory, withIntermediateDirectories: true)
 
         let baseName = Self.cacheFileName(for: key)
-        // 后缀必须是 .safetensors：官方 mlx IO 按 pathExtension 分派
-        // （2026-09-17 实验实测，.cachesnapshot 抛 unknownExtension）。
+        // The suffix must be .safetensors: upstream mlx IO dispatches on pathExtension,
+        // and .cachesnapshot throws unknownExtension.
         let cacheURL = directory.appendingPathComponent(baseName + ".safetensors")
         let metaURL = directory.appendingPathComponent(baseName + ".meta.json")
 
-        // 未跑过任何生成的会话没有可保存的 cache（官方抛 noCacheAvailable）。
+        // No generation means no cache to save; upstream throws noCacheAvailable.
         try await managed.session.saveCache(to: cacheURL)
 
         // The vendor cache is written separately from the sidecar. Bind the
         // pair with a generation id + content hash so any crash/failure between
         // the two writes becomes an invalid checkpoint instead of a mixed pair.
         //
-        // 上游 `saveCache(to:)` 只写文件、不返回摘要（3.32.3 起；旧轮的
-        // SaveReceipt 是 mlx-swift 侧补丁产物）。摘要因此在本层按落盘字节
-        // 重算：同一份文件字节 → 同一 sha256，checkpoint 语义不变。
+        // Upstream saveCache(to:) writes the file but returns no digest, so this layer
+        // recomputes the digest from the persisted bytes: identical file bytes yield
+        // an identical sha256, preserving checkpoint semantics.
         let cacheSHA256 = try Self.sha256HexOfFile(at: cacheURL)
         let checkpointGeneration = UUID().uuidString.lowercased()
 
@@ -138,11 +138,11 @@ extension NativeMLX {
         return cacheURL
     }
 
-    /// 从磁盘恢复官方 KV cache 快照 + transcript sidecar，并注册为该逻辑分支的当前会话
-    ///（覆盖同名现存会话）。恢复后的会话处于官方 fragment-continuation 语义：
-    /// 客户端下一轮仍传全量对话，SimiGo 按 delta 契约只传新增消息，首 token 即 warm。
+    /// Restores upstream KV cache snapshot + transcript sidecar from disk, registers it
+    /// as the logical branch's current session (replacing any same-name session); it uses
+    /// fragment-continuation: full client history, delta-only upload, warm first token.
     ///
-    /// 模型不匹配时拒绝加载（cache 与权重必须同源）。
+    /// Rejects model mismatch: cache and weights must share the same source.
     public func loadSessionCache(
         agentId: String? = nil,
         sessionId: String,
@@ -195,9 +195,9 @@ extension NativeMLX {
         return output.metadata
     }
 
-    /// checkpoint 恢复内核（无 gate）——公开 loadSessionCache 包 gate 使用；
-    /// roll-forward 路径在 generate 持 gate 期间直接调用。不写 sessions 池，
-    /// 由调用方决定是否替换（roll-forward 带身份守卫的原子替换见
+    /// Checkpoint restore core without gate; loadSessionCache wraps it with the gate.
+    /// roll-forward calls it directly under generate's gate; it does not write sessions
+    /// pool; caller picks replacement; roll-forward does identity-guarded atomic swap.
     /// generateUsingChatSession）。
     func performLoad(
         key: String, traceKey: String, container: ModelContainer,
@@ -209,7 +209,7 @@ extension NativeMLX {
                 "branch checkpoints are disabled (SIMIGO_BRANCH_CHECKPOINTS=0); "
                 + "restore from persisted KV is unavailable by design")
         }
-        let expLoadStart = Date() // cacheLoadMs：恢复/对冲加载耗时的常设诊断字段（346ms 归因，2026-09-29 转正）
+        let expLoadStart = Date() // cacheLoadMs: permanent diagnostic for restore and hedge-load cost
         let baseName = Self.cacheFileName(for: key)
         let cacheURL = directory.appendingPathComponent(baseName + ".safetensors")
         let metaURL = directory.appendingPathComponent(baseName + ".meta.json")
@@ -272,8 +272,8 @@ extension NativeMLX {
             generateParameters: sessionParams,
             additionalContext: thinkingDisabled ? ["enable_thinking": false] : nil
         )
-        // Phase B 补齐（外审 P0-1）：恢复会话必须携带 checkpoint 的 KV 指纹，
-        // 否则下一轮复用检查 nil ≠ 当前指纹 → reuseMiss → 全量重建清零收益。
+        // Restored sessions must carry checkpoint's KV fingerprint; otherwise next-turn
+        // reuse sees nil ≠ fingerprint, causing reuseMiss and full rebuild.
         let restored = ManagedSession(
             session: session,
             history: restoredHistory,
@@ -313,14 +313,14 @@ extension NativeMLX {
         }
     }
 
-    // MARK: - Execution State 投影（2026-10-16 收敛；只读）
+    // MARK: - Execution State Projection (read-only)
 
-    /// 引擎真身只读投影：Execution State 窗口的展示层事实源。
-    /// 弱一致契约（展示专用，2026-10-16 外审 F3）：会话表在 state 锁内
-    /// 复制；血统在取锁前经 ExecutionLineage 自有锁快照——两个状态源
-    /// 无共同原子边界，并发窗口内会话计数与血统尾可相差一拍。只读、
-    /// 零 IO、零行为，不参与任何执行决策；若将来需要请求↔会话↔血统
-    /// 同刻绑定，须另设一致性机制，不得把两个读取塞进同一闭包冒充原子。
+    /// Read-only display projection of engine state for the Execution State window.
+    /// Weak consistency (display only): sessions copied under state lock; lineage uses
+    /// its own lock before the state lock. No common atomic boundary, so session count
+    /// skews one tick from the lineage tail. Read-only, zero IO, zero behavior, never
+    /// affects execution decisions. Same-time request↔session↔lineage binding needs a
+    /// separate mechanism; two reads must not share one closure and pretend atomicity.
     func executionStateSnapshot() -> EngineExecutionStateSnapshot {
         let lineageSnapshot = lineage.snapshot
         return state.withLock { state in
@@ -426,12 +426,12 @@ extension NativeMLX {
         return failures
     }
 
-    // MARK: - Branch Fork（生产分支协议 v1；证据链与设计见 docs/decisions/BRANCH_FORK_PROTOCOL_DRAFT.md）
+    // MARK: - Branch Fork (production; docs/decisions/BRANCH_FORK_PROTOCOL_DRAFT.md)
 
-    /// [实验臂 / EXPERIMENTAL] 分支 checkpoint 默认存储：~/.simigo/branch-checkpoints/。
-    /// 正常运行不启用（owner 裁定 U2）；目录已于 2026-11-09 手动删除。
-    /// 关闭持久化（`SIMIGO_BRANCH_CHECKPOINTS=0`）时不得创建该目录——目录
-    /// 本身就不该出现，而不是建了再不用。
+    /// Branch checkpoint default storage: ~/.simigo/branch-checkpoints/.
+    /// Disabled in normal operation. When persistence is off
+    /// (`SIMIGO_BRANCH_CHECKPOINTS=0`) the directory must not be created — it
+    /// must not exist at all, not be created and left unused.
     nonisolated public static func defaultBranchCheckpointStore() -> URL {
         let directory = RuntimeCachePaths.branchCheckpointsRoot
         if RuntimeTuning.branchCheckpointsEnabled {
@@ -450,9 +450,9 @@ extension NativeMLX {
                 directory: defaultBranchCheckpointStore(),
                 retainedKeys: activeKeys,
                 byteBudget: RuntimeTuning.branchCheckpointByteBudget)
-            // 生产降噪（2026-09-29）：无 orphan/预算驱逐的例行 sweep 静默，
-            // retention 行只在发生实际回收时出现（retainedGiB 每轮漂移曾致
-            // 每轮一行纯噪音）；失败路径照常响。
+            // A routine sweep that evicts no orphan and stays within budget stays
+            // silent; retention lines appear only on actual reclamation
+            // (per-round retainedGiB drift is pure noise); failures still log.
             if result.removedOrphans > 0 || result.removedForBudget > 0 {
                 RuntimeTraceLogger.shared.trace(
                     "[STORAGE] branchRetention retained=\(result.retainedReceipts)"
@@ -467,20 +467,20 @@ extension NativeMLX {
         }
     }
 
-    /// 把 source 逻辑分支的当前执行状态分叉为 target 逻辑分支。
+    /// Fork `source`'s current execution state into logical branch `target`.
     ///
-    /// v2.1.1：活会话分叉改走官方 ChatSession.fork()（上游 #641——KV/draft
-    /// cache 数组共享 + 首写拷贝的进程内 COW），退出 v1 磁盘 round-trip
-    /// （saveCache → GB 级文件拷贝 → 独立反序列化实例）。隔离性由
-    /// testInMemoryForkCopyOwnership 预先封口，官方 fork 携带 conversation
-    /// 与 token ledger——child 是一等活会话，非 v1 的 raw-cache 恢复态。
+    /// Live-session forks use the official `ChatSession.fork()`: KV/draft cache
+    /// arrays are shared with in-process copy-on-write on first write, so no
+    /// disk round-trip (saveCache → GB-scale copy → separate deserialization).
+    /// Isolation is pinned by `testInMemoryForkCopyOwnership`; the fork carries
+    /// conversation and token ledger — the child is a first-class live session.
     ///
-    /// 持久化契约：fork 即时产物只在内存；child 的 durable checkpoint 由其
-    /// 首个成功轮的 per-turn 落盘补上（checkpointDirty 进入挂起重试路径，
-    /// 跨挂起存活语义不变），forkPoint 溯源随该落盘戳进 meta。
+    /// Persistence: fork output is memory-only; the child's durable checkpoint
+    /// comes from its first successful turn's per-turn write (checkpointDirty
+    /// enters the pending-retry path); forkPoint is stamped into meta there.
     ///
-    /// 覆盖语义：target 已存在时被覆盖（与 loadSessionCache 一致）——这正是
-    /// 「选边提升」流程（客户端选定胜者 → fork 回 main → 其余分支 DELETE）。
+    /// Overwrite: an existing `target` is overwritten (matching `loadSessionCache`)
+    /// — the pick-winner promotion flow (pick winner → fork to main → DELETE rest).
     @discardableResult
     public func forkSessionBranch(
         agentId: String? = nil,
@@ -528,8 +528,8 @@ extension NativeMLX {
                 }
             }
 
-            // 会话表键对齐：fork 不感知 system 提示；
-            // child 继承源的客户端分片后缀（同一会话血统、同一系统提示）。
+            // Session-table key alignment: fork is unaware of the system prompt;
+            // the child inherits the source's shard suffix (same lineage/prompt).
             let sourceMapKey = resolveSessionMapKey(for: sourceKey.storageKey)
             guard let sourceManaged = state.withLock({
                 $0.sessions[sourceMapKey]
@@ -545,17 +545,18 @@ extension NativeMLX {
                     sourceManaged, mapKey: sourceMapKey, operationID: operationID)
             }
 
-            // 官方进程内 fork：数组共享 + 首写拷贝，零磁盘 IO、零序列化
-            // （对照 v1：GB 级文件拷贝 + 0.15s@58k 双向序列化税）。
+            // In-process official fork: array sharing plus first-write copy — no
+            // disk I/O and no serialization.
             let forkStartedAt = Date()
             let childSession = await sourceManaged.session.fork()
             let forkTokenCount = await childSession.cachedTokenIds().count
             let forkMs = Int(Date().timeIntervalSince(forkStartedAt) * 1000)
 
-            // 覆盖语义（选边提升）：旧 target 会话显式 clear 释放 KV；
-            // 陈旧 checkpoint 文件即刻清除，维持「target checkpoint ⟺
-            // target 当前血统」——否则 fork→首生成之间挂起会载入分叉前
-            // 的旧状态。child 的 durable pair 由其首个成功轮重写。
+            // Overwrite (pick-winner): the old `target` session is cleared
+            // to release its KV, and the stale checkpoint file is removed at once,
+            // keeping "`target` checkpoint ⟺ `target` current lineage" — otherwise a
+            // suspend between fork and first generation loads pre-fork state; the
+            // child's durable pair is rewritten by its first successful turn.
             let sourceBaseMapKey = Self.baseSessionMapKey(storageKey: sourceKey.storageKey)
             let clientSuffix = sourceMapKey.hasPrefix(sourceBaseMapKey + "#sp-")
                 ? String(sourceMapKey.dropFirst(sourceBaseMapKey.count))
@@ -612,15 +613,16 @@ extension NativeMLX {
                 $0.lastActivity = Date()
             }
 
-            // FORK-2 + STEP-10 R3 语义保持：child 绑定分叉点的 .residentKV
-            // 表示（boundLength = fork 点 token 数）；parent 不绑——其池
-            // 边界绑定不被 supersede（B-R2 单活行）。
-            // 默认（旗标关）：contentHash 标识本次 fork 事件
-            // （source+target+边界），非去重声明——与迁移前逐字节一致。
-            // L49 契约③（SIMIGO_FORK_CONTENT_ADDRESSING=1，L48 内容寻址臂）：
-            // ref 由覆盖前缀消息链的内容承诺导出（ForkPointAddress，与日常
-            // 路径池导出同一编码）——同一 digest 链尾（同内容前缀）无论出自
-            // 哪个会话/分支都得到同一 ref，分叉点不再挂会话身份。
+            // The child binds the fork point's `.residentKV` representation
+            // (`boundLength` = fork-point token count); the parent does not bind,
+            // so its pool boundary binding is not superseded (single live row).
+            // Flag off: `contentHash` identifies this fork event (source + target
+            // + boundary); it is not a dedup claim.
+            // With `SIMIGO_FORK_CONTENT_ADDRESSING=1`, `ref` derives from the content
+            // commitment of the overwritten prefix message chain
+            // (`ForkPointAddress`, the same encoding as the path-pool export):
+            // same digest chain tail (same content prefix) → same `ref`
+            // regardless of session or branch; it carries no session identity.
             let ref: RepresentationRef
             if RuntimeTuning.forkContentAddressingEnabled {
                 let address = ForkPointAddress.digest(messages: sourceManaged.history.map {
@@ -653,9 +655,9 @@ extension NativeMLX {
                     contentDigest: "")
             }
 
-            // 事务边界（STEP-10）：物理 fork 成功后才登记 child 绑定——
-            // 失败的 fork 不留任何关系；对已存在 target 的 re-fork 不会
-            // supersede 一次从未发生的恢复。
+            // Transaction boundary: the child binding is registered only after
+            // the physical fork succeeds, so a failed fork leaves no relation and
+            // re-forking onto an existing `target` supersedes nothing.
             let childBinding = NativeMLXPrefixPool.shared.bindings.bind(
                 executionID: targetKey.storageKey,
                 runtimeAddress: "session-fork:\(targetKey.storageKey)",
@@ -675,9 +677,10 @@ extension NativeMLX {
                 "[EXEC] fork parent=\(sourceKey.storageKey)"
                 + " child=\(targetKey.storageKey)")
 
-            // 返回值是本次 fork 事件的描述符，不是 durable receipt：
-            // checkpointGeneration/cacheSHA256 留空（child 此刻无盘上
-            // pair）；盘上 meta 由其首个成功轮落盘并携带 forkPoint。
+            // The return value describes this fork event; it is not a durable
+            // receipt: `checkpointGeneration`/`cacheSHA256` are empty because the
+            // child has no on-disk pair yet — the on-disk meta is written by its
+            // first successful turn and carries `forkPoint`.
             return SessionCacheMetadata(
                 storageKey: targetKey.storageKey,
                 modelId: modelName(from: modelPath),
@@ -688,11 +691,11 @@ extension NativeMLX {
         }
     }
 
-    /// 删除一个逻辑分支及其全部 system-prompt 会话分片。
+    /// Delete a logical branch and all of its system-prompt session shards.
     ///
-    /// 存在性检查、分片摘除、KV 清理与 checkpoint 清理都在同一生命周期
-    /// gate 内完成。并发 DELETE 因而只有第一个请求能观察到并删除目标；
-    /// 后续请求会得到 typed 404，而不是把 no-op 当成成功。
+    /// Existence check, shard removal, KV cleanup, and checkpoint cleanup share
+    /// one lifecycle gate: under concurrent DELETE only the first request sees
+    /// and deletes the target; the rest get a typed 404, never a no-op success.
     @discardableResult
     public func deleteSessionBranch(
         agentId: String? = nil,
@@ -786,7 +789,7 @@ extension NativeMLX {
         return String(suffix[..<marker.lowerBound])
     }
 
-    /// 列出某会话的存活分支：live = 内存中的会话分支；checkpoints = 落盘 checkpoint 文件。
+    /// List live branches: `live` from memory, `checkpoints` from on-disk files.
     public func listSessionBranches(
         agentId: String? = nil,
         sessionId: String,
@@ -819,11 +822,11 @@ extension NativeMLX {
     }
 
     static nonisolated func makeChatMessages(_ messages: [JSONValue]) -> [Chat.Message] {
-        // Ornith 模板只允许 messages[0] 是 system（chat_template.jinja:85
+        // Ornith template: only messages[0] may be system (chat_template.jinja:85).
         // raise 'System message must be at the beginning.'）。codex/Responses
-        // 会带多条 developer 指令（2026-11-27 2 轮 12 连失败实测：5 条消息＝
-        // 4×developer＋1×user，逐条映射成 system 即在第 2 条触发红线）。
-        // 归一口径：全部 system/developer 依序合成唯一头部 system。
+        // A request may carry several developer instructions; the template rejects a
+        // second system message, so 4×developer + 1×user cannot map one-to-one.
+        // Normalization: system/developer messages merge, in order, into one header.
         var systems: [String] = []
         var out: [Chat.Message] = []
         for value in messages {

@@ -43,8 +43,9 @@ extension HTTPServer {
                  on: context.connection, context: context)
     }
 
-    /// GET/POST /v1/simigo/search?q=... — demand 驱动的信息检索：
-    /// 已结算结果直接复用（reused=true），输入变化才重算并落新结算。
+    /// GET/POST /v1/simigo/search?q=... — demand-driven retrieval:
+    /// Settled results are reused directly (reused=true); only a changed input
+    /// recomputes and lands a new settlement.
     private func handleSimigoSearchRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
@@ -152,9 +153,9 @@ extension HTTPServer {
                 .map { $0 == "1" || $0.lowercased() == "true" } ?? false
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
 
-            // 读逻辑只留一份：直接复用 MCP 的 simigo_project_brief 实现，
-            // 不在 HTTP 侧再写一套分页、scope 与 newer-notes 判定。端点只把结果
-            // 裁成 Agent 能直读的形状。
+            // Read logic lives in one place: reuse MCP's simigo_project_brief
+            // implementation instead of duplicating pagination, scope and newer-notes
+            // decisions; the endpoint only trims output to an Agent-readable shape.
             var arguments: [String: Any] = ["kind": kind]
             if let section { arguments["section"] = section }
             if let query { arguments["query"] = query }
@@ -191,8 +192,9 @@ extension HTTPServer {
                 response["sections"] = read["sections"] ?? []
                 response["section_chars"] = read["section_chars"] ?? 0
             } else {
-                // 默认仍是索引：钩子和 Agent 不该为一份二十万字的判断付整份前缀。
-                // 只有短到能整份读、或显式 full=1、或是 brief 以外的小类型时才带 claim。
+                // Index by default: a hook or Agent must not pay a full 200k-character
+                // prefix for one judgment. claim is included only for text short enough
+                // to read whole, when full=1 is explicit, or for small non-brief kinds.
                 let includeClaim = wantsFull || kind != "brief" || claim.count <= 8000
                 response["read_mode"] = includeClaim ? "full" : "section_index"
                 if includeClaim { response["claim"] = claim }
@@ -233,11 +235,11 @@ extension HTTPServer {
         }
     }
 
-    /// GET /v1/simigo/notes?note_id=<前缀>|kind=<kind>
+    /// GET /v1/simigo/notes?note_id=<prefix>|kind=<kind>
     ///
-    /// 一条判断的全文就是它的内容——包括 supersedes。读者必须看得出这是
-    /// 「第几代判断」而不是一条孤立事实，否则一条作废的结论会被当成现值。
-    /// 这是 isq --open 的原生替代：本地工具不必再直连 sqlite。
+    /// A judgment's full text is its content, supersedes included: a reader must see
+    /// which generation it is, not an isolated fact, or a superseded conclusion reads
+    /// as current. Native isq --open replacement: local tools skip direct sqlite reads.
     private func handleSimigoNotesReadRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
@@ -297,9 +299,9 @@ extension HTTPServer {
 
     /// POST /v1/simigo/notes — append a project note.
     ///
-    /// 写入逻辑只有一份：直接调 MCP 的 simigo_project_note 实现。端点存在的理由
-    /// 是产品自己的钩子不该依赖 MCP 兼容层——MCP 是给旧 Agent 的入口，不是内部
-    /// 组件之间的话路。
+    /// Write logic exists once: call MCP's simigo_project_note implementation. The
+    /// endpoint exists because product hooks must not depend on the MCP compatibility
+    /// layer: MCP is an Agent entry point, not a channel between internal components.
     private func handleSimigoNotesRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
@@ -332,8 +334,8 @@ extension HTTPServer {
 
     /// POST /v1/simigo/chats/rounds — record one externally produced round.
     ///
-    /// 和 notes 同理：复用 simigo_chat_round，不重写结算与校验。turn_index 由
-    /// 服务端分配，调用方给不了也给不得。
+    /// Same as notes: reuse simigo_chat_round, no re-implemented settlement or
+    /// validation. turn_index is server-assigned; callers cannot supply it.
     private func handleSimigoChatRoundRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
@@ -406,8 +408,8 @@ extension HTTPServer {
                 "hf": hf ?? NSNull(),
                 "database": db,
                 "localb": localb,
-                // 引擎身份账本的最新一行。挂既有路由、既有权限位
-                // （`.informationRead`）：账本是读数，不是新的写入面（spec §4）。
+                // Latest row of the engine identity ledger. It rides the existing route
+                // and permission bit (`.informationRead`): the ledger stays read-only.
                 "engine_ledger": EngineIdentityLedger.latestRow() ?? NSNull(),
             ],
             status: 200,
@@ -788,14 +790,14 @@ extension HTTPServer {
         }
     }
 
-    /// POST /v1/simigo/models/load — 按 `/v1/models` 的 id 装载本地模型。
+    /// POST /v1/simigo/models/load — load a local model by its `/v1/models` id.
     ///
-    /// 这是一次**引擎切换**，不是一次普通调用：旧引擎先卸载干净，再起新的
-    /// （MLX 在进程内，llama.cpp 是子进程；两个引擎永不同时开），代价是一次
-    /// 冷 prefill。切换必然重建本监听者，所以 202 先走完，装载在后台发生；
-    /// 客户端按 `/v1/models` 里该 id 的 `state`（loading → loaded）判断何时重试。
+    /// This is an **engine switch**, not an ordinary call: the old engine unloads
+    /// fully before the new one starts (MLX in-process, llama.cpp a child process;
+    /// never both on), costing one cold prefill. A switch always rebuilds this
+    /// listener, so the 202 completes first; clients poll `state` (loading → loaded).
     ///
-    /// 这里只回答"接不接这个 id"，不做引擎判断：引擎由快照决定。
+    /// This decides only whether the id is accepted; the engine comes from a snapshot.
     private func handleLocalModelLoadRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) {
@@ -835,7 +837,7 @@ extension HTTPServer {
                 status: 503, on: context.connection, context: context)
             return
         }
-        // 先把"正在换到它"写进目录，再回答：回答之后本监听者就要重建了。
+        // Mark "switching to it" in the catalog first: the reply rebuilds the listener.
         ModelArbitration.begin(loading: id, engine: plan.engine)
         sendJSON(
             [
@@ -847,7 +849,7 @@ extension HTTPServer {
                     + "answers and this id says loaded",
             ],
             status: 202, on: context.connection, context: context)
-        // 让 202 先离开，再拆掉自己脚下的监听者。
+        // Let the 202 leave first, then tear down the listener under our own feet.
         Task {
             try? await Task.sleep(nanoseconds: 300_000_000)
             do {
@@ -1056,16 +1058,15 @@ extension HTTPServer {
         ]
         // This entry is the model serving this listener, so it is where
         // `state=loaded` belongs — but only if the arbiter agrees. The hub scan
-        // labels the arbiter's `loaded` id too, and while a switch is in flight
-        // the two would otherwise both claim it (measured 2026-12-01: ornith and
-        // Qwen3-Coder both said `loaded` right after a same-engine switch).
+        // labels the arbiter's `loaded` id too, so during a switch both would
+        // otherwise claim it.
         if modelId != "simigo-information-space",
            ModelArbitration.current.loaded == modelId {
             entry["state"] = "loaded"
             if let engine = ModelArbitration.current.engine { entry["engine"] = engine }
         }
-        // P1-1 能力契约：声明 + 实测 + 配置约束的三态透出
-        //（未实测保持 unverified，不以无证据推断）。
+        // Capability contract: declared, measured and config-constrained surface in
+        // three states (unmeasured stays unverified; no inference without evidence).
         if let caps = capabilitiesProvider?(),
            let data = try? JSONEncoder().encode(caps),
            let obj = try? JSONSerialization.jsonObject(with: data)
@@ -1084,7 +1085,7 @@ extension HTTPServer {
     }
 
     /// Bootstrap metadata served as the top-level `simigo` object of
-    /// `/v1/models` (#149).
+    /// `/v1/models`.
     ///
     /// This is a discovery declaration, not a second authority: nothing here
     /// is read from ES/IS, and no counter from it may be cited as one. It
@@ -1268,15 +1269,14 @@ extension HTTPServer {
             throw HTTPServerError.localbRouteDenied(
                 reason: "SIMGIO_ROUTE_REQUIRES_OWNER_IDENTITY")
         }
-        // Owner ruling 2026-10-26: the PLAINTEXT loopback listener is the
-        // product's local developer/tool surface — protected routes are
-        // served on it without the LOCALB proof ceremony (responses carry
-        // "unprotected-by-LOCALB"). The TLS listener keeps the full B3
-        // proof gate unchanged.
-        // Owner ruling 2026-11-05 (S2): the exemption is now an explicit
-        // allowlist (localbPlaintextLoopbackPermissions). Permissions off
-        // the allowlist — P-BRANCH-CONTROL first — fall through to the
-        // full proof ceremony even on plaintext loopback.
+        // The PLAINTEXT loopback listener is the product's local developer/tool
+        // surface — protected routes are served on it without the LOCALB proof
+        // ceremony (responses carry "unprotected-by-LOCALB"). The TLS listener
+        // keeps the full proof gate unchanged.
+        // The exemption is an explicit allowlist
+        // (localbPlaintextLoopbackPermissions). Permissions off the allowlist —
+        // P-BRANCH-CONTROL first — fall through to the full proof ceremony even
+        // on plaintext loopback.
         let plaintextLoopback =
             !context.transportSecurity.isTLS
         switch Self.localbRoutePolicy(
@@ -1431,11 +1431,10 @@ extension HTTPServer {
                 ($0["id"] as? String) != modelId
             }
 
-            // Discovery only (#149): what this endpoint serves and how a
-            // request declares its scope. Built from static declarations plus
-            // a liveness probe — it never reads ES/IS rows and is never an
-            // authority for either. Clients that ignore the key see the same
-            // `data` list as before.
+            // Discovery only: what this endpoint serves and how a request
+            // declares its scope. Built from static declarations plus a liveness
+            // probe — it never reads ES/IS rows and is never an authority for
+            // either. Clients that ignore the key see the same `data` list.
             let health = await checkHealthHandler()
             let bootstrap = Self.simigoBootstrapDocument(
                 health: health,
@@ -1454,10 +1453,10 @@ extension HTTPServer {
             )
 
         case ("GET", let path) where path.hasPrefix("/v1/models/"):
-            // 按路径解码再比：id 里的分隔符客户端可能编也可能不编——旧写法
-            // `cloud:<模型名>` 的冒号会被 `.urlPathAllowed` 编成 `%3A`，本地
-            // `org/name` 的斜杠有的客户端原样发、有的编成 `%2F`。照字面比会
-            // 得到「Unknown model」，所以先解码再取整段。
+            // Decode the path before comparing: a client may or may not percent-encode
+            // separators inside an id — a `cloud:<model>` colon becomes `%3A` under
+            // `.urlPathAllowed`, an `org/name` slash arrives raw or as `%2F`. A literal
+            // compare says "Unknown model", so decode and match the whole segment.
             let rawID = String(path.dropFirst("/v1/models/".count))
             let requestedID = rawID.removingPercentEncoding ?? rawID
             let entry = requestedID == modelId
@@ -1567,9 +1566,9 @@ extension HTTPServer {
                     expectedGeneration
                 )
             } catch let error as BranchLifecycleError {
-                // Owner ruling 2026-11-05 (S3-A): unknown / cross-session /
-                // generation-mismatch deletions fail OBSERVABLY — a typed
-                // error with its own status, never an `ok:true` body.
+                // Unknown / cross-session / generation-mismatch deletions fail
+                // OBSERVABLY — a typed error with its own status, never an
+                // `ok:true` body.
                 switch error {
                 case .branchUnknown(let unknownSession, let unknownBranch):
                     sendError(

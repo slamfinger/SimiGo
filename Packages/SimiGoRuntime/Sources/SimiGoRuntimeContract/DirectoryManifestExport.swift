@@ -1,14 +1,16 @@
 import Foundation
 
-/// 目录清单导出：把一个人选定的目录扫一遍，写出一份 CSV，交给人在 Excel / WPS 里改标题。
+/// Manifest export: scans a selected directory to CSV for Excel/WPS title edits.
 ///
-/// 这是产品功能的一部分，不是外部脚本：编码（UTF-8 with BOM + CRLF）、跳过规则、
-/// 标题从哪来，这些约定跟 IS 的身份模型绑在一起，散到外部脚本里迟早会走样。
+/// Product feature, not an external script: encoding (UTF-8 with BOM + CRLF), skip
+/// rules, and title derivation are bound to IS identity model; external scripts drift
 ///
-/// 列：`root_id, relative_path, file_name, title, bytes, modified, summary, must_fix`
-/// - `title` 默认就是文件名去后缀、再去掉「附件N：」这类前缀——人整理文件时文件名就是标题；
-///   只有整份文件就是一个附件标签时，才用「主文件名 + 附件标签」。
-/// - `summary` 留空，由人补或由 ES 后续写入。
+/// Fields: `root_id,relative_path,file_name,title,bytes,modified,summary,must_fix`
+/// - `title` defaults to the file name minus extension and any attachment-number
+///   prefix, because
+///   filenames are titles when a human files them; a whole-file attachment tag uses
+///   base name plus attachment label; `summary` is left blank for a human or a
+///   later ES write.
 public extension ESISDatabase {
 
     struct DirectoryManifestReport: Equatable, Sendable {
@@ -19,7 +21,7 @@ public extension ESISDatabase {
         public let csvPath: String
     }
 
-    /// 一次「目录复核」的结果：磁盘上有几个文件、新进几行、刷新几行、库里几行在磁盘上没了。
+    /// Reconciliation result: disk files, inserted/refreshed rows, and DB rows absent.
     struct DirectoryNameImportReport: Equatable, Sendable {
         public let files: Int
         public let inserted: Int
@@ -30,10 +32,10 @@ public extension ESISDatabase {
     enum ManifestTitleOutcome: Sendable {
         case fromFileName
         case fromMainFile
-        /// 整份文件只剩一个附件标签，而同目录里认不出主文件——留给人补。
+        /// An attachment tag remains with no main file; leave blank for a human.
         case noMainFile
 
-        /// 写进 CSV 的 `must_fix` 列：只有需要人动手的那一类才有值。
+        /// CSV `must_fix` column: set only for the category that needs human action.
         var columnFlag: String {
             switch self {
             case .fromFileName, .fromMainFile: return ""
@@ -42,7 +44,7 @@ public extension ESISDatabase {
         }
     }
 
-    /// 扫描 `rootURL` 下所有文件，把清单写到 `csvURL`。
+    /// Scans every file under `rootURL` and writes the manifest to `csvURL`.
     @discardableResult
     func exportDirectoryManifest(
         rootID: String, rootURL: URL, to csvURL: URL, maxDepth: Int = 64,
@@ -87,9 +89,10 @@ public extension ESISDatabase {
                                        csvPath: csvURL.path)
     }
 
-    // MARK: - 标题
+    // MARK: - Titles
 
-    /// 标题 = 文件名去后缀、去「附件N：」前缀；剩下空的时候用「主文件名 + 附件标签」。
+    /// Title = filename minus extension and any attachment-number prefix; fallback:
+    /// base name plus attachment label.
     static func manifestTitle(
         ofFile name: String, mainStem: String?
     ) -> (String, ManifestTitleOutcome) {
@@ -102,8 +105,9 @@ public extension ESISDatabase {
         return (cleanTitle(stem), .noMainFile)
     }
 
-    /// 拆开「(可选编号)附件(标签)(分隔符)」：`附件1：xx` / `641附件：xx` / `附件1.xx` / `附件10-1~10-4`。
-    /// 半角冒号不作为分隔符认——文件名里出现它本身就是不规范的写法，剩下那截原样留给人看。
+    /// Shape: optional leading number, the attachment word, optional tag, then a
+    /// separator. Numbered and unnumbered forms both occur.
+    /// Half-width colon is not a separator: nonstandard in filenames, so leave rest.
     static func splitAttachmentPrefix(_ stem: String) -> (label: String?, rest: String) {
         let pattern = "^[0-9]{0,4}\\s*(附件(?:[0-9一二三四五六七八九十]+(?:[~～－-][0-9]+)*)?)([：、.．])?"
         guard let regex = try? NSRegularExpression(pattern: pattern),
@@ -115,16 +119,17 @@ public extension ESISDatabase {
         var rest = String(stem.dropFirst(match.range.length))
         while let first = rest.first, "：:、.． 　".contains(first) { rest.removeFirst() }
         rest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 整份文件就叫「附件」：那就是个附件包，没有可拆的内容。
+        // The whole filename is the attachment word: a bundle with nothing to split.
         if rest.isEmpty { return (label, rest) }
-        // 「附件管理办法」这种是真名词，不是附件标签：既没有编号也没有分隔符，就不拆。
+        // A compound noun starting with the attachment word is not a tag: no number
+        // and no separator, so keep it whole.
         let hasNumber = label.dropFirst("附件".count).isEmpty == false
         let hasSeparator = match.range(at: 2).length > 0
         guard hasNumber || hasSeparator else { return (nil, stem) }
         return (label, rest)
     }
 
-    /// 同目录里认得出的主文件：只有一个不带附件标签的文件时，拿它当主文件名。
+    /// Main file in a directory: exactly one file without an attachment tag supplies its name.
     static func mainStemsByDirectory(_ entries: [(String, URL)]) -> [String: String] {
         var names: [String: [String]] = [:]
         for (relative, url) in entries {
@@ -142,10 +147,10 @@ public extension ESISDatabase {
         return out
     }
 
-    // MARK: - 扫描
+    // MARK: - Scanning
 
-    /// 走相对路径，不走绝对路径：枚举器会把 `/var` 还原成 `/private/var`，
-    /// 拿绝对路径对齐根目录就会把相对路径算错，而相对路径正是 `relative_path` 这一列。
+    /// Use relative paths: the enumerator resolves `/var` to `/private/var`, so absolute
+    /// alignment against root miscalculates `relative_path`, which is the CSV column.
     static func manifestWalk(
         root: URL, maxDepth: Int, skipping outputRelative: String?,
         maxObservedFiles: Int = 4_096, maxVisitedEntries: Int = 16_384
@@ -231,7 +236,7 @@ public extension ESISDatabase {
         return out.sorted { $0.0 < $1.0 }
     }
 
-    // MARK: - 小工具
+    // MARK: - Small utilities
 
     private static func cleanTitle(_ text: String) -> String {
         let collapsed = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")

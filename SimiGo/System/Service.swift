@@ -94,7 +94,7 @@ public struct BackendConfig: Sendable {
     /// `executable` together with WHICH of the four fallback levels produced it.
     /// The engine identity ledger records the level, because "some binary
     /// answered" is not the same evidence as "the operator-pinned binary
-    /// answered" (spec §1.1). Semantics of `executable` are unchanged.
+    /// answered". Semantics of `executable` are unchanged.
     public var executableResolution: (path: String, resolver: String) {
         guard kind == .gguf else { return ("", "not-gguf") }
         if let custom = customExecutable, !custom.isEmpty { return (custom, "custom") }
@@ -107,8 +107,8 @@ public struct BackendConfig: Sendable {
 
     public var executable: String { executableResolution.path }
 
-    /// ModelInfo + ModelConfig + Port → 一次性编译为 launchArgs。
-    /// ProcessRuntime 不重新生成参数。
+    /// ModelInfo + ModelConfig + Port → compiled once into launchArgs.
+    /// ProcessRuntime does not regenerate arguments.
     public let args: @Sendable (ModelInfo, ModelConfig, Int) -> [String]
     public let healthEndpoint: String
     public let startupTimeout: TimeInterval
@@ -133,7 +133,7 @@ public struct BackendConfig: Sendable {
             let endpoint = InferenceNodeConfiguration.shared.snapshot()
             let environment = ProcessInfo.processInfo.environment
             let configuredParallel = Int(environment["SIMIGO_LLAMA_PARALLEL"] ?? "1") ?? 1
-            // 上限 4 由 owner 2026-10-30 放开（此前为 2）；默认仍为 1。
+            // The upper limit is 4; the default remains 1.
             let parallelSlots = max(1, min(4, configuredParallel))
             let configuredNGL = Int(environment["SIMIGO_LLAMA_NGL"] ?? "\(config.gpuLayers)") ?? config.gpuLayers
             let gpuLayers = max(0, min(999, configuredNGL))
@@ -231,7 +231,7 @@ public protocol Runtime: AnyObject, Sendable {
     var isRunning: Bool { get }
     var isGenerating: Bool { get }
     var isInProcess: Bool { get }
-    /// 常驻网关的后端视图：本地引擎以 `servesHTTP: false` 装载时提供。
+    /// Resident gateway backend view: local engine loaded with `servesHTTP: false`.
     var gatewayBackend: HTTPServer.Backend? { get }
     func start(_ info: ModelInfo, port: Int) async throws
     func start(port: Int) async throws
@@ -248,8 +248,8 @@ public extension Runtime {
             "当前推理后端需要本地模型，不能使用无模型启动入口")
     }
 
-    /// 常驻网关的后端视图：本地引擎以 `servesHTTP: false` 装载时提供，
-    /// 由网关代持唯一的监听器。外部进程 / 云端路由没有这一份。
+    /// Resident gateway's backend view: provided when a local engine loads with
+    /// `servesHTTP: false`; gateway holds the sole listener. No external/cloud copy.
     var gatewayBackend: HTTPServer.Backend? { nil }
 }
 
@@ -361,9 +361,9 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
         Service.log("🌐 \(config.name) Endpoint: bind=127.0.0.1:\(port)")
 
-        // 引擎身份账本：这一次 launch 用的是哪一枚二进制、由哪一级回落解析出来、
-        // 自述什么版本、入口与同目录 dylib 集合的摘要、启动参数摘要。
-        // 只记不判：不 gate 启动、不校验自述（spec §6）。
+        // Engine identity ledger for this launch: binary, fallback tier resolved it,
+        // self-reported version, entry and sibling dylib digests, launch args digest.
+        // Record only, never judge: no startup gating, no validation of self-reports.
         let resolution = config.executableResolution
         if !resolution.path.isEmpty {
             EngineIdentityLedger.record(
@@ -569,8 +569,8 @@ public enum HostMode: Equatable, Sendable {
     case informationSpace
 }
 
-/// 一行 `/v1/models` 的本地投影。设置面板的选择器和 Agent 看到的是同一份
-/// 列表：id 是装载的唯一入口，engine/state 只用于显示。
+/// Local projection of a `/v1/models` entry. Settings picker and Agent share one
+/// list: id is the only load entry; engine/state are display-only.
 public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
     public let id: String
     public let engine: String
@@ -580,9 +580,9 @@ public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
 }
 
 public extension Service {
-    /// 面板和菜单只列"真能选的东西"：探测到的云端路由 + 本机权重。
-    /// 代称 `local`、引擎名（mlx / llama / gguf…）是路由标签，不是可装的
-    /// 模型，列出来只会让人点了没反应。
+    /// Menus and panels list only real choices: detected cloud routes + local weights.
+    /// Aliases `local` and engine names (mlx / llama / gguf…) are route labels, not
+    /// models; listing them gives a click that does nothing.
     static let pseudoModelIDs: Set<String> = [
         "local", "mlx", "llama", "llama.cpp", "gguf", "mlx-native",
     ]
@@ -610,26 +610,26 @@ public final class Service: ObservableObject {
     @Published public private(set) var hostMode: HostMode = .idle
     @Published public var config = ModelConfig()
     @Published public private(set) var inferenceNode = InferenceNodeConfiguration.shared
-    /// Execution State 窗口的引擎只读投影（nil = 无进程内执行状态）。
+    /// Read-only engine projection for Execution State (nil = no in-process state).
     @Published public private(set) var executionState: EngineExecutionStateSnapshot?
 
-    /// 去哪些目录找模型（换行存的绝对路径）。与"用哪个模型"分开：这里改了
-    /// 只是重扫发现列表，不碰正在服务的引擎。
+    /// Directories to search for models (newline-separated absolute paths). Separate
+    /// from model choice: changing this only rescans discovery, not the serving engine.
     @Published public private(set) var modelRoots: [String] = []
-    /// `/v1/models` 的本地投影。云端路由在时它也含云端条目——id 就是模型名，
-    /// 本地条目是 `org/name`，靠有没有 `/` 分家（`ModelRouteID`）。
+    /// Local projection of `/v1/models`: cloud entries use the model name as id, local
+    /// entries use `org/name`, split by `/` (`ModelRouteID`).
     @Published public private(set) var modelChoices: [ModelCatalogChoice] = []
     @Published public var selectedModelChoiceID = ""
-    /// 声明过的云端上游（面板里那一列）。每条在 `/v1/models` 里是一个
-    /// 以模型名为 id 的路由；这里只是同一份声明的可观察副本。
+    /// Declared cloud upstreams (the panel column). Each is a `/v1/models` route
+    /// with the model name as id; this is only an observable copy of the declarations.
     @Published public private(set) var cloudAPIProfiles: [CloudAPIProfile] = []
-    /// 每条声明实际可选到的模型：探测得到的清单；探测不可用时就是手工兜底
-    /// 的那一个。面板照它显示「探测到 N 个」，Agent 只认路由表里的 id。
+    /// Models selectable per declaration: the probed list; if probing fails, the manual
+    /// fallback. Panel shows "detected N" from it; Agent trusts only route-table ids.
     @Published public private(set) var cloudAPIDiscoveredModels: [String: [String]] = [:]
 
     private let runtimeState = Mutex<Runtime?>(nil)
-    /// 常驻网关：唯一监听器（/mcp、IS 路由、云端转发、本地引擎）由它持有。
-    /// 换本地模型只替换它背后的后端，不重建 listener、不动 connection 表。
+    /// Resident gateway: sole listener (/mcp, IS routes, cloud proxy, local engine).
+    /// Local model switch swaps only backend; listener and connection table persist.
     private var hostRuntime: InformationSpaceRuntime?
     private let cloudAPIRoutes = CloudAPIRouteRegistry()
     private var healthTask: Task<Void, Never>?
@@ -638,8 +638,8 @@ public final class Service: ObservableObject {
     private var backendKind: ModelKind?
     private var isStarting = false
     private var isRestarting = false
-    /// 每轮 refresh 自增。探测是网络 I/O，回来时配置可能已经又变了——旧一轮
-    /// 的结果必须丢掉，否则面板上刚删掉的那条会在几秒后「复活」。
+    /// Increments per refresh. Probing is network I/O; config may change before return—
+    /// stale results must be dropped, or a deleted panel entry reappears seconds later.
     private var cloudRouteGeneration = 0
 
     // MARK: Init
@@ -706,8 +706,8 @@ public final class Service: ObservableObject {
     /// Rebuild the Cloud API routes without replacing the active listener or
     /// unloading a local model. Runtime HTTPServers read this registry live.
     ///
-    /// 列表里的每一条声明就是一个以模型名为 id 的路由；缺 Key 的那条被跳过并记
-    /// 一条日志，其余照常上线——一份 Key 没读到不该让整张表变空。
+    /// Each declaration in the list is a route with the model name as id; a missing Key
+    /// skips and logs it; others go live—one unreadable Key must not empty all routes.
     public func refreshCloudAPIProvider() {
         cloudRouteGeneration += 1
         let generation = cloudRouteGeneration
@@ -716,11 +716,11 @@ public final class Service: ObservableObject {
             publishCloudRoutes([])
             return
         }
-        // 读 Keychain 可能弹系统授权框。这一句原来在 Service.init() 的同步路径上，
-        // 于是 applicationDidFinishLaunching 会停在这里等一个人点「允许」——
-        // app 的 HTTP 服务、数据库、菜单栏全都起不来，而日志里一个字都没有。
-        // 路由装配本身是惰性的（HTTPServer 实时读 registry），晚一轮 runloop
-        // 完成结果完全相同，但启动不再依赖一个需要人干预的对话框。
+        // Reading the Keychain can raise a system authorization dialog; on the
+        // synchronous Service.init() path it stalls applicationDidFinishLaunching
+        // until someone clicks Allow, so the HTTP server, database, and menu bar
+        // never start and the log says nothing. Route assembly is lazy (HTTPServer
+        // reads the registry live), so one runloop later gives the same result.
         var runnable: [CloudAPIProfile] = []
         for profile in profiles where (try? profile.validate()) != nil {
             runnable.append(profile)
@@ -754,8 +754,8 @@ public final class Service: ObservableObject {
                     continue
                 }
 
-                // 供应商有哪些模型，由 SimiGo 拿自己的 Key 去问。Key 不出
-                // Keychain 一步，Agent 只认 `/v1/models` 里出来的 id。
+                // SimiGo asks the provider for its model list with its own key. The key
+                // never leaves the Keychain; the Agent only knows ids from `/v1/models`.
                 var models: [ProbedCloudModel] = []
                 do {
                     models = try await OpenAICompatibleClient.probeModels(
@@ -807,8 +807,8 @@ public final class Service: ObservableObject {
         }
     }
 
-    /// 路由表只有一个写入口：装路由、记账、再把 `/v1/models` 的本地投影刷一遍，
-    /// 免得面板里的选择器比实际路由晚一拍。
+    /// Single write entry point for the route table: install routes, record them, then
+    /// refresh the `/v1/models` projection so the panel picker never lags the routes.
     private func publishCloudRoutes(
         _ providers: [CloudAPIGenerationProvider], missing: [String] = []
     ) {
@@ -831,7 +831,7 @@ public final class Service: ObservableObject {
         Task { await refreshModelChoices() }
     }
 
-    /// 声明表变了（面板增删改）之后调一次：可观察副本 + 路由一起更新。
+    /// Called after the declaration table changes: copy and routes update together.
     public func reloadCloudProfiles() {
         cloudAPIProfiles = AppConfig.cloudAPIProfiles
         refreshCloudAPIProvider()
@@ -892,9 +892,8 @@ public final class Service: ObservableObject {
             // Enabling Cloud API adds a request route to the listener that is
             // already serving (or starts the model-free IS host if none is).
             // It must never load local weights: the button says "Cloud API",
-            // and a click that cold-loads an 18 GB MLX model is a different
-            // action than the one the operator asked for (measured 2026-12-02
-            // 01:22:21 — save+enable unloaded the old model and started MLX).
+            // and a click that cold-loads an 18 GB MLX model performs a different
+            // action than the one the operator asked for.
             await startCloudAPI()
             return
         }
@@ -920,8 +919,8 @@ public final class Service: ObservableObject {
         }
 
         let line = "\(icon) \(message)"
-        // debug 档归入 verbose（2026-11-05）：逐帧轮询类提示默认不落档，
-        // `SIMIGO_TRACE_VERBOSE=1` 时与旧行为一致。
+        // debug folds into verbose: per-frame polling hints are not logged by default,
+        // and `SIMIGO_TRACE_VERBOSE=1` turns them back on.
         if level == .debug {
             RuntimeTraceLogger.shared.traceVerbose(line)
         } else {
@@ -955,9 +954,9 @@ public final class Service: ObservableObject {
 
     // MARK: Config Logging
 
-    /// 启动配置收口为一行（2026-11-05 日志瘦身）：此前 source= 与 ctx= 是
-    /// 两行、且 source 每次 resolve 都打一遍（含不加载模型的恢复路径）；
-    /// 现在 1 行带齐 model/source/ctx/采样开关，逐次启动仍是独立证据。
+    /// Startup configuration is one line: model/source/ctx/sampling switches together,
+    /// with `source=` printed once per resolve — including the recovery path that loads
+    /// no model — so every launch stays a single self-contained piece of evidence.
     private func logResolvedConfig(_ config: ModelConfig, path: String) {
         let source = AppConfig.savedConfig(for: path) != nil
             ? "saved"
@@ -1036,12 +1035,13 @@ public final class Service: ObservableObject {
         await internalStart(path: path, loadingID: loadingID)
     }
 
-    /// 按 `/v1/models` 里的 id 装载本地模型——选择、卸载旧的、起新的，只有这
-    /// 一条路径。仲裁因此不是调用方的自觉：engine 由快照决定（GGUF 只能给
-    /// llama.cpp，量化 config 只能给 MLX），旧引擎先停干净再起新的，两个引擎
-    /// 永不同时在。代价是一次冷 prefill（物理事实），`[ENGINE]` 记这笔账。
+    /// Loads a local model by its id in `/v1/models` — select, unload the old, start
+    /// the new; this is the only path. Arbitration is not left to callers: the engine
+    /// follows the snapshot (GGUF only to llama.cpp, a quantized config only to MLX),
+    /// the old engine stops fully before the new one starts, and the two are never
+    /// live at once. Cost: one cold prefill (physical fact), booked by `[ENGINE]`.
     ///
-    /// 幂等：已经就是它在服务时直接返回，不白付一次冷 prefill。
+    /// Idempotent: returns at once when it already serves, sparing a cold prefill.
     @discardableResult
     public func loadHubModel(id: String) async throws -> String {
         guard let plan = ModelHubCatalog.plan(for: id) else {
@@ -1074,22 +1074,23 @@ public final class Service: ObservableObject {
 
     // MARK: - Model catalog (settings panel)
 
-    /// 重读目录列表。目录本身只是发现范围，改了不会动正在服务的引擎。
+    /// Re-reads the listing; directories bound discovery only, never the live engine.
     public func reloadLocalModelRoots() {
         modelRoots = AppConfig.localModelRoots
     }
 
-    /// 把 `/v1/models` 的同一份列表搬到面板里。扫描在后台线程做：操作者选的
-    /// 根可能是多层目录，不能拿它卡主线程。
+    /// Mirrors the `/v1/models` list into the panel. The scan runs on a background
+    /// thread: the chosen root may be deeply nested and must not block the main thread.
     public func refreshModelChoices() async {
         reloadLocalModelRoots()
         let cloud = cloudAPIRoutes.modelEntries
         let choices = await Task.detached(priority: .utility) {
             (cloud + ModelHubCatalog.entries()).compactMap { entry -> ModelCatalogChoice? in
                 guard let id = entry["id"] as? String else { return nil }
-                // 给人看的列表里不放伪条目：`local` 是给 Agent 用的代称（它不指
-                // 向某份权重），`mlx`/`llama`/`gguf` 是引擎名——它们是扫描
-                // 出来的目录名，不是可装载的模型。留着只会让人以为选它有用。
+                // No pseudo-entries in the human-facing list: `local` is the Agent's
+                // alias (it points at no weights), and `mlx`/`llama`/`gguf` are engine
+                // names — directory names found by the scan, not loadable models.
+                // Listing them only suggests that selecting one would do something.
                 guard !Self.pseudoModelIDs.contains(id) else { return nil }
                 return ModelCatalogChoice(
                     id: id,
@@ -1098,14 +1099,14 @@ public final class Service: ObservableObject {
             }
         }.value
         modelChoices = choices
-        // 不替人挑：刷新列表不是"选模型"这个动作。硬点到第一条会让面板
-        // 的 onChange 立刻去装一个谁都没点的权重。
+        // No picking on the operator's behalf: refreshing is not "choosing a model",
+        // and snapping to the first entry would make the panel's onChange load it.
         if !choices.contains(where: { $0.id == selectedModelChoiceID }) {
             selectedModelChoiceID = choices.first(where: \.isLoaded)?.id ?? ""
         }
     }
 
-    /// 面板/菜单的可选项：去掉代称与引擎名这类伪条目。
+    /// Panel/menu choices: pseudo-entries (aliases, engine names) are dropped.
     public var selectableModelChoices: [ModelCatalogChoice] {
         modelChoices.filter { !Self.pseudoModelIDs.contains($0.id) }
     }
@@ -1131,9 +1132,9 @@ public final class Service: ObservableObject {
         Task { await refreshModelChoices() }
     }
 
-    /// 一级列表（菜单「启动 / 切换」）点哪个就挂哪个：云端的 id 只是把请求交给
-    /// 已注册的转发路由，本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
-    /// 设置面板不走这里——那里选模型只为编辑参数，不装载。
+    /// Top-level list (menu "Start / Switch") mounts whatever is clicked: a cloud id
+    /// only forwards to a registered route, a local id switches engines (old unloaded
+    /// first). Settings never comes here — selecting there only edits, never loads.
     public func chooseModel(id: String) async {
         guard !id.isEmpty else { return }
         selectedModelChoiceID = id
@@ -1151,15 +1152,15 @@ public final class Service: ObservableObject {
         await refreshModelChoices()
     }
 
-    /// 设置面板编辑某个本地模型的参数草稿：读它自己的已存配置，读不到就按
-    /// 权重目录的推荐值。纯读，不装载。
+    /// Edits a parameter draft for one local model in the settings panel: reads its
+    /// stored config, else weight-directory recommendations. Read-only, no load.
     public func editableModelConfig(forModelID id: String) -> ModelConfig? {
         guard let plan = ModelHubCatalog.plan(for: id) else { return nil }
         return resolveConfig(for: plan.path)
     }
 
-    /// 设置面板存参数：只写这个模型的配置，不启动、不碰正在服务的引擎。
-    /// 下一次从一级列表点它时，`resolveConfig` 会把这份配置带上。
+    /// Settings stores parameters: writes only this model's config, no engine start.
+    /// The next top-level selection of this model passes its config to `resolveConfig`.
     public func saveModelConfig(_ config: ModelConfig, forModelID id: String) {
         guard let plan = ModelHubCatalog.plan(for: id) else { return }
         AppConfig.save(config, for: plan.path)
@@ -1215,8 +1216,8 @@ public final class Service: ObservableObject {
 
     public func startLLaMACpp() async { await start(.llamaCpp) }
 
-    /// 启动不依赖模型的 ES/IS 服务宿主：HTTP listener、`/mcp` 与 IS 读路由
-    /// 都由它自己持有，不需要先加载 MLX / llama.cpp。
+    /// Starts the model-independent ES/IS host: it owns the HTTP listener, `/mcp`,
+    /// and IS read routes, so MLX / llama.cpp need not load first.
     public func startInformationSpaceService() async {
         guard !isStarting, !isRestarting else {
             Self.log("⚠️ 服务正在启动或重启中，忽略重复启动请求", level: .warning)
@@ -1258,8 +1259,8 @@ public final class Service: ObservableObject {
         }
     }
 
-    /// 常驻网关的监听器只起一次：之后换模型只换它背后的后端。
-    /// 已经起来就原样返回，绝不为了"重启服务"把它 cancel 掉。
+    /// The resident gateway listener starts once: model changes swap only its backend.
+    /// If already running, return it as-is; never cancel it to "restart the service".
     private func ensureHostListening() async -> InformationSpaceRuntime? {
         let wantedPort = inferenceNode.port
         if let hostRuntime, hostRuntime.listeningPort == wantedPort { return hostRuntime }
@@ -1282,7 +1283,7 @@ public final class Service: ObservableObject {
     }
 
     private func internalStartInformationSpaceService() async {
-        // 回到宿主后端 = 卸载本地引擎；监听器本身不动。
+        // Returning to the host backend unloads the local engine; the listener stays put.
         await stopLocalEngine()
         guard let host = await ensureHostListening() else {
             status = "❌ 信息空间服务启动失败"
@@ -1301,11 +1302,11 @@ public final class Service: ObservableObject {
             : "● 运行中 (信息空间 + Cloud API)"
         startHealthCheck()
         await refreshModelChoices()
-        // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
+        // Failed incremental attribution retries persist across restarts.
         TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
-        // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
+        // Summary backlog is memory-only: lost on exit, rebuilt from gaps in the store.
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
-        // 轮账与时间不吃模型：每次打开都该是齐的，不该等人点「开始」。
+        // Turn accounting and timing need no model: complete on open, no user Start.
         TurnDigestScheduler.backfillSourceTimesAtLaunch()
     }
 
@@ -1313,7 +1314,7 @@ public final class Service: ObservableObject {
     /// only thing that lets the discovery list say "loading" instead of
     /// "on_disk" while the engines hand over — see `ModelArbitration`.
     private func internalStart(path: String, loadingID: String? = nil) async {
-        // 只卸载旧引擎：常驻监听器不跟着动，在飞的云端流不受影响。
+        // Unload only the replaced engine; listener and in-flight cloud streams stay put.
         await stopLocalEngine()
         ModelArbitration.stopServing()
 
@@ -1345,8 +1346,8 @@ public final class Service: ObservableObject {
                 loading: loadingID, engine: info.kind == .gguf ? "llama" : "mlx")
         }
 
-        // 引擎由权重决定：MLX 目录 → mlx，`.gguf` → llama.cpp。持久化下来的
-        // 「引擎选择」不挡在中间——选错引擎只该被自动纠正，不该变成一次拒绝。
+        // The engine follows the weights: MLX directory → mlx, `.gguf` → llama.cpp.
+        // A persisted engine choice must not block this; a wrong choice is auto-corrected.
         let expectedKind: ModelKind = info.kind
         backendSelection = info.kind == .gguf ? .llamaCpp : .mlx
 
@@ -1384,8 +1385,8 @@ public final class Service: ObservableObject {
         do {
             try await runtime.start(info, port: node.port)
 
-            // 网关：监听器若还没起就先起它，然后把这份引擎的后端装上去。
-            // 从这里往后 8000 上的 listener 与已有连接都没有被动过。
+            // Gateway: start listener if absent, then install this engine's backend.
+            // From here on, the listener on 8000 and existing connections are untouched.
             guard let gateway = await ensureHostListening() else {
                 throw ServiceError.backendNotAvailable("信息空间网关没有起来")
             }
@@ -1395,15 +1396,15 @@ public final class Service: ObservableObject {
             isRunning = true
             hostMode = .model
             status = "● 运行中 (\(statusLabel))"
-            // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
+            // Failed incremental attribution retries persist across restarts.
             TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
-            // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
+            // Summary backlog is memory-only: lost on exit, rebuilt from store gaps.
             TurnDigestScheduler.replayPendingDigestsAtLaunch()
-            // 轮账与时间不吃模型：每次打开都该是齐的，不该等人点「开始」。
+            // Turn accounting and timing need no model: complete on open, no Start.
             TurnDigestScheduler.backfillSourceTimesAtLaunch()
 
-            // 结构化状态快照的后端身份（2026-11-06）：外部工具从
-            // state/runtime.json 读引擎内部端口，不从 trace 文本反推。
+            // State snapshot backend identity: external tools read the engine's
+            // internal port from state/runtime.json, not inferred from trace text.
             RuntimeStateReporter.shared.setContext(
                 backend: info.backendName,
                 model: modelName(from: info.path),
@@ -1413,12 +1414,12 @@ public final class Service: ObservableObject {
             let servingID = loadingID ?? ModelHubCatalog.id(forPath: path)
                 ?? modelName(from: info.path)
             ModelArbitration.settle(loaded: servingID, engine: servingEngine)
-            // 下次打开按它恢复：内存里的权重留不到下一次启动，但「上次用的是
-            // 哪个」要留住，否则客户端第一轮就撞上「尚未加载」。
+            // Next open restores from this: in-memory weights cannot survive a launch,
+            // the selected engine must persist, else round one is "not loaded".
             AppConfig.lastLocalModelID = servingID
-            // 换模型 / 换引擎 = 一次冷 prefill。这是物理事实（权重换了、前缀
-            // 池清了），不是缺陷，也不进 digest 折叠的账：记在这里，好让
-            // 「这一轮的冷」与「摘要没折」永远是两件事。
+            // Switching model or engine costs one cold prefill: weights change, prefix
+            // pool clears. Physics, not a defect; outside the digest folding account:
+            // "cold this round" and "digest did not fold" stay separate facts.
             Self.log(
                 "[ENGINE] ready engine=\(servingEngine) model=\(modelName(from: info.path)) "
                     + "exclusive=1 cold_prefill=paid")
@@ -1445,18 +1446,18 @@ public final class Service: ObservableObject {
                 $0 = nil
             }
 
-            // 模型没起来不等于产品不该服务：`/mcp` 与 IS 读写接口由信息空间宿主
-            // 自己持有，不依赖模型加载成功。实测 2026-11-10：llama.cpp 启动失败
-            // （exit 6 → 服务启动超时）之后，端口 8000 上再无监听者，MCP 整个消失，
-            // 直到 App 重启才回来——因为 internalStart 一开始就 stop() 掉了宿主，
-            // 失败路径却没有把它放回去。
+            // Model load failure must not take the service down: the IS read/write
+            // endpoints and `/mcp` belong to the information space host, independent of
+            // model load success. Every failure path of `internalStart` must restore
+            // that host to the port; stopping the host up front and never restoring it
+            // leaves port 8000 with no listener and MCP gone.
             await fallBackToInformationSpaceHost(after: error.localizedDescription)
         }
     }
 
-    /// 把同一端口交还无模型的信息空间宿主。与 `stopModelService()` 是同一条契约：
-    /// 模型缺席（用户停下、或启动失败）时，MCP 与 IS 读写接口都要继续可用。
-    /// 状态里保留失败原因，免得"运行中"掩盖"模型没起来"。
+    /// Hand the same port back to the model-less information space host, per the
+    /// `stopModelService()` contract: model absence (user stop, start failure) must
+    /// not take MCP or IS read/write down; status keeps the failure reason visible.
     private func fallBackToInformationSpaceHost(after reason: String) async {
         // Nothing is serving after this point, and the discovery list must not
         // keep claiming one is.
@@ -1499,13 +1500,13 @@ public final class Service: ObservableObject {
 
     // MARK: Stop
 
-    /// 停止当前监听者（模型或信息空间宿主）。不自动回落：接管、重启、
-    /// 网络模式切换和退出都走这里；只有用户明确停止模型时才回落到宿主。
+    /// Stop the current listener (model or host) without automatic fallback: takeover,
+    /// restart, network switch and quit use it; only an explicit model stop falls back.
     public func stop() async {
         stopHealthCheck()
 
-        // 归零前先记住是否真有运行实体：停两次（stopModelService 后再调
-        // stop）此前会打两遍「服务已停止」，第二遍是空操作噪音。
+        // Record whether a live entity exists before zeroing it: a second stop (after
+        // `stopModelService`) must not log "service stopped" again — no-op noise.
         let wasRunning = isRunning || runtimeState.withLock { $0 != nil }
         await stopLocalEngine()
         if backendKind == .gguf {
@@ -1519,8 +1520,8 @@ public final class Service: ObservableObject {
         malloc_zone_pressure_relief(nil, 0)
         RuntimeTraceLogger.shared.flush()
 
-        // 显式停止 = 连网关一起停（用户按停止 / 退出 / 换端口）。
-        // 换本地模型走的是 `internalStart`，那条路只卸载引擎、不动监听器。
+        // Explicit stop stops the gateway too (user presses stop, quits, changes port).
+        // Switching local models uses `internalStart`: unload engine, keep the listener.
         if let host = hostRuntime {
             hostRuntime = nil
             await host.stop()
@@ -1540,11 +1541,11 @@ public final class Service: ObservableObject {
         }
     }
 
-    /// 只卸载本地引擎。监听器与已接受的连接属于常驻网关，一律不动——
-    /// 换模型 / 卸模型都不能切断一条在飞的云端流。
+    /// Unload the local engine only. Listener and accepted connections belong to the
+    /// gateway: model switch or unload must never cut an in-flight cloud stream.
     private func stopLocalEngine() async {
-        // 先把网关换回宿主后端，再停引擎：引擎的 HTTPServer 外壳与网关共用
-        // 同一个 admission scheduler，先停外壳会把它一起关掉。
+        // Point the gateway back at the host backend first: the engine's HTTPServer shell
+        // shares the gateway's admission scheduler, so stopping it first closes both.
         hostRuntime?.installLocalBackend(nil)
         let runtime = runtimeState.withLock { state -> Runtime? in
             let runtime = state
@@ -1556,21 +1557,21 @@ public final class Service: ObservableObject {
         }
     }
 
-    /// 用户停止模型：卸载模型后把同一端口交还无模型的信息空间宿主，
-    /// MCP 与 IS 读写接口不随模型卸载而消失。
+    /// User stops the model: unload it, then hand the same port back to the model-less
+    /// information space host so MCP and IS read/write do not disappear with the model.
     public func stopModelService() async {
         guard hostMode == .model else { return }
         await stop()
-        // 人明确停掉本地模型：下次打开就别自作主张把它装回来。
+        // User explicitly stopped the local model: do not auto-install it on next launch.
         AppConfig.lastLocalModelID = nil
         await startInformationSpaceService()
     }
 
-    // MARK: Execution State 投影
+    // MARK: Execution State projection
 
-    /// 刷新引擎执行状态只读投影（Execution State 窗口消费）。native
-    /// 运行时才有会话图；外部进程 / 信息空间宿主置 nil——不伪造状态。
-    /// 同步锁内快照，无 IO。
+    /// Refresh the read-only engine execution-state projection (consumed by the
+    /// Execution State window). Only the native runtime has a session graph; external
+    /// processes and the host get nil — no fabricated state; lock-held snapshot, no IO.
     public func refreshExecutionState() {
         let runtime = runtimeState.withLock { $0 }
         guard let native = runtime as? NativeMLX else {
@@ -1812,10 +1813,10 @@ public final class Service: ObservableObject {
 
     // MARK: - Health Check Tuning
 
-    // 空闲挂起超时自适应（NativeMLX.adaptiveIdleTimeout），两个窗口分开（2026-11-09）：
-    // 无热 KV → 120 s（驻留只值一次 5 s 重载）；有热 KV → 240–360 s（卸载即丢会话，
-    // 下次整段冷 prefill 58–98 s，KV 存续归上游，故不缩短）。估算按上下文档实测吞吐。
-    // 健康检查循环周期 30s，实际挂起延迟收敛到 idleTimeout～idleTimeout+30s。
+    // Adaptive idle-suspend timeout (NativeMLX.adaptiveIdleTimeout): no hot KV →
+    // 120 s (residency only buys a 5 s reload); hot KV → 240–360 s, because unload
+    // drops the session and the next cold prefill costs 58–98 s. KV lifetime is
+    // upstream's, so do not shorten. 30 s health-check loop ⇒ idleTimeout…+30 s.
 
     private func stopHealthCheck() {
         healthTaskGeneration = UUID()

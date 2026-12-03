@@ -4,21 +4,21 @@ import CryptoKit
 import Network
 import SimiGoRuntimeContract
 
-/// SimiGo 本机 / 局域网共享 OpenAI-compatible HTTP Server
+/// SimiGo local / LAN-shared OpenAI-compatible HTTP server
 ///
-/// 设计边界：
-/// - 负责 HTTP/TCP、OpenAI JSON、SSE、连接生命周期、Responses 状态链与请求取消。
-/// - 不负责 generation queue / KV cache / prefix cache / tool execution。
-/// - NativeMLX.generate(...) 是唯一推理入口。
-/// - 同一 Session 的并发一致性由 NativeMLX.SessionGenerationGate 负责。
+/// Design boundaries:
+/// - Owns HTTP/TCP, OpenAI JSON, SSE, conn lifecycle, Responses state, cancellation.
+/// - Does not own the generation queue / KV cache / prefix cache / tool execution.
+/// - NativeMLX.generate(...) is the only inference entry point.
+/// - NativeMLX.SessionGenerationGate enforces concurrency consistency in one Session.
 ///
-/// Session / KV 分层原则：
+/// Session / KV layering principles:
 ///
-/// 1. HTTPServer 只负责确定“这个请求属于哪个逻辑 Session”。
-/// 2. HTTPServer 不根据 messages 猜测 Session。
-/// 3. HTTPServer 不为了 KV reuse 主动压缩不同请求的 SessionId。
-/// 4. Physical KV 是否复用，由 NativeMLX / KV Runtime 根据真实 token prefix、
-///    tool fingerprint、runtime lineage 等条件决定。
+/// 1. HTTPServer only determines which logical Session a request belongs to.
+/// 2. HTTPServer does not infer Session from messages.
+/// 3. HTTPServer never compresses SessionId across requests to reuse KV.
+/// 4. NativeMLX / KV Runtime decides physical KV reuse from the real token prefix,
+///    tool fingerprint, runtime lineage, and other conditions.
 ///
 /// OpenAI Chat / Completions：
 ///
@@ -30,13 +30,13 @@ import SimiGoRuntimeContract
 ///             ↓
 ///     request-scoped session
 ///
-/// 不再存在：
+/// Forbidden:
 ///
 ///     messages
 ///        ↓
 ///     deriveStableSessionId()
 ///        ↓
-///     强行合并 Session
+///     forced Session merging
 ///
 /// Responses：
 ///
@@ -52,9 +52,9 @@ import SimiGoRuntimeContract
 ///         ↓
 /// StoredResponse(newResponseId)
 ///
-/// StoredResponse 只保存协议层逻辑历史，不保存 Physical KV。
-/// Physical KV 是否复用由 NativeMLX 自己依据真实 token prefix /
-/// tool fingerprint / runtime lineage 决定。
+/// StoredResponse stores only protocol-level logical history, never Physical KV.
+/// NativeMLX decides physical KV reuse from the real token prefix,
+/// tool fingerprint, and runtime lineage.
 // MARK: - Responses State
 
 
@@ -341,8 +341,8 @@ final class ResponsesStreamState: @unchecked Sendable {
         var events: [[String: Any]] = []
 
         if messageContentStarted {
-            // 官方事件层级：文本 finalized 必须先于 part finalized，
-            // output_text.done 不能被 response.completed 替代。
+            // Official event hierarchy: text finalized must precede part finalized;
+            // output_text.done must not be replaced by response.completed.
             events.append([
                 "type": "response.output_text.done",
                 "sequence_number": nextSequenceLocked(),
@@ -425,8 +425,8 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     let currentInputMessages: [JSONValue]
     let canonicalMessages: [JSONValue]
 
-    /// L41：本轮输入（chat-form）经三面共用入口归一化后的语义面。
-    /// 形状在 IR 最小集外时拒绝请求，不回落 wire。
+    /// Semantic surface of this turn's input (chat-form) after normalization via the
+    /// shared entry; shapes outside the IR minimum set are rejected, not sent to wire.
     let ingress: IngressNormalization?
 
     let tools: [JSONValue]?
@@ -458,9 +458,9 @@ struct ResponsesParsedRequest: @unchecked Sendable {
 
     /// Task-level result contract supplied as `result_contract` (an object in
     /// `simigo.result-contract/v1` form). `nil` = the restatement default, so an
-    /// ordinary request keeps the exact behaviour it had before this field
-    /// existed. Parse failures land in `resultContractError` and refuse the
-    /// request BEFORE generation — the default is never substituted silently.
+    /// ordinary request keeps its existing behaviour. Parse failures land in
+    /// `resultContractError` and refuse the request BEFORE generation — the
+    /// default is never substituted silently.
     let resultContract: Data?
     let resultContractError: ContinuationTerminal?
 
@@ -780,10 +780,10 @@ extension HTTPServer {
     /// BEFORE any generation tracking or authority work, so a refused request
     /// never calls the model, never creates a snapshot and never settles.
     ///
-    /// Validation order is fixed (interface design §D2): shape, then value
-    /// legality, then mutual exclusion, then other request semantics.
+    /// Validation order is fixed: shape, then value legality, then mutual
+    /// exclusion, then other request semantics.
     ///
-    /// * no C-scope field                  -> `.inert`, pre-C path unchanged
+    /// * no C-scope field                  -> `.inert`, ordinary path unchanged
     /// * unusable C-scope field            -> 422 INPUT_ADMISSION_REFUSED
     /// * unsupported / anchorless policy   -> 400 INVALID_REQUEST_ENTRY
     /// * policy + settlement_consumption   -> 400 recompute_policy_conflict
@@ -1073,7 +1073,7 @@ extension HTTPServer {
     static func isToolContinuation(_ parsed: ResponsesParsedRequest) -> Bool {
         let tailContinues: Bool
         if let ingress = parsed.ingress {
-            // L41：tail 判定走三面共用的语义面（与 chat 的 toolContinuation 同源）。
+            // Tail check uses three-surface semantics (chat toolContinuation).
             tailContinues = ingress.conversation.tailHasToolResult
         } else {
             let items = parsed.currentInputMessages
@@ -1082,7 +1082,7 @@ extension HTTPServer {
             tailContinues = tail.contains { $0.object?["role"]?.string == "tool" }
         }
         if tailContinues { return true }
-        // parent 的末条输出是否 function_call 属 Responses 续跑本地事实，不在 IR 里。
+        // Whether parent's last output is function_call is local to Responses, not IR.
         return (parsed.parent?.output ?? []).contains {
             ($0["type"] as? String) == "function_call"
         }
@@ -1130,9 +1130,9 @@ extension HTTPServer {
             // tool request; the round's answer arrives in a later leg. It is not
             // a round: commit its rows so the pending turn does not terminalize
             // as `failed` and land a no-reply digest row, but never take a turn
-            // number. Measured 2026-12-01: without this, every codex tool leg
-            // landed `[DIGEST_NOREPLY] digest=empty` and the round that actually
-            // answered could no longer be anchored.
+            // number. Otherwise the tool leg lands `[DIGEST_NOREPLY]
+            // digest=empty` and the round that actually answered can no longer
+            // be anchored.
             guard producedToolCalls else { return nil }
             do {
                 _ = try turn.db.commitChatTurn(
@@ -1411,8 +1411,8 @@ extension HTTPServer {
             }
         }
 
-        // 非流式长静默窗口保活（2026-10-16；机制与实测档案见
-        // startNonStreamingKeepalive，三个非流式 handler 共用）。
+        // Keepalive for long silent non-streaming windows; all three non-streaming
+        // handlers share it (mechanism and measurements in startNonStreamingKeepalive).
         let keepalive = startNonStreamingKeepalive(
             context: context
         )
@@ -1494,7 +1494,7 @@ extension HTTPServer {
             pendingInformationTurn = information.turn
             let turnMessages = information.messages
 
-            // 「可以复用就不调用模型」: an exact repeat of an already-answered
+            // "Reuse if possible, don't call the model": an exact repeat of an answered
             // question in this scope is served from the settled result. Explicit
             // consumption is a different opt-in contract and always wins — a
             // requested recompute is never silently turned into a reuse.
@@ -1531,8 +1531,9 @@ extension HTTPServer {
                 return
             }
 
-            // Budget reading after IS injection, before any model work. It can
-            // no longer refuse (owner 2026-12-01).
+            // Budget reading after IS injection, before any model work. The
+            // reading only annotates and never refuses, so no turn is blocked
+            // on budget alone.
             await observeRequestBudget(
                 messages: turnMessages,
                 tools: parsed.tools,
@@ -1708,8 +1709,8 @@ extension HTTPServer {
             }
 
         } catch is CancellationError {
-            // 取消契约：keepalive 头未提交时客户端仍连接必须给 HTTP
-            // 终态，否则将无限等待。
+            // Cancellation: if keepalive header is uncommitted, a connected client
+            // must receive an HTTP terminal state; otherwise it waits forever.
             keepalive.settle()
             chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
             let terminal = context.cancellationFailureReason()
@@ -1734,7 +1735,7 @@ extension HTTPServer {
                 headCommitted: keepalive.committed
             )
         } catch NativeMLXValidationError.contextDemandExceeded(let demand, let budget) {
-            // CONTEXT SAFETY：头未提交（快失败路径）直接给 HTTP 400 终态。
+            // CONTEXT SAFETY: headers uncommitted (fast-fail path) returns HTTP 400.
             keepalive.settle()
             failureReason = "context_demand_exceeded: \(demand)>\(budget)"
             _ = HTTPServer.recordHTTPFailureAudit(
@@ -1924,9 +1925,10 @@ extension HTTPServer {
             return
         }
 
-        // W4/A Q2: ordinary requests also prepare IS context and the budget
-        // verdict before the SSE head. ES-anchored continuations retain their
-        // existing budget-gate-inactive policy; only their admission is hoisted.
+        // Ordinary requests also prepare IS context and the budget verdict
+        // before the SSE head, so no byte is emitted ahead of the verdict.
+        // ES-anchored continuations keep their budget-gate-inactive policy;
+        // only their admission is hoisted.
         var hoistedInformation: (messages: [JSONValue], turn: InformationTurn?)?
         var hoistedReuse: ReusableAnswer?
         if !parsed.esStateIDPresent {
@@ -1962,13 +1964,13 @@ extension HTTPServer {
             hoistedInformation = (information.messages, information.turn)
             pendingInformationTurn = information.turn
             // A settled answer never reaches the model, so it is never refused
-            // by a prefill budget (「可以复用就不调用模型」 wins).
+            // Within the prefill budget, reuse wins over invoking the model.
             do {
                 if !Self.isToolContinuation(parsed), let turn = information.turn {
                     hoistedReuse = try reusableAnswer(for: turn)
                 }
             } catch {
-                // 查询可复用答案失败 = 没有可复用的答案：本轮照常生成。
+                // Lookup failure means no reusable answer: generate this turn as usual.
                 RuntimeTraceLogger.shared.trace(
                     "[IS_DEGRADED] reason=reuse_lookup detail=\(String(describing: error))"
                         + " action=generate")
@@ -2031,9 +2033,9 @@ extension HTTPServer {
             return
         }
 
-        // 冷预填充静默窗口保活；handler 收口时取消。
-        // makeEvent：静默期重发 response.in_progress（协议内真实事件，
-        // sequence 单调递增，快照固定为请求态）——前端看门狗按事件静默计数。
+        // Keeps the cold-prefill silent window alive; canceled when the handler closes.
+        // makeEvent re-emits response.in_progress during silence: a real protocol event
+        // with monotonic sequence and request snapshot; watchdog counts event silence.
         let progressResponseData = try? JSONSerialization.data(
             withJSONObject: makeInProgressResponse(
                 responseId: parsed.responseId,
@@ -2259,8 +2261,8 @@ extension HTTPServer {
                 return
             }
 
-            // 先关闭消息（output_item.done + 填充 content），再取快照——
-            // 否则 response.completed 的 output 携带 in_progress/content=[] 的过期状态。
+            // Close the message (output_item.done + content filled) before snapshot —
+            // else response.completed output carries stale in_progress/content=[] state.
             var completionEvents =
                 streamState.closeAssistantMessage()
 
@@ -2355,10 +2357,10 @@ extension HTTPServer {
             }
 
         } catch is CancellationError {
-            // 取消契约：
-            // 客户端已断连（closed）→ 静默；客户端仍连接 →
-            // 必须送达 terminal event 并关闭流，
-            // 否则客户端会永远等待本轮 response。
+            // Cancellation contract:
+            // client disconnected (closed) → stay silent; client still connected →
+            // must deliver a terminal event and close the stream,
+            // otherwise the client waits forever for this response.
             chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
@@ -2399,8 +2401,8 @@ extension HTTPServer {
                 close: true
             )
         } catch NativeMLXValidationError.contextDemandExceeded(let demand, let budget) {
-            // CONTEXT SAFETY：SSE 头已发出，以可识别错误类型收尾，
-            // 客户端（Codex 等）据此压缩上下文重试而非无限等待。
+            // CONTEXT SAFETY: SSE headers are sent; end with a recognizable error type
+            // so clients (Codex etc.) compress context and retry, not wait forever.
             failureReason = "context_demand_exceeded: \(demand)>\(budget)"
             _ = HTTPServer.recordHTTPFailureAudit(
                 executionID: "http:\(context.requestId):\(UUID().uuidString.lowercased())",
@@ -2509,9 +2511,8 @@ extension HTTPServer {
     /// never refused. SimiGo forwards to a Chat Completions upstream
     /// (`CloudAPIRuntime.makeRequest`), so a Responses-only field like `text`
     /// has nowhere to go — dropping it is correct, dropping it silently is not.
-    /// It used to be a hard 400 "Unsupported Responses fields: text", which
-    /// killed a real codex turn on 2026-12-02 17:24:51 (route
-    /// cloud:deepseek-v4.1-flash-1017, tools=[custom:apply_patch]).
+    /// A hard 400 "Unsupported Responses fields: text" kills a real codex turn,
+    /// so the field is traced instead of refused.
     private static let supportedResponsesFields: Set<String> = [
         "model", "input", "instructions", "previous_response_id",
         "tools", "tool_choice", "parallel_tool_calls", "store", "stream",
@@ -2536,10 +2537,9 @@ extension HTTPServer {
         requestedModelID: String?,
         primaryModelID: String
     ) -> String {
-        // The rejection site used to be anonymous: one message for five
-        // different parse failures. Log the SHAPE (counts, item types, key
-        // names) never the content, so the failing clause is recoverable
-        // without a rebuild.
+        // A single message for five different parse failures is anonymous. Log
+        // the SHAPE (counts, item types, key names) never the content, so the
+        // failing clause is recoverable without a rebuild.
         let items = (json["input"] as? [[String: Any]]) ?? []
         let types = Set(items.compactMap { $0["type"] as? String }).sorted()
         let roles = Set(items.compactMap { $0["role"] as? String }).sorted()
@@ -2551,9 +2551,9 @@ extension HTTPServer {
                 ?? (tool["name"] as? String) ?? "-"
             return "\(type):\(name)"
         }
-        // `route=-` 只说「没解析出模型」，不说客户端到底发了什么串，等于把
-        // 唯一能定位的线索丢掉（2026-12-02 17:15:09：桌面端握着 bailian 的裸
-        // slug 打到 provider=simigo，86 项输入的一轮被 400，日志无从复查）。
+        // `route=-` says only that no model parsed, not which string the client sent,
+        // discarding the only diagnostic clue; the log must preserve the raw slug
+        // (e.g. a desktop sends a bailian slug to provider=simigo and gets a 400).
         let rawModel = (json["model"] as? String) ?? "<non-string>"
         RuntimeTraceLogger.shared.trace(
             "[PROTOCOL] responses_reject input=\(items.count) types=\(types) "
@@ -2562,9 +2562,9 @@ extension HTTPServer {
                 + "tools=\(toolShapes) sample=\(sample) route=\(requestedModelID ?? "-") "
                 + "model_raw=\(rawModel)")
         guard let requestedModelID else {
-            // 原文案 "Unknown or missing model" 两头都不准：字段缺失会回落到主
-            // 模型，走得到这里只可能是「这个串不在 /v1/models 里」。把收到的串
-            // 和该去哪儿取合法 id 一起说出来，客户端才不用猜。
+            // "Unknown or missing model" is inaccurate: a missing field falls back
+            // to the primary model; reaching here means the string is not in /v1/models
+            // State the received string and valid-id source; clients need not guess.
             return "Unknown model \"\(rawModel)\"; expected an id from GET /v1/models"
         }
         if let violation = responsesAdvisoryViolation(
@@ -2621,17 +2621,17 @@ extension HTTPServer {
         case applied
         /// Accepted, but not honourable as asked: the local engine has a
         /// two-state thinking switch, so every tier lands on the same one. Said
-        /// out loud rather than reported as `applied`, which would read as "high
-        /// was honoured" (owner 2026-12-01: 不是明确降级，是把机制弄清楚).
+        /// out loud rather than reported as `applied`, which would read as if the
+        /// requested tier had been honoured.
         case coerced
         case unsupported
         case failed
     }
 
     /// Names the clause that failed the advisory gate; a generic message makes
-    /// a fail-closed 400 impossible to act on. It reports the violation itself:
-    /// naming `reasoning effort` for a rejection that came from `summary` or
-    /// `include` sent the operator to the wrong field (2026-12-01).
+    /// a fail-closed 400 impossible to act on. It must report the violation
+    /// itself: naming `reasoning effort` for a rejection that came from
+    /// `summary` or `include` sends the operator to the wrong field.
     static func advisoryFieldError(violation: String) -> String {
         "Unsupported Responses advisory field: \(violation)"
     }
@@ -2639,10 +2639,10 @@ extension HTTPServer {
     /// What is refused here is a *contradiction*, not a value SimiGo merely
     /// cannot honour. A tier, a summary request or an `include` list is
     /// advisory: the provider decides what to honour, and SimiGo records what
-    /// it actually did. Refusing those refused real clients — codex sends
+    /// it actually did. Refusing those rejects real clients — codex sends
     /// `effort: high`, `summary: auto` and `include: reasoning.encrypted_content`
-    /// on every turn (measured 2026-12-01 12:27 / 14:54 / 15:05), so each such
-    /// rule was one more gate that made a local model unusable.
+    /// on every turn, so each such rule is one more gate that makes a local
+    /// model unusable.
     static func responsesAdvisoryFieldsSupported(
         in json: [String: Any],
         requestedModelID: String,
@@ -2655,8 +2655,7 @@ extension HTTPServer {
 
     /// Nil means the advisory fields are acceptable. Anything else names the
     /// clause that refused: a bare 400 leaves both the client and the operator
-    /// to reconstruct "which advisory field was rejected" by hand, which took
-    /// four probe runs on 2026-12-01.
+    /// to reconstruct "which advisory field was rejected" by hand.
     static func responsesAdvisoryViolation(
         in json: [String: Any],
         requestedModelID: String,
@@ -2683,18 +2682,16 @@ extension HTTPServer {
             // Every other tier is accepted on both routes. On a forwarded route
             // the provider decides what it can honour; on a local route the
             // engine has only an on/off thinking switch, so the tier is coerced
-            // and the coercion is recorded (`disposition=coerced`) instead of
-            // being refused. Refusing it made every real client unusable against
-            // a local model — codex sends `high` by default (measured 2026-12-01
-            // 14:54: "Unsupported reasoning effort: high" for a loaded local model).
+            // and recorded (`disposition=coerced`) rather than refused. Refusing
+            // it makes every client that sends `high` by default unusable
+            // against a local model.
         }
         if let include = json["include"] {
             guard let list = include as? [String] else { return "include shape" }
             // `include` lists response fields the provider should add. SimiGo
             // adds none of them, and every client must tolerate their absence;
-            // refusing the turn over a field SimiGo does nothing with blocked a
-            // real codex run that always sends `reasoning.encrypted_content`
-            // (measured 2026-12-01 15:05, right after the effort gate came out).
+            // refusing the turn over a field SimiGo does nothing with rejects
+            // clients that always send `reasoning.encrypted_content`.
             if !list.isEmpty {
                 RuntimeTraceLogger.shared.trace(
                     "[PROTOCOL] responses_include ignored=\(list) "
@@ -2722,10 +2719,10 @@ extension HTTPServer {
             return nil
         }
 
-        // 护栏，不是门：SimiGo 不认的字段「说出来再忽略」，不再用 400 把整轮打回。
-        // 出向是 Chat Completions（CloudAPIRuntime.makeRequest 逐字段重建 body），
-        // Responses 专有的 `text` 没有对应位可转发，所以忽略是正确语义；
-        // 但必须留痕，否则就成了 L61 批评过的静默参数丢失。
+        // Guardrail, not gate: unknown fields are reported, then ignored—not a 400.
+        // Outbound is Chat Completions; CloudAPIRuntime.makeRequest rebuilds the body,
+        // so Responses-only `text` has no slot to forward and ignoring it is correct;
+        // it must still be logged; otherwise it is silent parameter loss.
         let extraFields = Self.unsupportedResponsesFields(in: json)
         if !extraFields.isEmpty {
             RuntimeTraceLogger.shared.trace(
@@ -2739,7 +2736,7 @@ extension HTTPServer {
         let rawInput =
             json["input"]
 
-        // L41：responses 面 IR 收敛观测——三面同一内部表达（fail-open 只记账）。
+        // Responses IR convergence: one form, three surfaces; fail-open accounting.
         IngressIRTrace.emit("responses", Result {
             try ResponsesIngressAdapter().adapt(
                 input: rawInput.map { JSONValue.any($0) } ?? .null,
@@ -2791,10 +2788,9 @@ extension HTTPServer {
 
                 // `reasoning` items are the provider's own opaque trace; SimiGo
                 // rebuilds the upstream array from messages, so they carry
-                // nothing it can send. Refusing them refuses every real codex
-                // turn (measured 2026-12-01: 896 reasoning items in one
-                // session). `custom_tool_call(_output)` is a free-form tool leg
-                // — same shape as function_call, with `input` in place of
+                // nothing it can send, and refusing them rejects every turn that
+                // includes one. `custom_tool_call(_output)` is a free-form tool
+                // leg — same shape as function_call, with `input` in place of
                 // `arguments` — and folds into the same message.
                 if type == "reasoning" { continue }
                 if type == "custom_tool_call" {
@@ -3174,8 +3170,7 @@ extension HTTPServer {
             // A non-function tool (codex's `namespace:<mcp>` groups, `web_search`)
             // has no chat-style counterpart. Dropping it narrows what the
             // upstream model can call; refusing the whole request narrows it to
-            // nothing. Measured 2026-12-01: a real codex turn declares 10
-            // namespace groups, so the strict reading rejected every turn.
+            // nothing, so a turn that declares namespace groups is accepted.
             guard toolType == "function" else {
                 RuntimeTraceLogger.shared.trace(
                     "[PROTOCOL] responses_tool skipped type=\(toolType) "
@@ -3268,8 +3263,8 @@ extension HTTPServer {
 
         // 1. Explicit parent response chain.
         //
-        // Responses 的 parent linkage 是明确的，
-        // 因此这里继续继承 parent.sessionId。
+        // Responses parent linkage is explicit,
+        // so inherit parent.sessionId here.
         if let previousId =
             normalizeIdentifier(
                 json["previous_response_id"] as? String
@@ -3361,7 +3356,7 @@ extension HTTPServer {
 
         // 2. Explicit client session.
         //
-        // 不做 canonical merge，只规范化。
+        // No canonical merge; normalize only.
         if let explicitSession =
             resolveExplicitSession(
                 from: json,
@@ -3415,11 +3410,11 @@ extension HTTPServer {
 
         // 4. No explicit session:
         //
-        // 不使用 user，不使用 messages 推导。
-        // 本请求使用独立 execution session。
+        // Do not derive from user or messages.
+        // This request uses an independent execution session.
         //
-        // Responses 后续若想继续链路，应通过
-        // previous_response_id 显式恢复 parent。
+        // To continue the chain later, Responses must explicitly restore the parent via
+        // previous_response_id.
         let requestSessionId =
             makeRequestScopedSessionId(
                 requestNamespace: "responses"
@@ -3658,10 +3653,10 @@ extension HTTPServer {
 
         for message in messages {
 
-            // 直接在 JSONValue 层读 role（此前每条消息走一次
-            // JSONValue → JSONEncoder → JSONSerialization 全量往返，只为取
-            // 一个字段）。非 object 消息与旧 jsonValueDictionary 返回 nil
-            // 的分支语义一致：进 history。
+            // Read role at the JSONValue layer, avoiding a full round-trip per message
+            // (JSONValue → JSONEncoder → JSONSerialization) to read one field.
+            // Non-object messages take the jsonValueDictionary == nil branch:
+            // they enter history.
             guard
                 case .object(let object) = message
             else {
@@ -4056,8 +4051,8 @@ extension HTTPServer {
         usage: GenerationUsageReport? = nil,
         completion: GenerationCompletion
     ) -> [String: Any] {
-        // P1-2：usage 来自真实 token ledger（GenerateCompletionInfo 透传）；
-        // 无报告时回退全 0（向后兼容）。
+        // usage comes from the real token ledger passed through GenerateCompletionInfo;
+        // no report falls back to all zeros for backward compatibility.
         let usagePayload: [String: Any] = [
             "input_tokens": usage?.inputTokens ?? 0,
             "input_tokens_details": [

@@ -94,9 +94,9 @@ public extension ESISDatabase {
         return rows.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
-    /// 一次发布：先对账本轮摘要来源，再校验每个被引用话题确实存在于
-    /// `topic_chains`（genesis 的唯一存储），然后追加澄清与本轮中筛标签。
-    /// 不写归属——归属只走主线的 `topic_assignments`（owner 2026-12-03）。
+    /// One publish: reconcile this round's summary sources, check each referenced topic
+    /// exists in `topic_chains` (sole genesis store), then append clarifications and
+    /// this round's mid-filter tags; attribution goes only via `topic_assignments`.
     func publishTopicSemantics(
         _ publication: TopicSemanticPublication,
         source: TopicSemanticSource
@@ -162,9 +162,9 @@ public extension ESISDatabase {
             suggestedTopicID: optionalColumnText(stmt, 3))
     }
 
-    /// brief 的分段键：turn_index → 该轮的中筛落点。时间上连续的轮次若落点
-    /// 相同，就被折成一个子项；turn_semantics 还没写的轮次不出现在这里，
-    /// 保持"每轮一行"的老行为，fail-open 到逐轮。
+    /// Brief segmentation key: turn_index → the round's mid-filter landing point.
+    /// Consecutive rounds sharing a landing point fold into one subitem; rounds with no
+    /// turn_semantics are not folded here; they remain one line per round (fail-open).
     func turnSemanticGroups(sessionID: String) throws -> [Int: String] {
         let prefix = "\(sessionID)#"
         let stmt = try prepare("""
