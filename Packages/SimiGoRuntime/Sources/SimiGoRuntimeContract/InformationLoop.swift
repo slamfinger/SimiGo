@@ -1444,7 +1444,12 @@ public struct InformationLoop {
             ends.reserveCapacity(n / 40 + 1)
             var i = 0
             while i < n {
-                if base[i] == 10 { ends.append(i) }
+                // `\r\n` 是 Swift 的一个 Character，`split(separator: "\n")`
+                // 不会在它中间断开（InformationLoopTests 的 CRLF 用例钉住
+                // 了这一点）。行边界只认前面不是 '\r' 的 '\n'。
+                if base[i] == 10, i == 0 || base[i - 1] != 13 {
+                    ends.append(i)
+                }
                 i += 1
             }
             ends.append(n)
