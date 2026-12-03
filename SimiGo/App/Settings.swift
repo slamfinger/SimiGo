@@ -1318,10 +1318,10 @@ struct Settings: View {
             }
 
             Picker("模型", selection: $svc.selectedModelChoiceID) {
-                if svc.modelChoices.isEmpty {
+                if svc.selectableModelChoices.isEmpty {
                     Text("（未发现模型）").tag("")
                 }
-                ForEach(svc.modelChoices) { choice in
+                ForEach(svc.selectableModelChoices) { choice in
                     Text(modelChoiceLabel(choice)).tag(choice.id)
                 }
             }

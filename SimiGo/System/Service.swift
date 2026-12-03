@@ -579,6 +579,15 @@ public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
     public var isLoaded: Bool { state == "loaded" }
 }
 
+public extension Service {
+    /// 面板和菜单只列"真能选的东西"：探测到的云端路由 + 本机权重。
+    /// 代称 `local`、引擎名（mlx / llama / gguf…）是路由标签，不是可装的
+    /// 模型，列出来只会让人点了没反应。
+    static let pseudoModelIDs: Set<String> = [
+        "local", "mlx", "llama", "llama.cpp", "gguf", "mlx-native",
+    ]
+}
+
 @MainActor
 public final class Service: ObservableObject {
     public static let shared = Service()
@@ -1085,11 +1094,16 @@ public final class Service: ObservableObject {
             }
         }.value
         modelChoices = choices
+        // 不替人挑：刷新列表不是"选模型"这个动作。硬点到第一条会让面板
+        // 的 onChange 立刻去装一个谁都没点的权重。
         if !choices.contains(where: { $0.id == selectedModelChoiceID }) {
-            selectedModelChoiceID = choices.first(where: \.isLoaded)?.id
-                ?? choices.first?.id
-                ?? ""
+            selectedModelChoiceID = choices.first(where: \.isLoaded)?.id ?? ""
         }
+    }
+
+    /// 面板/菜单的可选项：去掉代称与引擎名这类伪条目。
+    public var selectableModelChoices: [ModelCatalogChoice] {
+        modelChoices.filter { !Self.pseudoModelIDs.contains($0.id) }
     }
 
     public func addLocalModelRoot(_ path: String) {

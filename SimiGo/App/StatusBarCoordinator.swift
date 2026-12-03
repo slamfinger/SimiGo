@@ -189,20 +189,9 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
                 if self.svc.isRunning { return }
             }
             await self.svc.startInformationSpaceService()
-            // 上次退出时在服务的是本地模型：把它装回来（一次冷 prefill）。
-            // 不装回来，客户端第一轮就会撞上「模型尚未加载」——那不是它的错。
-            if let last = AppConfig.lastLocalModelID,
-               ModelHubCatalog.plan(for: last) != nil {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    do {
-                        _ = try await self.svc.loadHubModel(id: last)
-                    } catch {
-                        RuntimeTraceLogger.shared.trace(
-                            "[ENGINE] restore_failed id=\(last) reason=\"\(error)\"")
-                    }
-                }
-            }
+            // 启动只拉起网关（/mcp、IS 路由、云端转发），不装任何权重。
+            // 装哪个模型由人在面板/菜单上点——启动即冷 prefill 一次十几 GB，
+            // 那不是一次"打开 App"该顺手做的事。
         }
     }
 
