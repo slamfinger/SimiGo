@@ -42,7 +42,7 @@
 - `xcodebuild -configuration Debug build`：BUILD SUCCEEDED。
 - `hdiutil verify` → VALID；挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过，
   `flags=0x2(adhoc)`、`TeamIdentifier=not set`；包内 `CFBundleVersion` 读回 59。
-- `redact_binary_paths.py`：`/Users/` 与 `mr.simi` 各 3,038 处等长擦除，
+- `redact_binary_paths.py`：本机绝对路径前缀与本机用户名各 3,038 处等长擦除，
   leftover forbidden literals: none。
 - DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`。
 - 装机：新包已换入 `/Applications/SimiGo.app`（build 59，codesign 通过），

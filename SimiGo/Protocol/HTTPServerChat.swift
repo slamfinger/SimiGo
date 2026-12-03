@@ -9,7 +9,7 @@ extension HTTPServer {
     /// response body: a typed refusal is mapped to a stable, retryable code and
     /// everything else collapses to one generic server error.
     nonisolated static func clientFacingFailure(
-        _ error: Error, beforeGeneration: Bool = false
+        _ error: Error
     ) -> (status: Int, type: String, message: String) {
         if let demand = error as? ESISDatabase.InformationDemandError {
             switch demand {
@@ -18,9 +18,12 @@ extension HTTPServer {
                     409, "information_demand_conflict",
                     "information_demand_conflict: the information space changed while this turn was prepared; retry with a new request id")
             default:
-                return (
-                    503, "information_space_unavailable",
-                    "information_space_unavailable: the information space could not be read consistently; retry")
+                // owner 2026-12-03：IS 读不出来不拒绝这一轮。「门」已删除——
+                // 生成前的 IS 读取全部走 prepareInformationTurnDegrading 和
+                // 复用查询降级（读不到就没有可复用答案，照常生成），这里只剩
+                // 生成后的落账失败，按 server_error 报即可，不再回 503 让 agent
+                // 反复重连。
+                break
             }
         }
         // These two families carry deliberate, user-facing text ("模型未加载"
@@ -35,18 +38,6 @@ extension HTTPServer {
         if let tool = error as? MCPToolError,
            case .invalidArguments(let message) = tool {
             return (400, "invalid_request_error", message)
-        }
-        // A carrier read/write failure BEFORE generation is an unavailable
-        // information space: nothing was produced, the client may retry, and
-        // the sqlite text stays in the failure audit. After generation the
-        // same failure is a commit failure of work already done — a generic
-        // server error, never a retryable "space unavailable". Preparation and
-        // reuse-lookup call sites pass beforeGeneration: true; execution and
-        // settlement call sites keep the default.
-        if beforeGeneration, error is ESISDatabase.DatabaseError {
-            return (
-                503, "information_space_unavailable",
-                "information_space_unavailable: the information space could not be read consistently; retry")
         }
         // 启动窗口：:8000 先由信息空间宿主占位（Service.swift:871，
         // [READY] host=informationSpace→模型就绪后再切换），此窗口内的推理
@@ -2750,7 +2741,7 @@ extension HTTPServer {
             }
         } catch {
             MessageSignatureDiagnostics.setTerminalReason("prepare_information_turn_failed")
-            let failure = Self.clientFacingFailure(error, beforeGeneration: true)
+            let failure = Self.clientFacingFailure(error)
             sendError(
                 failure.message,
                 status: failure.status, on: context.connection, context: context)
@@ -2799,11 +2790,10 @@ extension HTTPServer {
                     return
                 }
             } catch {
-                MessageSignatureDiagnostics.setTerminalReason("answer_reuse_lookup_failed")
-                sendError(
-                    "Information-space answer lookup failed: \(error.localizedDescription)",
-                    status: 503, on: context.connection, context: context)
-                return
+                // 查询可复用答案失败 = 没有可复用的答案：本轮照常生成。
+                RuntimeTraceLogger.shared.trace(
+                    "[IS_DEGRADED] reason=reuse_lookup detail=\(String(describing: error))"
+                        + " action=generate")
             }
         }
 
@@ -3385,7 +3375,7 @@ extension HTTPServer {
             }
         } catch {
             MessageSignatureDiagnostics.setTerminalReason("prepare_information_turn_failed")
-            let failure = Self.clientFacingFailure(error, beforeGeneration: true)
+            let failure = Self.clientFacingFailure(error)
             sendError(
                 failure.message,
                 status: failure.status, on: context.connection, context: context)
@@ -3459,11 +3449,10 @@ extension HTTPServer {
                     return
                 }
             } catch {
-                MessageSignatureDiagnostics.setTerminalReason("answer_reuse_lookup_failed")
-                sendError(
-                    "Information-space answer lookup failed: \(error.localizedDescription)",
-                    status: 503, on: context.connection, context: context)
-                return
+                // 查询可复用答案失败 = 没有可复用的答案：本轮照常生成。
+                RuntimeTraceLogger.shared.trace(
+                    "[IS_DEGRADED] reason=reuse_lookup detail=\(String(describing: error))"
+                        + " action=generate")
             }
         }
 
