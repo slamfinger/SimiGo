@@ -1087,6 +1087,10 @@ public final class Service: ObservableObject {
         let choices = await Task.detached(priority: .utility) {
             (cloud + ModelHubCatalog.entries()).compactMap { entry -> ModelCatalogChoice? in
                 guard let id = entry["id"] as? String else { return nil }
+                // 给人看的列表里不放伪条目：`local` 是给 Agent 用的代称（它不指
+                // 向某份权重），`mlx`/`llama`/`gguf` 是引擎名——它们是扫描
+                // 出来的目录名，不是可装载的模型。留着只会让人以为选它有用。
+                guard !Self.pseudoModelIDs.contains(id) else { return nil }
                 return ModelCatalogChoice(
                     id: id,
                     engine: (entry["engine"] as? String) ?? "",

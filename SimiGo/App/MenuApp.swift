@@ -84,14 +84,6 @@ struct MenuPanelView: View {
                 Divider().padding(.vertical, 2)
             }
 
-            MenuRowButton(
-                title: "选择模型...",
-                icon: "folder",
-                disabled: svc.hostMode == .model || isChangingNetworkMode
-            ) {
-                selectModel()
-            }
-
             MenuRowButton(title: "复制 API 地址", icon: "doc.on.doc") {
                 copyAPIEndpoint()
             }
@@ -300,24 +292,6 @@ struct MenuPanelView: View {
     }
 
     // MARK: - Model
-
-    @MainActor
-    private func selectModel() {
-        NSApp.activate(ignoringOtherApps: true)
-
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-
-            Task { @MainActor in
-                svc.selectModel(url.path)
-            }
-        }
-    }
 
     // MARK: - Copy Endpoint
 
