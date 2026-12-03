@@ -43,6 +43,8 @@ struct Settings: View {
     /// 读失败与「确实不存在」分开；失败时保留上一次成功读取的正文。
     @State private var contractReadError: String?
     @AppStorage(AppKey.isContractAddendum.rawValue) private var contractAddendum = ""
+    @AppStorage(AppKey.traceDiagnostics.rawValue)
+    private var traceDiagnostics = RuntimeTraceLogger.diagnosticsDefault
     /// 归属恢复状态：待办队列、已放弃记录与房间缺口共同决定恢复入口。
     @State private var spaceRetry: ESISDatabase.SpaceAssignmentRetryStatus?
     /// 缺口那一行默认不露脸：点过「状态刷新」才出现，出现后右边才长出开始/停止。
@@ -787,6 +789,15 @@ struct Settings: View {
                     commandLogView(log: envMgr.commandLog)
                 }
             }
+        }
+
+        // MARK: - 诊断日志
+        // 一行开关，不给说明段（owner 2026-12-03：设置里别堆说明）。
+        // 拨完立刻生效：RuntimeTraceLogger 每行现读，不缓存。
+        sectionBox("日志") {
+            Toggle("诊断日志（协议、digest 管线、提示形状、工具治理）",
+                   isOn: $traceDiagnostics)
+                .toggleStyle(.switch)
         }
 
         // MARK: - 操作

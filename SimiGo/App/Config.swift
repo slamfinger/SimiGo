@@ -31,6 +31,9 @@ public enum AppKey: String, CaseIterable, Sendable {
     /// 人在设置里给 IS 消费契约加的一段自定义追加：跟着契约一起交付，
     /// 但不写回 note——正文一旦可编辑，就不再是同一份约定了。
     case isContractAddendum = "simigo.isContractAddendum"
+    /// 诊断日志总开关。不设 = 跟构建默认走（Debug 开、Release 关），
+    /// 设了就以它为准——装机后的 Release 也要能不开具重编就把日志打开。
+    case traceDiagnostics = "simigo.traceDiagnostics"
 
     nonisolated public var defaultValue: String? {
         switch self {
@@ -75,6 +78,9 @@ public enum AppKey: String, CaseIterable, Sendable {
         case .sourceTimeExportDirectory:
             return nil
         case .isContractAddendum:
+            return nil
+        case .traceDiagnostics:
+            // nil = 没设过，跟构建默认走（Debug 开、Release 关）。
             return nil
         }
     }

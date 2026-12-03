@@ -54,6 +54,11 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
     }
 
     func trace(_ message: String) {
+        guard Self.diagnosticsEnabled || Self.keepsInProduction(message) else { return }
+        write(message)
+    }
+
+    private func write(_ message: String) {
         queue.async { [weak self] in
             guard let self else { return }
 
@@ -74,10 +79,54 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
         ProcessInfo.processInfo.environment["SIMIGO_TRACE_VERBOSE"] == "1"
     }
 
+    /// 构建默认：Debug（含全部测试）全开；Release（装机用的 DMG）只留白名单。
+    static var diagnosticsDefault: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// 诊断档总开关（owner 2026-12-03：日志太吵，生产只留 prefill 与性能参数）。
+    ///
+    /// Debug 构建（含全部测试）默认全开，行为与改动前一致；Release 构建
+    /// ——也就是装机用的 DMG——默认只留 `keepsInProduction` 那几类。
+    /// `SIMIGO_TRACE_DIAGNOSTICS=1` 显式打开（=1/0 优先于构建配置），
+    /// 设置面板里的「诊断日志」开关落成 UserDefaults，人不开 Xcode 也能开；
+    /// 旧的 `SIMIGO_TRACE_VERBOSE=1` 依旧等于全开。
+    ///
+    /// 优先级：VERBOSE 环境变量 > DIAGNOSTICS 环境变量 > 设置面板 > 构建默认。
+    /// 每次读而不缓存：设置里一拨，下一行就生效。
+    static var diagnosticsEnabled: Bool {
+        if verboseEnabled { return true }
+        if let raw = ProcessInfo.processInfo.environment["SIMIGO_TRACE_DIAGNOSTICS"] {
+            return raw == "1"
+        }
+        if let stored = UserDefaults.standard.object(forKey: diagnosticsDefaultsKey) as? Bool {
+            return stored
+        }
+        return diagnosticsDefault
+    }
+
+    /// 与 `AppKey.traceDiagnostics` 同一个键；这里不 import App 层，只借字面量。
+    static let diagnosticsDefaultsKey = "simigo.traceDiagnostics"
+
+    /// 生产留档白名单：预填/生成耗时、预算判定、IS 分阶段耗时、引擎装载与内存。
+    /// 失败审计是"被拒绝的一轮"的记录而不是过程噪声，一并留下。
+    /// 其余（协议协商、digest 管线、工具治理、提示形状…）只在诊断档出现。
+    static let productionTags = [
+        "[PERF]", "[BUDGET]", "[IS_PHASE]", "[MLX]", "[MEM]", "[FAILURE_AUDIT]",
+    ]
+
+    static func keepsInProduction(_ message: String) -> Bool {
+        productionTags.contains { message.hasPrefix($0) }
+    }
+
     /// 诊断档 trace：未开 verbose 时整行丢弃。
     func traceVerbose(_ message: String) {
         guard Self.verboseEnabled else { return }
-        trace(message)
+        write(message)
     }
 
     /// trace 内长标识的统一压缩口径。全仓只此一份：Lifecycle 的 `[LC] r=/s=`、
