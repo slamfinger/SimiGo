@@ -1083,7 +1083,9 @@ extension HTTPServer {
         let limit = try strictOptionalInteger(arguments, "limit") ?? 40
         let includeBrief = try strictOptionalBoolean(arguments, "include_brief") ?? true
 
+        let openClock = DispatchTime.now().uptimeNanoseconds
         let db = try openESISDatabase(databaseURL)
+        let openMS = Int((DispatchTime.now().uptimeNanoseconds &- openClock) / 1_000_000)
         let chatSessionIDs: [String]
         let includeChat: Bool
         if let clientIdentityID {
@@ -1104,7 +1106,10 @@ extension HTTPServer {
             chatSessionIDs = requestedChatSessionIDs
             includeChat = requestedIncludeChat
         }
-        let resolution = try InformationLoop(database: db).resolve(.init(
+        let phaseMarks = ISPhaseMarks()
+        let resolution = try InformationLoop(database: db) { phase, ms in
+            phaseMarks.items.append("\(phase)=\(ms)ms")
+        }.resolve(.init(
             sessionID: sessionID,
             continuityID: continuityID,
             clientIdentityID: clientIdentityID,
@@ -1118,6 +1123,10 @@ extension HTTPServer {
             // sessions for owner, or bearer-prefixed sessions for external MCP.
             chatSessionIDs: chatSessionIDs,
             limit: limit))
+        RuntimeTraceLogger.shared.trace(
+            "[MCP_PERF] open=\(openMS)ms "
+                + phaseMarks.items.joined(separator: " ")
+                + " hits=\(resolution.hits.count)")
         var response: [String: Any] = [
             "demand_id": resolution.demandID,
             "reused": resolution.reused,
@@ -3223,6 +3232,11 @@ extension HTTPServer {
         if sessionID.hasPrefix("zcode-") { return "zcode" }
         if sessionID.hasPrefix("qoder-") || sessionID.hasPrefix("qoder:") { return "qoder" }
         return nil
+    }
+
+    /// 秒表箱：`InformationLoop` 的阶段读数按请求各自归集，不跨请求串行。
+    final class ISPhaseMarks: @unchecked Sendable {
+        var items: [String] = []
     }
 
     static func openESISDatabase(_ url: URL) throws -> ESISDatabase {

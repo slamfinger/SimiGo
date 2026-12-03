@@ -562,7 +562,11 @@ extension HTTPServer {
         if eligibility.skipsContextAssembly { return (messages, nil) }
         let declaration = Self.settlementDeclaration(from: json, headers: headers)
         Self.traceClientProvenance(headers: headers)
-        let loop = InformationLoop(database: db)
+        // 秒表：一条 `[IS_PHASE]` 行说清这一轮的 resolve 花在哪个来源上。
+        let phaseMarks = ISPhaseMarks()
+        let loop = InformationLoop(database: db) { phase, ms in
+            phaseMarks.items.append("\(phase)=\(ms)ms")
+        }
         let producer = selectedModelID == modelId ? informationTurnProducer?() : nil
         // Exclude this demand's own footprint from the freshness snapshot: its
         // answered settlement summaries plus its own question rows and the
@@ -633,6 +637,9 @@ extension HTTPServer {
             chatSessionIDs: [], excludeItemIDs: reuseExclusions, limit: 30,
             retainingDemandID: retained))
         perfMark("resolve")
+        RuntimeTraceLogger.shared.trace(
+            "[IS_PHASE] scope=\(RuntimeTraceLogger.short(infoSession)) "
+                + phaseMarks.items.joined(separator: " "))
         var candidate = loop.contextBlock(candidateResolution)
         // The Brief is read directly from IS for every model route. MCP
         // handshake is optional; inject a bounded, source-addressable index.
