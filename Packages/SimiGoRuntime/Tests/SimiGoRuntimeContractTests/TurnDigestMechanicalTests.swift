@@ -90,4 +90,40 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(first.contains("drwxr-xr-x"), "要留住这条腿吐了什么")
         XCTAssertTrue(first.contains("×2000"), "要说明重复规模")
     }
+
+    // MARK: - 2026-12-03 三处实测缺陷的回归
+
+    /// 拉丁标点只在后随空白/结尾时才算句末：`127.0.0.1:8000`、`config.toml`
+    /// 不能被当成两句话。中文句号仍要断。
+    func testLatinSentenceBoundaryNeedsWhitespace() {
+        let out = TurnDigestText.mechanical(
+            question: "看看 127.0.0.1:8000 和 config.toml 是不是同一处",
+            answer: "是的。")
+        XCTAssertTrue(out.digest.contains("127.0.0.1:8000"), "点不能切断地址：\(out.digest)")
+        XCTAssertTrue(out.digest.contains("config.toml"), "点不能切断文件名：\(out.digest)")
+        XCTAssertTrue(out.digest.hasSuffix("回答要点：是的。"), "中文句号仍然断句：\(out.digest)")
+    }
+
+    /// 关键词必须能在原文里找到：不得跨 Q/A 接缝，也不得跨标点拼接。
+    func testKeywordsAreSubstringsOfSource() {
+        let q = "第一问：只回答两个字"
+        let a = "收到。收到。"
+        let keywords = TurnDigestText.mechanicalKeywords(question: q, answer: a)
+        for term in keywords {
+            let lower = term.lowercased()
+            XCTAssertTrue(
+                q.lowercased().contains(lower) || a.lowercased().contains(lower),
+                "\(term) 不是原文子串：\(keywords)")
+        }
+        XCTAssertFalse(keywords.contains("问只"))
+        XCTAssertFalse(keywords.contains("到收"))
+    }
+
+    /// 「简报未注入」也是我们自己的回执行，不能当成答案写进摘要。
+    func testMissingBriefReceiptStripped() {
+        let out = TurnDigestText.mechanical(
+            question: "cli", answer: "简报未注入\n真正的回答在这里。")
+        XCTAssertFalse(out.digest.contains("简报未注入"))
+        XCTAssertTrue(out.digest.contains("真正的回答"))
+    }
 }
