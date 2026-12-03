@@ -13,8 +13,17 @@ public struct InformationLoop {
 
     public let database: ESISDatabase
 
-    public init(database: ESISDatabase) {
+    /// Out-of-band probe: called with (phase, elapsed ms since `resolveOnce`
+    /// started) at each source boundary. It never reaches the settled payload —
+    /// `Resolution` is the digest-bearing record, this is a stopwatch.
+    public let phaseObserver: ((String, Int) -> Void)?
+
+    public init(
+        database: ESISDatabase,
+        phaseObserver: ((String, Int) -> Void)? = nil
+    ) {
         self.database = database
+        self.phaseObserver = phaseObserver
     }
 
     // MARK: - Demand
@@ -269,6 +278,14 @@ public struct InformationLoop {
         var candidatesExamined = 0
         var echoExcluded = 0
 
+        // 秒表只回答「这几秒花在哪个来源上」，不参与任何判据。
+        let phaseClock = DispatchTime.now().uptimeNanoseconds
+        func markPhase(_ name: String) {
+            guard let phaseObserver else { return }
+            let elapsed = DispatchTime.now().uptimeNanoseconds &- phaseClock
+            phaseObserver(name, Int(elapsed / 1_000_000))
+        }
+
         // Retain only a bounded top-K set while still scanning every source for
         // the complete demand/dependency basis. Sorting the whole candidate
         // population before prefix(limit) made a single match-heavy file able
@@ -424,6 +441,7 @@ public struct InformationLoop {
         //
         // 判断不走这条投影：投影里每一代 brief 都是一条独立对象，多词查询时
         // 会把现行判断挤出去。判断按 kind 单独取最新一条，见 projectNotesMatchingAny。
+        markPhase("roots")
         try database.projectNotesMatchingAny(terms: keywords, limit: limit)
             .forEach { note in
                 try Self.checkCancellation()
@@ -462,6 +480,7 @@ public struct InformationLoop {
                         sourceSHA256: note.objectID), score: 1)
                 }
             }
+        markPhase("notes")
         if demand.clientIdentityID == nil
             || demand.clientIdentityID == ESISDatabase.ownerNamespace {
             try database.forEachSearchableObjectRow(matchingAny: keywords) { row in
@@ -483,6 +502,9 @@ public struct InformationLoop {
                 let itemLocator = row.noteID.map {
                     "note:\(noteKind ?? "note"):\($0)"
                 } ?? "object:\(row.objectID)"
+                // 切行不是热点：实测 1.2k–1.5k 条候选（15 MB）的字素簇切行只占
+                // ~0.1 s；同一个查询 9 s 里 8.9 s 是 SQL（见 v63 索引）。
+                // 字节切行的改写试过，反而慢 0.9 s（多一次整段拷贝），已撤回。
                 let lines = row.content.split(
                     separator: "\n", omittingEmptySubsequences: false)
                 let hits = Self.lineHits(
@@ -509,6 +531,7 @@ public struct InformationLoop {
         // per-row edge would append thousands of revisions on every new demand
         // while chat bytes themselves never change. The watermark still makes
         // a changed scope produce a different demand instead of a silent reuse.
+        markPhase("objects")
         var chatScopeCount = 0
         if shouldReadChat {
             // Hash the complete eligible identity/digest scope one row at a time.
@@ -576,6 +599,7 @@ public struct InformationLoop {
         // asked for no chat does not get chat digests either. The cited bytes
         // stay the round's own text — the digest only decides that this round
         // is worth opening.
+        markPhase("chat")
         if shouldReadChat {
             try database.forEachTurnDigestRow(
                 matchingAny: keywords,
@@ -613,6 +637,7 @@ public struct InformationLoop {
         // taken just before the stream; a source that changes while the stream
         // is read still surfaces through the demand's sourceRevisionChanged /
         // sourceChangedWhileBeingRead retries.
+        markPhase("turns")
         let provenanceAffected = try database.provenanceMismatchAffectedSet()
         try database.forEachCitableSettlementSummary(
             sessionID: demand.sessionID, clientIdentityID: demand.clientIdentityID) { row in
@@ -642,6 +667,7 @@ public struct InformationLoop {
 
         // Deterministic ranking: more distinct keywords first, then stable
         // identity order. The same inputs therefore always settle the same list.
+        markPhase("settlements")
         scored.sort(by: outranks)
         let items = Array(scored.prefix(limit).map(\.item))
         let emptyReason = Self.emptyReason(
@@ -801,6 +827,7 @@ public struct InformationLoop {
         // left a window where a source update could invalidate an empty closure
         // and the bindings would land behind it.
         let commit: ESISDatabase.InformationRetrievalCommit
+        markPhase("bindings")
         do {
             try Self.checkCancellation()
             commit = try database.recordInformationRetrieval(
@@ -853,6 +880,7 @@ public struct InformationLoop {
             }
         }
 
+        markPhase("settle")
         return Resolution(
             demandID: demandID, stateID: demand.stateID, reused: false,
             hits: items, inputDigest: demandID,

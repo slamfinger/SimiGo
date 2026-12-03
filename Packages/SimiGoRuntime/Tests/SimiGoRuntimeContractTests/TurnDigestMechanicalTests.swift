@@ -59,7 +59,7 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(out.digest.contains("只有问题的轮次"))
     }
 
-    /// 元素摘要：短元素恒等（不做无收益改写），长元素头尾有界，同输入恒同输出。
+    /// 元素摘要：短元素恒等（不做无收益改写），长元素有界，同输入恒同输出。
     /// 这三条是「元素键账本」按构造成立的前提：账 = 元素数，前缀字节稳定。
     func testElementDigestIdentityForShortText() {
         let short = "完整性已确认——clone 完整：115 个 .bas 拆分文件。"
@@ -85,9 +85,9 @@ final class TurnDigestMechanicalTests: XCTestCase {
         let second = TurnDigestText.elementDigest(role: "tool", text: long)
         XCTAssertEqual(first, second)
         XCTAssertLessThan(first.count, 2000, "工具读数必须被折掉才是摘要")
-        XCTAssertTrue(first.contains("元素摘要"))
-        let trimmed = long.trimmingCharacters(in: .whitespacesAndNewlines)
-        XCTAssertTrue(first.hasSuffix(String(trimmed.suffix(240))), "尾巴要留住收尾行")
-        XCTAssertTrue(first.contains(String(trimmed.prefix(900))), "头要留住前几行")
+        // 2026-12-03 起工具腿走分段机械摘要：同形重复行折成一条并记规模，
+        // 不再靠「头 900 + 尾 240」保位置。
+        XCTAssertTrue(first.contains("drwxr-xr-x"), "要留住这条腿吐了什么")
+        XCTAssertTrue(first.contains("×2000"), "要说明重复规模")
     }
 }

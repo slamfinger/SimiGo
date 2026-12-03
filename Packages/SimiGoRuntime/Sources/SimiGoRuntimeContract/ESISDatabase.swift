@@ -171,6 +171,52 @@ public final class ESISDatabase {
             .appendingPathComponent(url.lastPathComponent).path
     }
 
+    /// 打开既有载体时，整库 `integrity_check` 跑多勤。
+    ///
+    /// `integrity_check` 要走完整个载体的每一页。活库 2026-12-03 是 700 MB，
+    /// 单次 1.9 s；而服务端每个请求都自己开连接，实测每一轮对话因此白付
+    /// `db=1719ms`（`[PERF] prepare` 读数）。默认仍是 `.everyOpen`：契约测试
+    /// 把「开库时的锁竞争必须被看见」钉在这个行为上。产品进程显式选
+    /// `.memoized`——同一份全量检查，按载体路径每个 TTL 最多跑一次；其余
+    /// 开库仍做一次第 1 页探测（`sqlite_master`），非数据库依旧当场失败。
+    public enum OpenIntegrityPolicy: Sendable, Equatable {
+        case everyOpen
+        case memoized(ttl: TimeInterval)
+    }
+
+    private final class OpenIntegrityMemo: @unchecked Sendable {
+        private let lock = NSLock()
+        private var verifiedAt: [String: Date] = [:]
+
+        func isFresh(_ path: String, ttl: TimeInterval, now: Date = Date()) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let at = verifiedAt[path] else { return false }
+            return now.timeIntervalSince(at) < ttl
+        }
+
+        func record(_ path: String, now: Date = Date()) {
+            lock.lock()
+            defer { lock.unlock() }
+            verifiedAt[path] = now
+        }
+
+        func clear() {
+            lock.lock()
+            defer { lock.unlock() }
+            verifiedAt.removeAll()
+        }
+    }
+
+    private static let openIntegrityMemo = OpenIntegrityMemo()
+    /// 产品进程启动时设置一次；默认值保持契约测试依赖的逐次全量检查。
+    public static var openIntegrityPolicy: OpenIntegrityPolicy = .everyOpen
+
+    /// 忘掉「这条路径刚验过」的记忆，下一次打开重新跑全量检查。
+    public static func forgetOpenIntegrity(_ url: URL) {
+        openIntegrityMemo.clear()
+    }
+
     /// Open (and optionally create) the database at `url`, applying PRAGMAs.
     ///
     /// `busyTimeoutMS` 只为测试存在：契约测试要制造真正的 SQLITE_BUSY（锁被
@@ -195,8 +241,9 @@ public final class ESISDatabase {
         let accessFlag = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE
         var flags: Int32 = accessFlag | SQLITE_OPEN_NOFOLLOW
         if createIfNeeded { flags |= SQLITE_OPEN_CREATE }
+        let leafPath = Self.canonicalLeafPath(for: url)
         var db: OpaquePointer?
-        let rc = sqlite3_open_v2(Self.canonicalLeafPath(for: url), &db, flags, nil)
+        let rc = sqlite3_open_v2(leafPath, &db, flags, nil)
         guard rc == SQLITE_OK, let db else {
             let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "code \(rc)"
             if let db { sqlite3_close_v2(db) }
@@ -209,15 +256,22 @@ public final class ESISDatabase {
         try rawExec( "PRAGMA busy_timeout = \(busyTimeoutMS);")
         // Fail closed if an existing file is not a usable database. integrity_check
         // is read-only and preserves execution failures separately from corruption.
-        switch Self.integrityOutcome(handle) {
-        case .ok:
-            break
-        case .corrupted(let detail):
-            throw DatabaseError.notADatabase(
-                "integrity_check failed for \(url.lastPathComponent): \(detail)")
-        case .executionError(let primary, let extended, let message):
-            throw DatabaseError.executionFailure(
-                primary: primary, extended: extended, message: message)
+        // Under `.memoized` a recent full verdict is reused (see OpenIntegrityPolicy);
+        // the cheap page-1 probe still runs so a non-database never opens.
+        if Self.shouldRunFullIntegrityCheck(atPath: leafPath) {
+            switch Self.integrityOutcome(handle) {
+            case .ok:
+                break
+            case .corrupted(let detail):
+                throw DatabaseError.notADatabase(
+                    "integrity_check failed for \(url.lastPathComponent): \(detail)")
+            case .executionError(let primary, let extended, let message):
+                throw DatabaseError.executionFailure(
+                    primary: primary, extended: extended, message: message)
+            }
+            Self.openIntegrityMemo.record(leafPath)
+        } else {
+            try Self.probeSchemaReadable(handle, url: url)
         }
         if readOnly {
             // Diagnostics must not switch journal mode or write the store.
@@ -335,6 +389,44 @@ public final class ESISDatabase {
         /// SQLITE_LOCKED). An execution condition, never a corruption
         /// verdict; the SQLite result codes travel with it.
         case executionError(primary: Int32, extended: Int32, message: String)
+    }
+
+    private static func shouldRunFullIntegrityCheck(atPath path: String) -> Bool {
+        switch openIntegrityPolicy {
+        case .everyOpen:
+            return true
+        case .memoized(let ttl):
+            return !openIntegrityMemo.isFresh(path, ttl: ttl)
+        }
+    }
+
+    /// 第 1 页探测：不是数据库的文件在这里就失败，不再等一句业务语句
+    /// 撞上它。代价是一次 schema 读取，不是整库遍历。
+    private static func probeSchemaReadable(_ db: OpaquePointer, url: URL) throws {
+        var stmt: OpaquePointer?
+        let prepareRC = sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master;", -1, &stmt, nil)
+        guard prepareRC == SQLITE_OK else {
+            let primary = sqlite3_errcode(db)
+            let message = String(cString: sqlite3_errmsg(db))
+            if primary == SQLITE_NOTADB || primary == SQLITE_CORRUPT {
+                throw DatabaseError.notADatabase(
+                    "not a readable database for \(url.lastPathComponent): \(message)")
+            }
+            throw DatabaseError.executionFailure(
+                primary: primary, extended: sqlite3_extended_errcode(db), message: message)
+        }
+        defer { sqlite3_finalize(stmt) }
+        let stepRC = sqlite3_step(stmt)
+        guard stepRC == SQLITE_ROW || stepRC == SQLITE_DONE else {
+            let primary = sqlite3_errcode(db)
+            let message = String(cString: sqlite3_errmsg(db))
+            if primary == SQLITE_NOTADB || primary == SQLITE_CORRUPT {
+                throw DatabaseError.notADatabase(
+                    "not a readable database for \(url.lastPathComponent): \(message)")
+            }
+            throw DatabaseError.executionFailure(
+                primary: primary, extended: sqlite3_extended_errcode(db), message: message)
+        }
     }
 
     private static func integrityOutcome(_ db: OpaquePointer) -> IntegrityOutcome {
@@ -2743,6 +2835,90 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 61 {
+            // v61：形状探针落库（owner 2026-12-03）。原来是 JSONL + 外部脚本读，
+            // 那是把一份证据放在了库外面：库里有账、有摘要、有结算，唯独工具
+            // 那一层没有落处——`chat_messages` 只有 user/assistant 两种角色，
+            // 工具元素只活在请求数组里。所以给它一张表，跟别的记录同一个地方，
+            // 一条 SQL 就能看，不需要第二个工具。
+            try transaction {
+                try rawExec( """
+                CREATE TABLE IF NOT EXISTS prompt_shapes(
+                    shape_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    model TEXT,
+                    window_tokens INTEGER,
+                    messages INTEGER NOT NULL,
+                    chars INTEGER NOT NULL,
+                    live_elements INTEGER NOT NULL,
+                    known_elements INTEGER NOT NULL,
+                    dropped INTEGER NOT NULL,
+                    replaced INTEGER NOT NULL,
+                    prev_missing INTEGER,
+                    prev_live INTEGER,
+                    reset INTEGER NOT NULL DEFAULT 0,
+                    first_user TEXT,
+                    window_start INTEGER,
+                    window_end INTEGER,
+                    items_json TEXT NOT NULL,
+                    roles_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS prompt_shapes_session
+                    ON prompt_shapes(session_id, recorded_at);
+                """)
+                try rawExec( """
+                CREATE VIEW IF NOT EXISTS prompt_shape_view AS
+                SELECT session_id, recorded_at, model, window_tokens, messages, chars,
+                       CASE WHEN window_tokens > 0
+                            THEN round(chars * 100.0 / (window_tokens * 2.0), 3)
+                            ELSE NULL END AS fill_pct,
+                       live_elements, replaced, dropped, prev_missing, reset, first_user
+                FROM prompt_shapes ORDER BY recorded_at;
+                """)
+                try recordMigrationRow(61, "simigo-prompt-shapes-v61")
+            }
+        }
+
+        if try schemaVersion() < 62 {
+            // v62：一条腿（工具调用/工具结果）在易失表里要有身份（owner 2026-12-03）。
+            //
+            // 之前这张表只存「被折过的东西」，于是它回答不了「这一次请求里，
+            // 哪条腿进来了、它属于哪个调用」。腿的身份是 call_id + name：
+            // 一个 tool_call 和它的 tool_result 靠 call_id 对上，结果正文的
+            // sha 就是依赖边指向的实物。这三列不需要新表——同一张易失表，
+            // 加身份即可；删表依旧整体回退。
+            try transaction {
+                for (column, type) in [
+                    ("call_id", "TEXT"), ("name", "TEXT"), ("kind", "TEXT"),
+                ] where try !columnExists("element_digests", column) {
+                    try rawExec(
+                        "ALTER TABLE element_digests ADD COLUMN \(column) \(type);")
+                }
+                try recordMigrationRow(62, "simigo-element-leg-identity-v62")
+            }
+        }
+
+        if try schemaVersion() < 63 {
+            // v63：检索投影的两个相关子查询缺索引（owner 2026-12-03 实测）。
+            //
+            // `forEachSearchableObjectRow` 的 SELECT 里有两条按行求值的子查询：
+            // 取该对象最新一条判断 `MAX(q.rowid) WHERE q.object_id=?`，以及
+            // 「是否已被取代」`EXISTS(... WHERE q.supersedes=?)`。project_notes
+            // 原来只有 (kind, recorded_at) 一条索引，两条都退化成逐行全表扫。
+            // planner 又因为这两条子查询放弃了 FTS、改成 `SCAN o`（66k 行）：
+            // 同一条 SQL 在活库上 6.68 s，加索引后 0.385 s，输出逐行相同。
+            try transaction {
+                try rawExec("""
+                CREATE INDEX IF NOT EXISTS idx_project_notes_object
+                    ON project_notes(object_id);
+                CREATE INDEX IF NOT EXISTS idx_project_notes_supersedes
+                    ON project_notes(supersedes);
+                """)
+                try recordMigrationRow(63, "simigo-project-notes-lookup-indexes-v63")
+            }
+        }
+
         // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
         // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
         //
@@ -2769,12 +2945,26 @@ public final class ESISDatabase {
             }
         }
 
-        // The declared head and the applied head must agree. A migration gate
-        // that was written but never reached, or a version bumped in the
-        // constant but not in a gate, otherwise shows up as a store that is
-        // simply one version behind — quiet, and indistinguishable from an old
-        // file. This turns both directions into a failure at open time.
+        // A store that is *behind* the declared head is an authoring bug: a gate
+        // was written but never reached, and every later request would read a
+        // shape the code does not expect. Keep that loud.
+        //
+        // A store that is *ahead* of the declared head is not a bug — it is the
+        // older binary meeting a newer file. This app is rolled back routinely
+        // (owner keeps the previous .app on disk for exactly that), and the
+        // newer tables are ones the older binary never reads. Failing here turned
+        // a rollback into "every turn answers 503 information_space_unavailable",
+        // which is what happened on 2026-12-03 03:21 when a test run stamped the
+        // production store to v61 under a v60 build. Serve what this binary
+        // knows; the columns it needs are still there.
         let head = try schemaVersion()
+        if head > Self.currentSchemaVersion {
+            FileHandle.standardError.write(Data(
+                ("[ESIS] migration head \(head) is ahead of declared "
+                 + "\(Self.currentSchemaVersion); serving the older shape\n")
+                    .utf8))
+            return
+        }
         guard head == Self.currentSchemaVersion else {
             throw DatabaseError.sql(
                 "migration head \(head) != declared \(Self.currentSchemaVersion)")
@@ -2782,7 +2972,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 60
+    public static let currentSchemaVersion = 63
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -6196,6 +6386,104 @@ try apply(stmt)
         return out
     }
 
+    /// 一条「腿」：请求数组里一个 assistant/tool 元素，连同它的调用身份。
+    ///
+    /// 这是易失层的实体（owner 2026-12-03）：工具调用的参数和结果都活在
+    /// 客户端数组里，一次请求结束就不在别处存在了。记下它的键、机械摘要、
+    /// 以及 call_id / name / kind，才可能回答「这条腿带了什么进来、它属于
+    /// 哪次调用、结果正文的实物是哪个 sha」。
+    public struct ElementLeg: Sendable {
+        public let key: String
+        public let role: String
+        public let kind: String
+        public let textSHA256: String
+        public let digest: String
+        public let bytesIn: Int
+        public let bytesOut: Int
+        public let callID: String?
+        public let name: String?
+
+        public init(
+            key: String, role: String, kind: String, textSHA256: String,
+            digest: String, bytesIn: Int, bytesOut: Int,
+            callID: String?, name: String?
+        ) {
+            self.key = key; self.role = role; self.kind = kind
+            self.textSHA256 = textSHA256; self.digest = digest
+            self.bytesIn = bytesIn; self.bytesOut = bytesOut
+            self.callID = callID; self.name = name
+        }
+    }
+
+    /// 把这一请求里所有的腿登记进易失表（不折叠也登记）。
+    ///
+    /// 与 `storeElementDigests` 同一张表、同一主键：内容寻址，同一腿第二次
+    /// 进来 DO NOTHING。写它不改变发出去的字节，只让「这条腿存在过、摘要
+    /// 是什么、属于哪个调用」可查——折叠与否是后面的事。
+    public func storeElementLegs(
+        sessionID: String, legs: [ElementLeg]
+    ) throws {
+        guard !legs.isEmpty else { return }
+        guard try tableExists("element_digests") else { return }
+        let now = Self.stamp(Date())
+        try transaction {
+            for leg in legs {
+                try execBinding("""
+                INSERT INTO element_digests(
+                    session_id, element_key, role, text_sha256, digest,
+                    bytes_in, bytes_out, lane, created_at,
+                    call_id, name, kind)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(session_id, element_key) DO NOTHING;
+                """) { stmt in
+                    try bind(stmt, 1, sessionID)
+                    try bind(stmt, 2, leg.key)
+                    try bind(stmt, 3, leg.role)
+                    try bind(stmt, 4, leg.textSHA256)
+                    try bind(stmt, 5, leg.digest)
+                    try bind(stmt, 6, Int64(leg.bytesIn))
+                    try bind(stmt, 7, Int64(leg.bytesOut))
+                    try bind(stmt, 8, "mechanical")
+                    try bind(stmt, 9, now)
+                    if let callID = leg.callID { try bind(stmt, 10, callID) }
+                    else { sqlite3_bind_null(stmt, 10) }
+                    if let name = leg.name { try bind(stmt, 11, name) }
+                    else { sqlite3_bind_null(stmt, 11) }
+                    try bind(stmt, 12, leg.kind)
+                }
+            }
+        }
+    }
+
+    /// 读回本会话的腿，按 call_id 就能把「调用」和「结果」配成一对。
+    public func elementLegRows(
+        sessionID: String
+    ) throws -> [(key: String, kind: String, role: String,
+                 callID: String?, name: String?, bytesIn: Int, digest: String)] {
+        guard try tableExists("element_digests") else { return [] }
+        let stmt = try prepare("""
+        SELECT element_key, COALESCE(kind,''), role, call_id, name,
+               bytes_in, digest
+          FROM element_digests WHERE session_id=? ORDER BY rowid;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        var out: [(String, String, String, String?, String?, Int, String)] = []
+        while try stepRowOrDone(stmt) {
+            func text(_ i: Int32) -> String? {
+                sqlite3_column_text(stmt, i).map { String(cString: $0) }
+            }
+            out.append((
+                text(0) ?? "", text(1) ?? "", text(2) ?? "",
+                text(3), text(4), Int(sqlite3_column_int64(stmt, 5)),
+                text(6) ?? ""))
+        }
+        return out.map {
+            (key: $0.0, kind: $0.1, role: $0.2, callID: $0.3,
+             name: $0.4, bytesIn: $0.5, digest: $0.6)
+        }
+    }
+
     /// 摘要只写一次：同一键再次出现 DO NOTHING。元素字节一旦改写就换了键，
     /// 旧行不再被任何渲染引用，留着无害；删表即整体回退。
     public func storeElementDigests(
@@ -6226,6 +6514,166 @@ try apply(stmt)
                 }
             }
         }
+    }
+
+    /// 一条请求的形状：谁发的、多大、折叠了多少、上一轮丢了什么。
+    ///
+    /// 落库而不是落文件：`prompt_shapes` 与账、摘要、结算在同一处，
+    /// 读它不需要第二个工具（owner 2026-12-03）。
+    public func recordPromptShape(
+        sessionID: String, model: String?, windowTokens: Int?,
+        messages: Int, chars: Int, liveElements: Int, knownElements: Int,
+        dropped: Int, replaced: Int, prevMissing: Int?, prevLive: Int?,
+        reset: Bool, firstUser: String,
+        window: (start: Int, end: Int)?,
+        itemsJSON: String, rolesJSON: String
+    ) throws {
+        guard try tableExists("prompt_shapes") else { return }
+        try execBinding("""
+        INSERT INTO prompt_shapes(
+            session_id, recorded_at, model, window_tokens, messages, chars,
+            live_elements, known_elements, dropped, replaced, prev_missing,
+            prev_live, reset, first_user, window_start, window_end,
+            items_json, roles_json)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
+        """) { stmt in
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, Self.stamp(Date()))
+            if let model { try bind(stmt, 3, model) } else { sqlite3_bind_null(stmt, 3) }
+            if let windowTokens { try bind(stmt, 4, Int64(windowTokens)) }
+            else { sqlite3_bind_null(stmt, 4) }
+            try bind(stmt, 5, Int64(messages))
+            try bind(stmt, 6, Int64(chars))
+            try bind(stmt, 7, Int64(liveElements))
+            try bind(stmt, 8, Int64(knownElements))
+            try bind(stmt, 9, Int64(dropped))
+            try bind(stmt, 10, Int64(replaced))
+            if let prevMissing { try bind(stmt, 11, Int64(prevMissing)) }
+            else { sqlite3_bind_null(stmt, 11) }
+            if let prevLive { try bind(stmt, 12, Int64(prevLive)) }
+            else { sqlite3_bind_null(stmt, 12) }
+            try bind(stmt, 13, Int64(reset ? 1 : 0))
+            try bind(stmt, 14, firstUser)
+            if let window { try bind(stmt, 15, Int64(window.start)) }
+            else { sqlite3_bind_null(stmt, 15) }
+            if let window { try bind(stmt, 16, Int64(window.end)) }
+            else { sqlite3_bind_null(stmt, 16) }
+            try bind(stmt, 17, itemsJSON)
+            try bind(stmt, 18, rolesJSON)
+        }
+    }
+
+    /// 一张请求形状的一行读数。读数要能被人和别的工具直接取，所以给同步读取，
+    /// 不要求调用方自己写 SQL（owner 2026-12-03：证据在库里，一条查询就够）。
+    public struct PromptShapeRow: Sendable {
+        public let recordedAt: String
+        public let messages: Int
+        public let chars: Int
+        public let liveElements: Int
+        public let dropped: Int
+        public let replaced: Int
+        public let prevMissing: Int?
+        public let prevLive: Int?
+        public let reset: Bool
+        public let firstUser: String
+        public let windowStart: Int?
+        public let windowEnd: Int?
+        public let itemsJSON: String
+        public let rolesJSON: String
+    }
+
+    public func promptShapes(
+        sessionID: String, limit: Int = 200
+    ) throws -> [PromptShapeRow] {
+        guard try tableExists("prompt_shapes") else { return [] }
+        let stmt = try prepare("""
+        SELECT recorded_at, messages, chars, live_elements, dropped, replaced,
+               prev_missing, prev_live, reset, first_user, window_start,
+               window_end, items_json, roles_json
+        FROM prompt_shapes WHERE session_id=?
+        ORDER BY shape_id LIMIT ?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        try bind(stmt, 2, Int64(limit))
+        var out: [PromptShapeRow] = []
+        while try stepRowOrDone(stmt) {
+            func text(_ i: Int32) -> String {
+                sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
+            }
+            func optInt(_ i: Int32) -> Int? {
+                sqlite3_column_type(stmt, i) == SQLITE_NULL
+                    ? nil : Int(sqlite3_column_int64(stmt, i))
+            }
+            out.append(PromptShapeRow(
+                recordedAt: text(0),
+                messages: optInt(1) ?? 0,
+                chars: optInt(2) ?? 0,
+                liveElements: optInt(3) ?? 0,
+                dropped: optInt(4) ?? 0,
+                replaced: optInt(5) ?? 0,
+                prevMissing: optInt(6),
+                prevLive: optInt(7),
+                reset: (optInt(8) ?? 0) != 0,
+                firstUser: text(9),
+                windowStart: optInt(10),
+                windowEnd: optInt(11),
+                itemsJSON: text(12),
+                rolesJSON: text(13)))
+        }
+        return out
+    }
+
+    /// 清掉本会话里已经不在客户端数组中的元素摘要（owner 2026-12-03）。
+    ///
+    /// 元素摘要是「易失过程」的摘要：agent 在给出结论时往往不再重发中间工具
+    /// 轮，留在表里的行再没有任何渲染会引用，只是白占空间。每轮按当前请求里
+    /// 真有的键扫一遍，不在其中的删掉——不是判据，是清理。
+    ///
+    /// 万一某个元素又回到数组里，摘要按内容重算即可：机械摘要确定性，字节相同。
+    /// 并发的另一请求正在读同一批行也不受影响（读到已删的行只是少一条缓存）。
+    ///
+    /// 返回删除行数，供调用方作为「这一轮有多少元素消失」的实测读数。
+    public func pruneElementDigests(
+        sessionID: String, keeping keys: Set<String>
+    ) throws -> Int {
+        guard try tableExists("element_digests") else { return 0 }
+        var stored: Set<String> = []
+        do {
+            let stmt = try prepare(
+                "SELECT element_key FROM element_digests WHERE session_id=?;")
+            defer { sqlite3_finalize(stmt) }
+            try bind(stmt, 1, sessionID)
+            while try stepRowOrDone(stmt) {
+                if let c = sqlite3_column_text(stmt, 0) {
+                    stored.insert(String(cString: c))
+                }
+            }
+        }
+        let stale = stored.subtracting(keys)
+        guard !stale.isEmpty else { return 0 }
+        // 分块删：SQLite 的绑定参数有上限（999），键集按元素数计不会太大，
+        // 但一条会话堆过几千个工具轮时按 400 一批仍然更稳。
+        try transaction {
+            let all = Array(stale)
+            var cursor = 0
+            while cursor < all.count {
+                let chunk = Array(all[cursor..<min(cursor + 400, all.count)])
+                cursor += chunk.count
+                let marks = Array(repeating: "?", count: chunk.count)
+                    .joined(separator: ",")
+                try execBinding("""
+                DELETE FROM element_digests
+                WHERE session_id=? AND element_key IN (\(marks));
+                """) { stmt in
+                    try bind(stmt, 1, sessionID)
+                    for (offset, key) in chunk.enumerated() {
+                        try bind(stmt, Int32(offset + 2), key)
+                    }
+                }
+            }
+        }
+        return stale.count
     }
 
     /// 一轮的摘要正文。判据要读内容，不只读贴在上面的标签。

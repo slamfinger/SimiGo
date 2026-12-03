@@ -621,6 +621,10 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedRefusal.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/MechanicalDigest.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/MechanicalDigest.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelDiscovery.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelDiscovery.swift"
     },
@@ -835,6 +839,10 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedRefusalTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedRefusalTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/MechanicalDigestTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/MechanicalDigestTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ModelDiscoveryTests.swift",
@@ -1153,6 +1161,10 @@
       "output": "SimiGo/Model/InferenceNodeCfg.swift"
     },
     {
+      "path": "SimiGo/Model/ModelContextWindow.swift",
+      "output": "SimiGo/Model/ModelContextWindow.swift"
+    },
+    {
       "path": "SimiGo/Model/ModelTypes.swift",
       "output": "SimiGo/Model/ModelTypes.swift"
     },
@@ -1237,8 +1249,16 @@
       "output": "SimiGo/Protocol/ManagedContinuationEntry.swift"
     },
     {
+      "path": "SimiGo/Protocol/PromptShapeProbe.swift",
+      "output": "SimiGo/Protocol/PromptShapeProbe.swift"
+    },
+    {
       "path": "SimiGo/Protocol/SettlementConsumptionEntry.swift",
       "output": "SimiGo/Protocol/SettlementConsumptionEntry.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/VolatileElementSessions.swift",
+      "output": "SimiGo/Protocol/VolatileElementSessions.swift"
     },
     {
       "path": "SimiGo/System/Detector.swift",

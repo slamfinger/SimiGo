@@ -562,7 +562,11 @@ extension HTTPServer {
         if eligibility.skipsContextAssembly { return (messages, nil) }
         let declaration = Self.settlementDeclaration(from: json, headers: headers)
         Self.traceClientProvenance(headers: headers)
-        let loop = InformationLoop(database: db)
+        // 秒表：一条 `[IS_PHASE]` 行说清这一轮的 resolve 花在哪个来源上。
+        let phaseMarks = ISPhaseMarks()
+        let loop = InformationLoop(database: db) { phase, ms in
+            phaseMarks.items.append("\(phase)=\(ms)ms")
+        }
         let producer = selectedModelID == modelId ? informationTurnProducer?() : nil
         // Exclude this demand's own footprint from the freshness snapshot: its
         // answered settlement summaries plus its own question rows and the
@@ -633,6 +637,9 @@ extension HTTPServer {
             chatSessionIDs: [], excludeItemIDs: reuseExclusions, limit: 30,
             retainingDemandID: retained))
         perfMark("resolve")
+        RuntimeTraceLogger.shared.trace(
+            "[IS_PHASE] scope=\(RuntimeTraceLogger.short(infoSession)) "
+                + phaseMarks.items.joined(separator: " "))
         var candidate = loop.contextBlock(candidateResolution)
         // The Brief is read directly from IS for every model route. MCP
         // handshake is optional; inject a bounded, source-addressable index.
@@ -856,7 +863,9 @@ extension HTTPServer {
                     db: db, sessionID: infoSession,
                     original: messages, messages: augmented, needIndex: needIndex,
                     declaredDefaultKeep: selectedModelID == modelId
-                        ? digestCompactionDefaultKeep : 2)
+                        ? digestCompactionDefaultKeep : 2,
+                    model: selectedModelID,
+                    windowTokens: ModelContextWindow.tokens(for: selectedModelID))
                 if let substituted = rendered {
                     RuntimeTraceLogger.shared.trace(
                         "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
@@ -915,7 +924,11 @@ extension HTTPServer {
             original: presub.original, messages: presub.augmented,
             needIndex: presub.needIndex,
             declaredDefaultKeep: turn.modelID == modelId
-                ? digestCompactionDefaultKeep : 2) else { return fallback }
+                ? digestCompactionDefaultKeep : 2,
+            // 准入后的重算不是一次新请求：客户端数组与刚才那次逐字节相同，
+            // 探针只记一次（记两次会让「请求数」翻倍，读数按请求数说话）。
+            recordShape: false, model: turn.modelID,
+            windowTokens: ModelContextWindow.tokens(for: turn.modelID)) else { return fallback }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_REFRESH] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                 + "messages=\(fallback.count)->\(refreshed.count)")
@@ -1119,17 +1132,168 @@ extension HTTPServer {
     /// 键是 `sha256(role + 0x1e + sha256(text))`：客户端重发同一元素字节不变，
     /// 键与摘要都不变，所以替换本身就是前缀稳定的一部分，而不是它的例外。
     ///
-    /// 问句与 system 永不改写（它们是锚点和稳定前缀）；当前问句之后一个元素
-    /// 都不碰。短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
+    /// 问句与 system 永不改写（它们是锚点和稳定前缀）。当前问句之后的腿按
+    /// 「见过才换」处理（owner 2026-12-03）：一条结果第一次进来必须是生字节
+    /// ——模型要读它才知道下一步做什么；它第二次随数组进来时上一轮已经算过
+    /// 摘要，才换成摘要。于是每条腿恰好被读一次生的、之后一直被读摘要。
+    /// 短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
+    static func elementKey(role: String, textSHA256: String) -> String {
+        TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA256)
+    }
+
+    /// 本请求里真有摘要资格的元素键：assistant/tool、文本非空。与渲染路径
+    /// 用同一套键，两边不可能算出两套。
+    static func elementKeys(in messages: [JSONValue]) -> Set<String> {
+        var keys: Set<String> = []
+        for message in messages {
+            guard let role = message.object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = message.object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            keys.insert(elementKey(
+                role: role, textSHA256: TurnDigestText.sourceSHA256(text)))
+        }
+        return keys
+    }
+
+    /// 探针用的角色计数：只数形状，不碰内容。
+    static func roleCounts(in messages: [JSONValue]) -> [String: Int] {
+        Dictionary(
+            grouping: messages.compactMap { $0.object?["role"]?.string },
+            by: { $0 }
+        ).mapValues(\.count)
+    }
+
+    /// 这一请求里所有的「腿」：带正文的 assistant/tool 元素，以及 chat wire 上
+    /// 挂在 assistant 消息里的 tool_calls。
+    ///
+    /// 与折叠无关——腿进没进来、属于哪次调用，是请求本身的事实（owner
+    /// 2026-12-03）。不折叠也登记，于是易失表能回答「这一腿带了什么、结果
+    /// 正文的实物是哪个 sha」，而不是只记得曾经折过的东西。
+    static func elementLegs(in messages: [JSONValue]) -> [ESISDatabase.ElementLeg] {
+        var legs: [ESISDatabase.ElementLeg] = []
+        for message in messages {
+            let object = message.object
+            if case .array(let calls)? = object?["tool_calls"] {
+                for call in calls {
+                    let function = call.object?["function"]?.object
+                    let arguments = function?["arguments"]?.string ?? ""
+                    guard !arguments.isEmpty else { continue }
+                    let sha = TurnDigestText.sourceSHA256(arguments)
+                    let digest = TurnDigestText.elementDigest(
+                        role: "assistant", text: arguments)
+                    legs.append(ESISDatabase.ElementLeg(
+                        key: elementKey(role: "assistant", textSHA256: sha),
+                        role: "assistant", kind: "tool_call",
+                        textSHA256: sha, digest: digest,
+                        bytesIn: arguments.count, bytesOut: digest.count,
+                        callID: call.object?["id"]?.string,
+                        name: function?["name"]?.string))
+                }
+            }
+            guard let role = object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            let sha = TurnDigestText.sourceSHA256(text)
+            let digest = TurnDigestText.elementDigest(role: role, text: text)
+            legs.append(ESISDatabase.ElementLeg(
+                key: elementKey(role: role, textSHA256: sha),
+                role: role, kind: role == "tool" ? "tool_result" : "message",
+                textSHA256: sha, digest: digest,
+                bytesIn: text.count, bytesOut: digest.count,
+                callID: object?["call_id"]?.string
+                    ?? object?["tool_call_id"]?.string,
+                name: object?["name"]?.string))
+        }
+        return legs
+    }
+
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
-        needIndex: Int, from trunkEnd: Int
+        needIndex: Int, from trunkEnd: Int, recordShape: Bool = true,
+        model: String? = nil,
+        observation: VolatileElementSessions.Observation? = nil,
+        firstUserSHA: String = "",
+        windowTokens: Int? = nil
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
-        guard start < end else { return nil }
-        var known = try db.elementDigests(sessionID: sessionID)
+        // 元素摘要的生命周期跟着客户端数组走（owner 2026-12-03）：agent 给出
+        // 结论时往往不再重发中间工具轮，留在表里的行再没有渲染会引用。这里按
+        // 「本请求里真有的键」清一遍，并把消失量作为实测读数写进 trace——
+        // 这就是「多轮工具调用结束时 prompt 是否突变」的探针，不是判据。
+        let liveKeys = Self.elementKeys(in: original)
+        // 摘要表在「登记本请求的腿」之前读一次（owner 2026-12-03）。
+        //
+        // 登记会顺带把这批腿的机械摘要写进去，所以登记之后再读，就分不出
+        // 「这条腿上一请求就在」和「这条腿这一请求才来」——那是「见过才换」
+        // 的唯一依据。快照必须先取：快照里有的，说明上一请求已经把生字节
+        // 送过一遍，可以换；快照里没有的，这一请求原样发出去，只登记。
+        let knownAtEntry = try db.elementDigests(sessionID: sessionID)
+        // 腿先登记（不折叠也登记）：这一请求里有哪些工具调用与结果、各自属于
+        // 哪次调用、结果正文的 sha 是什么。登记不改变发出去的字节。
+        let legs = Self.elementLegs(in: original)
+        if !legs.isEmpty {
+            try? db.storeElementLegs(sessionID: sessionID, legs: legs)
+        }
+        let legKeys = Set(legs.map(\.key))
+        let dropped = (try? db.pruneElementDigests(
+            sessionID: sessionID,
+            keeping: (observation?.firstUserChanged ?? false)
+                ? [] : liveKeys.union(legKeys))) ?? 0
+        let roleCounts = Self.roleCounts(in: original)
+        let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
+        var knownCount = 0
+        func emitShape(replaced: Int) {
+            guard recordShape else { return }
+            PromptShapeProbe.record(
+                db: db, session: sessionID,
+                model: model,
+                messages: original.map { $0.toAny() },
+                roles: roleCounts,
+                liveKeys: liveKeys,
+                known: knownCount,
+                dropped: dropped,
+                replaced: replaced,
+                window: window,
+                firstUser: firstUserSHA,
+                previousKeys: observation?.previousKeys,
+                reset: observation?.firstUserChanged ?? false,
+                windowTokens: windowTokens)
+        }
+        RuntimeTraceLogger.shared.trace(
+            "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " messages=\(original.count) live_elements=\(liveKeys.count)"
+                + " dropped=\(dropped)")
+        // 离窗口还有多远：按 digest 替换后的字符数算（owner 2026-12-03，
+        // 云端 1M）。这里只报读数，压缩动作仍跟着 agent 自己的边界走。
+        if let windowTokens {
+            let chars = original.reduce(0) {
+                $0 + ($1.object?["content"]?.messageText.count ?? 0)
+            }
+            let percent = Double(chars) / (Double(windowTokens) * 2.0) * 100
+            let vanished = observation?.previousKeys
+                .map { $0.subtracting(liveKeys).count } ?? 0
+            let agentCompacted = vanished > 0
+                && !(observation?.firstUserChanged ?? false)
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_BOUNDARY] session=\(RuntimeTraceLogger.short(sessionID))"
+                    + " chars=\(chars) window=\(windowTokens)"
+                    + String(format: " pct=%.2f", percent)
+                    + " agent_compacted=\(agentCompacted ? 1 : 0)"
+                    + " elem_dropped=\(vanished)")
+        }
+        guard start < end else {
+            emitShape(replaced: 0)
+            return nil
+        }
+        // 折叠区间内的元素不受「见过才换」限制：它们在自己的那一轮已经以生
+        // 字节送达过，所以这里能算就直接换。表里的摘要优先（它才是上一请求
+        // 真正发出去的那串字节），本次新算的摘要只用于本请求里首次出现的元素。
+        var known = knownAtEntry
+        knownCount = known.count
         var fresh: [(key: String, role: String, textSHA256: String,
                      digest: String, bytesIn: Int, bytesOut: Int)] = []
         var out = messages
@@ -1137,6 +1301,10 @@ extension HTTPServer {
         var replaced = 0
         var bytesIn = 0
         var bytesOut = 0
+        var legElements = 0
+        var legsReplaced = 0
+        var legsBytesIn = 0
+        var legsBytesOut = 0
         for index in start..<end {
             guard let role = original[index].object?["role"]?.string,
                   role == "assistant" || role == "tool" else { continue }
@@ -1144,7 +1312,7 @@ extension HTTPServer {
             guard !text.isEmpty else { continue }
             elements += 1
             let textSHA = TurnDigestText.sourceSHA256(text)
-            let key = TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA)
+            let key = Self.elementKey(role: role, textSHA256: textSHA)
             let digest: String
             if let existing = known[key] {
                 digest = existing
@@ -1171,20 +1339,71 @@ extension HTTPServer {
         if !fresh.isEmpty {
             try? db.storeElementDigests(sessionID: sessionID, rows: fresh)
         }
+        // 当前问句之后的腿（owner 2026-12-03：这是大头的生字节）。
+        //
+        // 与折叠区间同一套键、同一张易失表，只多一条时序判据：上一请求已经
+        // 有这条摘要才换。没见过的这一轮原样进数组，并把它的摘要算好存下，
+        // 下一请求它就在 `knownAtEntry` 里了。于是前缀里除了新生的那几条腿，
+        // 其余每个字节都与上一请求相同。
+        var tailFresh: [(key: String, role: String, textSHA256: String,
+                         digest: String, bytesIn: Int, bytesOut: Int)] = []
+        for index in end..<original.count {
+            guard let role = original[index].object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { continue }
+            let text = original[index].object?["content"]?.messageText ?? ""
+            guard !text.isEmpty else { continue }
+            legElements += 1
+            let textSHA = TurnDigestText.sourceSHA256(text)
+            let key = Self.elementKey(role: role, textSHA256: textSHA)
+            guard let digest = knownAtEntry[key] else {
+                let digest = TurnDigestText.elementDigest(role: role, text: text)
+                if !digest.isEmpty {
+                    tailFresh.append(
+                        (key, role, textSHA, digest, text.count, digest.count))
+                }
+                continue
+            }
+            guard (out[index].object?["content"]?.messageText ?? "") == text,
+                  !digest.isEmpty, digest != text,
+                  let rewritten = Self.substitutingElementText(out[index], with: digest)
+            else { continue }
+            out[index] = rewritten
+            replaced += 1
+            legsReplaced += 1
+            bytesIn += text.count
+            bytesOut += digest.count
+            legsBytesIn += text.count
+            legsBytesOut += digest.count
+        }
+        if !tailFresh.isEmpty {
+            try? db.storeElementDigests(sessionID: sessionID, rows: tailFresh)
+        }
         guard replaced > 0 else {
             // 一个都没换也要说出来（本文件既有的口径：no more silent nil）。
             // 否则读日志的人只看到 gate 落到下一条路径，分不清「没有可折的元素」
             // 和「元素都对不上实物」。
+            emitShape(replaced: 0)
             RuntimeTraceLogger.shared.trace(
                 "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " elements=\(elements) replaced=0"
+                    + " legs=\(legElements) legs_replaced=0"
                     + " reason=no_foldable_element action=keep_client_bytes")
             return nil
         }
+        emitShape(replaced: replaced)
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)")
+        // 腿单独一行：这是「本轮工具轮的结论进了 prompt、原文没进」的实测读数，
+        // 与历史段的替换分开记，读的人不必自己相减。
+        if legElements > 0 {
+            RuntimeTraceLogger.shared.trace(
+                "[LEG_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
+                    + " legs=\(legElements) replaced=\(legsReplaced)"
+                    + " fresh=\(tailFresh.count)"
+                    + " bytes_in=\(legsBytesIn) bytes_out=\(legsBytesOut)")
+        }
         // 前缀稳定性的读数不能因为换了替换口径就消失：这里给出与
         // `DIGEST_SPAN` 同一含义的两个哈希。prefix 段是客户端字节原样，
         // 连续请求必须同 sha；body 段是本请求改写后的结果，元素摘要确定，
@@ -1251,10 +1470,13 @@ extension HTTPServer {
     /// do not shift them. The raw↔digest boundary still rewires committed bytes
     /// once per transition (engine message-prefix reuse miss) — bounding THAT
     /// cost is the token-level prefix-reuse ADR's job, not this rendering gate's.
-    private func digestSubstitutedMessages(
+    // internal（不是 private）：测试要能直接喂一条「数组里没有历史」的请求，
+    // 证明这条路径也按数组回收摘要，而不是只在元素路径上回收。
+    func digestSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
-        declaredDefaultKeep: Int? = nil
+        declaredDefaultKeep: Int? = nil, recordShape: Bool = true,
+        model: String? = nil, windowTokens: Int? = nil
     ) throws -> [JSONValue]? {
         // Anchoring reads the ORIGINAL client array: settle stored the question
         // from that same pre-injection text, while `messages` (the rendering
@@ -1264,7 +1486,47 @@ extension HTTPServer {
         let trunkEnd = original.indices.first {
             original[$0].object?["role"]?.string == "user"
         } ?? needIndex
+        // 易失记录的生死只看一件事（owner 2026-12-03）：首个 user 问句还对不对得上。
+        // 对不上就是另一段对话，整表作废；对得上就按「数组里还有没有」逐条回收。
+        // 不造窗口 ID：窗口是我们编的，首个问句是客户端真发来的。
+        let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
+        let observation = VolatileElementSessions.note(
+            session: sessionID, firstUserSHA: firstUserSHA,
+            liveKeys: Self.elementKeys(in: original))
         guard trunkEnd < needIndex else {
+            // 「客户端数组里没有可锚定的历史」本身就是一条读数（owner
+            // 2026-12-03）：agent 若在给出结论后丢掉中间工具轮，下一条请求
+            // 正好落在这里。探针先记，判据留在读数之后——不预设门。
+            //
+            // 但回收不等人：数组里没有的元素，摘要行就是无用行。压缩长上下文
+            // 或中断后回原窗口，中间过程本就不在数组里，删掉是恢复事实，不是
+            // 丢证据——机械摘要按内容重算字节相同。
+            let liveKeys = Self.elementKeys(in: original)
+            let legs = Self.elementLegs(in: original)
+            if !legs.isEmpty {
+                try? db.storeElementLegs(sessionID: sessionID, legs: legs)
+            }
+            let known = (try? db.elementDigests(sessionID: sessionID))?.count ?? 0
+            let dropped = (try? db.pruneElementDigests(
+                sessionID: sessionID,
+                keeping: observation.firstUserChanged
+                    ? [] : liveKeys.union(Set(legs.map(\.key))))) ?? 0
+            if recordShape {
+                PromptShapeProbe.record(
+                    db: db, session: sessionID,
+                    model: model,
+                    messages: original.map { $0.toAny() },
+                    roles: Self.roleCounts(in: original),
+                    liveKeys: liveKeys,
+                    known: known,
+                    dropped: dropped,
+                    replaced: 0,
+                    window: nil,
+                    firstUser: firstUserSHA,
+                    previousKeys: observation.previousKeys,
+                    reset: observation.firstUserChanged,
+                    windowTokens: windowTokens)
+            }
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
                 needIndex: needIndex, reason: "no_anchorable_client_history")
@@ -1275,7 +1537,10 @@ extension HTTPServer {
         if let byElement = try elementSubstitutedMessages(
             db: db, sessionID: sessionID,
             original: original, messages: messages,
-            needIndex: needIndex, from: trunkEnd) {
+            needIndex: needIndex, from: trunkEnd,
+            recordShape: recordShape, model: model,
+            observation: observation, firstUserSHA: firstUserSHA,
+            windowTokens: windowTokens) {
             return byElement
         }
         let ledger = try db.turnLedger(sessionID: sessionID)

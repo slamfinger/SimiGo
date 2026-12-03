@@ -1153,7 +1153,6 @@ final class ESISDatabaseG2Tests: XCTestCase {
         try upgraded.runMigrations()
 
         XCTAssertEqual(try upgraded.schemaVersion(), ESISDatabase.currentSchemaVersion)
-        XCTAssertEqual(ESISDatabase.currentSchemaVersion, 60)
         XCTAssertEqual(
             try upgraded.settlementValidity(retrieval.retrievalSettlementID), "invalid",
             "ambiguous v41 root-scope cache must be invalidated during migration")
@@ -1368,5 +1367,25 @@ final class ESISDatabaseG2Tests: XCTestCase {
         XCTAssertFalse(try db.tableHasBlobColumn("external_files"),
                        "external file index must never hold file bytes")
         XCTAssertEqual(try db.externalFileDigest(rootID: "work", relativePath: "a.md"), "digest-abc")
+    }
+
+    /// 旧二进制碰到新库时不许把每个请求都变成 503。
+    ///
+    /// 2026-12-03 03:21 真机上发生过一次：一次测试运行把生产库盖到 v61，
+    /// 装着的 v60 包随即拒开，agent 每一轮都收到
+    /// `information_space_unavailable`。新增的表旧二进制根本不读，回退必须能用。
+    func testNewerStoreIsServedNotRefused() throws {
+        let (url, db) = try open("ahead")
+        try db.close()
+        // 假装这个库被更高版本的二进制迁移过。
+        try executeRawSQLite(url, sql: """
+            CREATE TABLE IF NOT EXISTS from_the_future(x TEXT);
+            INSERT INTO schema_migrations(version, applied_at, checksum)
+            VALUES(999, '2026-12-03T00:00:00Z', 'simigo-future-v999');
+            """)
+        let reopened = try ESISDatabase(url: url, createIfNeeded: false)
+        defer { reopened.close() }
+        XCTAssertNoThrow(try reopened.runMigrations(), "更新的库必须能服务，不能拒开")
+        XCTAssertEqual(try reopened.schemaVersion(), 999)
     }
 }
