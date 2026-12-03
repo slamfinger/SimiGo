@@ -6,8 +6,11 @@
 
 | 项 | 值 |
 | --- | --- |
-| DMG | `SimiGo-v2.2.7-59-<exe8>.dmg` |
+| DMG | `SimiGo-v2.2.7-59-b9d17344.dmg` |
+| 大小 | 25,556,937 bytes |
+| DMG SHA-256 | `39e60049acd27c1219a2e14ec0924d85df883f22c0e88acda8319948a169a1c9` |
 | 版本 | CFBundleShortVersionString 2.2.7 / CFBundleVersion 59 |
+| DMG 内可执行文件 SHA-256 | `b9d17344…`（擦除路径并 adhoc 重签后计算，与文件名一致） |
 | 签名 | adhoc（flags=0x2，TeamIdentifier 未设置），未公证 |
 
 ## 源码身份
@@ -37,6 +40,14 @@
 - 同一 CI 覆盖：LOCALB core、macOS targeted、P0/P1 HTTP+MCP、Release audit、
   answer-reuse 隔离回归、Transcript collection、SimiGoRuntime contract（隔离源目标）。
 - `xcodebuild -configuration Debug build`：BUILD SUCCEEDED。
+- `hdiutil verify` → VALID；挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过，
+  `flags=0x2(adhoc)`、`TeamIdentifier=not set`；包内 `CFBundleVersion` 读回 59。
+- `redact_binary_paths.py`：`/Users/` 与 `mr.simi` 各 3,038 处等长擦除，
+  leftover forbidden literals: none。
+- DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`。
+- 装机：新包已换入 `/Applications/SimiGo.app`（build 59，codesign 通过），
+  旧包留在 `/Applications/SimiGo-58-backup.app`。**在跑的进程仍是 58**
+  （pid 25884，19:04 启动，占用 :8000）——没有为了装机杀掉它，退出重开才切到 59。
 
 ## 未证
 
