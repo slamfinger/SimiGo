@@ -230,6 +230,62 @@ final class IngressIRTests: XCTestCase {
         XCTAssertNil(conversation.tools[1].parametersJSON, "内置工具没有 schema")
     }
 
+    /// codex 一次真实请求的工具面：1 个 custom（apply_patch）+ 10 个 namespace
+    /// 组（MCP 工具按组声明）+ 1 个 web_search。以前 custom 这一条就 throw，
+    /// 整面 IR 记 ok=false；只修 custom 的话下一行会变成 namespace 再 throw。
+    /// 全库实测：namespace 10 812 次、custom 1 130 次、web_search 1 117 次。
+    func testResponsesAdapterAcceptsCodexNamespaceGroups() throws {
+        var tools: [JSONValue] = [
+            .object([
+                "type": .string("custom"),
+                "name": .string("apply_patch"),
+                "description": .string("Apply a patch to files"),
+                "format": .object([
+                    "type": .string("grammar"),
+                    "syntax": .string("lark"),
+                    "definition": .string("start: begin_patch hunk+ end_patch"),
+                ]),
+            ])
+        ]
+        for group in ["mcp__simigo", "mcp__codex_app", "mcp__node_repl"] {
+            tools.append(.object([
+                "type": .string("namespace"),
+                "name": .string(group),
+                "description": .string("MCP tools for \(group)"),
+                "tools": .array([.object([
+                    "name": .string("search"),
+                    "description": .string("search the space"),
+                ])]),
+            ]))
+        }
+        tools.append(.object(["type": .string("web_search")]))
+
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"), tools: tools)
+
+        XCTAssertEqual(
+            conversation.tools.map(\.name),
+            ["apply_patch", "mcp__simigo", "mcp__codex_app", "mcp__node_repl", "web_search"])
+        let group = conversation.tools[1]
+        // 组内清单的字段名没有在真实 payload 上验到，所以不猜字段：去掉
+        // type/name/description 之后的剩余结构原样收进 parametersJSON。
+        XCTAssertEqual(
+            group.parametersJSON,
+            "{\"tools\":[{\"description\":\"search the space\",\"name\":\"search\"}]}")
+        XCTAssertEqual(group.description, "MCP tools for mcp__simigo")
+    }
+
+    /// 什么都不剩的 namespace 组（只有 type 与 name）记 nil，不造假结构。
+    func testResponsesAdapterNamespaceWithoutBodyHasNoSchema() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"),
+            tools: [.object([
+                "type": .string("namespace"), "name": .string("mcp__simigo"),
+            ])])
+        XCTAssertEqual(conversation.tools.map(\.name), ["mcp__simigo"])
+        XCTAssertNil(conversation.tools[0].parametersJSON)
+    }
+
     // MARK: - parameters schema 的 canonical 键序
 
     func testParametersJSONIsCanonical() {

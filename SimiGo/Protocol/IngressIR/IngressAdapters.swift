@@ -274,6 +274,24 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                     name: object["name"]?.string ?? "web_search",
                     description: object["description"]?.string,
                     parametersJSON: nil)
+            case "namespace":
+                // codex 把 MCP 工具按组声明：type=namespace + 组名 + 说明 + 组内
+                // 工具清单（生产日志实测一次请求 10 组，全库 10 812 次）。
+                // 组内清单的字段名没有在真实 payload 上验到——codex 二进制里只有
+                // tool_namespace / namespace_description / tool_name 三个名字，
+                // 不知道数组叫 tools 还是别的。所以不猜：去掉 type/name/
+                // description 之后剩下的东西按 canonical JSON 原样收进
+                // parametersJSON，结构是什么就记什么，全空则记 nil。
+                var rest = object
+                rest.removeValue(forKey: "type")
+                rest.removeValue(forKey: "name")
+                rest.removeValue(forKey: "description")
+                return IRToolSpec(
+                    name: object["name"]?.string ?? "namespace",
+                    description: object["description"]?.string,
+                    parametersJSON: rest.isEmpty
+                        ? nil
+                        : ChatCompletionsIngressAdapter.canonicalJSON(.object(rest)))
             default:
                 throw IngressAdapterError.unsupportedToolType(type)
             }
