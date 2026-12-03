@@ -245,17 +245,38 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                 throw IngressAdapterError.malformedMessage("tools entry is not an object")
             }
             let type = object["type"]?.string ?? "function"
-            guard type == "function" else {
+            switch type {
+            case "function":
+                guard let name = object["name"]?.string else {
+                    throw IngressAdapterError.missingField("tools.name")
+                }
+                return IRToolSpec(
+                    name: name,
+                    description: object["description"]?.string,
+                    parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                        object["parameters"]),
+                    strict: try strictFlag(object["strict"], field: "tools.strict"))
+            case "custom":
+                // codex 的 apply_patch 是 custom tool：有 name/description 和一段
+                // 语法格式（format），没有 JSON schema。形状照实收：format 的
+                // canonical JSON 放进 parametersJSON，不假装它是 schema。
+                guard let name = object["name"]?.string else {
+                    throw IngressAdapterError.missingField("tools.name")
+                }
+                return IRToolSpec(
+                    name: name,
+                    description: object["description"]?.string,
+                    parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                        object["format"]))
+            case "web_search":
+                // 宿主内置工具，没有 schema；名字本身就是要收的形状。
+                return IRToolSpec(
+                    name: object["name"]?.string ?? "web_search",
+                    description: object["description"]?.string,
+                    parametersJSON: nil)
+            default:
                 throw IngressAdapterError.unsupportedToolType(type)
             }
-            guard let name = object["name"]?.string else {
-                throw IngressAdapterError.missingField("tools.name")
-            }
-            return IRToolSpec(
-                name: name,
-                description: object["description"]?.string,
-                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(object["parameters"]),
-                strict: try strictFlag(object["strict"], field: "tools.strict"))
         }
     }
 }

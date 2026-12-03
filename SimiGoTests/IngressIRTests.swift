@@ -195,9 +195,39 @@ final class IngressIRTests: XCTestCase {
             XCTAssertEqual(error as? IngressAdapterError, .unsupportedInputItem("reasoning"))
         }
         XCTAssertThrowsError(try adapter.adapt(
-            input: .string("q"), tools: [.object(["type": .string("web_search")])])) { error in
-            XCTAssertEqual(error as? IngressAdapterError, .unsupportedToolType("web_search"))
+            input: .string("q"), tools: [.object(["type": .string("unknown_tool_type")])])) { error in
+            XCTAssertEqual(
+                error as? IngressAdapterError, .unsupportedToolType("unknown_tool_type"))
         }
+    }
+
+    /// codex 实际发的两种非 function 工具：custom（apply_patch，带 format、
+    /// 没有 schema）与内置 web_search。以前这两种让整面 IR 记 ok=false，
+    /// 观测点等于没接上（2026-12-04 实测每个请求都是
+    /// `unsupported tool type: custom`）。
+    func testResponsesAdapterAcceptsCustomAndBuiltinTools() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"),
+            tools: [
+                .object([
+                    "type": .string("custom"),
+                    "name": .string("apply_patch"),
+                    "description": .string("Apply a patch to files"),
+                    "format": .object([
+                        "type": .string("grammar"),
+                        "syntax": .string("lark"),
+                        "definition": .string("start: begin_patch hunk+ end_patch"),
+                    ]),
+                ]),
+                .object([
+                    "type": .string("web_search"),
+                ]),
+            ])
+        XCTAssertEqual(conversation.tools.map(\.name), ["apply_patch", "web_search"])
+        XCTAssertTrue(
+            conversation.tools[0].parametersJSON?.contains("\"syntax\":\"lark\"") == true,
+            "custom 的 format 照实收，不当成 JSON schema")
+        XCTAssertNil(conversation.tools[1].parametersJSON, "内置工具没有 schema")
     }
 
     // MARK: - parameters schema 的 canonical 键序
