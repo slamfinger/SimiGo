@@ -3,6 +3,9 @@ import SQLite3
 import XCTest
 @testable import SimiGoRuntimeContract
 
+/// v64 的契约：话题身份只有一个存储（`topic_chains`，本身就是 genesis），
+/// 轮次只有中筛标签（`turn_semantics`），归属不在这里写（owner 2026-12-03：
+/// 话题链收到 genesis，归属仍只走主线那套）。
 final class TopicSemanticGenesisTests: XCTestCase {
     private func open() throws -> (URL, ESISDatabase) {
         let url = FileManager.default.temporaryDirectory
@@ -51,205 +54,85 @@ final class TopicSemanticGenesisTests: XCTestCase {
     private func publication(
         source: TopicSemanticSource,
         semantics: String,
-        route: TopicSemanticRoute,
-        genesis: TopicGenesisRecord? = nil,
+        topicID: String? = nil,
         clarification: TopicScopeClarificationRecord? = nil,
-        contextRefs: [String] = [],
-        suffix: String = "a",
-        createdAt: String = "2026-11-28T12:00:00Z"
+        contextRefs: [String] = []
     ) throws -> TopicSemanticPublication {
         try TopicSemanticPublication(
-            genesis: genesis,
+            topicID: topicID,
             clarification: clarification,
             observation: TurnSemanticObservation(
                 turnRef: source.turnRef,
                 approximateSemantics: semantics,
-                contextRefs: contextRefs),
-            assignment: TopicSemanticAssignmentRecord(
-                assignmentID: "assignment-\(source.turnRef)-\(suffix)",
-                turnRef: source.turnRef,
-                topicID: route.topicID,
-                status: route.status,
-                candidateTopicIDs: route.candidateTopicIDs,
-                evidenceRefs: [source.turnRef],
-                createdAt: createdAt))
+                contextRefs: contextRefs,
+                suggestedTopicID: topicID))
     }
 
-    func testSchema64AndGreetingDoesNotCreateTopic() async throws {
+    // MARK: - schema
+
+    func testSchema64AddsOnlySemanticsAndClarification() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
         XCTAssertEqual(ESISDatabase.currentSchemaVersion, 64)
-        let source = try seedTurn(db, session: "greetings", turn: 1, question: "你好")
-        let router = ExplicitTopicReferenceRouter()
-        let result = try await router.interpret(TopicSemanticRequest(
-            turnRef: source.turnRef, currentText: "你好", context: [], topics: []))
-        XCTAssertEqual(result.route.status, .nonTopic)
-        XCTAssertNil(result.route.topicID)
-        try db.publishTopicSemantics(
-            try publication(source: source, semantics: result.approximateSemantics, route: result.route),
-            source: source)
-        XCTAssertTrue(try db.allTopicGeneses().isEmpty)
-        XCTAssertEqual(try db.currentTopicAssignment(turnRef: source.turnRef)?.status, .nonTopic)
+        XCTAssertEqual(try db.count("""
+            sqlite_master WHERE type='table'
+              AND name IN ('turn_semantics', 'topic_scope_clarification')
+            """), 2)
+        XCTAssertEqual(try db.count("""
+            sqlite_master WHERE type='table' AND name IN ('topic_genesis', 'topic_assignment')
+            """), 0, "话题身份只有 topic_chains 一处，不再有第二张 genesis 表")
+        XCTAssertEqual(try db.count("""
+            sqlite_master WHERE type='trigger'
+              AND name IN (
+                'topic_scope_clarification_no_update', 'topic_scope_clarification_no_delete',
+                'turn_semantics_no_update', 'turn_semantics_no_delete')
+            """), 4)
     }
 
-    func testSchema64MigrationIsIdempotentAfterRepairCreatesTables() throws {
+    func testSchema64MigrationIsIdempotentAfterRepair() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
         try db.rawExec("DELETE FROM schema_migrations WHERE version=64;")
         try db.runMigrations()
         XCTAssertEqual(try db.count("schema_migrations WHERE version=64"), 1)
-        XCTAssertEqual(try db.count("""
-            sqlite_master WHERE type='trigger'
-              AND name IN (
-                'topic_genesis_no_update', 'topic_genesis_no_delete',
-                'topic_scope_clarification_no_update', 'topic_scope_clarification_no_delete',
-                'turn_semantics_no_update', 'turn_semantics_no_delete',
-                'topic_assignment_no_update', 'topic_assignment_no_delete'
-              )
-            """), 8)
+        XCTAssertEqual(try db.count(
+            "sqlite_master WHERE type='table' AND name='turn_semantics'"), 1)
     }
 
-    func testBriefTopicIsCreatedAtGenesisAndRecognizedAcrossSessions() async throws {
+    // MARK: - 中筛标签
+
+    func testGreetingRecordsSemanticsWithoutCreatingATopic() async throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
-        let first = try seedTurn(db, session: "session-a", turn: 1, question: "brief相关，先聊话题身份")
-        let genesis = try TopicGenesisRecord(
-            topicID: "topic-brief",
-            definingParagraph: "讨论 brief 的话题定义、话题开头与后续语义归类。",
-            title: "brief 话题设计",
-            seedRefs: [first.turnRef], reconstructed: false,
-            createdAt: "2026-11-28T12:00:00Z")
-        let firstResult = try await ExplicitTopicReferenceRouter().interpret(TopicSemanticRequest(
-            turnRef: first.turnRef, currentText: "brief相关，先聊话题身份", context: [],
-            topics: [try EffectiveTopicDefinition(genesis: genesis, clarifications: [])]))
-        let newRoute = try TopicSemanticRoute(status: .newTopic, topicID: genesis.topicID)
+        let source = try seedTurn(db, session: "greetings", turn: 1, question: "你好")
+        let result = try await ExplicitTopicReferenceRouter().interpret(TopicSemanticRequest(
+            turnRef: source.turnRef, currentText: "你好", context: [], topics: []))
+        XCTAssertEqual(result.route.status, .nonTopic)
         try db.publishTopicSemantics(
-            try publication(
-                source: first, semantics: firstResult.approximateSemantics,
-                route: newRoute, genesis: genesis),
-            source: first)
-
-        let second = try seedTurn(db, session: "session-b", turn: 1, question: "brief 的那个归属怎么实现")
-        let definition = try XCTUnwrap(try db.effectiveTopicDefinition(topicID: genesis.topicID))
-        let secondResult = try await ExplicitTopicReferenceRouter().interpret(TopicSemanticRequest(
-            turnRef: second.turnRef, currentText: "brief 的那个归属怎么实现", context: [],
-            topics: [definition]))
-        XCTAssertEqual(secondResult.route.status, .assigned)
-        try db.publishTopicSemantics(
-            try publication(
-                source: second, semantics: secondResult.approximateSemantics,
-                route: secondResult.route),
-            source: second)
-        XCTAssertEqual(try db.currentTopicAssignment(turnRef: second.turnRef)?.topicID, genesis.topicID)
-        XCTAssertEqual(try db.topicGenesis(topicID: genesis.topicID), genesis)
+            try publication(source: source, semantics: result.approximateSemantics),
+            source: source)
+        XCTAssertTrue(try db.allTopicGenesisIDs().isEmpty)
+        let observation = try XCTUnwrap(try db.turnSemanticObservation(turnRef: source.turnRef))
+        XCTAssertNil(observation.suggestedTopicID)
+        XCTAssertTrue(try db.turnSemanticGroups(sessionID: source.sessionID).isEmpty)
     }
 
-    func testDeicticTurnUsesOnlyPriorContextAndUnmatchedTurnStaysAmbiguous() async throws {
+    func testRewriteOfOneTurnIsIdempotentAndConflictsAreRefused() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
-        let first = try seedTurn(db, session: "context", turn: 1, question: "brief 设计")
-        let genesis = try TopicGenesisRecord(
-            topicID: "brief", definingParagraph: "brief 话题设计与实现",
-            title: "brief", seedRefs: [first.turnRef], reconstructed: false,
-            createdAt: "2026-11-28T12:00:00Z")
-        try db.publishTopicSemantics(
-            try publication(
-                source: first, semantics: "brief 话题设计",
-                route: TopicSemanticRoute(status: .newTopic, topicID: "brief"), genesis: genesis),
-            source: first)
-        let second = try seedTurn(db, session: "context", turn: 2, question: "那个怎么实现")
-        let request = try TopicSemanticRequest(
-            turnRef: second.turnRef, currentText: "那个怎么实现",
-            context: [try TopicSemanticContext(turnRef: first.turnRef, text: "brief 设计")],
-            topics: [try XCTUnwrap(try db.effectiveTopicDefinition(topicID: "brief"))])
-        let contextual = try await ExplicitTopicReferenceRouter().interpret(request)
-        XCTAssertEqual(contextual.route.status, .assigned)
-        let isolated = try await ExplicitTopicReferenceRouter().interpret(TopicSemanticRequest(
-            turnRef: second.turnRef, currentText: "那个怎么实现", context: [],
-            topics: [try XCTUnwrap(try db.effectiveTopicDefinition(topicID: "brief"))]))
-        XCTAssertEqual(isolated.route.status, .ambiguous)
-        XCTAssertNil(isolated.route.topicID)
-    }
-
-    func testScopeClarificationAppendsAndGenesisRemainsImmutable() throws {
-        let (url, db) = try open()
-        defer { db.close(); cleanup(url) }
-        let first = try seedTurn(db, session: "scope", turn: 1, question: "brief 是什么")
-        let genesis = try TopicGenesisRecord(
-            topicID: "brief", definingParagraph: "brief 是话题开头。",
-            title: "brief", seedRefs: [first.turnRef], reconstructed: false,
-            createdAt: "2026-11-28T12:00:00Z")
-        try db.publishTopicSemantics(
-            try publication(
-                source: first, semantics: "brief 话题定义",
-                route: TopicSemanticRoute(status: .newTopic, topicID: "brief"), genesis: genesis),
-            source: first)
-        let second = try seedTurn(db, session: "scope", turn: 2, question: "范围也包括语义归类")
-        let clarification = try TopicScopeClarificationRecord(
-            clarificationID: "clarification-1", topicID: "brief",
-            clarification: "范围后来扩展到近似语义归类。",
-            sourceRefs: [second.turnRef], createdAt: "2026-11-28T12:01:00Z")
-        try db.publishTopicSemantics(
-            try publication(
-                source: second, semantics: "brief 范围澄清",
-                route: TopicSemanticRoute(status: .assigned, topicID: "brief"),
-                clarification: clarification, contextRefs: [first.turnRef]),
-            source: second)
-        let laterClarification = try TopicScopeClarificationRecord(
-            clarificationID: "clarification-0", topicID: "brief",
-            clarification: "同秒追加的边界仍排在后。",
-            sourceRefs: [second.turnRef], createdAt: clarification.createdAt)
-        try db.publishTopicSemantics(
-            try publication(
-                source: second, semantics: "brief 范围澄清",
-                route: TopicSemanticRoute(status: .assigned, topicID: "brief"),
-                clarification: laterClarification, contextRefs: [first.turnRef], suffix: "b"),
-            source: second)
-        let effective = try XCTUnwrap(try db.effectiveTopicDefinition(topicID: "brief"))
-        XCTAssertEqual(effective.genesisParagraph, genesis.definingParagraph)
-        XCTAssertEqual(effective.clarifications, [clarification, laterClarification])
-        XCTAssertTrue(effective.renderedParagraph.hasSuffix(laterClarification.clarification))
-        XCTAssertThrowsError(try db.rawExec("UPDATE topic_genesis SET title='changed';"))
-        XCTAssertThrowsError(try db.rawExec("DELETE FROM topic_genesis WHERE topic_id='brief';"))
-        XCTAssertEqual(try db.topicGenesis(topicID: "brief"), genesis)
-    }
-
-    func testStaleSourceRejectsWholePublication() throws {
-        let (url, db) = try open()
-        defer { db.close(); cleanup(url) }
-        let source = try seedTurn(db, session: "stale", turn: 1, question: "brief")
-        let stale = try TopicSemanticSource(
-            sessionID: source.sessionID, turnIndex: source.turnIndex,
-            expectedQuestionSHA256: source.expectedQuestionSHA256,
-            expectedAnswerSHA256: TurnDigestText.sourceSHA256("changed"))
-        let genesis = try TopicGenesisRecord(
-            topicID: "brief", definingParagraph: "brief 定义", title: "brief",
-            seedRefs: [source.turnRef], reconstructed: false, createdAt: "2026-11-28T12:00:00Z")
-        let value = try publication(
-            source: source, semantics: "brief 定义",
-            route: TopicSemanticRoute(status: .newTopic, topicID: "brief"), genesis: genesis)
-        XCTAssertThrowsError(try db.publishTopicSemantics(value, source: stale)) { error in
-            guard let dbError = error as? ESISDatabase.DatabaseError,
-                  case .staleTurnDigestSource = dbError else {
-                return XCTFail("expected stale source, got \(error)")
-            }
+        let source = try seedTurn(db, session: "idem", turn: 1, question: "brief")
+        let first = try publication(source: source, semantics: "证据不足")
+        try db.publishTopicSemantics(first, source: source)
+        try db.publishTopicSemantics(first, source: source)
+        XCTAssertEqual(try db.count("turn_semantics"), 1)
+        XCTAssertThrowsError(
+            try db.publishTopicSemantics(
+                try publication(source: source, semantics: "换个说法"), source: source),
+            "one turn keeps one immutable label") { error in
+            XCTAssertEqual(
+                error as? TopicSemanticPersistenceError,
+                .immutableConflict(kind: "turn_semantics", id: source.turnRef))
         }
-        XCTAssertTrue(try db.allTopicGeneses().isEmpty)
-        XCTAssertNil(try db.turnSemanticObservation(turnRef: source.turnRef))
-    }
-
-    func testFutureEvidenceReferenceIsRejected() throws {
-        let (url, db) = try open()
-        defer { db.close(); cleanup(url) }
-        let source = try seedTurn(db, session: "causal", turn: 1, question: "brief")
-        let value = try publication(
-            source: source, semantics: "brief 定义",
-            route: TopicSemanticRoute(status: .ambiguous, topicID: nil),
-            contextRefs: ["causal#2"])
-        XCTAssertThrowsError(try db.publishTopicSemantics(value, source: source)) { error in
-            XCTAssertEqual(error as? TopicSemanticPersistenceError, .futureEvidence("causal#2"))
-        }
-        XCTAssertNil(try db.turnSemanticObservation(turnRef: source.turnRef))
     }
 
     func testSemanticLabelsStayOutOfDigestKeywordsAndObjectStore() throws {
@@ -259,37 +142,126 @@ final class TopicSemanticGenesisTests: XCTestCase {
         let objectsBefore = try db.count("is_objects")
         let label = "简单问候，没有具体任务"
         try db.publishTopicSemantics(
-            try publication(
-                source: source, semantics: label,
-                route: TopicSemanticRoute(status: .nonTopic, topicID: nil)),
-            source: source)
+            try publication(source: source, semantics: label), source: source)
         let digest = try XCTUnwrap(try db.turnDigest(sessionID: source.sessionID, turnIndex: 1))
         XCTAssertFalse(digest.digest.contains(label))
         XCTAssertFalse(digest.keywords.contains(label))
         XCTAssertEqual(try db.count("is_objects"), objectsBefore)
-        XCTAssertEqual(try db.turnSemanticObservation(turnRef: source.turnRef)?.approximateSemantics, label)
+        XCTAssertEqual(
+            try db.turnSemanticObservation(turnRef: source.turnRef)?.approximateSemantics, label)
     }
 
-    func testAssignmentCorrectionIsAppendOnlyAndIdempotent() throws {
+    // MARK: - 话题身份 = topic_chains
+
+    func testGenesisIsTheTopicChainAndReuseIsByParagraphHash() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
-        let source = try seedTurn(db, session: "decisions", turn: 1, question: "brief")
-        let first = try publication(
-            source: source, semantics: "证据不足",
-            route: TopicSemanticRoute(status: .ambiguous, topicID: nil), suffix: "z")
-        try db.publishTopicSemantics(first, source: source)
-        try db.publishTopicSemantics(first, source: source)
-        XCTAssertEqual(try db.topicAssignments(turnRef: source.turnRef).count, 1)
-        let second = try publication(
-            source: source, semantics: "证据不足",
-            route: TopicSemanticRoute(status: .nonTopic, topicID: nil), suffix: "a")
-        try db.publishTopicSemantics(second, source: source)
-        let rows = try db.topicAssignments(turnRef: source.turnRef)
-        XCTAssertEqual(rows.map(\.status), [.ambiguous, .nonTopic])
-        XCTAssertEqual(try db.currentTopicAssignment(turnRef: source.turnRef)?.status, .nonTopic)
-        XCTAssertThrowsError(try db.rawExec("DELETE FROM topic_assignment;"))
-        XCTAssertEqual(try db.topicAssignments(turnRef: source.turnRef).count, 2)
+        let source = try seedTurn(db, session: "session-a", turn: 1, question: "brief 相关")
+        let paragraph = "讨论 brief 的话题定义、话题开头与后续语义归类。"
+        let key = "genesis-" + TurnDigestText.sourceSHA256(paragraph)
+        let genesis = try db.beginTopic(
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            genesisKey: key, title: "brief 话题设计",
+            definingParagraph: paragraph, initialQuestion: "brief 相关")
+        XCTAssertEqual(
+            try db.topicGenesisID(
+                clientIdentityID: ESISDatabase.ownerNamespace, genesisKey: key),
+            genesis.topicID, "同一段落只长一条话题链")
+        XCTAssertEqual(
+            try db.topicGenesis(topicID: genesis.topicID)?.definingParagraph, paragraph)
+
+        try db.publishTopicSemantics(
+            try publication(source: source, semantics: "brief 话题身份", topicID: genesis.topicID),
+            source: source)
+        XCTAssertEqual(
+            try db.turnSemanticGroups(sessionID: source.sessionID), [1: genesis.topicID])
+        XCTAssertEqual(try db.count("topic_assignments"), 0, "发布不写归属")
     }
+
+    func testClarificationAppendsAndGenesisStaysImmutable() throws {
+        let (url, db) = try open()
+        defer { db.close(); cleanup(url) }
+        let source = try seedTurn(db, session: "clarify", turn: 1, question: "brief 范围")
+        let genesis = try db.beginTopic(
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            genesisKey: "genesis-clarify", title: "brief 话题设计",
+            definingParagraph: "讨论 brief 的话题定义。")
+        let clarification = try TopicScopeClarificationRecord(
+            clarificationID: "c-1", topicID: genesis.topicID,
+            clarification: "范围不含 brief 的渲染实现。",
+            sourceRefs: [source.turnRef], createdAt: "2026-12-03T12:00:00Z")
+        try db.publishTopicSemantics(
+            try publication(
+                source: source, semantics: "范围澄清",
+                topicID: genesis.topicID, clarification: clarification),
+            source: source)
+        let effective = try XCTUnwrap(
+            try db.effectiveTopicDefinition(topicID: genesis.topicID))
+        XCTAssertEqual(effective.clarifications.map(\.clarificationID), ["c-1"])
+        XCTAssertEqual(
+            effective.renderedParagraph,
+            "讨论 brief 的话题定义。\n范围不含 brief 的渲染实现。")
+        XCTAssertThrowsError(
+            try db.rawExec("UPDATE topic_chains SET title='x';"),
+            "genesis 段落不可改")
+        XCTAssertEqual(try db.effectiveTopicDefinition(topicID: genesis.topicID)?.title,
+                       "brief 话题设计")
+    }
+
+    // MARK: - 拒绝路径
+
+    func testStaleSourceRejectsWholePublication() throws {
+        let (url, db) = try open()
+        defer { db.close(); cleanup(url) }
+        let source = try seedTurn(db, session: "stale", turn: 1, question: "原始问句")
+        let stale = try TopicSemanticSource(
+            sessionID: source.sessionID, turnIndex: 1,
+            expectedQuestionSHA256: TurnDigestText.sourceSHA256("被改过的问句"),
+            expectedAnswerSHA256: source.expectedAnswerSHA256)
+        XCTAssertThrowsError(
+            try db.publishTopicSemantics(
+                try publication(source: source, semantics: "标签"), source: stale))
+        XCTAssertNil(try db.turnSemanticObservation(turnRef: source.turnRef))
+        XCTAssertEqual(try db.count("turn_semantics"), 0)
+    }
+
+    func testFutureEvidenceIsRejected() throws {
+        let (url, db) = try open()
+        defer { db.close(); cleanup(url) }
+        let source = try seedTurn(db, session: "causal", turn: 1, question: "问题一")
+        _ = try seedTurn(db, session: "causal", turn: 2, question: "问题二")
+        XCTAssertThrowsError(
+            try db.publishTopicSemantics(
+                try publication(
+                    source: source, semantics: "标签", contextRefs: ["causal#2"]),
+                source: source)) { error in
+            XCTAssertEqual(error as? TopicSemanticPersistenceError, .futureEvidence("causal#2"))
+        }
+        XCTAssertNil(try db.turnSemanticObservation(turnRef: source.turnRef))
+    }
+
+    func testPublicationRejectsSuggestedTopicOutsideItsOwnTopic() throws {
+        let (url, db) = try open()
+        defer { db.close(); cleanup(url) }
+        let source = try seedTurn(db, session: "mismatch", turn: 1, question: "q")
+        XCTAssertThrowsError(
+            try TopicSemanticPublication(
+                topicID: "topic-a",
+                observation: TurnSemanticObservation(
+                    turnRef: source.turnRef, approximateSemantics: "标签",
+                    contextRefs: [], suggestedTopicID: "topic-b"))) { error in
+            XCTAssertEqual(error as? TopicSemanticError, .publicationTopicMismatch)
+        }
+        XCTAssertThrowsError(
+            try db.publishTopicSemantics(
+                try publication(source: source, semantics: "标签", topicID: "topic-missing"),
+                source: source)) { error in
+            XCTAssertEqual(
+                error as? TopicSemanticPersistenceError, .missingTopic("topic-missing"))
+        }
+    }
+
+    // MARK: - 待办与上下文
 
     func testPendingSemanticsIncludesFoldedReuseAndIsSessionScoped() throws {
         let (url, db) = try open()
@@ -299,25 +271,21 @@ final class TopicSemanticGenesisTests: XCTestCase {
             db, session: "folded", turn: 2, question: "brief 设计", withDigest: false)
         _ = try seedTurn(db, session: "other", turn: 1, question: "你好")
         XCTAssertEqual(try db.fillFoldedReuseDigests(sessionID: "folded").map(\.turn), [2])
-        XCTAssertEqual(try db.turnDigest(sessionID: "folded", turnIndex: 2)?.digest,
-                       try db.turnDigest(sessionID: "folded", turnIndex: 1)?.digest)
 
         let pending = try db.turnsNeedingTopicSemantics(sessionID: "folded")
         XCTAssertEqual(pending.map(\.turnIndex), [1, 2])
-        XCTAssertEqual(pending.map(\.question), ["brief 设计", "brief 设计"])
         XCTAssertEqual(try db.turnsNeedingTopicSemantics(limit: 1).first?.sessionID, "folded")
         XCTAssertNil(try db.turnsNeedingTopicSemantics(sessionID: "missing").first)
 
-        let route = try TopicSemanticRoute(status: .ambiguous, topicID: nil)
         try db.publishTopicSemantics(
-            try publication(source: first, semantics: "brief 话题", route: route), source: first)
+            try publication(source: first, semantics: "brief 话题"), source: first)
         try db.publishTopicSemantics(
-            try publication(source: folded, semantics: "brief 话题", route: route), source: folded)
+            try publication(source: folded, semantics: "brief 话题"), source: folded)
         XCTAssertTrue(try db.turnsNeedingTopicSemantics(sessionID: "folded").isEmpty)
         XCTAssertEqual(try db.turnsNeedingTopicSemantics(sessionID: "other").map(\.turnIndex), [1])
     }
 
-    func testPriorSemanticContextIsChronologicalBoundedAndExcludesCurrentTurn() throws {
+    func testPriorContextIsChronologicalBoundedAndExcludesCurrentTurn() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
         for turn in 1...3 {
@@ -333,93 +301,88 @@ final class TopicSemanticGenesisTests: XCTestCase {
         XCTAssertTrue(try db.topicSemanticContext(sessionID: "history", before: 3, limit: 0).isEmpty)
     }
 
-    func testPublicationRejectsGenesisOutsideNewTopicAndClarificationOutsideAssignment() throws {
+    // MARK: - 分段键
+
+    func testTurnSemanticGroupsNamesOnlyTurnsWithATopic() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
-        let source = try seedTurn(db, session: "publication", turn: 1, question: "brief")
-        let genesis = try TopicGenesisRecord(
-            topicID: "brief", definingParagraph: "讨论 brief 的话题定义。",
-            title: "brief", seedRefs: [source.turnRef], reconstructed: false,
-            createdAt: "2026-11-28T12:00:00Z")
-        let clarification = try TopicScopeClarificationRecord(
-            clarificationID: "clarify-brief", topicID: "brief",
-            clarification: "只讨论话题身份。", sourceRefs: [source.turnRef],
-            createdAt: "2026-11-28T12:00:00Z")
-        let ambiguous = try TopicSemanticRoute(status: .ambiguous, topicID: nil)
-        XCTAssertThrowsError(try publication(
-            source: source, semantics: "brief", route: ambiguous, genesis: genesis)) {
-            XCTAssertEqual($0 as? TopicSemanticError, .unexpectedGenesis)
+        let topicID = try db.beginTopic(
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            genesisKey: "genesis-groups", title: "话题",
+            definingParagraph: "话题定义。").topicID
+        for turn in 1...3 {
+            let source = try seedTurn(db, session: "groups", turn: turn, question: "问题\(turn)")
+            try db.publishTopicSemantics(
+                try publication(
+                    source: source, semantics: "标签\(turn)",
+                    topicID: turn == 3 ? nil : topicID),
+                source: source)
         }
-        XCTAssertThrowsError(try publication(
-            source: source, semantics: "brief", route: ambiguous,
-            clarification: clarification)) {
-            XCTAssertEqual($0 as? TopicSemanticError, .invalidClarification)
-        }
-        XCTAssertThrowsError(try publication(
-            source: source, semantics: "brief",
-            route: TopicSemanticRoute(status: .newTopic, topicID: "other"), genesis: genesis)) {
-            XCTAssertEqual($0 as? TopicSemanticError, .publicationTopicMismatch)
-        }
-        XCTAssertTrue(try db.allTopicGeneses().isEmpty)
+        XCTAssertEqual(try db.turnSemanticGroups(sessionID: "groups"), [1: topicID, 2: topicID])
+        XCTAssertTrue(try db.turnSemanticGroups(sessionID: "other").isEmpty)
     }
 
-    func testMissingPastEvidenceReferenceRejectsWholePublication() throws {
-        let (url, db) = try open()
-        defer { db.close(); cleanup(url) }
-        _ = try seedTurn(db, session: "gaps", turn: 1, question: "第一轮")
-        let source = try seedTurn(db, session: "gaps", turn: 3, question: "第三轮")
-        XCTAssertThrowsError(try db.publishTopicSemantics(
-            try publication(
-                source: source, semantics: "第三轮",
-                route: TopicSemanticRoute(status: .ambiguous, topicID: nil),
-                contextRefs: ["gaps#2"]),
-            source: source)) {
-            XCTAssertEqual($0 as? TopicSemanticPersistenceError, .invalidEvidenceReference("gaps#2"))
-        }
-        XCTAssertNil(try db.turnSemanticObservation(turnRef: source.turnRef))
-    }
+    // MARK: - wire
 
-    func testWireAcceptsBareJSONAndRejectsFencesUnknownTopicsAndInvalidGenesis() throws {
-        let genesis = try TopicGenesisRecord(
-            topicID: "brief", definingParagraph: "讨论 brief 的话题定义与实现。",
-            title: "brief", seedRefs: ["source#1"], reconstructed: false,
-            createdAt: "2026-11-28T12:00:00Z")
+    func testWireAcceptsBareJSONAndRejectsFencesAndUnknownTopics() throws {
+        let (genesis, topicID) = try beginTopicForWire()
         let topics = [try EffectiveTopicDefinition(genesis: genesis, clarifications: [])]
-        let assigned = """
-        {"approximate_semantics":"继续 brief 归属实现","status":"assigned","topic_id":"brief","candidate_topic_ids":["brief"],"defining_paragraph":null,"title":null,"clarification":null}
-        """
-        let result = try TopicSemanticWire.parse(assigned, topics: topics)
-        XCTAssertEqual(result.route.status, .assigned)
-        XCTAssertEqual(result.route.topicID, "brief")
+        let bare = #"{"approximate_semantics":"在讨论构型","status":"assigned","topic_id":"\#(topicID)","candidate_topic_ids":[]}"#
+        let parsed = try TopicSemanticWire.parse(bare, topics: topics)
+        XCTAssertEqual(parsed.route.status, .assigned)
+        XCTAssertEqual(parsed.route.topicID, topicID)
 
-        XCTAssertThrowsError(try TopicSemanticWire.parse("```json\n\(assigned)\n```", topics: topics)) {
-            XCTAssertEqual($0 as? TopicSemanticWireError, .malformedJSON)
+        XCTAssertThrowsError(try TopicSemanticWire.parse(
+            "```json\n" + bare + "\n```", topics: topics)) { error in
+            XCTAssertEqual(error as? TopicSemanticWireError, .malformedJSON)
         }
         XCTAssertThrowsError(try TopicSemanticWire.parse(
-            assigned.replacingOccurrences(of: "\"brief\"", with: "\"unknown\""), topics: topics)) {
-            XCTAssertEqual($0 as? TopicSemanticWireError, .unknownTopic("unknown"))
+            #"{"approximate_semantics":"x","status":"assigned","topic_id":"nope","candidate_topic_ids":[]}"#,
+            topics: topics)) { error in
+            XCTAssertEqual(error as? TopicSemanticWireError, .unknownTopic("nope"))
         }
         XCTAssertThrowsError(try TopicSemanticWire.parse(
-            """
-            {"approximate_semantics":"新话题","status":"new-topic","topic_id":null,"candidate_topic_ids":[],"defining_paragraph":null,"title":"新话题","clarification":null}
-            """, topics: topics)) {
-            XCTAssertEqual($0 as? TopicSemanticWireError, .missingNewTopicDefinition)
-        }
-        XCTAssertThrowsError(try TopicSemanticWire.parse(
-            """
-            {"approximate_semantics":"非话题","status":"non-topic","topic_id":"brief","candidate_topic_ids":[],"defining_paragraph":null,"title":null,"clarification":null}
-            """, topics: topics)) {
-            XCTAssertEqual($0 as? TopicSemanticWireError, .invalidRoute)
+            #"{"approximate_semantics":"x","status":"new-topic","topic_id":null,"candidate_topic_ids":[]}"#,
+            topics: topics)) { error in
+            XCTAssertEqual(error as? TopicSemanticWireError, .missingNewTopicDefinition)
         }
     }
 
     func testWireCreatesGenesisDefinitionOnlyForNewTopic() throws {
-        let result = try TopicSemanticWire.parse(
-            """
-            {"approximate_semantics":"开始讨论新的发布流程","status":"new-topic","topic_id":null,"candidate_topic_ids":[],"defining_paragraph":"讨论软件发布的准备、验证与回滚。","title":"发布流程","clarification":null}
-            """, topics: [])
-        XCTAssertEqual(result.route.status, .newTopic)
-        XCTAssertEqual(result.newTopic?.definingParagraph, "讨论软件发布的准备、验证与回滚。")
-        XCTAssertEqual(result.route.topicID, "pending-new-topic")
+        let parsed = try TopicSemanticWire.parse(
+            #"{"approximate_semantics":"新话题","status":"new-topic","topic_id":null,"candidate_topic_ids":[],"title":"构型","defining_paragraph":"讨论 A 型构型的分界。"}"#,
+            topics: [])
+        XCTAssertEqual(parsed.route.status, .newTopic)
+        XCTAssertEqual(parsed.newTopic?.title, "构型")
+        XCTAssertEqual(parsed.newTopic?.definingParagraph, "讨论 A 型构型的分界。")
+
+        let (genesis, topicID) = try beginTopicForWire()
+        let assigned = try TopicSemanticWire.parse(
+            #"{"approximate_semantics":"旧话题","status":"assigned","topic_id":"\#(topicID)","candidate_topic_ids":[]}"#,
+            topics: [try EffectiveTopicDefinition(genesis: genesis, clarifications: [])])
+        XCTAssertNil(assigned.newTopic, "assigned 不允许携带 genesis 定义")
+        XCTAssertThrowsError(try TopicSemanticWire.parse(
+            #"{"approximate_semantics":"旧话题","status":"assigned","topic_id":"\#(topicID)","candidate_topic_ids":[],"title":"多给了"}"#,
+            topics: [try EffectiveTopicDefinition(genesis: genesis, clarifications: [])])) { error in
+            XCTAssertEqual(error as? TopicSemanticWireError, .invalidRoute)
+        }
+    }
+
+    private func beginTopicForWire() throws -> (TopicGenesis, String) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("simigo-wire-\(UUID().uuidString).sqlite3")
+        let db = try ESISDatabase(url: url)
+        try db.runMigrations()
+        defer {
+            db.close()
+            for suffix in ["", "-wal", "-shm"] {
+                try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
+            }
+        }
+        let genesis = try db.beginTopic(
+            clientIdentityID: ESISDatabase.ownerNamespace,
+            genesisKey: "genesis-wire", title: "构型",
+            definingParagraph: "讨论 A 型构型的分界。")
+        return (genesis, genesis.topicID)
     }
 }

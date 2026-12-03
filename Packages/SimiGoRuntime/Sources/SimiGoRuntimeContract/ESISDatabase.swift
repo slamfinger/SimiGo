@@ -2920,22 +2920,20 @@ public final class ESISDatabase {
         }
 
         if try schemaVersion() < 64 {
-            // v64：话题身份从不可变的 genesis 段落开始，轮次的近似语义另记，
-            // 不与 digest 检索关键词共用一套表示（ADR 2026-11-28，owner 已接受）。
-            // 原分支把它写成 v55；main 的 v55 已被话题链占用，故顺延到 64。
+            // v64：轮次的中筛标签（turn_semantics）与话题范围的追加澄清。
+            // 这里**不另立话题身份表**：main 的 topic_chains 本身就是 genesis
+            //（defining_paragraph_object_id 内容寻址 + 不可变触发器）。owner
+            // 2026-12-03 裁定：话题链收到 genesis，归属仍只走主线那套
+            // topic_assignments。故本版只加两张挂在 topic_chains 上的附表。
+            //
+            // suggested_topic_id 是 brief 的分段键：连续落在同一话题的轮次合成
+            // 一个子项（owner 2026-12-03：不能每个 digest 行都建 brief）。它不
+            // 构成归属，故不设外键——归属由 topic_assignments 的显式动作决定。
             try transaction {
                 try rawExec("""
-                CREATE TABLE IF NOT EXISTS topic_genesis(
-                    topic_id TEXT PRIMARY KEY,
-                    defining_paragraph TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    seed_refs_json TEXT NOT NULL,
-                    reconstructed INTEGER NOT NULL CHECK(reconstructed IN (0,1)),
-                    created_at TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS topic_scope_clarification(
                     clarification_id TEXT PRIMARY KEY,
-                    topic_id TEXT NOT NULL REFERENCES topic_genesis(topic_id),
+                    topic_id TEXT NOT NULL REFERENCES topic_chains(topic_id),
                     clarification TEXT NOT NULL,
                     source_refs_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
@@ -2943,31 +2941,11 @@ public final class ESISDatabase {
                 CREATE TABLE IF NOT EXISTS turn_semantics(
                     turn_ref TEXT PRIMARY KEY,
                     approximate_semantics TEXT NOT NULL,
-                    context_refs_json TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS topic_assignment(
-                    assignment_id TEXT PRIMARY KEY,
-                    turn_ref TEXT NOT NULL REFERENCES turn_semantics(turn_ref),
-                    topic_id TEXT REFERENCES topic_genesis(topic_id),
-                    status TEXT NOT NULL CHECK(status IN ('assigned','new-topic','non-topic','ambiguous')),
-                    candidate_topic_ids_json TEXT NOT NULL,
-                    evidence_refs_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    CHECK(
-                        (status IN ('assigned','new-topic') AND topic_id IS NOT NULL)
-                        OR (status IN ('non-topic','ambiguous') AND topic_id IS NULL)
-                    )
+                    context_refs_json TEXT NOT NULL,
+                    suggested_topic_id TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_topic_scope_clarification_topic
                     ON topic_scope_clarification(topic_id, created_at, clarification_id);
-                CREATE INDEX IF NOT EXISTS idx_topic_assignment_turn
-                    ON topic_assignment(turn_ref, created_at, assignment_id);
-                CREATE TRIGGER IF NOT EXISTS topic_genesis_no_update BEFORE UPDATE ON topic_genesis BEGIN
-                    SELECT RAISE(ABORT, 'topic genesis is immutable');
-                END;
-                CREATE TRIGGER IF NOT EXISTS topic_genesis_no_delete BEFORE DELETE ON topic_genesis BEGIN
-                    SELECT RAISE(ABORT, 'topic genesis is immutable');
-                END;
                 CREATE TRIGGER IF NOT EXISTS topic_scope_clarification_no_update
                 BEFORE UPDATE ON topic_scope_clarification BEGIN
                     SELECT RAISE(ABORT, 'topic scope clarification is append-only');
@@ -2982,14 +2960,8 @@ public final class ESISDatabase {
                 CREATE TRIGGER IF NOT EXISTS turn_semantics_no_delete BEFORE DELETE ON turn_semantics BEGIN
                     SELECT RAISE(ABORT, 'turn semantics are immutable');
                 END;
-                CREATE TRIGGER IF NOT EXISTS topic_assignment_no_update BEFORE UPDATE ON topic_assignment BEGIN
-                    SELECT RAISE(ABORT, 'topic assignments are append-only');
-                END;
-                CREATE TRIGGER IF NOT EXISTS topic_assignment_no_delete BEFORE DELETE ON topic_assignment BEGIN
-                    SELECT RAISE(ABORT, 'topic assignments are append-only');
-                END;
                 """)
-                try recordMigrationRow(64, "simigo-topic-semantic-genesis-v64")
+                try recordMigrationRow(64, "simigo-turn-semantics-v64")
             }
         }
 

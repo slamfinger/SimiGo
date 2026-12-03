@@ -52,7 +52,7 @@ public enum TopicSemanticWire {
         for candidate in wire.candidateTopicIDs where !known.contains(candidate) {
             throw TopicSemanticWireError.unknownTopic(candidate)
         }
-        guard let status = TopicAssignmentStatus(rawValue: wire.status) else {
+        guard let status = TopicRouteStatus(rawValue: wire.status) else {
             throw TopicSemanticWireError.invalidRoute
         }
         let topicID: String?

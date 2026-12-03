@@ -43,12 +43,12 @@ public struct TopicSemanticContext: Sendable, Equatable {
 }
 
 public struct TopicSemanticRoute: Sendable, Equatable {
-    public let status: TopicAssignmentStatus
+    public let status: TopicRouteStatus
     public let topicID: String?
     public let candidateTopicIDs: [String]
 
     public init(
-        status: TopicAssignmentStatus,
+        status: TopicRouteStatus,
         topicID: String?,
         candidateTopicIDs: [String] = []
     ) throws {

@@ -62,13 +62,28 @@ owner 的口径是：话题头本身就是一段定义；后续粗会话再提�
 ## 最小数据模型
 
 ```text
-topic_genesis(topic_id, defining_paragraph, title, seed_refs, reconstructed)
-topic_scope_clarification(topic_id, clarification, source_refs)
-turn_semantics(turn_ref, approximate_semantics, context_refs)
-topic_assignment(turn_ref, topic_id?, status, candidate_topic_ids, evidence_refs)
+topic_chains(topic_id, …, genesis_key, defining_paragraph_object_id, …)   ← 话题身份的唯一存储
+topic_scope_clarification(clarification_id, topic_id → topic_chains, clarification, source_refs)
+turn_semantics(turn_ref, approximate_semantics, context_refs, suggested_topic_id?)
+topic_assignments(…, semantics_object_id, assignment, method, …)           ← 主线原有归属表
 ```
 
 既有 `deltas / segments / source refs` 模型保持不变；本 ADR 增加的是话题身份表示与轮次路由层，不把 brief 变成 turn/char 压缩检查点。
+
+## 补正（owner 2026-12-03）
+
+1. **话题链收到 genesis。** 不再另立 `topic_genesis` 表：`topic_chains` 本身就是 genesis
+   （`defining_paragraph_object_id` 内容寻址、`genesis_key` 幂等、触发器拒绝 UPDATE/DELETE）。
+   上面的最小数据模型已按此改正。
+2. **归属仍只走主线那套。** 语义层只写 `turn_semantics`（中筛标签）与追加澄清，
+   不写 `topic_assignments`。同一条线只保留一个归属写入者，避免同一轮出现两条归属行。
+3. **`suggested_topic_id` 是分段键，不是归属。** 它让 brief 把"连续落在同一话题的轮次"
+   合成一个子项，而不是每个 digest 行各建一条。
+4. **brief 的三级分工。** brief = 初筛（索引 + 关键词），digest = 中筛，IS 原文 = 细筛。
+   因此 brief 的预算不是"把内容压到多短"，而是索引长度上限。
+5. **压缩检查点跟模型能力走，默认 200K 左右**，借着 agent 自己的上下文压缩做一次冷重建；
+   不再用"8 轮 / 6000 字符"这种与冷填速率绑定的门。原文第 4 节末句
+   "不把 brief 变成 turn/char 压缩检查点" 按此理解：检查点来自模型的上下文，不来自轮次字符数。
 
 ## 验证要求
 

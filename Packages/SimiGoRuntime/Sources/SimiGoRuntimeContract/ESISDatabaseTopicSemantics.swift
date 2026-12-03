@@ -94,6 +94,9 @@ public extension ESISDatabase {
         return rows.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
+    /// 一次发布：先对账本轮摘要来源，再校验每个被引用话题确实存在于
+    /// `topic_chains`（genesis 的唯一存储），然后追加澄清与本轮中筛标签。
+    /// 不写归属——归属只走主线的 `topic_assignments`（owner 2026-12-03）。
     func publishTopicSemantics(
         _ publication: TopicSemanticPublication,
         source: TopicSemanticSource
@@ -104,27 +107,14 @@ public extension ESISDatabase {
                 turnIndex: source.turnIndex,
                 expectedQuestionSHA256: source.expectedQuestionSHA256,
                 expectedAnswerSHA256: source.expectedAnswerSHA256)
-            guard publication.observation.turnRef == source.turnRef,
-                  publication.assignment.turnRef == source.turnRef else {
+            guard publication.observation.turnRef == source.turnRef else {
                 throw TopicSemanticPersistenceError.invalidEvidenceReference(source.turnRef)
             }
             try validateCausalRefs(publication, source: source)
 
-            if let genesis = publication.genesis {
-                try insertGenesisIfAbsent(genesis)
-            }
-            if publication.assignment.status == .newTopic, publication.genesis == nil {
-                throw TopicSemanticPersistenceError.missingTopic(
-                    publication.assignment.topicID ?? "new-topic")
-            }
-            if let topicID = publication.assignment.topicID,
+            if let topicID = publication.topicID,
                try topicGenesis(topicID: topicID) == nil {
                 throw TopicSemanticPersistenceError.missingTopic(topicID)
-            }
-            for candidate in publication.assignment.candidateTopicIDs {
-                if try topicGenesis(topicID: candidate) == nil {
-                    throw TopicSemanticPersistenceError.missingTopic(candidate)
-                }
             }
             if let clarification = publication.clarification {
                 if try topicGenesis(topicID: clarification.topicID) == nil {
@@ -132,74 +122,34 @@ public extension ESISDatabase {
                 }
                 try insertClarificationIfAbsent(clarification)
             }
-            try insertObservationIfAbsent(publication.observation)
-            try insertAssignmentIfAbsent(publication.assignment)
-        }
-    }
-
-    func topicGenesis(topicID: String) throws -> TopicGenesisRecord? {
-        let stmt = try prepare("""
-        SELECT topic_id, defining_paragraph, title, seed_refs_json, reconstructed, created_at
-          FROM topic_genesis WHERE topic_id=? LIMIT 1;
-        """)
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, topicID)
-        guard try stepRowOrDone(stmt) else { return nil }
-        return try TopicGenesisRecord(
-            topicID: columnText(stmt, 0),
-            definingParagraph: columnText(stmt, 1),
-            title: columnText(stmt, 2),
-            seedRefs: decodeStrings(stmt, 3),
-            reconstructed: sqlite3_column_int64(stmt, 4) != 0,
-            createdAt: columnText(stmt, 5))
-    }
-
-    func allTopicGeneses() throws -> [TopicGenesisRecord] {
-        let stmt = try prepare("SELECT topic_id FROM topic_genesis ORDER BY created_at, topic_id;")
-        defer { sqlite3_finalize(stmt) }
-        var ids: [String] = []
-        while try stepRowOrDone(stmt) { ids.append(columnText(stmt, 0)) }
-        return try ids.map { topicID in
-            guard let record = try topicGenesis(topicID: topicID) else {
-                throw TopicSemanticPersistenceError.malformedStoredRecord(topicID)
+            if let suggested = publication.observation.suggestedTopicID,
+               try topicGenesis(topicID: suggested) == nil {
+                throw TopicSemanticPersistenceError.missingTopic(suggested)
             }
-            return record
+            try insertObservationIfAbsent(publication.observation)
         }
     }
 
     func effectiveTopicDefinition(topicID: String) throws -> EffectiveTopicDefinition? {
         guard let genesis = try topicGenesis(topicID: topicID) else { return nil }
-        let stmt = try prepare("""
-        SELECT clarification_id, topic_id, clarification, source_refs_json, created_at
-          FROM topic_scope_clarification
-         WHERE topic_id=? ORDER BY rowid;
-        """)
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, topicID)
-        var clarifications: [TopicScopeClarificationRecord] = []
-        while try stepRowOrDone(stmt) {
-            clarifications.append(try TopicScopeClarificationRecord(
-                clarificationID: columnText(stmt, 0),
-                topicID: columnText(stmt, 1),
-                clarification: columnText(stmt, 2),
-                sourceRefs: decodeStrings(stmt, 3),
-                createdAt: columnText(stmt, 4)))
-        }
-        return try EffectiveTopicDefinition(genesis: genesis, clarifications: clarifications)
+        return try EffectiveTopicDefinition(
+            genesis: genesis, clarifications: try clarifications(topicID: topicID))
     }
 
     func allEffectiveTopicDefinitions() throws -> [EffectiveTopicDefinition] {
-        try allTopicGeneses().compactMap { genesis in
-            guard let definition = try effectiveTopicDefinition(topicID: genesis.topicID) else {
-                throw TopicSemanticPersistenceError.malformedStoredRecord(genesis.topicID)
+        var definitions: [EffectiveTopicDefinition] = []
+        for topicID in try allTopicGenesisIDs() {
+            guard let definition = try effectiveTopicDefinition(topicID: topicID) else {
+                throw TopicSemanticPersistenceError.malformedStoredRecord(topicID)
             }
-            return definition
+            definitions.append(definition)
         }
+        return definitions
     }
 
     func turnSemanticObservation(turnRef: String) throws -> TurnSemanticObservation? {
         let stmt = try prepare("""
-        SELECT turn_ref, approximate_semantics, context_refs_json
+        SELECT turn_ref, approximate_semantics, context_refs_json, suggested_topic_id
           FROM turn_semantics WHERE turn_ref=? LIMIT 1;
         """)
         defer { sqlite3_finalize(stmt) }
@@ -208,67 +158,50 @@ public extension ESISDatabase {
         return try TurnSemanticObservation(
             turnRef: columnText(stmt, 0),
             approximateSemantics: columnText(stmt, 1),
-            contextRefs: decodeStrings(stmt, 2))
+            contextRefs: decodeStrings(stmt, 2),
+            suggestedTopicID: optionalColumnText(stmt, 3))
     }
 
-    func topicAssignments(turnRef: String) throws -> [TopicSemanticAssignmentRecord] {
+    /// brief 的分段键：turn_index → 该轮的中筛落点。时间上连续的轮次若落点
+    /// 相同，就被折成一个子项；turn_semantics 还没写的轮次不出现在这里，
+    /// 保持"每轮一行"的老行为，fail-open 到逐轮。
+    func turnSemanticGroups(sessionID: String) throws -> [Int: String] {
+        let prefix = "\(sessionID)#"
         let stmt = try prepare("""
-        SELECT assignment_id, turn_ref, topic_id, status, candidate_topic_ids_json,
-               evidence_refs_json, created_at
-          FROM topic_assignment
-         WHERE turn_ref=? ORDER BY rowid;
+        SELECT turn_ref, suggested_topic_id FROM turn_semantics
+         WHERE substr(turn_ref, 1, length(?))=? AND suggested_topic_id IS NOT NULL;
         """)
         defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, turnRef)
-        var records: [TopicSemanticAssignmentRecord] = []
+        try bind(stmt, 1, prefix)
+        try bind(stmt, 2, prefix)
+        var groups: [Int: String] = [:]
         while try stepRowOrDone(stmt) {
-            let rawStatus = columnText(stmt, 3)
-            guard let status = TopicAssignmentStatus(rawValue: rawStatus) else {
-                throw TopicSemanticPersistenceError.malformedStoredRecord(rawStatus)
-            }
-            records.append(try TopicSemanticAssignmentRecord(
-                assignmentID: columnText(stmt, 0),
-                turnRef: columnText(stmt, 1),
-                topicID: optionalColumnText(stmt, 2),
-                status: status,
-                candidateTopicIDs: decodeStrings(stmt, 4),
-                evidenceRefs: decodeStrings(stmt, 5),
-                createdAt: columnText(stmt, 6)))
+            guard let topic = optionalColumnText(stmt, 1), !topic.isEmpty else { continue }
+            let suffix = String(columnText(stmt, 0).dropFirst(prefix.count))
+            guard let turn = Int(suffix) else { continue }
+            groups[turn] = topic
+        }
+        return groups
+    }
+
+    private func clarifications(topicID: String) throws -> [TopicScopeClarificationRecord] {
+        let stmt = try prepare("""
+        SELECT clarification_id, topic_id, clarification, source_refs_json, created_at
+          FROM topic_scope_clarification
+         WHERE topic_id=? ORDER BY rowid;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, topicID)
+        var records: [TopicScopeClarificationRecord] = []
+        while try stepRowOrDone(stmt) {
+            records.append(try TopicScopeClarificationRecord(
+                clarificationID: columnText(stmt, 0),
+                topicID: columnText(stmt, 1),
+                clarification: columnText(stmt, 2),
+                sourceRefs: decodeStrings(stmt, 3),
+                createdAt: columnText(stmt, 4)))
         }
         return records
-    }
-
-    func currentTopicAssignment(turnRef: String) throws -> TopicSemanticAssignmentRecord? {
-        let stmt = try prepare("""
-        SELECT assignment_id FROM topic_assignment
-         WHERE turn_ref=? ORDER BY rowid DESC LIMIT 1;
-        """)
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, turnRef)
-        guard try stepRowOrDone(stmt) else { return nil }
-        return try topicAssignments(turnRef: turnRef).last
-    }
-
-    private func insertGenesisIfAbsent(_ record: TopicGenesisRecord) throws {
-        if let existing = try topicGenesis(topicID: record.topicID) {
-            guard existing == record else {
-                throw TopicSemanticPersistenceError.immutableConflict(
-                    kind: "topic_genesis", id: record.topicID)
-            }
-            return
-        }
-        try execBinding("""
-        INSERT INTO topic_genesis(
-            topic_id, defining_paragraph, title, seed_refs_json, reconstructed, created_at)
-        VALUES(?,?,?,?,?,?);
-        """) { stmt in
-            try bind(stmt, 1, record.topicID)
-            try bind(stmt, 2, record.definingParagraph)
-            try bind(stmt, 3, record.title)
-            try bind(stmt, 4, encodeStrings(record.seedRefs))
-            try bind(stmt, 5, Int64(record.reconstructed ? 1 : 0))
-            try bind(stmt, 6, record.createdAt)
-        }
     }
 
     private func insertClarificationIfAbsent(_ record: TopicScopeClarificationRecord) throws {
@@ -301,39 +234,14 @@ public extension ESISDatabase {
             return
         }
         try execBinding("""
-        INSERT INTO turn_semantics(turn_ref, approximate_semantics, context_refs_json)
-        VALUES(?,?,?);
+        INSERT INTO turn_semantics(
+            turn_ref, approximate_semantics, context_refs_json, suggested_topic_id)
+        VALUES(?,?,?,?);
         """) { stmt in
             try bind(stmt, 1, record.turnRef)
             try bind(stmt, 2, record.approximateSemantics)
             try bind(stmt, 3, encodeStrings(record.contextRefs))
-        }
-    }
-
-    private func insertAssignmentIfAbsent(_ record: TopicSemanticAssignmentRecord) throws {
-        if try assignmentExists(record.assignmentID) {
-            let existing = try topicAssignments(turnRef: record.turnRef).first {
-                $0.assignmentID == record.assignmentID
-            }
-            guard existing == record else {
-                throw TopicSemanticPersistenceError.immutableConflict(
-                    kind: "topic_assignment", id: record.assignmentID)
-            }
-            return
-        }
-        try execBinding("""
-        INSERT INTO topic_assignment(
-            assignment_id, turn_ref, topic_id, status, candidate_topic_ids_json,
-            evidence_refs_json, created_at)
-        VALUES(?,?,?,?,?,?,?);
-        """) { stmt in
-            try bind(stmt, 1, record.assignmentID)
-            try bind(stmt, 2, record.turnRef)
-            try bind(stmt, 3, record.topicID)
-            try bind(stmt, 4, record.status.rawValue)
-            try bind(stmt, 5, encodeStrings(record.candidateTopicIDs))
-            try bind(stmt, 6, encodeStrings(record.evidenceRefs))
-            try bind(stmt, 7, record.createdAt)
+            try bind(stmt, 4, record.suggestedTopicID)
         }
     }
 
@@ -342,8 +250,6 @@ public extension ESISDatabase {
         source: TopicSemanticSource
     ) throws {
         let refs = publication.observation.contextRefs
-            + publication.assignment.evidenceRefs
-            + (publication.genesis?.seedRefs ?? [])
             + (publication.clarification?.sourceRefs ?? [])
         for ref in refs {
             let parts = ref.split(separator: "#", omittingEmptySubsequences: false)
@@ -389,13 +295,6 @@ public extension ESISDatabase {
             clarification: columnText(stmt, 2),
             sourceRefs: decodeStrings(stmt, 3),
             createdAt: columnText(stmt, 4))
-    }
-
-    private func assignmentExists(_ id: String) throws -> Bool {
-        let stmt = try prepare("SELECT 1 FROM topic_assignment WHERE assignment_id=? LIMIT 1;")
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, id)
-        return try stepRowOrDone(stmt)
     }
 
     private func encodeStrings(_ values: [String]) throws -> String {

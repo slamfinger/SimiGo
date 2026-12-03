@@ -1,40 +1,7 @@
 import Foundation
 
-public struct TopicGenesisRecord: Codable, Sendable, Equatable {
-    public let topicID: String
-    public let definingParagraph: String
-    public let title: String
-    public let seedRefs: [String]
-    public let reconstructed: Bool
-    public let createdAt: String
-
-    public init(
-        topicID: String,
-        definingParagraph: String,
-        title: String,
-        seedRefs: [String],
-        reconstructed: Bool,
-        createdAt: String
-    ) throws {
-        let topicID = topicID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let definingParagraph = definingParagraph.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let seedRefs = seedRefs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let createdAt = createdAt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !topicID.isEmpty else { throw TopicSemanticError.emptyTopicID }
-        guard !definingParagraph.isEmpty else { throw TopicSemanticError.emptyDefiningParagraph }
-        guard !title.isEmpty else { throw TopicSemanticError.emptyTitle }
-        guard !seedRefs.isEmpty else { throw TopicSemanticError.emptySeedRefs }
-        guard !createdAt.isEmpty else { throw TopicSemanticError.emptyCreatedAt }
-        self.topicID = topicID
-        self.definingParagraph = definingParagraph
-        self.title = title
-        self.seedRefs = seedRefs
-        self.reconstructed = reconstructed
-        self.createdAt = createdAt
-    }
-}
-
+/// 话题范围的追加澄清。话题身份本身在 `topic_chains`（genesis 段落内容寻址），
+/// 这里只记"这个范围后来被澄清成什么"——追加，不重写定义。
 public struct TopicScopeClarificationRecord: Codable, Sendable, Equatable {
     public let clarificationID: String
     public let topicID: String
@@ -67,73 +34,44 @@ public struct TopicScopeClarificationRecord: Codable, Sendable, Equatable {
     }
 }
 
+/// 一轮的中筛标签。**不是归属**：归属只由主线的 `topic_assignments` 记录
+/// （owner 2026-12-03）。`suggestedTopicID` 只是 brief 的分段键——连续落在
+/// 同一话题的轮次合成一个子项，而不是每个 digest 行各建一条。
 public struct TurnSemanticObservation: Codable, Sendable, Equatable {
     public let turnRef: String
     public let approximateSemantics: String
     public let contextRefs: [String]
+    public let suggestedTopicID: String?
 
-    public init(turnRef: String, approximateSemantics: String, contextRefs: [String]) throws {
+    public init(
+        turnRef: String,
+        approximateSemantics: String,
+        contextRefs: [String],
+        suggestedTopicID: String? = nil
+    ) throws {
         let turnRef = turnRef.trimmingCharacters(in: .whitespacesAndNewlines)
         let approximateSemantics = approximateSemantics.trimmingCharacters(in: .whitespacesAndNewlines)
         let contextRefs = contextRefs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let suggestedTopicID = suggestedTopicID?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !turnRef.isEmpty else { throw TopicSemanticError.emptyTurnRef }
         guard !approximateSemantics.isEmpty else { throw TopicSemanticError.emptyApproximateSemantics }
         self.turnRef = turnRef
         self.approximateSemantics = approximateSemantics
         self.contextRefs = contextRefs
+        self.suggestedTopicID = (suggestedTopicID?.isEmpty ?? true) ? nil : suggestedTopicID
     }
 }
 
-public enum TopicAssignmentStatus: String, Codable, Sendable, CaseIterable {
+/// 路由结论的词汇表。名字里不再有 "assignment"：判定结果不写归属表。
+public enum TopicRouteStatus: String, Codable, Sendable, CaseIterable {
     case assigned
     case newTopic = "new-topic"
     case nonTopic = "non-topic"
     case ambiguous
 }
 
-public struct TopicSemanticAssignmentRecord: Codable, Sendable, Equatable {
-    public let assignmentID: String
-    public let turnRef: String
-    public let topicID: String?
-    public let status: TopicAssignmentStatus
-    public let candidateTopicIDs: [String]
-    public let evidenceRefs: [String]
-    public let createdAt: String
-
-    public init(
-        assignmentID: String,
-        turnRef: String,
-        topicID: String?,
-        status: TopicAssignmentStatus,
-        candidateTopicIDs: [String],
-        evidenceRefs: [String],
-        createdAt: String
-    ) throws {
-        let assignmentID = assignmentID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let turnRef = turnRef.trimmingCharacters(in: .whitespacesAndNewlines)
-        let topicID = topicID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidateTopicIDs = candidateTopicIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let evidenceRefs = evidenceRefs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let createdAt = createdAt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !assignmentID.isEmpty else { throw TopicSemanticError.emptyAssignmentID }
-        guard !turnRef.isEmpty else { throw TopicSemanticError.emptyTurnRef }
-        guard !createdAt.isEmpty else { throw TopicSemanticError.emptyCreatedAt }
-        switch status {
-        case .assigned, .newTopic:
-            guard let topicID, !topicID.isEmpty else { throw TopicSemanticError.missingAssignedTopicID }
-            self.topicID = topicID
-        case .nonTopic, .ambiguous:
-            self.topicID = nil
-        }
-        self.assignmentID = assignmentID
-        self.turnRef = turnRef
-        self.status = status
-        self.candidateTopicIDs = candidateTopicIDs
-        self.evidenceRefs = evidenceRefs
-        self.createdAt = createdAt
-    }
-}
-
+/// 有效定义 = genesis 段落 + 后续澄清的确定性折叠（ADR 2026-11-28 第 54–59 行）。
 public struct EffectiveTopicDefinition: Codable, Sendable, Equatable {
     public let topicID: String
     public let title: String
@@ -141,7 +79,7 @@ public struct EffectiveTopicDefinition: Codable, Sendable, Equatable {
     public let clarifications: [TopicScopeClarificationRecord]
     public let renderedParagraph: String
 
-    public init(genesis: TopicGenesisRecord, clarifications: [TopicScopeClarificationRecord]) throws {
+    public init(genesis: TopicGenesis, clarifications: [TopicScopeClarificationRecord]) throws {
         guard clarifications.allSatisfy({ $0.topicID == genesis.topicID }) else {
             throw TopicSemanticError.crossTopicClarification
         }
@@ -153,41 +91,30 @@ public struct EffectiveTopicDefinition: Codable, Sendable, Equatable {
     }
 }
 
+/// 一次发布只写三样：本轮的中筛标签、可选的追加澄清、本轮落点的话题 ID。
+/// 话题本身已由主线 `beginTopic` 建成；归属不在这里发生。
 public struct TopicSemanticPublication: Sendable, Equatable {
-    public let genesis: TopicGenesisRecord?
+    public let topicID: String?
     public let clarification: TopicScopeClarificationRecord?
     public let observation: TurnSemanticObservation
-    public let assignment: TopicSemanticAssignmentRecord
 
     public init(
-        genesis: TopicGenesisRecord? = nil,
+        topicID: String? = nil,
         clarification: TopicScopeClarificationRecord? = nil,
-        observation: TurnSemanticObservation,
-        assignment: TopicSemanticAssignmentRecord
+        observation: TurnSemanticObservation
     ) throws {
-        guard assignment.turnRef == observation.turnRef else {
-            throw TopicSemanticError.publicationTurnMismatch
-        }
-        if let genesis {
-            guard assignment.status == .newTopic else {
-                throw TopicSemanticError.unexpectedGenesis
-            }
-            guard genesis.topicID == assignment.topicID else {
-                throw TopicSemanticError.publicationTopicMismatch
-            }
-        }
         if let clarification {
-            guard assignment.status == .assigned, let topicID = assignment.topicID else {
-                throw TopicSemanticError.invalidClarification
-            }
-            guard clarification.topicID == topicID else {
+            guard let topicID, clarification.topicID == topicID else {
                 throw TopicSemanticError.publicationTopicMismatch
             }
         }
-        self.genesis = genesis
+        if let suggested = observation.suggestedTopicID, let topicID,
+           suggested != topicID {
+            throw TopicSemanticError.publicationTopicMismatch
+        }
+        self.topicID = topicID
         self.clarification = clarification
         self.observation = observation
-        self.assignment = assignment
     }
 }
 
@@ -221,21 +148,14 @@ public struct TopicSemanticSource: Sendable, Equatable {
 
 public enum TopicSemanticError: Error, Equatable {
     case emptyTopicID
-    case emptyDefiningParagraph
-    case emptyTitle
-    case emptySeedRefs
-    case emptyCreatedAt
     case emptyClarificationID
     case emptyClarification
     case emptySourceRefs
+    case emptyCreatedAt
     case emptyTurnRef
     case emptyApproximateSemantics
-    case emptyAssignmentID
     case missingAssignedTopicID
     case crossTopicClarification
-    case publicationTurnMismatch
     case publicationTopicMismatch
-    case unexpectedGenesis
-    case invalidClarification
     case invalidSource
 }

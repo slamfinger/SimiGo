@@ -1,6 +1,9 @@
 import Foundation
 import SimiGoRuntimeContract
 
+/// 摘要落库后跑一次：给这一轮打一个中筛标签，必要时为新的 genesis 段落开一条
+/// 话题链。**不写归属**——归属仍只走主线的 `topic_assignments`（owner
+/// 2026-12-03：话题链收到 genesis，归属仍只走主线那套）。
 enum TopicSemanticCoordinator {
     static var interpreter: TopicSemanticInterpreter = LocalModelTopicSemanticInterpreter()
     static var generate: @Sendable (String) async throws -> String = { prompt in
@@ -34,27 +37,22 @@ enum TopicSemanticCoordinator {
         let result = try await interpreter.interpret(request)
         let now = ISO8601DateFormatter().string(from: Date())
         let route = result.route
+
         let topicID: String?
-        let genesis: TopicGenesisRecord?
-        if route.status == .newTopic {
-            let generatedID = "topic-\(UUID().uuidString.lowercased())"
+        switch route.status {
+        case .newTopic:
             guard let definition = result.newTopic else {
                 throw TopicSemanticWireError.missingNewTopicDefinition
             }
-            topicID = generatedID
-            genesis = try TopicGenesisRecord(
-                topicID: generatedID,
-                definingParagraph: definition.definingParagraph,
-                title: definition.title,
-                seedRefs: [source.turnRef],
-                reconstructed: false,
-                createdAt: now)
-        } else {
+            topicID = try beginOrReuseTopic(definition, question: turn.question, db: db)
+        case .assigned:
             topicID = route.topicID
-            genesis = nil
+        case .nonTopic, .ambiguous:
+            topicID = nil
         }
+
         let clarification: TopicScopeClarificationRecord?
-        if let text = result.clarification, let topicID {
+        if let text = result.clarification, route.status == .assigned, let topicID {
             clarification = try TopicScopeClarificationRecord(
                 clarificationID: "topic-clarification-\(UUID().uuidString.lowercased())",
                 topicID: topicID,
@@ -65,26 +63,42 @@ enum TopicSemanticCoordinator {
             clarification = nil
         }
         let publication = try TopicSemanticPublication(
-            genesis: genesis,
+            topicID: topicID,
             clarification: clarification,
             observation: TurnSemanticObservation(
                 turnRef: source.turnRef,
                 approximateSemantics: result.approximateSemantics,
-                contextRefs: context.map(\.turnRef)),
-            assignment: TopicSemanticAssignmentRecord(
-                assignmentID: "topic-assignment-\(UUID().uuidString.lowercased())",
-                turnRef: source.turnRef,
-                topicID: topicID,
-                status: route.status,
-                candidateTopicIDs: route.candidateTopicIDs,
-                evidenceRefs: [source.turnRef],
-                createdAt: now))
+                contextRefs: context.map(\.turnRef),
+                suggestedTopicID: topicID))
         try db.publishTopicSemantics(publication, source: source)
         RuntimeTraceLogger.shared.trace(
             "[TOPIC_SEMANTICS] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                 + "turn=\(turn.turnIndex) status=\(route.status.rawValue) "
                 + "topic=\(topicID ?? "-")")
         return true
+    }
+
+    /// 同一段定义只开一条话题链：genesisKey 取段落的内容哈希，命中即复用。
+    /// 这样"同一话题在不同会话里再次出现"不会长出第二个 genesis。
+    private static func beginOrReuseTopic(
+        _ definition: TopicSemanticNewTopic,
+        question: String,
+        db: ESISDatabase
+    ) throws -> String {
+        let genesisKey = "genesis-" + TurnDigestText.sourceSHA256(definition.definingParagraph)
+        let identity = ESISDatabase.ownerNamespace
+        if let existing = try db.topicGenesisID(
+            scope: identity, clientIdentityID: identity, genesisKey: genesisKey) {
+            return existing
+        }
+        return try db.beginTopic(
+            scope: identity,
+            clientIdentityID: identity,
+            genesisKey: genesisKey,
+            title: definition.title,
+            definingParagraph: definition.definingParagraph,
+            initialQuestion: question.isEmpty ? nil : question,
+            reconstructed: false).topicID
     }
 }
 

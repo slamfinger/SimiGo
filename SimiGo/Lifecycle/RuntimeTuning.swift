@@ -157,30 +157,38 @@ nonisolated enum RuntimeTuning {
         digestCompactionKeepRecentOverride ?? declared ?? 0
     }
 
-    /// 压实 brief 的字符预算（封顶前缀的关键杠杆；超出截断）。ponytail:
-    /// 机械字符上限是占位压实器，模型合成 brief 生产者是质量升级档（可换）。
+    /// 压实 brief 的字符预算。它不是"把内容压到多短"，而是**初筛索引的长度上限**：
+    /// brief 只用来判断"要不要往下查"，细节在 digest（中筛）与原文（细筛）里。
+    /// 预算按子项均分，每个子项＝连续同话题的若干轮（owner 2026-12-03）。
     static var digestCompactionBudgetChars: Int {
         Int(ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_BUDGET_CHARS"]
-            .flatMap(Int.init) ?? 1500)
+            .flatMap(Int.init) ?? 4000)
     }
 
-    /// 触发式压实的轮次检查点间隔（owner 2026-11-22：brief 是冷填重建点，按
-    /// h100 最小冷填速率在轮次/token 上选间隔，而非每轮压实）。检查点之间边界
-    /// 固定、raw 尾部 append-only → 引擎消息门复用（OFF 臂 cacheEff≈0.9）；检查点
-    /// 处边界跳变 → 有界 brief 前缀冷重建一次，按间隔摊薄。默认 8 轮 ≈ h100 清洁
-    /// 速率 ~1100 tok/s × 数秒 deadline / 每轮 token。<=0 禁用轮次触发。
+    /// 轮次检查点。owner 2026-12-03 裁定：**拆掉**。原值 8 轮是"按 h100 最小冷填
+    /// 速率选间隔"时代的门——它让 SimiGo 自己决定何时冷重建，而正确的位置是
+    /// agent 侧压缩上下文的那一刻。默认 0＝不按轮次触发。
     static var digestCompactionTriggerTurns: Int {
         Int(ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS"]
-            .flatMap(Int.init) ?? 8)
+            .flatMap(Int.init) ?? 0)
     }
 
-    /// 触发式压实的字符检查点预算（token 代理，与轮次间隔先到先触发）。默认
-    /// 6000 字符 ≈ h100 最小冷填时间档（turn1 2303tok/2.1s）× deadline 的 raw
-    /// 累积上限，使检查点间累积前缀的预计冷填不超时；故障/覆盖缺口仍走有界
-    /// fail-open。<=0 禁用字符触发。
+    /// 字符检查点 ＝ 冷重建点。owner 2026-12-03 裁定：**只跟模型能力走，默认 200K
+    /// 左右**，借着 agent 自己的上下文压缩做一次冷重建，而不是比它更频繁地压。
+    /// 早先的 6000 是 h100 冷填时间档的代理，已过时（那段注释保留在 git 历史里）。
+    /// 检查点之间边界固定、raw 尾部 append-only → 前缀稳定；超过阈值再跳一次。
+    /// <=0 禁用字符触发。
     static var digestCompactionTriggerChars: Int {
         Int(ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS"]
-            .flatMap(Int.init) ?? 6000)
+            .flatMap(Int.init) ?? 200_000)
+    }
+
+    /// 无锚点基线（客户端数组里一条历史都对不上）时，IS 索引里保留多少条
+    /// 逐轮 digest 全文、其余折进 brief。它与检查点间隔无关：检查点已经跟模型
+    /// 能力走了，这里只是"最近几轮别压"的显示窗口。
+    static var digestCompactionDenseRecent: Int {
+        Int(ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_DENSE_RECENT"]
+            .flatMap(Int.init) ?? 8)
     }
 
     /// L55 MCP 握手注入模式：`SIMIGO_MCP_BRIEF_INJECT=index|full`。index（默认）

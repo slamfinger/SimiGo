@@ -129,10 +129,15 @@ final class TopicSemanticCoordinatorTests: XCTestCase {
         XCTAssertTrue(requests[1].context[0].text.contains("brief相关"))
         XCTAssertEqual(requests[1].topics.count, 1)
 
-        let genesis = try XCTUnwrap(try db.allTopicGeneses().first)
+        let topicID = try XCTUnwrap(try db.allTopicGenesisIDs().first)
+        let genesis = try XCTUnwrap(try db.topicGenesis(topicID: topicID))
         XCTAssertEqual(genesis.title, "brief 话题设计")
-        XCTAssertEqual(genesis.seedRefs, ["topics#1"])
-        XCTAssertEqual(try db.currentTopicAssignment(turnRef: "topics#2")?.topicID, genesis.topicID)
+        XCTAssertEqual(genesis.definingParagraph, "讨论 brief 的话题定义、开头与后续归属。")
+        // 发布不写归属：话题身份落在 topic_chains，归属仍只走主线那套。
+        XCTAssertEqual(try db.count("topic_assignments"), 0)
+        XCTAssertEqual(try db.turnSemanticGroups(sessionID: "topics"), [1: topicID, 2: topicID])
+        XCTAssertEqual(
+            try db.turnSemanticObservation(turnRef: "topics#2")?.suggestedTopicID, topicID)
         XCTAssertEqual(try db.turnSemanticObservation(turnRef: "topics#2")?.contextRefs, ["topics#1"])
         XCTAssertEqual(try db.turnsNeedingTopicSemantics(sessionID: "other").map(\.turnIndex), [1])
         XCTAssertTrue(try db.turnsNeedingTopicSemantics(sessionID: "topics").isEmpty)
@@ -146,8 +151,8 @@ final class TopicSemanticCoordinatorTests: XCTestCase {
 
         let processed = try await TopicSemanticCoordinator.processNext(sessionID: "greeting")
         XCTAssertTrue(processed)
-        XCTAssertTrue(try db.allTopicGeneses().isEmpty)
-        XCTAssertEqual(try db.currentTopicAssignment(turnRef: "greeting#1")?.status, .nonTopic)
+        XCTAssertTrue(try db.allTopicGenesisIDs().isEmpty)
+        XCTAssertNil(try db.turnSemanticObservation(turnRef: "greeting#1")?.suggestedTopicID)
         XCTAssertEqual(try db.turnSemanticObservation(turnRef: "greeting#1")?.approximateSemantics,
                        "简单问候，没有具体任务")
     }
