@@ -690,7 +690,16 @@ public struct InformationLoop {
             chatScopeMode = requestedChatSessionIDs.isEmpty ? "legacy-all" : "explicit-sessions"
         }
         let canonicalObject: [String: Any] = [
-            "schema": "simigo.information-demand/basis-v8",
+            "schema": "simigo.information-demand/basis-v9",
+            // 求值器身份也是 basis。v3 结果格式上线时没动 basis，旧行（v2 载荷）
+            // 与同一 id 的新求值对不上，`cachedResolution` 每次只能判「缓存与
+            // 当前求值不一致」——那一窗每一轮都降级、永远拿不到上下文，旧包
+            // 上更直接是 503。把 result/ranking 两个版本折进 id 之后，算法一
+            // 变就是新 id，旧行自然不再被读到，不需要谁来判它「过期」。
+            "evaluator": [
+                "result": Self.resultSchema,
+                "ranking": Self.rankingSchema,
+            ],
             "query": query,
             "request_identity": requestIdentity,
             "continuity_id": demand.continuityID ?? "",
