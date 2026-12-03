@@ -4,6 +4,23 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
+/// Side call versus real turn: one structural criterion — does the request carry any
+/// earlier reply. A real turn always resends one, so absence is the evidence itself.
+final class SideCallShapeTests: XCTestCase {
+    private func message(_ role: String) -> JSONValue {
+        .object(["role": .string(role), "content": .string("x")])
+    }
+
+    func testRequestWithoutConversationIsASideCall() {
+        XCTAssertTrue(HTTPServer.carriesNoConversation([message("system"), message("user")]))
+    }
+
+    func testRequestCarryingAnyReplyIsATurn() {
+        XCTAssertFalse(HTTPServer.carriesNoConversation([message("system"), message("user"), message("assistant")]))
+        XCTAssertFalse(HTTPServer.carriesNoConversation([message("assistant"), message("tool")]))
+    }
+}
+
 /// 元素置换的判据（owner 2026-12-03 拆门）。
 ///
 /// 判据只剩两条结构性条件：渲染数组与客户端数组同字节、摘要非空且与原文有

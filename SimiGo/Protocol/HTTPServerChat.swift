@@ -293,6 +293,15 @@ extension HTTPServer {
         return false
     }
 
+    /// No assistant or tool message means the request carries no conversation: every
+    /// real turn resends at least one earlier reply. Structural, not a token threshold.
+    static func carriesNoConversation(_ messages: [JSONValue]) -> Bool {
+        !messages.contains { message in
+            let role = message.object?["role"]?.string
+            return role == "assistant" || role == "tool"
+        }
+    }
+
     static func embeddedPrimaryQuestion(_ text: String) -> String? {
         let lines = text.components(separatedBy: .newlines)
         var question: [String] = []
@@ -579,6 +588,17 @@ extension HTTPServer {
         // 判定在 `ChatTurnEligibility.skipsContextAssembly` 上，不在这一行
         // 里猜——同一个 standing 在导入路径上只有审计含义。
         if eligibility.skipsContextAssembly { return (messages, nil) }
+        // A side call (suggestions, titles) can arrive on an established session id
+        // with no conversation in it. As a turn its empty element set prunes every
+        // digest of the session, so the next real turn resends all legs raw and moves
+        // the KV prefix. It is not a turn: no number, no rows, no prune.
+        let priorTurns = try db.turnLedger(sessionID: infoSession).highest
+        if priorTurns > 0, Self.carriesNoConversation(messages) {
+            RuntimeTraceLogger.shared.trace(
+                "[SIDE_CALL] scope=\(RuntimeTraceLogger.short(infoSession))"
+                    + " messages=\(messages.count) action=no_turn")
+            return (messages, nil)
+        }
         let declaration = Self.settlementDeclaration(from: json, headers: headers)
         Self.traceClientProvenance(headers: headers)
         // 秒表：一条 `[IS_PHASE]` 行说清这一轮的 resolve 花在哪个来源上。
