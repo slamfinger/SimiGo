@@ -833,10 +833,6 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationReuseTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/LiveRetrievalProbe.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/LiveRetrievalProbe.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedContinuationTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedContinuationTests.swift"
     },
