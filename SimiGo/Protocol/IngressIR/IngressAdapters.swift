@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Ingress 形状超出 canonical IR 最小集时的显式拒绝。fail-closed：
@@ -278,5 +279,42 @@ nonisolated public struct MCPIngressAdapter: Sendable {
 
     public func adaptResult(text: String, callID: String) -> IRMessage {
         IRMessage(role: .tool, content: [.text(text)], toolCallID: callID)
+    }
+}
+
+/// L41 三面接线的共享观测面：chat／responses／mcp 三个 ingress 在请求入口
+/// 把 IR 收敛结果记进 trace——同一内部表达由此可观测（face、ok、
+/// sha256(canonicalBytes) 前 16 位、消息/工具计数），为 digest 链与 fork 点
+/// 的后续消费者提供 substrate。观测 fail-open：adapter 解析失败只记事件，
+/// 不改变请求行为；fail-closed 语义保留给显式调用 adapter 的路径。
+nonisolated public enum IngressIRTrace {
+    #if DEBUG
+    /// 测试缝隙：注入后 emit 不落文件，改投 sink（与 MessageSignatureDiagnostics.sink 同型）。
+    nonisolated(unsafe) public static var sink: ((String) -> Void)?
+    #endif
+
+    public static func emit(_ face: String, _ outcome: Result<IRConversation, Error>) {
+        var payload: [String: Any] = ["stage": "ingress_ir", "face": face]
+        switch outcome {
+        case .success(let conversation):
+            let bytes = (try? conversation.canonicalBytes()) ?? Data()
+            payload["ok"] = true
+            payload["ir_sha256_16"] = SHA256.hash(data: bytes).prefix(8)
+                .map { String(format: "%02x", $0) }.joined()
+            payload["messages"] = conversation.messages.count
+            payload["tools"] = conversation.tools.count
+        case .failure(let error):
+            payload["ok"] = false
+            payload["error"] = String(describing: error)
+        }
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(
+                withJSONObject: payload, options: [.sortedKeys]),
+              let line = String(data: data, encoding: .utf8) else { return }
+        let text = "[INGRESS_IR] \(line)"
+        #if DEBUG
+        if let sink { sink(text); return }
+        #endif
+        RuntimeTraceLogger.shared.trace(text)
     }
 }
