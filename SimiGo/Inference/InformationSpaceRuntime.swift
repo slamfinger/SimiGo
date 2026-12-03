@@ -66,15 +66,26 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             generateHandler: { requestId, _, _, _, messages, tools, config, onChunk, onToolCall, onReasoning in
                 guard let requestedModelID = config.requestedModelID,
                       cloudRoutes.contains(modelID: requestedModelID) else {
-                    // Name the model that was asked for and the one door that
-                    // can make it runnable: a local pick is a switch, and this
-                    // host holds no engine.
+                    // 本地点名/代称：这个宿主没有引擎，但切换由 SimiGo 自己
+                    // 开起来——「POST 再轮询」不该是客户端的义务（那是个门，
+                    // codex 只会整轮失败）。
                     if let requestedModelID = config.requestedModelID,
-                       ModelHubCatalog.plan(for: requestedModelID) != nil {
-                        throw ServiceError.backendNotAvailable(
-                            "模型 \(requestedModelID) 尚未加载："
-                                + "POST /v1/simigo/models/load {\"id\":\"\(requestedModelID)\"}，"
-                                + "等 GET /v1/models 里它变成 loaded 再重试（换引擎要一次冷 prefill）")
+                       requestedModelID == ModelRouteID.localAlias
+                        || ModelHubCatalog.plan(for: requestedModelID) != nil {
+                        switch ModelHubCatalog.localServe(requestedModelID) {
+                        case .switching(let target):
+                            throw ServiceError.backendNotAvailable(
+                                "正在装载本地模型 \(target)（一次冷 prefill）；"
+                                    + "装好后重发这一轮即可，不需要再调 load 接口")
+                        case .nothingOnDisk:
+                            throw ServiceError.backendNotAvailable(
+                                "本机没有可装载的模型：设置面板里选一个本地模型，"
+                                    + "或确认权重在模型目录/ Hugging Face 缓存里")
+                        case .serving(let id):
+                            throw ServiceError.backendNotAvailable(
+                                "\(id) 已在本机的模型宿主里服务；"
+                                    + "当前监听者是信息空间宿主，不能替它推理")
+                        }
                     }
                     return try await Self.unsupportedGenerate(
                         requestId: requestId, agentId: nil, sessionId: "",

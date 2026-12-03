@@ -21,6 +21,11 @@ import Foundation
 public enum ModelRouteID {
     /// 信息空间宿主的伪模型 id：它不是模型，不能推理，也不属于任何一侧。
     public static let informationSpace = "simigo-information-space"
+    /// 本机的「当前模型」代称（owner 2026-12-03）。硬件的限制是同一时刻只有
+    /// 一个本地引擎在服务，所以 Agent 配置里不需要出现许多本地 org/name：
+    /// 写这一个名字，SimiGo 把它解析成此刻在服务的那个模型。换模型是设置面板
+    /// 的事，不是每个客户端配置的事。
+    public static let localAlias = "local"
     /// 已废弃的云端前缀。只用于把老 id 收敛到新判据，不再对外发布。
     public static let legacyCloudPrefix = "cloud:"
 
@@ -35,6 +40,7 @@ public enum ModelRouteID {
         let normalized = normalize(id)
         return !normalized.isEmpty
             && normalized != informationSpace
+            && normalized != localAlias
             && !normalized.contains("/")
     }
 }

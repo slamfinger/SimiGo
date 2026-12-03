@@ -24,6 +24,9 @@ public enum AppKey: String, CaseIterable, Sendable {
     /// 缓存候选根。这里存的是"去哪些目录找"，不是"用哪个模型"——装载仍按
     /// `/v1/models` 的 id 走一次引擎切换。
     case localModelRoots = "LocalModelRoots"
+    /// 最后一次真正装载成功的本地模型 id。重启不保留内存里的权重，但保留
+    /// 「上次用的是哪个」——启动时按它恢复，客户端才不会撞上「尚未加载」。
+    case lastLocalModelID = "LastLocalModelID"
     case sourceTimeExportDirectory = "simigo.sourceTimeExportDirectory"
     /// 人在设置里给 IS 消费契约加的一段自定义追加：跟着契约一起交付，
     /// 但不写回 note——正文一旦可编辑，就不再是同一份约定了。
@@ -66,6 +69,8 @@ public enum AppKey: String, CaseIterable, Sendable {
             // 窗口里选过的目录才落盘。
             return nil
         case .localModelRoots:
+            return nil
+        case .lastLocalModelID:
             return nil
         case .sourceTimeExportDirectory:
             return nil
@@ -330,6 +335,17 @@ public struct AppConfig: Sendable {
     }
 
     // MARK: - Local model roots
+
+    /// 上次装载成功的本地模型（`/v1/models` 的 id）。只用于启动恢复；
+    /// 装载本身仍按 id 走一次引擎切换。
+    nonisolated public static var lastLocalModelID: String? {
+        get {
+            let value = (get(.lastLocalModelID) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+        set { set(newValue, for: .lastLocalModelID) }
+    }
 
     /// 模型发现用的目录列表。顺序即扫描顺序；空列表表示只扫 HF 缓存。
     nonisolated public static var localModelRoots: [String] {

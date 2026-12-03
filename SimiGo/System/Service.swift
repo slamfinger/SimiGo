@@ -1358,10 +1358,12 @@ public final class Service: ObservableObject {
                 enginePort: (runtime as? ManagedGGUFRuntime)?.enginePort)
             Self.log("[READY] \(node.apiBaseURLString)")
             let servingEngine = info.kind == .gguf ? "llama" : "mlx"
-            ModelArbitration.settle(
-                loaded: loadingID ?? ModelHubCatalog.id(forPath: path)
-                    ?? modelName(from: info.path),
-                engine: servingEngine)
+            let servingID = loadingID ?? ModelHubCatalog.id(forPath: path)
+                ?? modelName(from: info.path)
+            ModelArbitration.settle(loaded: servingID, engine: servingEngine)
+            // 下次打开按它恢复：内存里的权重留不到下一次启动，但「上次用的是
+            // 哪个」要留住，否则客户端第一轮就撞上「尚未加载」。
+            AppConfig.lastLocalModelID = servingID
             // 换模型 / 换引擎 = 一次冷 prefill。这是物理事实（权重换了、前缀
             // 池清了），不是缺陷，也不进 digest 折叠的账：记在这里，好让
             // 「这一轮的冷」与「摘要没折」永远是两件事。
@@ -1492,6 +1494,8 @@ public final class Service: ObservableObject {
     public func stopModelService() async {
         guard hostMode == .model else { return }
         await stop()
+        // 人明确停掉本地模型：下次打开就别自作主张把它装回来。
+        AppConfig.lastLocalModelID = nil
         await startInformationSpaceService()
     }
 

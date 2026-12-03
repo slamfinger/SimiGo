@@ -11,6 +11,8 @@ struct Settings: View {
     @State private var cloudAPIName = "Cloud API"
     @State private var cloudAPIBaseURL = "https://api.openai.com/v1"
     @State private var cloudAPIModel = ""
+    /// 引擎参数只在「刚选完本地模型」时展开，保存后收起（owner 2026-12-03）。
+    @State private var showEngineParams = false
     @State private var cloudAPIKey = ""
     @State private var cloudAPIStatus = ""
     @State private var cloudAPICredentialSaved = false
@@ -634,39 +636,33 @@ struct Settings: View {
     /// 第一页：本地模型那一套——后端、参数、命令行、保存/重启/重置。
     @ViewBuilder
     private var settingsSection: some View {
-        sectionBox("Cloud API") {
+        // 云端上游与本地模型是同一件事的两半：都只是「/v1/models 里的一个
+        // id」。所以一个框，两段。标题下不再堆说明。
+        sectionBox("模型") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Key 只保存在 SimiGo 的 Keychain 里，Agent 看不到它。SimiGo 用这把 Key 探测供应商的模型清单，把探测到的每一条按模型名本身列进模型表；Agent 只连 SimiGo、只认这里出来的 id（云端是模型名，本地是 org/name）。不同 Agent 可以各选各的（云端或本地）；这里增删不改动正在服务的本地模型。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
                 if svc.cloudAPIProfiles.isEmpty {
                     Text("还没有声明云端上游。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(svc.cloudAPIProfiles, id: \.id) { profile in
-                            HStack(spacing: 6) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(profile.name).font(.caption.weight(.medium))
-                                    Text(cloudAPIDiscoveredLine(for: profile))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer()
-                                Button(cloudAPIEditingID == profile.id ? "正在编辑" : "编辑") {
-                                    beginEditing(profile)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(cloudAPIEditingID == profile.id)
-                                Button("删除", role: .destructive) {
-                                    deleteCloudAPIProfile(profile)
-                                }
-                                .buttonStyle(.borderless)
+                    ForEach(svc.cloudAPIProfiles, id: \.id) { profile in
+                        HStack(spacing: 6) {
+                            Text(profile.name).font(.caption.weight(.medium))
+                            Text(cloudAPIDiscoveredLine(for: profile))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Button(cloudAPIEditingID == profile.id ? "正在编辑" : "编辑") {
+                                beginEditing(profile)
                             }
+                            .buttonStyle(.borderless)
+                            .disabled(cloudAPIEditingID == profile.id)
+                            Button("删除", role: .destructive) {
+                                deleteCloudAPIProfile(profile)
+                            }
+                            .buttonStyle(.borderless)
                         }
                     }
                     Divider().padding(.vertical, 2)
@@ -675,8 +671,6 @@ struct Settings: View {
                 TextField("配置名称", text: $cloudAPIName)
                     .textFieldStyle(.roundedBorder)
                 TextField("API Base URL（包含 /v1）", text: $cloudAPIBaseURL)
-                    .textFieldStyle(.roundedBorder)
-                TextField("兜底模型名（可空；探测失败时才用）", text: $cloudAPIModel)
                     .textFieldStyle(.roundedBorder)
                 SecureField(
                     cloudAPICredentialSaved ? "已保存 API Key；输入新值可替换" : "API Key",
@@ -718,9 +712,6 @@ struct Settings: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
-                Text("Agent 只连接 SimiGo；供应商 API Key 不会写入 Agent 配置或普通设置文件。云端推理使用 OpenAI-compatible Chat Completions。")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
                 if !cloudAPIStatus.isEmpty {
                     Text(cloudAPIStatus)
                         .font(.caption)
@@ -728,56 +719,10 @@ struct Settings: View {
                         .textSelection(.enabled)
                 }
             }
-        }
-
-        sectionBox("模型") {
-            modelCatalogSection
 
             Divider().padding(.vertical, 6)
 
-            Text("本地推理参数 · 仅 MLX / LLaMA.cpp")
-                .font(.subheadline)
-
-            HStack(spacing: 12) {
-                paramRow("Temp", value: $svc.config.temperature, range: 0...2, step: 0.1)
-                paramRow("Top-P", value: $svc.config.topP, range: 0...1, step: 0.05)
-                intRow("Top-K", value: $svc.config.topK, width: 50)
-            }
-            HStack(spacing: 12) {
-                paramRow("Min-P", value: $svc.config.minP, range: 0...0.3, step: 0.01)
-                intRow("Max Tokens", value: $svc.config.maxTokens, width: 60)
-            }
-            HStack(spacing: 12) {
-                paramRow("Presence", value: $svc.config.presencePenalty, range: 0...2, step: 0.1)
-                paramRow("Repeat", value: $svc.config.repeatPenalty, range: 0.8...2, step: 0.05)
-            }
-            HStack(spacing: 16) {
-                Toggle("禁用思考", isOn: $svc.config.disableThinking)
-                Toggle("Trust Remote", isOn: $svc.config.trustRemoteCode)
-            }
-            Divider().padding(.vertical, 2)
-            HStack(spacing: 12) {
-                intRow("Speculative 草稿数", value: $svc.config.specDraftNMax, width: 60)
-                Text("共用参数").font(.caption).foregroundColor(.secondary)
-                Spacer()
-            }
-            Text("用于支持 Speculative Decode 的运行时。没有草稿模型时不会启用；数值表示每轮最多生成的草稿 Token 数。")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text("当前值：\(svc.config.specDraftNMax)")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-
-            Text("LLaMA.cpp 专用").font(.subheadline)
-            HStack {
-                intRow("GPU Layers", value: $svc.config.gpuLayers, width: 60)
-                intRow("Context", value: $svc.config.ctxSize, width: 60)
-            }
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
-                Toggle("Jinja", isOn: $svc.config.jinja)
-                Toggle("FlashAttn", isOn: $svc.config.flashAttention)
-                Toggle("MTP", isOn: $svc.config.useMTP)
-            }
+            modelCatalogSection
         }
 
         // MARK: - 统一命令控制台
@@ -939,25 +884,23 @@ struct Settings: View {
     private var contractBox: some View {
         sectionBox("IS 消费契约") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("全局规则来源：contract@owner。所有 Agent 共用；MCP initialize 自动注入。此处只读展示，不提供删除入口。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                // 正文已经由 SimiGo 自己合成并随 MCP 握手交付，面板不再复述
+                // 一遍全文——这里只报「有没有、哪一版」，外加人能追加的一段。
                 if let note = contractNote {
-                    Text(note.claim)
-                        .font(.caption)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.caption2)
+                            .foregroundColor(.green)
                         Text("contract@owner · note \(String(note.noteID.prefix(8))) · "
                             + "记于 \(Self.stampLabel(note.recordedAt))")
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Button("重新读取") { loadContract() }
                             .controlSize(.small)
                     }
                     if let contractReadError {
-                        Text("重新读取失败；仍保留上次成功读取的契约：\(contractReadError)")
+                        Text("重新读取失败；仍用上次成功读取的契约：\(contractReadError)")
                             .font(.caption2)
                             .foregroundStyle(.orange)
                     }
@@ -968,23 +911,16 @@ struct Settings: View {
                     Button("重试读取") { loadContract() }
                         .controlSize(.small)
                 } else if contractLoaded {
-                    Text("全局 contract@owner 当前不存在。Agent 握手会收到缺失警告，并禁止执行零模型调用消费。")
+                    Text("全局 contract@owner 当前不存在；Agent 握手会收到缺失警告。")
                         .font(.caption)
                         .foregroundStyle(.orange)
-                    Button("重新读取") { loadContract() }
-                        .controlSize(.small)
                 } else {
                     Text("正在读取全局消费契约…").font(.caption).foregroundStyle(.secondary)
                 }
 
-                Divider()
-
-                Text("自定义追加：只加这一段，不改上方正文；随契约一起交付。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 TextEditor(text: $contractAddendum)
                     .font(.caption)
-                    .frame(minHeight: 64, maxHeight: 96)
+                    .frame(minHeight: 56, maxHeight: 96)
                     .overlay(
                         RoundedRectangle(cornerRadius: 4)
                             .stroke(Color.secondary.opacity(0.3)))
@@ -1344,28 +1280,10 @@ struct Settings: View {
         }
     }
 
-    /// 模型发现与装载。目录只决定"去哪找"，选中的 id 才决定"用哪个"：
-    /// 云端 id 交给已注册的转发路由，本地 id 触发一次引擎切换。
+    /// 模型：一个列表装两边（云端是模型名，本地是 org/name），另有一条
+    /// 代称 `local` 指向此刻在服务的本地模型。选中的 id 才决定用哪个。
     private var modelCatalogSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("模型目录：SimiGo 在这些目录（含子目录）里找可装载的 MLX / GGUF 模型；Hugging Face 缓存始终在列。选择本地模型会先卸载旧引擎再加载它（MLX 与 llama.cpp 互斥），选择云端模型只是把请求交给 SimiGo 转发。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            ForEach(svc.modelRoots, id: \.self) { root in
-                HStack(spacing: 6) {
-                    Text(root)
-                        .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                    Spacer()
-                    Button("移除") {
-                        svc.removeLocalModelRoot(root)
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-
             HStack(spacing: 8) {
                 Button("打开文件夹…") {
                     pickModelRoot()
@@ -1374,10 +1292,28 @@ struct Settings: View {
                     svc.rescanModelRoots()
                 }
                 Spacer()
-                if svc.hostMode == .model, let loaded = svc.modelChoices.first(where: \.isLoaded) {
+                if let loaded = svc.modelChoices.first(where: { $0.state == "loaded" && !$0.engine.isEmpty }) {
                     Text("运行中：\(loaded.id)")
                         .font(.caption)
                         .foregroundColor(.green)
+                }
+            }
+
+            if !svc.modelRoots.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Text(svc.modelRoots.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Button("移除") {
+                        svc.modelRoots.forEach { svc.removeLocalModelRoot($0) }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption2)
                 }
             }
 
@@ -1391,11 +1327,75 @@ struct Settings: View {
             }
             .onChange(of: svc.selectedModelChoiceID) { _, id in
                 guard !id.isEmpty else { return }
+                showEngineParams = true
                 Task { await svc.chooseModel(id: id) }
+            }
+
+            if showEngineParams, let engine = selectedLocalEngine {
+                engineParams(for: engine)
             }
         }
         .task {
             await svc.refreshModelChoices()
+        }
+    }
+
+    /// 当前选中项的引擎；云端/代称返回 nil（没有引擎参数可调）。
+    private var selectedLocalEngine: String? {
+        guard let choice = svc.modelChoices.first(where: { $0.id == svc.selectedModelChoiceID }),
+              !choice.engine.isEmpty
+        else { return nil }
+        return choice.engine
+    }
+
+    /// 参数只在刚选完模型时出现，保存后收起：引擎跟着权重走，参数也就只在
+    /// 「换到它」这一刻需要人看一眼。
+    @ViewBuilder
+    private func engineParams(for engine: String) -> some View {
+        Divider().padding(.vertical, 2)
+        if engine == "mlx" {
+            HStack(spacing: 12) {
+                paramRow("Temp", value: $svc.config.temperature, range: 0...2, step: 0.1)
+                paramRow("Top-P", value: $svc.config.topP, range: 0...1, step: 0.05)
+                intRow("Top-K", value: $svc.config.topK, width: 50)
+            }
+            HStack(spacing: 12) {
+                paramRow("Min-P", value: $svc.config.minP, range: 0...0.3, step: 0.01)
+                intRow("Max Tokens", value: $svc.config.maxTokens, width: 60)
+            }
+            HStack(spacing: 12) {
+                paramRow("Presence", value: $svc.config.presencePenalty, range: 0...2, step: 0.1)
+                paramRow("Repeat", value: $svc.config.repeatPenalty, range: 0.8...2, step: 0.05)
+            }
+            HStack(spacing: 16) {
+                Toggle("禁用思考", isOn: $svc.config.disableThinking)
+                Toggle("Trust Remote", isOn: $svc.config.trustRemoteCode)
+            }
+            HStack(spacing: 12) {
+                intRow("Speculative 草稿数", value: $svc.config.specDraftNMax, width: 60)
+            }
+        } else {
+            HStack(spacing: 12) {
+                intRow("GPU Layers", value: $svc.config.gpuLayers, width: 60)
+                intRow("Context", value: $svc.config.ctxSize, width: 60)
+            }
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) {
+                Toggle("Jinja", isOn: $svc.config.jinja)
+                Toggle("FlashAttn", isOn: $svc.config.flashAttention)
+                Toggle("MTP", isOn: $svc.config.useMTP)
+            }
+        }
+        HStack(spacing: 8) {
+            Button("保存参数") {
+                svc.saveCurrentConfigAsModelDefault()
+                showEngineParams = false
+            }
+            .buttonStyle(.borderedProminent)
+            Button("收起") {
+                showEngineParams = false
+            }
+            .buttonStyle(.borderless)
+            Spacer()
         }
     }
 

@@ -52,22 +52,21 @@ struct MenuPanelView: View {
             }
 
             if showBackendSwitch {
-                MenuRowButton(
-                    title: backendButtonTitle("MLX", selection: .mlx),
-                    icon: "cpu",
-                    leading: 12,
-                    disabled: ((!svc.isRunning || svc.backendSelection != .mlx) && !svc.canStartLocal(.mlx)) || isChangingNetworkMode
-                ) {
-                    Task { @MainActor in await toggleBackend(.mlx) }
+                // 一个模型一行，不再按引擎分两个按钮：引擎由权重决定（GGUF
+                // 只能给 llama.cpp），让人先选引擎再选模型是两道多余的门。
+                let locals = svc.modelChoices.filter { !$0.engine.isEmpty }
+                if locals.isEmpty {
+                    MenuRowButton(title: "（未发现本地模型）", icon: "tray", leading: 12) {}
                 }
-
-                MenuRowButton(
-                    title: backendButtonTitle("LLaMA.cpp", selection: .llamaCpp),
-                    icon: "shippingbox",
-                    leading: 12,
-                    disabled: ((!svc.isRunning || svc.backendSelection != .llamaCpp) && !svc.canStartLocal(.gguf)) || isChangingNetworkMode
-                ) {
-                    Task { @MainActor in await toggleBackend(.llamaCpp) }
+                ForEach(locals, id: \.id) { choice in
+                    MenuRowButton(
+                        title: localRowTitle(choice),
+                        icon: choice.state == "loaded" ? "checkmark.circle.fill" : "cpu",
+                        leading: 12,
+                        disabled: isChangingNetworkMode
+                    ) {
+                        Task { @MainActor in await svc.chooseModel(id: choice.id) }
+                    }
                 }
             }
 
@@ -277,6 +276,17 @@ struct MenuPanelView: View {
     private func backendButtonTitle(_ name: String, selection: BackendSelection) -> String {
         let action = svc.isRunning && svc.hostMode == .model && svc.backendSelection == selection ? "停止" : "启动"
         return "\(name) · \(action)"
+    }
+
+    private func localRowTitle(_ choice: ModelCatalogChoice) -> String {
+        var parts = [choice.id]
+        if !choice.engine.isEmpty { parts.append(choice.engine) }
+        switch choice.state {
+        case "loaded": parts.append("运行中")
+        case "loading": parts.append("装载中")
+        default: break
+        }
+        return parts.joined(separator: " · ")
     }
 
     @MainActor
