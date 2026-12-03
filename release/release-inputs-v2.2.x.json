@@ -1361,6 +1361,10 @@
       "output": "SimiGoTests/CrossPathSettlementIdentityHTTPTests.swift"
     },
     {
+      "path": "SimiGoTests/DigestPrefixCompactionPureTests.swift",
+      "output": "SimiGoTests/DigestPrefixCompactionPureTests.swift"
+    },
+    {
       "path": "SimiGoTests/DigestPrefixSubstitutionTests.swift",
       "output": "SimiGoTests/DigestPrefixSubstitutionTests.swift"
     },
