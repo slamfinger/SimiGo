@@ -128,8 +128,10 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(substituted.count, original.count, "元素数不变")
         let folded = try XCTUnwrap(substituted[2].object?["content"]?.string)
         XCTAssertLessThan(folded.count, long.count, "大读数照旧真缩短")
+        // v2 起工具腿由 MechanicalDigest 渲染，自报家门的前缀是 `[leg v2 …]`
+        // 或兜底的 `[leg 原文 …]`，不再是 v1 的 `[元素摘要·tool`。
         XCTAssertTrue(
-            folded.hasPrefix("[元素摘要·tool"),
+            folded.hasPrefix("[leg "),
             "折过的要自报家门：\(folded.prefix(40))")
         XCTAssertEqual(
             substituted[3].object?["content"]?.string, "ok",
@@ -330,7 +332,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(out[1], array[1], "问句一个字节都不动")
         let replacedText = try XCTUnwrap(out[2].object?["content"]?.string)
         XCTAssertNotEqual(replacedText, reading)
-        XCTAssertTrue(replacedText.hasPrefix("[元素摘要·tool"),
+        XCTAssertTrue(replacedText.hasPrefix("[leg "),
                       "换进去的是摘要，不是原文的另一种截断写法")
         XCTAssertLessThan(replacedText.count, reading.count)
     }
