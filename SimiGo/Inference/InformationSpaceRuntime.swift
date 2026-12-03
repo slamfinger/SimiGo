@@ -17,6 +17,10 @@ import Synchronization
 public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
     private struct State {
         var httpServer: HTTPServer?
+        /// Gateway's own (no-engine) backend, restored when a local engine is
+        /// unloaded. The listener and its live connections are never touched.
+        var hostBackend: HTTPServer.Backend?
+        var port: Int?
         var running = false
     }
 
@@ -126,9 +130,24 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         )
         try await server.startAndWaitUntilReady()
         state.withLock {
+            $0.hostBackend = server.backendSnapshot
             $0.httpServer = server
+            $0.port = port
             $0.running = true
         }
+    }
+
+    /// 当前实际监听的端口（`nil` = 没在听）。换端口时网关据此重建。
+    var listeningPort: Int? { state.withLock { $0.running ? $0.port : nil } }
+
+    /// 把本地引擎的后端装到常驻监听器上；传 nil 退回宿主自身的后端。
+    /// 只换"由谁回答"，不 cancel listener、不动 connection 表。
+    func installLocalBackend(_ backend: HTTPServer.Backend?) {
+        let (server, hostBackend) = state.withLock {
+            ($0.httpServer, $0.hostBackend)
+        }
+        guard let server, let resolved = backend ?? hostBackend else { return }
+        server.install(resolved)
     }
 
     public func stop() async {
@@ -136,6 +155,8 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         let server = state.withLock { currentState -> HTTPServer? in
             let server = currentState.httpServer
             currentState.httpServer = nil
+            currentState.hostBackend = nil
+            currentState.port = nil
             currentState.running = false
             return server
         }

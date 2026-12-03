@@ -231,6 +231,8 @@ public protocol Runtime: AnyObject, Sendable {
     var isRunning: Bool { get }
     var isGenerating: Bool { get }
     var isInProcess: Bool { get }
+    /// 常驻网关的后端视图：本地引擎以 `servesHTTP: false` 装载时提供。
+    var gatewayBackend: HTTPServer.Backend? { get }
     func start(_ info: ModelInfo, port: Int) async throws
     func start(port: Int) async throws
     func stop() async
@@ -245,6 +247,10 @@ public extension Runtime {
         throw ServiceError.backendNotAvailable(
             "当前推理后端需要本地模型，不能使用无模型启动入口")
     }
+
+    /// 常驻网关的后端视图：本地引擎以 `servesHTTP: false` 装载时提供，
+    /// 由网关代持唯一的监听器。外部进程 / 云端路由没有这一份。
+    var gatewayBackend: HTTPServer.Backend? { nil }
 }
 
 // MARK: - External Process Runtime
@@ -573,6 +579,15 @@ public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
     public var isLoaded: Bool { state == "loaded" }
 }
 
+public extension Service {
+    /// 面板和菜单只列"真能选的东西"：探测到的云端路由 + 本机权重。
+    /// 代称 `local`、引擎名（mlx / llama / gguf…）是路由标签，不是可装的
+    /// 模型，列出来只会让人点了没反应。
+    static let pseudoModelIDs: Set<String> = [
+        "local", "mlx", "llama", "llama.cpp", "gguf", "mlx-native",
+    ]
+}
+
 @MainActor
 public final class Service: ObservableObject {
     public static let shared = Service()
@@ -613,6 +628,9 @@ public final class Service: ObservableObject {
     @Published public private(set) var cloudAPIDiscoveredModels: [String: [String]] = [:]
 
     private let runtimeState = Mutex<Runtime?>(nil)
+    /// 常驻网关：唯一监听器（/mcp、IS 路由、云端转发、本地引擎）由它持有。
+    /// 换本地模型只替换它背后的后端，不重建 listener、不动 connection 表。
+    private var hostRuntime: InformationSpaceRuntime?
     private let cloudAPIRoutes = CloudAPIRouteRegistry()
     private var healthTask: Task<Void, Never>?
     /// Invalidates delayed restart work as soon as a health loop is cancelled or replaced.
@@ -1076,11 +1094,16 @@ public final class Service: ObservableObject {
             }
         }.value
         modelChoices = choices
+        // 不替人挑：刷新列表不是"选模型"这个动作。硬点到第一条会让面板
+        // 的 onChange 立刻去装一个谁都没点的权重。
         if !choices.contains(where: { $0.id == selectedModelChoiceID }) {
-            selectedModelChoiceID = choices.first(where: \.isLoaded)?.id
-                ?? choices.first?.id
-                ?? ""
+            selectedModelChoiceID = choices.first(where: \.isLoaded)?.id ?? ""
         }
+    }
+
+    /// 面板/菜单的可选项：去掉代称与引擎名这类伪条目。
+    public var selectableModelChoices: [ModelCatalogChoice] {
+        modelChoices.filter { !Self.pseudoModelIDs.contains($0.id) }
     }
 
     public func addLocalModelRoot(_ path: String) {
@@ -1104,8 +1127,9 @@ public final class Service: ObservableObject {
         Task { await refreshModelChoices() }
     }
 
-    /// 面板里选了哪个模型就挂哪个：云端的 id 只是把请求交给已注册的转发路由，
-    /// 本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
+    /// 一级列表（菜单「启动 / 切换」）点哪个就挂哪个：云端的 id 只是把请求交给
+    /// 已注册的转发路由，本地 id 则是一次引擎切换（旧引擎先卸载，再起新的）。
+    /// 设置面板不走这里——那里选模型只为编辑参数，不装载。
     public func chooseModel(id: String) async {
         guard !id.isEmpty else { return }
         selectedModelChoiceID = id
@@ -1121,6 +1145,21 @@ public final class Service: ObservableObject {
             status = "❌ \(error)"
         }
         await refreshModelChoices()
+    }
+
+    /// 设置面板编辑某个本地模型的参数草稿：读它自己的已存配置，读不到就按
+    /// 权重目录的推荐值。纯读，不装载。
+    public func editableModelConfig(forModelID id: String) -> ModelConfig? {
+        guard let plan = ModelHubCatalog.plan(for: id) else { return nil }
+        return resolveConfig(for: plan.path)
+    }
+
+    /// 设置面板存参数：只写这个模型的配置，不启动、不碰正在服务的引擎。
+    /// 下一次从一级列表点它时，`resolveConfig` 会把这份配置带上。
+    public func saveModelConfig(_ config: ModelConfig, forModelID id: String) {
+        guard let plan = ModelHubCatalog.plan(for: id) else { return }
+        AppConfig.save(config, for: plan.path)
+        Self.log("💾 已保存模型配置: \(modelName(from: plan.path))（未装载）")
     }
 
     public func startSelected() async {
@@ -1215,52 +1254,64 @@ public final class Service: ObservableObject {
         }
     }
 
-    private func internalStartInformationSpaceService() async {
-        if isRunning || runtimeState.withLock({ $0 != nil }) {
-            Self.log("🔄 检测到旧服务在运行，自动停止旧服务...", level: .warning)
-            await stop()
+    /// 常驻网关的监听器只起一次：之后换模型只换它背后的后端。
+    /// 已经起来就原样返回，绝不为了"重启服务"把它 cancel 掉。
+    private func ensureHostListening() async -> InformationSpaceRuntime? {
+        let wantedPort = inferenceNode.port
+        if let hostRuntime, hostRuntime.listeningPort == wantedPort { return hostRuntime }
+        if let hostRuntime {
+            await hostRuntime.stop()
+            self.hostRuntime = nil
         }
-
         let node = inferenceNode
         let runtime = InformationSpaceRuntime(cloudAPIRoutes: cloudAPIRoutes)
-        runtimeState.withLock { $0 = runtime }
-        backendKind = nil
-
         do {
             try await runtime.start(port: node.port)
-            isRunning = true
-            hostMode = .informationSpace
-            status = cloudAPIRoutes.modelEntries.isEmpty
-                ? "● 运行中 (信息空间服务)"
-                : "● 运行中 (信息空间 + Cloud API)"
+            hostRuntime = runtime
             Self.log("[READY] \(node.apiBaseURLString) host=informationSpace")
-            startHealthCheck()
-            await refreshModelChoices()
-            // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
-            TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
-            // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
-            TurnDigestScheduler.replayPendingDigestsAtLaunch()
-            // 轮账与时间不吃模型：每次打开都该是齐的，不该等人点「开始」。
-            TurnDigestScheduler.backfillSourceTimesAtLaunch()
+            return runtime
         } catch {
             Self.log("❌ 信息空间服务启动失败: \(error.localizedDescription)", level: .error)
-            status = "❌ \(error.localizedDescription)"
+            await runtime.stop()
+            return nil
+        }
+    }
+
+    private func internalStartInformationSpaceService() async {
+        // 回到宿主后端 = 卸载本地引擎；监听器本身不动。
+        await stopLocalEngine()
+        guard let host = await ensureHostListening() else {
+            status = "❌ 信息空间服务启动失败"
             isRunning = false
             hostMode = .idle
-            await runtime.stop()
-            runtimeState.withLock { $0 = nil }
+            return
         }
+        // No local engine behind the gateway: the listener itself stays up.
+        host.installLocalBackend(nil)
+        runtimeState.withLock { $0 = nil }
+        backendKind = nil
+        isRunning = true
+        hostMode = .informationSpace
+        status = cloudAPIRoutes.modelEntries.isEmpty
+            ? "● 运行中 (信息空间服务)"
+            : "● 运行中 (信息空间 + Cloud API)"
+        startHealthCheck()
+        await refreshModelChoices()
+        // 增量归属失败的持久化重试（#187）：跨重启恢复，不靠人点补录。
+        TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
+        // 摘要待办只在内存里：进程退出就没了，按库里的缺口重建（R11）。
+        TurnDigestScheduler.replayPendingDigestsAtLaunch()
+        // 轮账与时间不吃模型：每次打开都该是齐的，不该等人点「开始」。
+        TurnDigestScheduler.backfillSourceTimesAtLaunch()
     }
 
     /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
     /// only thing that lets the discovery list say "loading" instead of
     /// "on_disk" while the engines hand over — see `ModelArbitration`.
     private func internalStart(path: String, loadingID: String? = nil) async {
-        if isRunning || runtimeState.withLock({ $0 != nil }) {
-            Self.log("🔄 检测到旧模型在运行，自动卸载旧模型...", level: .warning)
-            await stop()
-            ModelArbitration.stopServing()
-        }
+        // 只卸载旧引擎：常驻监听器不跟着动，在飞的云端流不受影响。
+        await stopLocalEngine()
+        ModelArbitration.stopServing()
 
         guard !path.isEmpty else {
             ModelArbitration.fail()
@@ -1290,21 +1341,10 @@ public final class Service: ObservableObject {
                 loading: loadingID, engine: info.kind == .gguf ? "llama" : "mlx")
         }
 
-        let expectedKind: ModelKind
-        switch backendSelection {
-        case .mlx: expectedKind = .mlx
-        case .llamaCpp: expectedKind = .gguf
-        case .cloudAPI:
-            await internalStartCloudAPI()
-            return
-        }
-
-        if info.kind != expectedKind {
-            let message = "❌ 模型类型不匹配：选择的是 \(backendSelection.displayName)，但模型是 \(info.backendName)"
-            Self.log(message, level: .error)
-            await fallBackToInformationSpaceHost(after: "模型类型不匹配（\(info.backendName)）")
-            return
-        }
+        // 引擎由权重决定：MLX 目录 → mlx，`.gguf` → llama.cpp。持久化下来的
+        // 「引擎选择」不挡在中间——选错引擎只该被自动纠正，不该变成一次拒绝。
+        let expectedKind: ModelKind = info.kind
+        backendSelection = info.kind == .gguf ? .llamaCpp : .mlx
 
         let node = inferenceNode
 
@@ -1315,7 +1355,8 @@ public final class Service: ObservableObject {
         switch info.kind {
         case .mlx:
             runtime = NativeMLX(
-                info: info, config: currentConfig, cloudAPIRoutes: cloudAPIRoutes)
+                info: info, config: currentConfig, cloudAPIRoutes: cloudAPIRoutes,
+                servesHTTP: false)
 
         case .gguf:
             let backendConfig = BackendConfig.llama
@@ -1329,7 +1370,7 @@ public final class Service: ObservableObject {
 
             runtime = ManagedGGUFRuntime(
                 config: resolvedConfig, backendConfig: backendConfig,
-                cloudAPIRoutes: cloudAPIRoutes)
+                cloudAPIRoutes: cloudAPIRoutes, servesHTTP: false)
         }
 
         runtimeState.withLock {
@@ -1338,6 +1379,13 @@ public final class Service: ObservableObject {
 
         do {
             try await runtime.start(info, port: node.port)
+
+            // 网关：监听器若还没起就先起它，然后把这份引擎的后端装上去。
+            // 从这里往后 8000 上的 listener 与已有连接都没有被动过。
+            guard let gateway = await ensureHostListening() else {
+                throw ServiceError.backendNotAvailable("信息空间网关没有起来")
+            }
+            gateway.installLocalBackend(runtime.gatewayBackend)
 
             let statusLabel = info.backendName
             isRunning = true
@@ -1455,15 +1503,8 @@ public final class Service: ObservableObject {
         // 归零前先记住是否真有运行实体：停两次（stopModelService 后再调
         // stop）此前会打两遍「服务已停止」，第二遍是空操作噪音。
         let wasRunning = isRunning || runtimeState.withLock { $0 != nil }
-        let runtime = runtimeState.withLock { state -> Runtime? in
-            let runtime = state
-            state = nil
-            return runtime
-        }
-
-        if let runtime {
-            await runtime.stop()
-        } else if backendKind == .gguf {
+        await stopLocalEngine()
+        if backendKind == .gguf {
             let node = inferenceNode
             _ = await cleanupOwnedProcessesOnPort(
                 node.configuredPort,
@@ -1474,6 +1515,12 @@ public final class Service: ObservableObject {
         malloc_zone_pressure_relief(nil, 0)
         RuntimeTraceLogger.shared.flush()
 
+        // 显式停止 = 连网关一起停（用户按停止 / 退出 / 换端口）。
+        // 换本地模型走的是 `internalStart`，那条路只卸载引擎、不动监听器。
+        if let host = hostRuntime {
+            hostRuntime = nil
+            await host.stop()
+        }
         isRunning = false
         hostMode = .idle
         backendKind = nil
@@ -1486,6 +1533,22 @@ public final class Service: ObservableObject {
 
         if wasRunning {
             Self.log("✅ 服务已停止，显存/内存已清空", level: .info)
+        }
+    }
+
+    /// 只卸载本地引擎。监听器与已接受的连接属于常驻网关，一律不动——
+    /// 换模型 / 卸模型都不能切断一条在飞的云端流。
+    private func stopLocalEngine() async {
+        // 先把网关换回宿主后端，再停引擎：引擎的 HTTPServer 外壳与网关共用
+        // 同一个 admission scheduler，先停外壳会把它一起关掉。
+        hostRuntime?.installLocalBackend(nil)
+        let runtime = runtimeState.withLock { state -> Runtime? in
+            let runtime = state
+            state = nil
+            return runtime
+        }
+        if let runtime {
+            await runtime.stop()
         }
     }
 

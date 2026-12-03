@@ -226,6 +226,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         RuntimeTraceLogger.shared.trace(line)
     }
     private let cloudAPIRoutes: CloudAPIRouteRegistry
+    /// False when the process-lifetime gateway owns the only listener: the
+    /// engine builds its backend but never binds a port, so a model switch
+    /// cannot cancel a live cloud stream.
+    private let servesHTTP: Bool
     /// W4/A：预算身份（model + tokenizer 内容指纹 + 模板口径）按模型路径
     /// 缓存一次。tokenizer 指纹要对 tokenizer 文件做内容哈希，逐请求重算
     /// 会把门本身变成新的开销来源。
@@ -233,6 +237,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         Locked<(path: String, model: String, tokenizer: String)?>(nil)
 
     public var isInProcess: Bool { true }
+    /// Backend view for the process-lifetime gateway. Present whenever this
+    /// engine loaded with `servesHTTP: false`: the exact same handler set it
+    /// would have served on its own listener, minus the listener.
+    public var gatewayBackend: HTTPServer.Backend? {
+        state.withLock { $0.httpServer?.backendSnapshot }
+    }
     public var isGenerating: Bool {
         state.withLock { !$0.activeRequestTasks.isEmpty || !$0.pendingRequestIds.isEmpty }
             || cloudAPIRoutes.activeRequestCount > 0
@@ -242,11 +252,13 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     public init(
         info: ModelInfo,
         config: ModelConfig,
-        cloudAPIRoutes: CloudAPIRouteRegistry = CloudAPIRouteRegistry()
+        cloudAPIRoutes: CloudAPIRouteRegistry = CloudAPIRouteRegistry(),
+        servesHTTP: Bool = true
     ) {
         self.modelPath = info.path
         self.baseConfig = config
         self.cloudAPIRoutes = cloudAPIRoutes
+        self.servesHTTP = servesHTTP
         self.residency = LiveSessionResidency.resolve(modelPath: info.path)
         state.withLock {
             $0.modelCapabilityContract = Self.buildCapabilityContract(
@@ -789,8 +801,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     bonjourEnabled: nodeConfiguration.bonjourEnabled,
                     digestCompactionDefaultKeep: engineCompactionDefaultKeep,
                     generateHandler: { [weak self] requestId, agentId, sessionId, branchId, messages, tools, config, onChunk, onToolCall, onReasoning in
+                        // 路由判据是「这个名字是不是云端路由」，不是「是不是
+                        // 我这个权重名」：本机只有一个本地槽，槽里装谁由 SimiGo
+                        // 的选择决定（点哪个装哪个），客户端写死的本地名不该
+                        // 把它换走。
                         if let requestedModelID = config.requestedModelID,
-                           requestedModelID != modelId {
+                           cloudRoutes.contains(modelID: requestedModelID) {
                             return try await cloudRoutes.generate(
                                 requestId: requestId,
                                 modelID: requestedModelID,
@@ -929,7 +945,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             // back to plaintext; legacy plaintext only via explicit loopback
             // opt-in (SIMIGO_TRANSPORT=legacy-http). Fail-closed decisions
             // surface as typed start() errors.
-            if let localbTransportIdentity {
+            if servesHTTP, let localbTransportIdentity {
                 // Explicit caller-supplied configuration (test/management-
                 // plane injection): a fully verified transport identity
                 // plus, optionally, the LOCALB request-authorization host.
@@ -946,7 +962,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                             .trustedCheckpoint
                     )
                 }
-            } else {
+            } else if servesHTTP {
                 // Default resolution: an activated LOCALB host supplies
                 // BOTH the transport identity and request authorization
                 // from one verified context; before activation this stays
@@ -961,7 +977,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     plaintextCompatibilityPort: nodeConfiguration.localCompatibilityPort
                 )
             }
-            try await server.startAndWaitUntilReady()
+            if servesHTTP {
+                try await server.startAndWaitUntilReady()
+            }
 
             self.state.withLock {
                 $0.modelContainer = container
@@ -1006,7 +1024,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             // Close the shared operation gate before awaiting MainActor shutdown.
             // This prevents queued keyed/unkeyed work from entering during server teardown.
             await gate.beginShutdown()
-            cloudAPIRoutes.cancelAll()
+            // Cloud routes are process-level and the gateway keeps serving them:
+            // unloading this engine is not a reason to cancel a cloud stream.
 
             if let server {
                 await MainActor.run { server.stop() }
