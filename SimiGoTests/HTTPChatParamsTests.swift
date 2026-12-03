@@ -44,10 +44,28 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertFalse(
             ModelRouteID.isCloud(ModelRouteID.informationSpace),
             "信息空间宿主的伪 id 不是模型，两侧都不算")
+        XCTAssertFalse(
+            ModelRouteID.isCloud(ModelRouteID.localAlias),
+            "代称 local 不是云端模型名：它指向此刻在服务的本地模型")
         XCTAssertFalse(ModelRouteID.isCloud(""))
         XCTAssertEqual(
             ModelRouteID.normalize("  cloud:reasoning-model  "), "reasoning-model")
         XCTAssertEqual(ModelRouteID.normalize("org/name"), "org/name")
+    }
+
+    /// 代称在入口就换成真实 id：下游的归属、摘要、分支判据看到的都不是
+    /// `local`，账本里不会多出一种不属于任何一侧的模型名。
+    func testLocalAliasResolvesToTheServingModel() {
+        ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
+        defer { ModelArbitration.forget() }
+        let server = makeServer(additionalModels: {
+            [["id": "org/serving", "object": "model"]]
+        })
+        let parsed = server.parseChatParams([
+            "model": "local",
+            "messages": [["role": "user", "content": "hello"]],
+        ])
+        XCTAssertEqual(parsed?.5.requestedModelID, "org/serving")
     }
 
     func testUnknownOrMalformedExplicitModelIsRejected() {

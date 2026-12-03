@@ -99,7 +99,29 @@ enum ModelHubCatalog {
         // exactly one cold prefill, because the engines are exclusive and the
         // old one is unloaded before the new one starts.
         let arbitration = ModelArbitration.current
-        return scan.found.map { found in
+        var out: [[String: Any]] = []
+        // 代称条目排在最前：它不代表某一份权重，只代表「此刻在服务的本地
+        // 模型」。硬件同一时刻只让一个引擎在服务，所以 Agent 配置写死这一个
+        // 名字就够，不必随模型名一起改。
+        var alias: [String: Any] = [
+            "id": ModelRouteID.localAlias,
+            "object": "model",
+            "created": Int(now.timeIntervalSince1970),
+            "owned_by": "simigo-local",
+        ]
+        if let loaded = arbitration.loaded {
+            alias["state"] = "loaded"
+            alias["serves"] = loaded
+            if let engine = arbitration.engine { alias["engine"] = engine }
+        } else if let loading = arbitration.loading {
+            alias["state"] = "loading"
+            alias["serves"] = loading
+        } else {
+            alias["state"] = "on_disk"
+            alias["switch"] = "cold_prefill"
+        }
+        out.append(alias)
+        out.append(contentsOf: scan.found.map { found in
             var entry: [String: Any] = [
                 "id": found.id,
                 "object": "model",
@@ -117,7 +139,62 @@ enum ModelHubCatalog {
                 entry["switch"] = "cold_prefill"
             }
             return entry
+        })
+        return out
+    }
+
+    /// 代称解析：`local` → 此刻在服务的本地模型 id。别的名字原样返回。
+    static func resolveAlias(_ id: String) -> String? {
+        guard ModelRouteID.normalize(id) == ModelRouteID.localAlias else { return nil }
+        return ModelArbitration.current.loaded
+    }
+
+    enum LocalServe: Sendable, Equatable {
+        /// 已经在服务，可以直接推理。
+        case serving(String)
+        /// 在盘上但不在内存：切换已经替你开起来了（一次冷 prefill）。
+        case switching(String)
+        /// 代称但在盘上找不到任何可装载的模型。
+        case nothingOnDisk
+    }
+
+    /// 请求落在一个本地模型上时，让它「现在就能服务」或「已经在装载」。
+    ///
+    /// 装载是几十秒到几分钟的物理事实，不能拿请求挂着等；但也不该把
+    /// 「POST /v1/simigo/models/load 再轮询」当成客户端的义务——那个门让
+    /// codex 整轮失败。这里由 SimiGo 自己把切换开起来，只把代价讲清楚。
+    static func localServe(_ rawID: String) -> LocalServe {
+        let id = ModelRouteID.normalize(rawID)
+        let arbitration = ModelArbitration.current
+        if id == ModelRouteID.localAlias, let loaded = arbitration.loaded {
+            return .serving(loaded)
         }
+        if arbitration.loaded == id { return .serving(id) }
+        guard arbitration.loading == nil else {
+            return .switching(arbitration.loading ?? id)
+        }
+        let target = id == ModelRouteID.localAlias
+            ? (AppConfig.lastLocalModelID ?? id)
+            : id
+        guard target != ModelRouteID.localAlias,
+              let plan = plan(for: target) else {
+            return .nothingOnDisk
+        }
+        ModelArbitration.begin(loading: target, engine: plan.engine)
+        guard let load = ModelArbitration.load else {
+            ModelArbitration.fail()
+            return .nothingOnDisk
+        }
+        Task {
+            do {
+                _ = try await load(target)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[ENGINE] load_failed id=\(target) reason=\"\(error)\"")
+                ModelArbitration.fail()
+            }
+        }
+        return .switching(target)
     }
 
     /// Test seam: forget the cached scan.

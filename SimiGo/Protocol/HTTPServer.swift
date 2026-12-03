@@ -2767,7 +2767,12 @@ public final class HTTPServer: @unchecked Sendable {
         guard json.keys.contains("model") else { return modelId }
         guard let raw = json["model"] as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let requested = ModelRouteID.normalize(trimmed)
+        let normalized = ModelRouteID.normalize(trimmed)
+        // 代称 `local` 在入口就解析成此刻在服务的模型：下游的归属/摘要/分支
+        // 判据看到的都是真实 id，代称不会漏进账本。
+        let requested = normalized == ModelRouteID.localAlias
+            ? (ModelArbitration.current.loaded ?? normalized)
+            : normalized
         guard !requested.isEmpty, availableModelIDs.contains(requested) else { return nil }
         if requested != trimmed {
             RuntimeTraceLogger.shared.trace(

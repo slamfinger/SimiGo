@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import SimiGoRuntimeContract
 
 /// 供应商 `/models` 清单里的一条：id 是它自己的叫法，其余事实是它自己报的。
 /// 没报就留空——缺上下文长度不等于 128k，只等于「不知道」。
@@ -593,11 +594,19 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
             // A local id that is on disk but not serving is a switch, not a
             // missing cloud route. Saying "cloud model is not configured" here
             // sent one operator looking at the wrong settings page.
-            if ModelHubCatalog.plan(for: modelID) != nil {
-                throw ServiceError.backendNotAvailable(
-                    "模型 \(modelID) 尚未加载："
-                        + "POST /v1/simigo/models/load {\"id\":\"\(modelID)\"}，"
-                        + "等 GET /v1/models 里它变成 loaded 再重试（换引擎要一次冷 prefill）")
+            if modelID == ModelRouteID.localAlias
+                || ModelHubCatalog.plan(for: modelID) != nil {
+                switch ModelHubCatalog.localServe(modelID) {
+                case .switching(let target):
+                    throw ServiceError.backendNotAvailable(
+                        "正在装载本地模型 \(target)（一次冷 prefill）；"
+                            + "装好后重发这一轮即可，不需要再调 load 接口")
+                case .serving(let id):
+                    throw ServiceError.backendNotAvailable(
+                        "\(id) 已在本机服务；当前监听者不是它的宿主，重发一次由它接手")
+                case .nothingOnDisk:
+                    break
+                }
             }
             throw ServiceError.backendNotAvailable(
                 "Cloud API model is not configured or no longer available: \(modelID)")
