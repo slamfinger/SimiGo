@@ -841,6 +841,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationCitationEdgeTests.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopHitLinesTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopHitLinesTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopTests.swift"
     },
