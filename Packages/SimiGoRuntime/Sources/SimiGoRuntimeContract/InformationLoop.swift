@@ -574,13 +574,13 @@ public struct InformationLoop {
                     throw ESISDatabase.DatabaseError.sourceChangedWhileBeingRead(
                         path: row.itemID)
                 }
-                let lines = row.content.split(
-                    separator: "\n", omittingEmptySubsequences: false)
-                let hits = Self.lineHits(
-                    body: row.content, lines: lines,
-                    foldedKeywords: foldedKeywords, buckets: firstByteBuckets)
-                for (idx, line) in lines.enumerated() where !line.isEmpty {
-                    guard let byteHit = hits[idx] else { continue }
+                // 只切命中的行（owner 2026-12-03）。此前先 `split` 出全部行再
+                // 逐行扫：实测真实候选 42.5 MB / 121 万行，切行本身 1.17 s，
+                // 而命中的只有 3%。行边界是 ASCII '\n'，边界处切字节永远是
+                // 合法 UTF-8，所以命中行可以事后只切那一段。
+                for (lineNo, line, byteHit) in Self.hitLines(
+                    body: row.content, foldedKeywords: foldedKeywords,
+                    buckets: firstByteBuckets) {
                     guard let snippet = Self.citationSnippet(
                         in: line, folded: foldedKeywords, keywords: keywords,
                         byteHit: byteHit)
@@ -588,7 +588,7 @@ public struct InformationLoop {
                     appendScored(Item(
                         itemID: row.itemID, kind: "chat",
                         locator: "session:\(row.sessionID)#\(row.messageID)",
-                        lineNo: idx + 1, lineText: snippet.text,
+                        lineNo: lineNo, lineText: snippet.text,
                         sourceSHA256: row.contentSHA256), score: snippet.score)
                 }
             }
@@ -1423,6 +1423,68 @@ public struct InformationLoop {
             }
         }
         return best
+    }
+
+    /// 只切命中的行：行边界从一次二进制走查里取得，未命中的行不产生 Substring。
+    ///
+    /// `lineHits` 要求调用方先 `split` 出全部行——实测真实候选 42.5 MB /
+    /// 121 万行时，切行 1.17 s，命中 3%。行边界是 ASCII '\n'，边界处切字节
+    /// 永远是合法 UTF-8，所以只切命中那几段就够了。编号与 `split` 口径一致
+    /// （空行也占号），命中位置同样是行内最早的匹配。
+    static func hitLines(
+        body: String, foldedKeywords: [[UInt8]], buckets: [[Int]]
+    ) -> [(lineNo: Int, line: Substring, hit: Int)] {
+        guard !foldedKeywords.isEmpty else { return [] }
+        var out: [(lineNo: Int, line: Substring, hit: Int)] = []
+        body.utf8.withContiguousStorageIfAvailable { buffer in
+            guard let base = buffer.baseAddress else { return }
+            let n = buffer.count
+            // 第一遍：行尾字节偏移（不含 '\n'）。
+            var ends: [Int] = []
+            ends.reserveCapacity(n / 40 + 1)
+            var i = 0
+            while i < n {
+                // `\r\n` 是 Swift 的一个 Character，`split(separator: "\n")`
+                // 不会在它中间断开（InformationLoopTests 的 CRLF 用例钉住
+                // 了这一点）。行边界只认前面不是 '\r' 的 '\n'。
+                if base[i] == 10, i == 0 || base[i - 1] != 13 {
+                    ends.append(i)
+                }
+                i += 1
+            }
+            ends.append(n)
+            // 第二遍：每行第一次命中就停，只切这一行。
+            var lineStart = 0
+            for (lineIdx, lineEnd) in ends.enumerated() {
+                var hit: Int? = nil
+                var offset = lineStart
+                while offset < lineEnd, hit == nil {
+                    for ki in buckets[Int(foldedASCII(base[offset]))] {
+                        let kw = foldedKeywords[ki]
+                        guard offset + kw.count <= lineEnd else { continue }
+                        var matched = 1
+                        while matched < kw.count,
+                            foldedASCII(base[offset + matched]) == kw[matched] {
+                            matched += 1
+                        }
+                        if matched == kw.count {
+                            hit = offset - lineStart
+                            break
+                        }
+                    }
+                    offset += 1
+                }
+                if let hit, lineEnd > lineStart {
+                    let text = String(
+                        decoding: UnsafeBufferPointer(
+                            start: base + lineStart, count: lineEnd - lineStart),
+                        as: UTF8.self)
+                    out.append((lineIdx + 1, Substring(text), hit))
+                }
+                lineStart = lineEnd + 1
+            }
+        }
+        return out
     }
 
     /// One byte walk over the whole body replaces a `firstMatch` call per line.
