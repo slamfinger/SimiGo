@@ -287,6 +287,21 @@ jobs:
           localb_count = count(localb_file)
           if core_count <= 0 or localb_count <= 0:
               raise SystemExit("P0/P1 core or LOCALB test discovery returned zero methods")
+
+          # Discovery counts per file, execution selects per class. A test class the
+          # workflow never selects passes discovery and silently never runs, so the
+          # gate would fail on a count mismatch with every executed test green.
+          workflow = Path(".github/workflows/ci.yml").read_text()
+          selected = set(re.findall(r"-only-testing:SimiGoTests/([A-Za-z0-9_]+)", workflow))
+          unselected = sorted({
+              name
+              for path in [*core_files, localb_file]
+              for name in re.findall(
+                  r"^\s*(?:final\s+)?class\s+([A-Za-z0-9_]+)\s*:\s*XCTestCase", path.read_text(), re.M)
+          } - selected)
+          if unselected:
+              raise SystemExit("P0/P1 test class(es) never selected: " + ", ".join(unselected))
+
           print(f"EXPECTED_CORE_CASES={core_count}")
           print(f"EXPECTED_LOCALB_CASES={localb_count}")
           print(f"DISCOVERY|P0/P1 core HTTP/MCP test methods={core_count}")
@@ -338,6 +353,7 @@ jobs:
             -only-testing:SimiGoTests/TurnDigestRetryTests \
             -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
             -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
+            -only-testing:SimiGoTests/ElementlessRequestTests \
             -only-testing:SimiGoTests/LOCALBRequestAuthWiringTests \
             -only-testing:SimiGoTests/GGUFEngineClientTests \
             -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
@@ -402,6 +418,7 @@ jobs:
             -only-testing:SimiGoTests/TurnDigestRetryTests \
             -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
             -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
+            -only-testing:SimiGoTests/ElementlessRequestTests \
             -only-testing:SimiGoTests/GGUFEngineClientTests \
             -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
             -only-testing:SimiGoTests/HTTPServerLOCALBRoutePolicyTests \
