@@ -575,7 +575,10 @@ public struct ModelCatalogChoice: Identifiable, Hashable, Sendable {
     public let id: String
     public let engine: String
     public let state: String
-    public var isCloud: Bool { ModelRouteID.isCloud(id) }
+    /// A declared wire never names an engine to load; a local entry always does.
+    /// Asking the id whether it contains `/` would put a model chosen from an
+    /// arbitrary directory in the cloud section.
+    public var isCloud: Bool { engine.isEmpty }
     public var isLoaded: Bool { state == "loaded" }
 }
 
@@ -1138,7 +1141,7 @@ public final class Service: ObservableObject {
     public func chooseModel(id: String) async {
         guard !id.isEmpty else { return }
         selectedModelChoiceID = id
-        if ModelRouteID.isCloud(id) {
+        if ModelHubCatalog.plan(for: id) == nil, ModelRouteID.isCloud(id) {
             backendSelection = .cloudAPI
             if !isRunning { await startCloudAPI() }
             await refreshModelChoices()

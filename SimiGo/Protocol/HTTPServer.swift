@@ -2890,6 +2890,17 @@ public final class HTTPServer: @unchecked Sendable {
             || arbitration.loading == id
     }
 
+    /// Cloud means "this host does not load it". `ModelRouteID.isCloud` can only
+    /// test for the `/` of an `org/name`, so a model chosen from an arbitrary
+    /// directory — a bare name this host has weights for — would read as cloud and
+    /// lose the local engine's knobs. The catalogue answers that one question.
+    func isCloudModel(_ id: String?) -> Bool {
+        guard let raw = id else { return false }
+        let normalized = ModelRouteID.normalize(raw)
+        return ModelHubCatalog.plan(for: normalized) == nil
+            && ModelRouteID.isCloud(normalized)
+    }
+
     /// A request may name a model this host has never seen: a provider's list can
     /// change after startup, or the name may belong to a profile whose probe ran
     /// before that provider was configured. Before parsing, ask every configured

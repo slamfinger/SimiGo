@@ -2885,7 +2885,7 @@ extension HTTPServer {
                 Self.chatPayloadError(
                     in: json,
                     providerRoute:
-                        ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)),
+                        isCloudModel(requestedModelID(from: json) ?? modelId)),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -3527,7 +3527,7 @@ extension HTTPServer {
                 Self.chatPayloadError(
                     in: json,
                     providerRoute:
-                        ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)),
+                        isCloudModel(requestedModelID(from: json) ?? modelId)),
                 status: 400,
                 on: context.connection,
                 context: context
@@ -4306,7 +4306,7 @@ extension HTTPServer {
         ModelConfig,
         IngressNormalization?
     )? {
-        let providerRoute = ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)
+        let providerRoute = isCloudModel(requestedModelID(from: json) ?? modelId)
         guard Self.chatAdvisoryFieldsSupported(
             in: json, providerRoute: providerRoute) else { return nil }
         // Guardrail, not a gate: report unknown fields, then ignore (as Responses).
@@ -4387,7 +4387,7 @@ extension HTTPServer {
             ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
         config.reasoningEffort = nil
         if let effort {
-            if ModelRouteID.isCloud(config.requestedModelID ?? "") {
+            if isCloudModel(config.requestedModelID) {
                 config.reasoningEffort = effort
                 Self.traceResponsesReasoning(
                     requested: effort,
@@ -4408,7 +4408,7 @@ extension HTTPServer {
 
         // A `thinking` hint the local engine can honour directly: one switch,
         // so "disabled" means the same thing there.
-        if !ModelRouteID.isCloud(config.requestedModelID ?? ""),
+        if !isCloudModel(config.requestedModelID),
            let thinking = json["thinking"] as? [String: Any],
            thinking["type"] as? String == "disabled" {
             config.disableThinking = true
@@ -4421,7 +4421,7 @@ extension HTTPServer {
         // turn and the local managed engine has its own two-state switch, so
         // refusing it in admission would fail the request before generation.
         if json["thinking"] != nil,
-           ModelRouteID.isCloud(config.requestedModelID ?? "") {
+           isCloudModel(config.requestedModelID) {
             Self.traceResponsesReasoning(
                 requested: "thinking",
                 applied: nil,
