@@ -751,29 +751,12 @@ extension HTTPServer {
             "[IS_PHASE] scope=\(RuntimeTraceLogger.short(infoSession)) "
                 + phaseMarks.items.joined(separator: " "))
         var candidate = loop.contextBlock(candidateResolution)
-        // The Brief is read directly from IS for every model route. MCP
-        // handshake is optional; inject a bounded, source-addressable index.
-        if let brief = try? db.currentProjectNote(
-            kind: ESISDatabase.scopedKind("brief", scope: clientIdentityID)),
-           !brief.claim.isEmpty {
-            let sections = Self.parseBriefSections(brief.claim)
-            var briefLines = [
-                "[SimiGo Information Space Brief]",
-                "note_id: \(brief.noteID)",
-                "recorded_at: \(brief.recordedAt)",
-                "Index only. Fetch exact text with GET /v1/simigo/brief?section=<section-number>.",
-            ]
-            for section in sections {
-                let line = "- \(section.label) \(section.title)｜\(section.firstLine)"
-                guard briefLines.joined(separator: "\n").count + line.count <= 2_200 else {
-                    briefLines.append("Earlier sections omitted; retrieve them from /v1/simigo/brief.")
-                    break
-                }
-                briefLines.append(line)
-            }
-            let briefBlock = briefLines.joined(separator: "\n")
-            candidate = candidate.isEmpty ? briefBlock : briefBlock + "\n\n" + candidate
-        }
+        // The prompt carries the consumption contract and this turn's retrieval,
+        // nothing else from the IS. The project brief is a retrieval source — one
+        // of the layers keyword search reads (brief paragraph, digest, full text,
+        // keys) — not a preamble every request has to pay for. An index of it here
+        // is IS content the model cannot use without asking anyway, and it shifts
+        // the prefix whenever the brief is re-recorded.
         perfMark("render")
         var snapshot = Self.contextFreezingEnabled
             ? ISContextLedger.shared.stabilize(
