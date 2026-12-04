@@ -4,20 +4,26 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// Side call versus real turn: one structural criterion — does the request carry any
-/// earlier reply. A real turn always resends one, so absence is the evidence itself.
-final class SideCallShapeTests: XCTestCase {
-    private func message(_ role: String) -> JSONValue {
-        .object(["role": .string(role), "content": .string("x")])
+/// A request that carries no assistant/tool element observes nothing about the
+/// conversation; side calls (titles, suggestions) arrive exactly like that. It must
+/// neither replace the session fingerprint nor prune the digest table.
+final class ElementlessRequestTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        VolatileElementSessions.reset()
     }
 
-    func testRequestWithoutConversationIsASideCall() {
-        XCTAssertTrue(HTTPServer.carriesNoConversation([message("system"), message("user")]))
-    }
-
-    func testRequestCarryingAnyReplyIsATurn() {
-        XCTAssertFalse(HTTPServer.carriesNoConversation([message("system"), message("user"), message("assistant")]))
-        XCTAssertFalse(HTTPServer.carriesNoConversation([message("assistant"), message("tool")]))
+    /// The fingerprint belongs to the conversation, not to whatever request came last.
+    func testElementlessRequestDoesNotReplaceSessionFingerprint() {
+        _ = VolatileElementSessions.note(
+            session: "s", firstUserSHA: "问1", liveKeys: ["a"])
+        let side = VolatileElementSessions.note(
+            session: "s", firstUserSHA: "起个标题", liveKeys: [])
+        XCTAssertFalse(side.firstUserChanged, "旁路请求不算对话换了")
+        XCTAssertEqual(side.previousKeys, ["a"])
+        let real = VolatileElementSessions.note(
+            session: "s", firstUserSHA: "问1", liveKeys: ["a", "b"])
+        XCTAssertFalse(real.firstUserChanged, "真轮的首问没变，就不该整表作废")
     }
 
     /// A leg whose text restates its own tool arguments is the call, not an answer.
@@ -129,6 +135,39 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(substituted[0].object?["content"]?.string, "sys")
         XCTAssertEqual(substituted[1].object?["content"]?.string, "问1")
         XCTAssertEqual(substituted[3].object?["content"]?.string, "问2")
+    }
+
+    /// The element-less request must not prune. Pruning with an empty keep set wiped
+    /// the session (qoder 0e124ca9: 139 rows at 07:30, 0 rows after a messages=2
+    /// suggestion call), so the next real turn resent every leg raw.
+    func testElementlessRequestKeepsDigestTable() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-less-side-call"
+        let readout = "\n" + String(repeating: "读数一行", count: 34) + "\n"
+        let real: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "问1"),
+            message(role: "tool", text: readout),
+            message(role: "user", text: "问2"),
+        ]
+        _ = try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: real, messages: real, needIndex: 3, from: 0)
+        XCTAssertEqual(
+            try db.elementDigests(sessionID: session).count, 1, "先登记一条")
+
+        let side: [JSONValue] = [
+            message(role: "system", text: "sys"),
+            message(role: "user", text: "给这段对话起个标题"),
+        ]
+        _ = try server.elementSubstitutedMessages(
+            db: db, sessionID: session,
+            original: side, messages: side, needIndex: 1, from: 0)
+        XCTAssertEqual(
+            try db.elementDigests(sessionID: session).count, 1,
+            "旁路请求没有元素可保，不能整表删除")
     }
 
     /// 同轮的大工具读数与小读数都换；元素数、顺序、role 都不变。
@@ -410,18 +449,23 @@ final class ElementDigestSubstitutionTests: XCTestCase {
     /// 这条路径以前一个都不删：元素路径才 prune，而压缩后的请求根本走不到
     /// 元素路径。owner 2026-12-03：能探测出哪些工具结果真进了数组，其余就是
     /// 无用行——那是恢复事实，不是丢证据。
+    ///
+    /// 回收发生在**下一次带元素的请求**上，不在这次空数组请求上：空数组既可能是
+    /// 压缩后的会话，也可能是一条旁路调用（起标题/建议），两者结构上没有区别。
+    /// 空 keep 集 prune 会整表抹掉，而抹掉的代价是下一轮把腿全量重发、前缀位移；
+    /// 留一行过期摘要的代价只是占地方。所以空数组请求只观察、不动表。
     func testDigestsOfDroppedElementsArePrunedWithoutAnchorableHistory() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
         let session = "element-prune-noanchor"
         let toolText = String(repeating: "中间读数", count: 400)
+        let toolKey = HTTPServer.elementKey(
+            role: "tool", textSHA256: TurnDigestText.sourceSHA256(toolText))
         try db.storeElementDigests(
             sessionID: session,
             rows: [(
-                key: HTTPServer.elementKey(
-                    role: "tool",
-                    textSHA256: TurnDigestText.sourceSHA256(toolText)),
+                key: toolKey,
                 role: "tool",
                 textSHA256: TurnDigestText.sourceSHA256(toolText),
                 digest: TurnDigestText.elementDigest(role: "tool", text: toolText),
@@ -435,10 +479,21 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         _ = try server.digestSubstitutedMessages(
             db: db, sessionID: session,
             original: collapsed, messages: collapsed, needIndex: 0)
-
         XCTAssertEqual(
-            try db.elementDigests(sessionID: session).count, 0,
-            "数组里没有的元素，摘要行不该留着")
+            try db.elementDigests(sessionID: session).count, 1,
+            "空数组请求只观察、不动表：它和旁路调用结构相同")
+
+        // 下一次带元素的请求按自己的数组回收：不在数组里的行这时才删。
+        let resumed: [JSONValue] = [
+            message(role: "user", text: "问1"),
+            message(role: "assistant", text: "答1"),
+        ]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session,
+            original: resumed, messages: resumed, needIndex: 2)
+        XCTAssertNil(
+            try db.elementDigests(sessionID: session)[toolKey],
+            "数组里没有的元素，摘要行不再留着")
     }
 
     /// 首个 user 问句换了，就是另一段对话：易失记录整表作废（owner 2026-12-03）。
