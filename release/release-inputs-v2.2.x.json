@@ -1361,6 +1361,10 @@
       "output": "SimiGoTests/CloudAPIRuntimeTests.swift"
     },
     {
+      "path": "SimiGoTests/CloudAPIWireTests.swift",
+      "output": "SimiGoTests/CloudAPIWireTests.swift"
+    },
+    {
       "path": "SimiGoTests/CompletionsBoundaryHTTPTests.swift",
       "output": "SimiGoTests/CompletionsBoundaryHTTPTests.swift"
     },
