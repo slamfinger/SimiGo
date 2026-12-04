@@ -67,16 +67,40 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertEqual(TurnDigestText.elementDigest(role: "tool", text: short), short)
     }
 
-    /// 结论不进摘要：真实的最终答复（千字以内）必须逐字保留，只有工具读数
-    /// 和超过 4000 字的文档级答案才折。云端审核 2026-12-02 点出的「中段不可
-    /// 恢复」在这里被挡住，而不是靠检索去补。
-    func testAssistantConclusionKeptVerbatim() {
-        let answer = String(repeating: "先给结论：替换成立，前缀稳定。", count: 80)  // ~1280 字
-        XCTAssertEqual(TurnDigestText.elementDigest(role: "assistant", text: answer), answer)
-        let doc = String(repeating: "这是一份很长的方案正文，段落编号会一直被引用。", count: 200)  // ~5200 字
-        let folded = TurnDigestText.elementDigest(role: "assistant", text: doc)
-        XCTAssertTrue(folded.contains("元素摘要"))
-        XCTAssertTrue(folded.contains(String(doc.prefix(3000))))
+    /// Owner ruling 2026-12-04 (B): an assistant element above 800 characters
+    /// folds by sentence selection at ~40% instead of being kept verbatim. The
+    /// opening sentence always survives — that is where the reply states its
+    /// conclusion — and no sentence is rewritten.
+    func testAssistantFoldsBySelectionAboveFloor() {
+        let answer = "先给结论：替换成立，前缀稳定。" + String(repeating: "这一段是过程叙述，不含判定。", count: 90)  // ~1400 字
+        let folded = TurnDigestText.elementDigest(role: "assistant", text: answer)
+        XCTAssertTrue(folded.hasPrefix("[元素摘要·assistant"), "above the floor it must fold")
+        XCTAssertTrue(folded.contains("先给结论：替换成立"), "the conclusion sentence is always kept")
+        XCTAssertLessThan(folded.count, answer.count * 3 / 5, "selection must actually save bytes")
+        XCTAssertLessThan(folded.count, answer.count)
+    }
+
+    /// A conclusion stated deep in a long answer is selected, not cut away with
+    /// the middle of the text.
+    func testAssistantKeepsDeepConclusionSentence() {
+        var lines: [String] = []
+        for i in 0..<40 { lines.append("第\(i + 1)步继续核对预算表，与本轮判定无关。") }
+        lines.insert("结论：根因在超时重发，落账必须为空。", at: 20)
+        let text = lines.joined(separator: "\n")
+        let folded = TurnDigestText.elementDigest(role: "assistant", text: text)
+        XCTAssertTrue(folded.contains("根因在超时重发"), "a mid-text conclusion must survive selection")
+        XCTAssertLessThan(folded.count, text.count * 3 / 5, "filler must not survive at full length")
+        XCTAssertFalse(folded.contains("第25步"), "plain filler between cues is what selection drops")
+    }
+
+    /// Determinism is what makes the rendered prefix byte-stable; a digest that
+    /// folds is also idempotent, so a stored digest fed back is never refolded.
+    func testAssistantFoldIsDeterministicAndIdempotent() {
+        let text = String(repeating: "核对第\(1)行单价差异，结论一致。", count: 120)
+        let first = TurnDigestText.elementDigest(role: "assistant", text: text)
+        let second = TurnDigestText.elementDigest(role: "assistant", text: text)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(TurnDigestText.elementDigest(role: "assistant", text: first), first)
     }
 
     func testElementDigestBoundedAndDeterministic() {
