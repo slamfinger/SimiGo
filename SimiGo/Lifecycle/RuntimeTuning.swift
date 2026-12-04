@@ -190,22 +190,6 @@ nonisolated enum RuntimeTuning {
             .flatMap(Int.init) ?? 8)
     }
 
-    /// MCP handshake injection mode: `SIMIGO_MCP_BRIEF_INJECT=index|full`.
-    /// index (default) injects credential line + section directory + latest 3 patch
-    /// titles; text via `simigo_project_brief` pages; full = whole brief (fallback).
-    static var mcpBriefInjectMode: String {
-        let value = ProcessInfo.processInfo.environment["SIMIGO_MCP_BRIEF_INJECT"] ?? "index"
-        return value == "full" ? "full" : "index"
-    }
-
-    /// Character cap for the MCP handshake injection body (`sessionInstructions` full
-    /// text). Exceeding it degrades index state from oldest: drop first line →
-    /// drop title → section number only. `SIMIGO_MCP_BRIEF_INJECT_MAX_CHARS` overrides.
-    static var mcpBriefInjectMaxChars: Int {
-        Int(ProcessInfo.processInfo.environment["SIMIGO_MCP_BRIEF_INJECT_MAX_CHARS"]
-            .flatMap(Int.init) ?? 8_000)
-    }
-
     /// Legacy preserves the production bytes; other values are explicit
     /// research/rollout choices, never implicit defaults.
     static var digestCompactionTriggerPolicy: DigestPrefixCompaction.TriggerPolicy {

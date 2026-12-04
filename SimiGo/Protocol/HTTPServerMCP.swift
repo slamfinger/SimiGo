@@ -2873,128 +2873,22 @@ extension HTTPServer {
 
     /// Client-reported name (MCP handshake `clientInfo.name`) → session prefix.
     /// MCP ownership itself is stored in client_identity_id, not inferred from provider names.
-    /// Delivered at handshake: brief, newer window material, consumption protocol.
     ///
-    /// Deliver only; do not merge: window material is a list, and whether it enters the brief
-    /// remains the reader's decision. A failed store read must still leave a visible receipt
-    /// requirement—silence is the largest failure mode here.
+    /// Identity only. The brief, the newer-note list, the rolling digest and the
+    /// consumption contract used to ride this handshake as well; all four are
+    /// either IS content (brief/digest — retrieved by keyword, never prepaid into
+    /// every request) or agent policy that the wire now delivers in the agent's
+    /// own instruction block. Two delivery points meant two texts, two prefix
+    /// shifts and a client-dependent answer to "did the model ever read it".
     static func sessionInstructions(
-        client: String, databaseURL: URL = ManagedPaths.databaseURL
+        client: String, databaseURL _: URL = ManagedPaths.databaseURL
     ) -> String {
-        func stamp(_ stored: String) -> String {
-            guard let seconds = Double(stored) else { return stored }
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd HH:mm"
-            return formatter.string(
-                from: Date(timeIntervalSinceReferenceDate: seconds))
-        }
-        func clock() -> String {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm"
-            return formatter.string(from: Date())
-        }
-        var consumptionContractInjected = false
         let namespace = client.isEmpty ? ESISDatabase.ownerNamespace : client
-        // Build the fixed tail first, after the brief block: new material + digest +
-        // contract + footer. Only then is the index-mode cap deduction exact. Output
-        // order: brief → new material → digest → contract → footer; full mode same.
-        var tail = ""
-        var briefNote: ESISDatabase.ProjectNote?
-        var briefReadError: String?
-        do {
-            let db = try openESISDatabase(databaseURL)
-            defer { db.close() }
-            // Loopback API/MCP uses owner; LAN API/MCP supplies its verified
-            // Client digest from HTTP ingress. Display names and session IDs never choose scope.
-            func ownNote(_ kind: String) throws -> ESISDatabase.ProjectNote? {
-                try db.currentProjectNote(
-                    kind: ESISDatabase.scopedKind(kind, scope: namespace))
-            }
-            let loaded = try ownNote("brief")
-            briefNote = loaded
-            if let brief = loaded, !brief.claim.isEmpty {
-                let newer = try db.projectNotesNewerThan(
-                    than: brief.recordedAt, scope: namespace)
-                if !newer.isEmpty {
-                    tail += "\n## 简报之后的新材料（比 brief 新；未采纳，不是简报）\n"
-                    tail += "以下 \(newer.count) 条均须分别评估，不得以最新一条代替中间条目：\n"
-                    for note in newer.suffix(10) {
-                        let head = note.claim.split(separator: "\n")
-                            .first.map(String.init) ?? ""
-                        tail += "- \(stamp(note.recordedAt)) · \(note.kind) · note="
-                            + "\(String(note.noteID.prefix(8))) · \(head)\n"
-                    }
-                    tail += "- 未读或无法核验时，不得推进 brief 的 supersede 时间。\n"
-                }
-            }
-            // Dynamic handoff: auto-excerpted recent turns are written and read separately.
-            // Separate from the brief; older values have line-start timestamps to discount.
-            if let rolling = try ownNote("digest"),
-               !rolling.claim.isEmpty {
-                tail += "\n" + rolling.claim + "\n"
-            }
-        } catch {
-            briefReadError = "\(error)"
-        }
-
-        // The contract is global owner policy, not a per-client project note.
-        // Read it separately so a brief/digest failure cannot suppress the rule.
-        do {
-            let db = try openESISDatabase(databaseURL)
-            defer { db.close() }
-            let contractKind = ESISDatabase.scopedKind(
-                "contract", scope: ESISDatabase.ownerNamespace)
-            if let contract = try db.currentProjectNote(kind: contractKind),
-               !contract.claim.isEmpty {
-                let short = String(contract.noteID.prefix(8))
-                consumptionContractInjected = true
-                tail += "\n## IS 消费协议（全局 contract@owner；这是 Agent 必须遵循的消费纪律）\n"
-                tail += "协议已注入 · \(short) · 记录 "
-                    + "\(stamp(contract.recordedAt))\n"
-                tail += "（上行是钩子的注入凭证，已由钩子给出；勿抄进回复正文。"
-                    + "按协议第 5 条执行：引用 note_id，不把协议正文抄进回复。）\n\n" + contract.claim + "\n"
-            } else {
-                tail += "\n## IS 消费协议未注入（全局 contract@owner 不存在）\n"
-            }
-        } catch {
-            tail += "\n## IS 消费协议未注入（读取 contract@owner 失败：\(error)）\n"
-        }
-        if !consumptionContractInjected {
-            tail += "消费安全边界：未收到可验证的全局 IS 消费协议时，禁止执行零模型调用的 settlement_consumption；"
-                + "不得把文本相似、检索命中或历史 KV 当作消费授权。先按普通方式使用 simigo_is_search 检索并由模型生成；"
-                + "不得伪造 note_id 或声明消费成功。\n"
-        }
-        tail += "\n本 SimiGo ES/IS 命名空间：\(namespace)。LAN 客户端身份由 HTTP 接入层的 "
+        var out = "本 SimiGo ES/IS 命名空间：\(namespace)。LAN 客户端身份由 HTTP 接入层的 "
             + "Authorization: Bearer 凭证决定；API 与 MCP 共用同一凭证和 client_id。"
             + "不要把凭证写入 initialize、tools/call、_meta 或工具参数；loopback 本机客户端固定使用 owner。\n"
-        tail += "brief 和 digest 统一存储在 `brief@\(namespace)` / `digest@\(namespace)`；"
-            + "新身份不会继承其他客户端或共享区的简报。\n"
-
-        var out = ""
-        if let failure = briefReadError {
-            out += "## 简报未注入（服务端读库失败：\(failure)）\n\n"
-            out += "简报未注入（钩子凭证；勿抄进回复正文）。\n"
-        } else if let brief = briefNote, !brief.claim.isEmpty {
-            let short = String(brief.noteID.prefix(8))
-            if RuntimeTuning.mcpBriefInjectMode == "full" {
-                out += "## SimiGo 项目简报（IS · kind=\(brief.kind)，随 MCP 握手交付；"
-                    + "数字均为旧值，须回仓重取）\n\n"
-                // Receipt is server-issued for handshake injection; the model must not
-                // copy it into the answer body, which is settled and replayed on reuse.
-                out += "简报已注入 · \(short) · 记录 "
-                    + "\(stamp(brief.recordedAt)) · \(brief.claim.count) 字 · \(clock())\n"
-                out += "（上行是钩子的注入凭证，已由钩子给出；勿抄进回复正文，回复只写答案。）\n\n"
-                    + brief.claim + "\n"
-            } else {
-                out += Self.briefIndexPart(
-                    brief: brief, stamp: stamp(brief.recordedAt), clock: clock(),
-                    tailChars: tail.count, cap: RuntimeTuning.mcpBriefInjectMaxChars)
-            }
-        } else {
-            out += "## 简报未注入（IS 里没有 kind=brief 的当前条目）\n\n"
-            out += "简报未注入（钩子凭证；勿抄进回复正文）。\n"
-        }
-        out += tail
+        out += "本握手只交付身份与命名空间：简报、摘要与消费契约不在这里重复。"
+            + "契约随每轮请求的指令块送达；简报与摘要用 simigo_is_search 检索。\n"
         return out
     }
 
@@ -3114,72 +3008,6 @@ extension HTTPServer {
         return sections
     }
 
-    /// Index-mode brief block: receipt line + section directory + latest 3 patch titles.
-    /// Full text stays out of handshake; page via `simigo_project_brief` section/query.
-    /// Over budget, downgrade oldest first (title+first line → title only → ordinal
-    /// only → omit); latest downgrades last. Cap = brief block + fixed tail (tailChars).
-    static func briefIndexPart(
-        brief: ESISDatabase.ProjectNote, stamp: String, clock: String,
-        tailChars: Int, cap: Int
-    ) -> String {
-        let claim = brief.claim
-        let sections = parseBriefSections(claim)
-        let numberedCount = sections.filter { $0.ordinal >= 0 }.count
-        // Stage: 2 = title + first line, 1 = title only, 0 = ordinal only, −1 = omit.
-        var phases = [Int](repeating: 2, count: sections.count)
-
-        func entryLine(_ section: BriefSection, _ phase: Int) -> String {
-            switch phase {
-            case 2: return "- \(section.label) \(section.title)｜首行：\(section.firstLine)\n"
-            case 1: return "- \(section.label) \(section.title)\n"
-            case 0: return "- \(section.label)\n"
-            default: return ""
-            }
-        }
-        func render(_ phases: [Int]) -> String {
-            var text = "## SimiGo 项目简报（IS · kind=\(brief.kind) · 索引态握手；"
-                + "数字均为旧值，须回仓重取）\n\n"
-            // Receipt line (note id / recorded time / section count / total chars).
-            text += "简报已注入（索引态） · \(String(brief.noteID.prefix(8))) · 记录 \(stamp)"
-                + " · 节 \(numberedCount) · 全文 \(claim.count) 字 · \(clock)\n"
-            text += "（上行是钩子的注入凭证，已由钩子给出；勿抄进回复正文，回复只写答案。）\n"
-            text += "（索引态＝握手只注入目录；节全文用 simigo_project_brief 的 section"
-                + "（节号或区间）或 query（关键词）取；SIMIGO_MCP_BRIEF_INJECT=full 回退整份注入。）\n\n"
-            text += "## 章节目录\n"
-            for (index, section) in sections.enumerated() {
-                text += entryLine(section, phases[index])
-            }
-            let dropped = phases.filter { $0 < 0 }.count
-            if dropped > 0 {
-                text += "（更早 \(dropped) 节（\(sections[0].label)…"
-                    + "\(sections[dropped - 1].label)）未列目录，按节号分页取。）\n"
-            }
-            text += "\n## 最近补丁（全文用 section=节号 取）\n"
-            let patches = sections.filter { $0.ordinal >= 0 && $0.title.contains("补丁") }
-            for section in (patches.isEmpty ? sections : patches).suffix(3) {
-                text += "- \(section.label) \(section.title)\n"
-            }
-            return text
-        }
-
-        var text = render(phases)
-        var attempts = 0
-        while text.count + tailChars > cap, attempts < 3 * sections.count + 8 {
-            if let index = phases.firstIndex(of: 2) {
-                phases[index] = 1
-            } else if let index = phases.firstIndex(of: 1) {
-                phases[index] = 0
-            } else if let index = phases.firstIndex(of: 0) {
-                phases[index] = -1
-            } else {
-                break  // table of contents fully elided; only credential lines and the
-                       // fixed tail remain, so stop compacting
-            }
-            text = render(phases)
-            attempts += 1
-        }
-        return text
-    }
 
     /// Section selector: "96" or its Chinese numeral = one section; "94-96" (any
     /// dash) = closed

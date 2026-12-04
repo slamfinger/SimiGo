@@ -437,8 +437,9 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(ownerRead["claim"] as? String, "built-in API owner brief")
         let localInstructions = HTTPServer.sessionInstructions(
             client: "", databaseURL: dbURL)
-        XCTAssertTrue(localInstructions.contains("built-in API owner brief"))
-        XCTAssertTrue(localInstructions.contains("brief@owner"))
+        // Identity only: the brief is retrieval material, never handshake content.
+        XCTAssertFalse(localInstructions.contains("built-in API owner brief"))
+        XCTAssertTrue(localInstructions.contains("命名空间：owner"))
         XCTAssertEqual(externalRead["scope"] as? String, externalIdentity.digest)
         XCTAssertEqual(externalRead["claim"] as? String, "external bearer brief")
 
@@ -520,76 +521,11 @@ final class MCPInformationSpaceTests: XCTestCase {
             clientIdentityID: identity.digest)
         let text = HTTPServer.sessionInstructions(
             client: identity.digest, databaseURL: dbURL)
-        // L55 索引态：无节头的短简报整份收进「序」条目，凭证行走新格式。
-        XCTAssertTrue(text.contains("v1: where it stands"))
-        XCTAssertTrue(text.contains("简报已注入（索引态）"))
-        XCTAssertTrue(text.contains("## 章节目录"))
+        // The handshake carries identity only: a brief recorded in IS must not be
+        // prepaid into the instructions — it is a retrieval source, not a preamble.
+        XCTAssertFalse(text.contains("v1: where it stands"))
+        XCTAssertFalse(text.contains("简报已注入"))
         XCTAssertTrue(text.contains("本 SimiGo ES/IS 命名空间：\(identity.digest)"))
-        XCTAssertTrue(text.contains("brief@\(identity.digest)"))
-    }
-
-    /// 回执是握手交付的注入凭证，由服务端给出；不再指令模型写进回复正文。
-    /// 旧「本条回复第一行写…」让凭证进答案→进结算→随复用回放（2026-11-24 zcode 实证）。
-    func testHandshakeReceiptIsCredentialNotReplyInstruction() throws {
-        let identity = try HTTPServer.issueClientCredential(databaseURL: dbURL)
-        _ = try HTTPServer.runMCPTool(
-            name: "simigo_project_note",
-            arguments: ["kind": "brief", "claim": "v1: where it stands"],
-            databaseURL: dbURL,
-            clientIdentityID: identity.digest)
-        let text = HTTPServer.sessionInstructions(
-            client: identity.digest, databaseURL: dbURL)
-        // 凭证仍可见（不静默），但明确禁止抄进回复。
-        XCTAssertTrue(text.contains("简报已注入（索引态）"))
-        XCTAssertTrue(text.contains("勿抄进回复正文"))
-        // 旧的「写进回复」指令与照抄占位必须消失。
-        XCTAssertFalse(text.contains("本条回复第一行写"))
-        XCTAssertFalse(text.contains("本条回复第三行写"))
-        XCTAssertFalse(text.contains("照抄"))
-        XCTAssertFalse(text.contains("只写一次"))
-    }
-
-    /// L55：索引态握手＝凭证行＋章节目录＋最近补丁，注入体 ≤ RuntimeTuning 上限，
-    /// 旧节正文不进握手；full 态回退整份注入（对照与回退档）。
-    func testHandshakeIndexModeCapsInjectionAndFullModeRestoresIt() throws {
-        let identity = try HTTPServer.issueClientCredential(databaseURL: dbURL)
-        var claim = "【追加：仿生产 brief 的索引态夹具】逐字一致验收样本 PREAMBLE。\n"
-        for index in 1...86 {
-            let title = String(repeating: "补丁\(index)·目录降档", count: 6)
-            let body = String(repeating: "第\(index)节正文，深部验收样本 ABC\(index)。", count: 40)
-            claim += "════════ \(index)、\(title)（主窗 fixture，2026-11-28 17:0x CST） ════════\n"
-                + body + "\n"
-        }
-        _ = try HTTPServer.runMCPTool(
-            name: "simigo_project_note", arguments: ["kind": "brief", "claim": claim],
-            databaseURL: dbURL, clientIdentityID: identity.digest)
-        let indexText = HTTPServer.sessionInstructions(
-            client: identity.digest, databaseURL: dbURL)
-        XCTAssertLessThanOrEqual(
-            indexText.count, RuntimeTuning.mcpBriefInjectMaxChars,
-            "索引态握手注入必须 ≤ RuntimeTuning 上限（实测 \(indexText.count)）")
-        XCTAssertTrue(indexText.contains("简报已注入（索引态）"))
-        XCTAssertTrue(indexText.contains("## 章节目录"))
-        XCTAssertTrue(indexText.contains("## 最近补丁"))
-        // 全文正文不进握手；目录条目（节号＋标题）在，最近补丁可导航。
-        XCTAssertFalse(indexText.contains("深部验收样本 ABC40"))
-        XCTAssertTrue(indexText.contains("补丁86·目录降档"))
-
-        // full 态＝回退整份注入，深部正文逐字可见、索引态字样消失。
-        let previous = ProcessInfo.processInfo.environment["SIMIGO_MCP_BRIEF_INJECT"]
-        setenv("SIMIGO_MCP_BRIEF_INJECT", "full", 1)
-        defer {
-            if let previous {
-                setenv("SIMIGO_MCP_BRIEF_INJECT", previous, 1)
-            } else {
-                unsetenv("SIMIGO_MCP_BRIEF_INJECT")
-            }
-        }
-        let fullText = HTTPServer.sessionInstructions(
-            client: identity.digest, databaseURL: dbURL)
-        XCTAssertTrue(fullText.contains("深部验收样本 ABC40"))
-        XCTAssertFalse(fullText.contains("简报已注入（索引态）"))
-        XCTAssertFalse(fullText.contains("## 章节目录"))
     }
 
     /// L55：分页读单节与全量逐字一致——各节 textRange 依序拼接＝claim 原文。
@@ -1053,7 +989,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(initResult?["protocolVersion"] as? String, "2025-06-18")
         XCTAssertNotNil(initResult?["capabilities"])
         XCTAssertNil(initResult?["_meta"], "MCP initialize never transports identity")
-        XCTAssertTrue((initResult?["instructions"] as? String)?.contains("brief@\(credential.digest)") == true)
+        XCTAssertTrue((initResult?["instructions"] as? String)?.contains("命名空间：\(credential.digest)") == true)
 
         let reconnect = server.mcpResponse(
             for: ["jsonrpc": "2.0", "id": 11, "method": "initialize"],
@@ -1100,7 +1036,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         ], clientIdentityID: ESISDatabase.ownerNamespace)
         let localResult = try XCTUnwrap(localInit["result"] as? [String: Any])
         XCTAssertNil(localResult["_meta"])
-        XCTAssertTrue((localResult["instructions"] as? String)?.contains("brief@owner") == true)
+        XCTAssertTrue((localResult["instructions"] as? String)?.contains("命名空间：owner") == true)
         for (index, provider) in ["qoder", "codex", "zcode"].enumerated() {
             try assertSuccessfulToolCall(response(
                 "tools/call", id: index + 2, params: [
@@ -1120,7 +1056,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         ], clientIdentityID: credential.digest)
         let remoteResult = try XCTUnwrap(remoteInit["result"] as? [String: Any])
         XCTAssertNil(remoteResult["_meta"])
-        XCTAssertTrue((remoteResult["instructions"] as? String)?.contains("brief@\(credential.digest)") == true)
+        XCTAssertTrue((remoteResult["instructions"] as? String)?.contains("命名空间：\(credential.digest)") == true)
         try assertSuccessfulToolCall(response("tools/call", id: 11, params: [
             "name": "simigo_chat_round",
             "arguments": [
@@ -3306,10 +3242,14 @@ final class MCPInformationSpaceTests: XCTestCase {
             client: clientA.digest, databaseURL: dbURL)
         let instructionsB = HTTPServer.sessionInstructions(
             client: clientB.digest, databaseURL: dbURL)
-        XCTAssertTrue(instructionsA.contains("Client A private brief"))
-        XCTAssertTrue(instructionsA.contains("Client A rolling digest"))
+        // Isolation is now observable in the tools, not the handshake: neither
+        // client's notes may be prepaid, and each handshake names only its own scope.
+        XCTAssertFalse(instructionsA.contains("Client A private brief"))
+        XCTAssertFalse(instructionsA.contains("Client A rolling digest"))
         XCTAssertFalse(instructionsB.contains("Client A private brief"))
         XCTAssertFalse(instructionsB.contains("Client A rolling digest"))
+        XCTAssertTrue(instructionsA.contains("命名空间：\(clientA.digest)"))
+        XCTAssertTrue(instructionsB.contains("命名空间：\(clientB.digest)"))
 
         // The Hook's opaque token is revocable; revocation invalidates reconnect.
         let db = try ESISDatabase(url: dbURL, createIfNeeded: false)
@@ -3435,12 +3375,8 @@ final class MCPInformationSpaceTests: XCTestCase {
             claim: clientClaim)
         db.close()
 
-        let instructions = HTTPServer.sessionInstructions(
-            client: client.digest, databaseURL: dbURL)
-        XCTAssertTrue(instructions.contains(ownerClaim))
-        XCTAssertTrue(instructions.contains("contract@owner"))
-        XCTAssertFalse(instructions.contains(clientClaim))
-
+        // The contract is delivered on the wire instruction block, not the
+        // handshake; what stays here is the read path every agent shares.
         let contract = try HTTPServer.runMCPTool(
             name: "simigo_project_brief",
             arguments: ["kind": "contract"],
@@ -3468,12 +3404,11 @@ final class MCPInformationSpaceTests: XCTestCase {
             claim: "private note is not the global consumption protocol")
         db.close()
 
+        // A private note must not stand in for the owner contract, and the
+        // handshake no longer pretends to carry either.
         let instructions = HTTPServer.sessionInstructions(
             client: client.digest, databaseURL: dbURL)
-        XCTAssertTrue(instructions.contains("IS 消费协议未注入"))
-        XCTAssertTrue(instructions.contains("禁止执行零模型调用"))
         XCTAssertFalse(instructions.contains("private note is not the global consumption protocol"))
-
         let contract = try HTTPServer.runMCPTool(
             name: "simigo_project_brief",
             arguments: ["kind": "contract"],
