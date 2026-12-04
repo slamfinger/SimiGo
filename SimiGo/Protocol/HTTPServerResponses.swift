@@ -2950,15 +2950,14 @@ extension HTTPServer {
             return nil
         }
 
-        let tools: [JSONValue]?
-        if json.keys.contains("tools"), !(json["tools"] is NSNull) {
-            guard let parsedTools = parseResponsesTools(json) else {
-                return nil
-            }
-            tools = parsedTools
-        } else {
-            tools = nil
-        }
+        // One reader: the IR above already read `tools`, keeping codex's
+        // namespace groups, `custom` tools and host tools as opaque specs. A
+        // second reader here used to drop every non-function declaration — most
+        // of what codex sends — so the engine saw a turn with almost no tools.
+        let tools: [JSONValue]? =
+            json.keys.contains("tools") && !(json["tools"] is NSNull)
+            ? conversation.renderChatTools()
+            : nil
 
         guard let toolChoice = ToolChoiceSelection.parse(json["tool_choice"]),
               isToolChoiceSelectionValid(toolChoice, tools: tools) else {
@@ -3163,110 +3162,6 @@ extension HTTPServer {
         } catch {
             return .refused(.resultContractInvalid(detail: "CONTRACT_UNREADABLE"))
         }
-    }
-
-    func parseResponsesTools(
-        _ json: [String: Any]
-    ) -> [JSONValue]? {
-
-        guard
-            let rawTools =
-                json["tools"] as? [[String: Any]]
-        else {
-            return nil
-        }
-
-        var mapped: [[String: Any]] = []
-        mapped.reserveCapacity(rawTools.count)
-
-        for tool in rawTools {
-            let toolType: String
-            if tool.keys.contains("type") {
-                guard let value = tool["type"] as? String else {
-                    return nil
-                }
-                toolType = value
-            } else {
-                toolType = "function"
-            }
-            // A non-function tool (codex's `namespace:<mcp>` groups, `web_search`)
-            // has no chat-style counterpart. Dropping it narrows what the
-            // upstream model can call; refusing the whole request narrows it to
-            // nothing, so a turn that declares namespace groups is accepted.
-            guard toolType == "function" else {
-                RuntimeTraceLogger.shared.trace(
-                    "[PROTOCOL] responses_tool skipped type=\(toolType) "
-                        + "name=\((tool["name"] as? String) ?? "-")")
-                continue
-            }
-
-            let function: [String: Any]
-            if tool.keys.contains("function") {
-                guard let nested = tool["function"] as? [String: Any] else {
-                    return nil
-                }
-                function = nested
-            } else {
-                function = tool
-            }
-
-            guard
-                let name =
-                    function["name"] as? String,
-                !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else {
-                return nil
-            }
-
-            if function.keys.contains("description") {
-                guard function["description"] is String else {
-                    return nil
-                }
-            }
-            if function.keys.contains("parameters") {
-                guard function["parameters"] is [String: Any] else {
-                    return nil
-                }
-            }
-
-            var functionBody: [String: Any] = [
-                "name": name,
-                "description":
-                    (function["description"] as? String)
-                    ?? "",
-                "parameters":
-                    (function["parameters"]
-                        as? [String: Any])
-                    ?? [:]
-            ]
-
-            if function.keys.contains("strict") {
-                guard let strict = function["strict"] as? Bool else {
-                    return nil
-                }
-                functionBody["strict"] = strict
-            }
-
-            mapped.append([
-                "type": "function",
-                "function": functionBody
-            ])
-        }
-
-        guard
-            let data =
-                try? JSONSerialization.data(
-                    withJSONObject: mapped
-                )
-        else {
-            return nil
-        }
-
-        return try? JSONDecoder()
-            .decode(
-                [JSONValue].self,
-                from: data
-            )
     }
 
     // MARK: - Responses Identity

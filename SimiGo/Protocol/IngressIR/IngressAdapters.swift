@@ -429,14 +429,32 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             guard let object = tool.object else {
                 throw IngressAdapterError.malformedMessage("tools entry is not an object")
             }
+            // `type` is a tag, not free text: a non-string here is a malformed
+            // declaration, and reading it as "function" would hand the engine a
+            // schema-less tool nobody asked for.
+            if object.keys.contains("type"), object["type"]?.string == nil {
+                throw IngressAdapterError.malformedMessage("tools.type is not a string")
+            }
             let type = object["type"]?.string ?? "function"
             switch type {
             case "function":
                 // The Responses wire accepts both the flattened declaration and the
                 // chat-style nested `function` object; read whichever is present.
                 let function = object["function"]?.object ?? object
-                guard let name = function["name"]?.string else {
+                guard let name = function["name"]?.string,
+                      !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else {
                     throw IngressAdapterError.missingField("tools.name")
+                }
+                if let parameters = function["parameters"],
+                   parameters != .null, parameters.object == nil {
+                    throw IngressAdapterError.malformedMessage(
+                        "tools.parameters is not an object")
+                }
+                if let description = function["description"], description != .null,
+                   description.string == nil {
+                    throw IngressAdapterError.malformedMessage(
+                        "tools.description is not a string")
                 }
                 return IRToolSpec(
                     name: name,

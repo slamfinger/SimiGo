@@ -885,25 +885,28 @@ final class HTTPChatParamsTests: XCTestCase {
         }
     }
 
-    /// A non-function tool has no chat-style counterpart. Dropping it narrows
-    /// what the upstream model can call; refusing the request narrows it to
-    /// nothing — and a real codex turn declares 10 namespace groups, so the
-    /// strict reading rejected every turn (measured 2026-12-01). It is skipped
-    /// and named in the trace, and the rest of the request still goes through.
-    func testResponsesNonFunctionToolsAreSkippedNotFatal() throws {
+    /// codex declares its MCP tools in namespace groups, plus `custom` and host
+    /// tools. None carries a chat-style function body, so a second reader that
+    /// kept only `type: function` left the engine with almost no tools. They all
+    /// reach the engine as declarations under the names the client gave them.
+    func testResponsesNonFunctionToolsAreForwardedNotDropped() throws {
         let server = makeServer()
-        let tolerated: [[String: Any]] = [
+        let declared: [[String: Any]] = [
             ["type": "web_search"],
             ["type": "namespace", "name": "multi_agent_v1", "description": "agents"],
             ["type": "custom", "name": "apply_patch", "format": ["type": "grammar"]],
         ]
 
-        for tool in tolerated {
+        for tool in declared {
             let parsed = try XCTUnwrap(server.parseResponsesParams([
                 "input": "hello",
                 "tools": [tool],
             ]))
-            XCTAssertEqual(parsed.tools?.count, 0)
+            XCTAssertEqual(parsed.tools?.count, 1)
+            let function = parsed.tools?.first?.object?["function"]?.object
+            XCTAssertEqual(
+                function?["name"]?.string,
+                (tool["name"] as? String) ?? "web_search")
         }
     }
 
