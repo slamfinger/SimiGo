@@ -1285,6 +1285,10 @@
       "output": "SimiGo/Protocol/PromptShapeProbe.swift"
     },
     {
+      "path": "SimiGo/Protocol/ResponsesPassthrough.swift",
+      "output": "SimiGo/Protocol/ResponsesPassthrough.swift"
+    },
+    {
       "path": "SimiGo/Protocol/SettlementConsumptionEntry.swift",
       "output": "SimiGo/Protocol/SettlementConsumptionEntry.swift"
     },
@@ -1651,6 +1655,10 @@
     {
       "path": "SimiGoTests/ResponsesManagedContinuationHTTPTests.swift",
       "output": "SimiGoTests/ResponsesManagedContinuationHTTPTests.swift"
+    },
+    {
+      "path": "SimiGoTests/ResponsesPassthroughTests.swift",
+      "output": "SimiGoTests/ResponsesPassthroughTests.swift"
     },
     {
       "path": "SimiGoTests/ResponsesSettlementConsumptionHTTPTests.swift",
