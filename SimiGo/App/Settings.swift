@@ -11,6 +11,7 @@ struct Settings: View {
     @State private var cloudAPIName = "Cloud API"
     @State private var cloudAPIBaseURL = "https://api.openai.com/v1"
     @State private var cloudAPIModel = ""
+    @State private var cloudAPIWire: CloudAPIProfile.Wire = .chat
     /// Engine parameters expand only after a local model is selected; collapse on save.
     @State private var showEngineParams = false
     /// Panel model selection edits only this draft; view/edit/save do not load it.
@@ -678,6 +679,12 @@ struct Settings: View {
                     .textFieldStyle(.roundedBorder)
                 TextField("API Base URL（包含 /v1）", text: $cloudAPIBaseURL)
                     .textFieldStyle(.roundedBorder)
+                Picker("协议", selection: $cloudAPIWire) {
+                    ForEach(CloudAPIProfile.Wire.allCases, id: \.self) { wire in
+                        Text(wire.label).tag(wire)
+                    }
+                }
+                .pickerStyle(.menu)
                 SecureField(
                     cloudAPICredentialSaved ? "已保存 API Key；输入新值可替换" : "API Key",
                     text: $cloudAPIKey)
@@ -1190,6 +1197,7 @@ struct Settings: View {
         cloudAPIName = profile.name
         cloudAPIBaseURL = profile.baseURL
         cloudAPIModel = profile.model
+        cloudAPIWire = profile.wire
         cloudAPIKey = ""
         cloudAPICredentialSaved = (try? CloudAPIKeychainStore.shared.read(
             credentialID: profile.credentialID)) != nil
@@ -1202,6 +1210,7 @@ struct Settings: View {
         cloudAPIName = "Cloud API"
         cloudAPIBaseURL = "https://api.openai.com/v1"
         cloudAPIModel = ""
+        cloudAPIWire = .chat
         cloudAPIKey = ""
         cloudAPICredentialSaved = false
         cloudAPIStatus = ""
@@ -1213,7 +1222,8 @@ struct Settings: View {
             id: cloudAPIProfileID,
             name: cloudAPIName.trimmingCharacters(in: .whitespacesAndNewlines),
             baseURL: cloudAPIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            model: cloudAPIModel.trimmingCharacters(in: .whitespacesAndNewlines))
+            model: cloudAPIModel.trimmingCharacters(in: .whitespacesAndNewlines),
+            wire: cloudAPIWire)
         do {
             try profile.validate()
             let newKey = cloudAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
