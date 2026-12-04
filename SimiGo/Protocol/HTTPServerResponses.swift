@@ -152,6 +152,14 @@ final class ResponsesStateStore: @unchecked Sendable {
 final class ResponsesStreamState: @unchecked Sendable {
     private let lock = NSLock()
 
+    /// Freeform tool names declared by this request; calls to them come back as
+    /// `custom_tool_call` items instead of `function_call`.
+    private let customToolNames: Set<String>
+
+    init(customToolNames: Set<String> = []) {
+        self.customToolNames = customToolNames
+    }
+
     private var sequenceNumber = 0
     private var outputItems: [[String: Any]] = []
 
@@ -254,6 +262,63 @@ final class ResponsesStreamState: @unchecked Sendable {
             let outputIndex = outputItems.count
             let itemId = "fc-\(UUID().uuidString.lowercased())"
 
+            if customToolNames.contains(call.name),
+               let raw = Self.freeformInput(from: call.argumentsJSON) {
+                let inProgress: [String: Any] = [
+                    "id": itemId,
+                    "type": "custom_tool_call",
+                    "status": "in_progress",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "input": ""
+                ]
+
+                outputItems.append(inProgress)
+
+                events.append([
+                    "type": "response.output_item.added",
+                    "sequence_number": nextSequenceLocked(),
+                    "output_index": outputIndex,
+                    "item": inProgress
+                ])
+
+                events.append([
+                    "type": "response.custom_tool_call_input.delta",
+                    "sequence_number": nextSequenceLocked(),
+                    "item_id": itemId,
+                    "output_index": outputIndex,
+                    "delta": raw
+                ])
+
+                events.append([
+                    "type": "response.custom_tool_call_input.done",
+                    "sequence_number": nextSequenceLocked(),
+                    "item_id": itemId,
+                    "output_index": outputIndex,
+                    "input": raw
+                ])
+
+                let doneItem: [String: Any] = [
+                    "id": itemId,
+                    "type": "custom_tool_call",
+                    "status": "completed",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "input": raw
+                ]
+
+                outputItems[outputIndex] = doneItem
+
+                events.append([
+                    "type": "response.output_item.done",
+                    "sequence_number": nextSequenceLocked(),
+                    "output_index": outputIndex,
+                    "item": doneItem
+                ])
+
+                return events
+            }
+
             let inProgress: [String: Any] = [
                 "id": itemId,
                 "type": "function_call",
@@ -308,6 +373,17 @@ final class ResponsesStreamState: @unchecked Sendable {
 
             return events
         }
+    }
+
+    /// The freeform body of a one-string function call. `nil` when the model did
+    /// not use the declared `input` key: the call is then reported as a normal
+    /// `function_call` rather than being lost.
+    static func freeformInput(from argumentsJSON: String) -> String? {
+        guard let data = argumentsJSON.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let input = object["input"] as? String
+        else { return nil }
+        return input
     }
 
     func closeAssistantMessage() -> [[String: Any]] {
@@ -430,6 +506,12 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     let ingress: IngressNormalization?
 
     let tools: [JSONValue]?
+    /// Names the client declared as freeform (`type: "custom"`) tools. Upstream
+    /// chat has no such type, so each is declared as a one-string function and
+    /// the reply is turned back into a `custom_tool_call` item — the shape the
+    /// client declared and can execute. Without this the model receives
+    /// instructions naming a tool that is not in its inventory.
+    let customToolNames: Set<String>
     let config: ModelConfig
 
     let responseId: String
@@ -905,7 +987,8 @@ extension HTTPServer {
         let created = Int(Date().timeIntervalSince1970)
         let output = buildResponsesOutput(
             content: result.content,
-            calls: result.toolCalls)
+            calls: result.toolCalls,
+            customToolNames: parsed.customToolNames)
         var response = makeResponseObject(
             responseId: parsed.responseId,
             created: created,
@@ -1633,7 +1716,8 @@ extension HTTPServer {
             let output =
                 buildResponsesOutput(
                     content: content,
-                    calls: calls
+                    calls: calls,
+                    customToolNames: parsed.customToolNames
                 )
 
             var response =
@@ -1996,7 +2080,7 @@ extension HTTPServer {
             Int(Date().timeIntervalSince1970)
 
         let streamState =
-            ResponsesStreamState()
+            ResponsesStreamState(customToolNames: parsed.customToolNames)
 
         let toolCalls =
             Locked<[ParsedToolCall]>([])
@@ -2915,9 +2999,12 @@ extension HTTPServer {
             return nil
         }
 
+        var customToolNames: Set<String> = []
         let tools: [JSONValue]?
         if json.keys.contains("tools"), !(json["tools"] is NSNull) {
-            guard let parsedTools = parseResponsesTools(json) else {
+            guard let parsedTools = parseResponsesTools(
+                json, customToolNames: &customToolNames)
+            else {
                 return nil
             }
             tools = parsedTools
@@ -3089,6 +3176,7 @@ extension HTTPServer {
             canonicalMessages: canonicalMessages,
             ingress: ingress,
             tools: tools,
+            customToolNames: customToolNames,
             config: config,
             responseId: responseId,
             preambleMessages: effectivePreamble,
@@ -3143,8 +3231,41 @@ extension HTTPServer {
         }
     }
 
+    /// One freeform (`type: "custom"`) declaration as a chat function tool.
+    ///
+    /// Chat has no freeform type; a single required `input` string is its exact
+    /// equivalent, and the reply is rebuilt as `custom_tool_call` by
+    /// `ResponsesStreamState`. `nil` means the declaration has no usable name.
+    static func freeformFunctionTool(
+        _ tool: [String: Any]
+    ) -> (name: String, body: [String: Any])? {
+        guard
+            let name = tool["name"] as? String,
+            !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            return nil
+        }
+        let hint = (tool["description"] as? String) ?? ""
+        let freeformNote = "Pass the complete freeform input as `input`."
+        return (name, [
+            "name": name,
+            "description": hint.isEmpty ? freeformNote : hint + "\n\n" + freeformNote,
+            "parameters": [
+                "type": "object",
+                "properties": [
+                    "input": [
+                        "type": "string",
+                        "description": "Complete freeform input, verbatim."
+                    ]
+                ],
+                "required": ["input"]
+            ]
+        ])
+    }
+
     func parseResponsesTools(
-        _ json: [String: Any]
+        _ json: [String: Any],
+        customToolNames: inout Set<String>
     ) -> [JSONValue]? {
 
         guard
@@ -3166,6 +3287,24 @@ extension HTTPServer {
                 toolType = value
             } else {
                 toolType = "function"
+            }
+            // Freeform tools (`type: "custom"`, e.g. codex's `apply_patch`) carry
+            // a syntax hint instead of a JSON schema, but they are still callable:
+            // one string in, one string out. Declaring them as a single-`input`
+            // function keeps the editing tool the client's own instructions name,
+            // and `appendToolCall` returns the reply as `custom_tool_call` so the
+            // client executes the freeform shape it declared. Dropping them left
+            // the model narrating edits it had no tool to make.
+            if toolType == "custom" {
+                guard let freeform = Self.freeformFunctionTool(tool) else {
+                    return nil
+                }
+                customToolNames.insert(freeform.name)
+                mapped.append([
+                    "type": "function",
+                    "function": freeform.body
+                ])
+                continue
             }
             // A non-function tool (codex's `namespace:<mcp>` groups, `web_search`)
             // has no chat-style counterpart. Dropping it narrows what the
@@ -3976,7 +4115,8 @@ extension HTTPServer {
 
     func buildResponsesOutput(
         content: String,
-        calls: [ParsedToolCall]
+        calls: [ParsedToolCall],
+        customToolNames: Set<String> = []
     ) -> [[String: Any]] {
 
         var items:
@@ -3999,6 +4139,20 @@ extension HTTPServer {
         }
 
         for call in calls {
+
+            if customToolNames.contains(call.name),
+               let raw = ResponsesStreamState.freeformInput(from: call.argumentsJSON) {
+                items.append([
+                    "id":
+                        "fc-\(UUID().uuidString.lowercased())",
+                    "type": "custom_tool_call",
+                    "status": "completed",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "input": raw
+                ])
+                continue
+            }
 
             items.append([
                 "id":
