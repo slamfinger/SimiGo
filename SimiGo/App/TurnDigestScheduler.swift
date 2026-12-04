@@ -722,7 +722,9 @@ enum TurnDigestScheduler {
         let record = try db.recordTurnDigest(
             sessionID: sessionID, turnIndex: turnIndex,
             digest: digest, keywords: keywords.joined(separator: " "),
-            model: model, lane: lane, sourceRoute: route,
+            // Diagnostic field: name the model that answered, not the summarizer
+            // default. `model` stays as the fallback for rows with no known route.
+            model: route ?? model, lane: lane, sourceRoute: route,
             requestSpaceAssignment: true,
             expectedQuestionSHA256: expectedQuestionSHA256,
             expectedAnswerSHA256: expectedAnswerSHA256,
