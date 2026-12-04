@@ -2228,7 +2228,8 @@ public final class HTTPServer: @unchecked Sendable {
              // Model selection is inference but tears down others' execution state,
              // so it skips open: plaintext loopback passes (P-INFERENCE), TLS must prove.
              ("POST", "/v1/simigo/models/load"),
-             ("POST", "/v1/responses"):
+             ("POST", "/v1/responses"),
+             ("POST", "/v1/messages"):
             return .protected(permission: .inference)
         case ("POST", "/v1/branches/fork"),
              ("POST", "/v1/branches/delete"),

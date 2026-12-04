@@ -9,11 +9,25 @@ import Foundation
 /// decoded into an internal shape and re-encoded as Chat Completions first; every
 /// re-encode is a place to lose a field (custom tools, advisory parameters).
 enum ResponsesPassthrough {
+    /// Which SSE vocabulary the relay reads for its ledger. The bytes are always
+    /// forwarded unchanged; the dialect only decides how a text delta and a tool
+    /// call are recognised.
+    enum Dialect: Sendable {
+        case responses
+        case anthropic
+    }
+
     struct Summary: Sendable {
         var text = ""
         var toolCalls: [ParsedToolCall] = []
         var finished = false
         var incompleteReason: String?
+        /// Set when the upstream reported an in-stream error event.
+        var errorMessage: String?
+
+        // Anthropic tool_use blocks arrive as an id/name header followed by
+        // partial JSON deltas, so they are assembled here until block_stop.
+        fileprivate var pendingTools: [Int: (id: String, name: String, json: String)] = [:]
     }
 
     enum Failure: Error, Equatable {
@@ -26,6 +40,7 @@ enum ResponsesPassthrough {
     static func relay(
         request: URLRequest,
         session: URLSession = .shared,
+        dialect: Dialect = .responses,
         forward: @escaping @Sendable (Data) -> Void,
         onTextDelta: @escaping @Sendable (String) -> Void = { _ in },
         onToolCall: @escaping @Sendable (ParsedToolCall) -> Void = { _ in }
@@ -41,19 +56,25 @@ enum ResponsesPassthrough {
             line.append(byte)
             guard byte == 0x0A else { continue }
             forward(line)
-            consume(line: line, into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
+            consume(
+                line: line, dialect: dialect,
+                into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
             line.removeAll(keepingCapacity: true)
         }
         // A stream that ends without its trailing newline still has one last line.
         if !line.isEmpty {
             forward(line)
-            consume(line: line, into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
+            consume(
+                line: line, dialect: dialect,
+                into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
         }
+        flushPendingTools(into: &summary, onToolCall: onToolCall)
         return summary
     }
 
     private static func consume(
         line: Data,
+        dialect: Dialect,
         into summary: inout Summary,
         onTextDelta: @Sendable (String) -> Void,
         onToolCall: @Sendable (ParsedToolCall) -> Void
@@ -69,6 +90,13 @@ enum ResponsesPassthrough {
               let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = event["type"] as? String
         else { return }
+
+        if dialect == .anthropic {
+            consumeAnthropic(
+                type: type, event: event,
+                into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
+            return
+        }
 
         switch type {
         case "response.output_text.delta":
@@ -95,6 +123,123 @@ enum ResponsesPassthrough {
         default:
             break
         }
+    }
+
+    /// Anthropic Messages events: text is a delta, a tool call is a header plus
+    /// partial-JSON deltas, and `message_stop` is the only terminal signal.
+    private static func consumeAnthropic(
+        type: String,
+        event: [String: Any],
+        into summary: inout Summary,
+        onTextDelta: @Sendable (String) -> Void,
+        onToolCall: @Sendable (ParsedToolCall) -> Void
+    ) {
+        switch type {
+        case "content_block_start":
+            guard let index = event["index"] as? Int,
+                  let block = event["content_block"] as? [String: Any],
+                  block["type"] as? String == "tool_use",
+                  let id = block["id"] as? String,
+                  let name = block["name"] as? String
+            else { return }
+            summary.pendingTools[index] = (id, name, "")
+
+        case "content_block_delta":
+            guard let index = event["index"] as? Int,
+                  let delta = event["delta"] as? [String: Any],
+                  let deltaType = delta["type"] as? String
+            else { return }
+            switch deltaType {
+            case "text_delta":
+                guard let text = delta["text"] as? String, !text.isEmpty else { return }
+                summary.text += text
+                onTextDelta(text)
+            case "input_json_delta":
+                guard let partial = delta["partial_json"] as? String,
+                      var pending = summary.pendingTools[index]
+                else { return }
+                pending.json += partial
+                summary.pendingTools[index] = pending
+            default:
+                break
+            }
+
+        case "content_block_stop":
+            guard let index = event["index"] as? Int,
+                  let pending = summary.pendingTools.removeValue(forKey: index)
+            else { return }
+            let call = anthropicToolCall(id: pending.id, name: pending.name, json: pending.json)
+            summary.toolCalls.append(call)
+            onToolCall(call)
+
+        case "message_delta":
+            if let delta = event["delta"] as? [String: Any],
+               delta["stop_reason"] is String {
+                summary.finished = true
+            }
+
+        case "message_stop":
+            summary.finished = true
+
+        case "error":
+            summary.errorMessage =
+                (event["error"] as? [String: Any])?["message"] as? String
+
+        default:
+            break
+        }
+    }
+
+    /// A block whose stop event never arrived still names a call the model made;
+    /// dropping it would settle a turn with fewer tools than it produced.
+    private static func flushPendingTools(
+        into summary: inout Summary,
+        onToolCall: @Sendable (ParsedToolCall) -> Void
+    ) {
+        for index in summary.pendingTools.keys.sorted() {
+            guard let pending = summary.pendingTools[index] else { continue }
+            let call = anthropicToolCall(id: pending.id, name: pending.name, json: pending.json)
+            summary.toolCalls.append(call)
+            onToolCall(call)
+        }
+        summary.pendingTools.removeAll()
+    }
+
+    private static func anthropicToolCall(id: String, name: String, json: String) -> ParsedToolCall {
+        let arguments =
+            (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+        return ParsedToolCall(
+            id: id, name: name,
+            arguments: (arguments ?? [:]).mapValues(JSONValue.any))
+    }
+
+    /// Non-streaming Anthropic body: the whole message is already JSON, so the
+    /// same ledger facts are read from `content` instead of from events.
+    static func summarizeAnthropicBody(_ data: Data) -> Summary {
+        var summary = Summary()
+        guard let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return summary }
+        if let content = message["content"] as? [[String: Any]] {
+            for block in content {
+                switch block["type"] as? String {
+                case "text":
+                    summary.text += block["text"] as? String ?? ""
+                case "tool_use":
+                    guard let id = block["id"] as? String,
+                          let name = block["name"] as? String
+                    else { continue }
+                    let json = (try? JSONSerialization.data(
+                        withJSONObject: block["input"] ?? [:])) ?? Data("{}".utf8)
+                    summary.toolCalls.append(anthropicToolCall(
+                        id: id, name: name,
+                        json: String(decoding: json, as: UTF8.self)))
+                default:
+                    break
+                }
+            }
+        }
+        summary.finished = (message["stop_reason"] as? String) != nil
+        return summary
     }
 
     /// Both shapes share one ledger row: a freeform tool carries `input` text, a

@@ -1107,7 +1107,9 @@ extension HTTPServer {
             "agent": [
                 "state": "server_managed",
                 "model_catalog": "/v1/models",
-                "request_paths": ["/v1/chat/completions", "/v1/responses"],
+                "request_paths": [
+                    "/v1/chat/completions", "/v1/responses", "/v1/messages",
+                ],
                 "model_selector": "model",
                 // Local models are picked the same way cloud ones are — by id
                 // from /v1/models — but a local pick is a switch, and a switch
@@ -1196,6 +1198,12 @@ extension HTTPServer {
                     "path": "/v1/responses",
                     "managed": true,
                     "identifiers": ["session_id", "thread_id", "previous_response_id"],
+                    "fallback": "message_prefix_digest",
+                ] as [String: Any],
+                [
+                    "path": "/v1/messages",
+                    "managed": true,
+                    "identifiers": ["session_id", "conversation_id"],
                     "fallback": "message_prefix_digest",
                 ] as [String: Any],
                 [
@@ -1745,6 +1753,19 @@ extension HTTPServer {
                     context: context
                 )
             }
+
+        case ("POST", "/v1/messages"):
+
+            let json =
+                try decodeJSONObject(
+                    request.body
+                )
+
+            await handleAnthropicMessages(
+                json,
+                headers: request.headers,
+                context: context
+            )
 
         default:
             sendError(

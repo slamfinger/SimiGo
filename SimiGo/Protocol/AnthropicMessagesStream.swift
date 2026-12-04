@@ -1,0 +1,187 @@
+import Foundation
+
+/// Writes one local answer back in the Anthropic Messages SSE vocabulary.
+///
+/// The engine produces chat-shaped deltas (text now, a complete tool call when it
+/// decides to call one). Anthropic wants numbered content blocks: a text block is
+/// opened on the first delta and closed before a tool block, and every tool block
+/// carries its whole JSON input as one `input_json_delta`. This type owns only that
+/// ordering; it does not generate, settle or touch the connection.
+nonisolated struct AnthropicStreamEncoder {
+    let modelID: String
+    let messageID: String
+
+    private var started = false
+    private var nextIndex = 0
+    private var openBlock: OpenBlock?
+    private(set) var hadToolCall = false
+
+    private enum OpenBlock {
+        case text(Int)
+    }
+
+    init(modelID: String, messageID: String) {
+        self.modelID = modelID
+        self.messageID = messageID
+    }
+
+    mutating func start(inputTokens: Int = 0) -> Data {
+        guard !started else { return Data() }
+        started = true
+        return anthropicFrame("message_start", [
+            "type": "message_start",
+            "message": [
+                "id": messageID,
+                "type": "message",
+                "role": "assistant",
+                "model": modelID,
+                "content": [],
+                "stop_reason": NSNull(),
+                "stop_sequence": NSNull(),
+                "usage": ["input_tokens": inputTokens, "output_tokens": 0],
+            ],
+        ])
+    }
+
+    mutating func text(_ delta: String) -> Data {
+        guard !delta.isEmpty else { return Data() }
+        var out = openingIfNeeded()
+        if openBlock == nil {
+            let index = nextIndex
+            nextIndex += 1
+            openBlock = .text(index)
+            out.append(anthropicFrame("content_block_start", [
+                "type": "content_block_start",
+                "index": index,
+                "content_block": ["type": "text", "text": ""],
+            ]))
+        }
+        guard case .text(let index)? = openBlock else { return out }
+        out.append(anthropicFrame("content_block_delta", [
+            "type": "content_block_delta",
+            "index": index,
+            "delta": ["type": "text_delta", "text": delta],
+        ]))
+        return out
+    }
+
+    mutating func toolCall(_ call: ParsedToolCall) -> Data {
+        var out = openingIfNeeded()
+        out.append(closeOpenBlock())
+        let index = nextIndex
+        nextIndex += 1
+        out.append(anthropicFrame("content_block_start", [
+            "type": "content_block_start",
+            "index": index,
+            "content_block": [
+                "type": "tool_use",
+                "id": call.id,
+                "name": call.name,
+                "input": [:],
+            ],
+        ]))
+        out.append(anthropicFrame("content_block_delta", [
+            "type": "content_block_delta",
+            "index": index,
+            "delta": ["type": "input_json_delta", "partial_json": call.argumentsJSON],
+        ]))
+        out.append(anthropicFrame("content_block_stop", [
+            "type": "content_block_stop",
+            "index": index,
+        ]))
+        hadToolCall = true
+        return out
+    }
+
+    mutating func finish(stopReason: String?, outputTokens: Int) -> Data {
+        var out = openingIfNeeded()
+        out.append(closeOpenBlock())
+        out.append(anthropicFrame("message_delta", [
+            "type": "message_delta",
+            "delta": [
+                "stop_reason": stopReason ?? (hadToolCall ? "tool_use" : "end_turn"),
+                "stop_sequence": NSNull(),
+            ],
+            "usage": ["output_tokens": outputTokens],
+        ]))
+        out.append(anthropicFrame("message_stop", ["type": "message_stop"]))
+        return out
+    }
+
+    /// A watchdog that counts event silence needs a real protocol event.
+    static func pingEvent() -> Data {
+        anthropicFrame("ping", ["type": "ping"])
+    }
+
+    static func errorEvent(_ type: String, _ message: String) -> Data {
+        anthropicFrame("error", [
+            "type": "error",
+            "error": ["type": type, "message": message],
+        ])
+    }
+
+    private mutating func openingIfNeeded() -> Data {
+        started ? Data() : start()
+    }
+
+    private mutating func closeOpenBlock() -> Data {
+        guard case .text(let index)? = openBlock else { return Data() }
+        openBlock = nil
+        return anthropicFrame("content_block_stop", [
+            "type": "content_block_stop",
+            "index": index,
+        ])
+    }
+
+}
+
+private func anthropicFrame(_ type: String, _ object: [String: Any]) -> Data {
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else {
+        return Data()
+    }
+    var out = Data("event: \(type)\ndata: ".utf8)
+    out.append(data)
+    out.append(contentsOf: "\n\n".utf8)
+    return out
+}
+
+/// The non-streaming counterpart: one message object built from the same facts.
+nonisolated enum AnthropicMessageBody {
+    static func message(
+        modelID: String,
+        messageID: String,
+        text: String,
+        toolCalls: [ParsedToolCall],
+        promptTokens: Int?,
+        outputTokens: Int?
+    ) -> [String: Any] {
+        var content: [[String: Any]] = []
+        if !text.isEmpty {
+            content.append(["type": "text", "text": text])
+        }
+        for call in toolCalls {
+            let input =
+                (try? JSONSerialization.jsonObject(
+                    with: Data(call.argumentsJSON.utf8))) ?? [:]
+            content.append([
+                "type": "tool_use",
+                "id": call.id,
+                "name": call.name,
+                "input": input,
+            ])
+        }
+        return [
+            "id": messageID,
+            "type": "message",
+            "role": "assistant",
+            "model": modelID,
+            "content": content,
+            "stop_reason": toolCalls.isEmpty ? "end_turn" : "tool_use",
+            "stop_sequence": NSNull(),
+            "usage": [
+                "input_tokens": promptTokens ?? 0,
+                "output_tokens": outputTokens ?? 0,
+            ],
+        ]
+    }
+}

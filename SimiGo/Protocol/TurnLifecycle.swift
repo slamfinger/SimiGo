@@ -39,6 +39,45 @@ extension HTTPServer {
         context: ConnectionContext,
         body: (TurnSink) async -> TurnOutcome
     ) async {
+        await withHostTurn(
+            json: json,
+            headers: headers,
+            modelID: parsed.config.requestedModelID ?? modelId,
+            agentId: parsed.agentId,
+            sessionId: parsed.sessionId,
+            logicalBranchId: parsed.logicalBranchId,
+            messages: parsed.canonicalMessages,
+            currentInput: parsed.currentInputMessages,
+            tools: parsed.tools,
+            toolChoice: parsed.config.toolChoice,
+            toolContinuation: Self.isToolContinuation(parsed),
+            informationScope: responsesInformationScope(
+                parsed: parsed, json: json, headers: headers),
+            endpoint: endpoint,
+            context: context,
+            body: body)
+    }
+
+    /// The same host half, addressed by what the turn is rather than by which
+    /// wire parsed it. A wire adapter supplies messages and tools; admission,
+    /// identity, IS preparation and settlement stay here.
+    func withHostTurn(
+        json: [String: Any],
+        headers: [String: String],
+        modelID: String?,
+        agentId: String?,
+        sessionId: String?,
+        logicalBranchId: String?,
+        messages: [JSONValue],
+        currentInput: [JSONValue],
+        tools: [JSONValue]?,
+        toolChoice: ToolChoiceSelection?,
+        toolContinuation: Bool,
+        informationScope: String?,
+        endpoint: String,
+        context: ConnectionContext,
+        body: (TurnSink) async -> TurnOutcome
+    ) async {
         var pendingTurn: HTTPServer.InformationTurn?
         var outcome = TurnOutcome.failed("not_started")
         defer {
@@ -50,7 +89,7 @@ extension HTTPServer {
         guard let ticket = await acquireGenerationAdmission(
             for: context,
             endpoint: endpoint,
-            modelID: parsed.config.requestedModelID ?? modelId
+            modelID: modelID ?? modelId
         ) else {
             outcome = .failed("concurrency_rejected")
             return
@@ -62,9 +101,9 @@ extension HTTPServer {
             return
         }
         context.setIdentity(
-            agentId: parsed.agentId,
-            sessionId: parsed.sessionId,
-            logicalBranchId: parsed.logicalBranchId,
+            agentId: agentId,
+            sessionId: sessionId,
+            logicalBranchId: logicalBranchId,
             clientRequestId: resolveClientRequestId(from: json, headers: headers))
         await context.registerLifecycle()
 
@@ -72,16 +111,15 @@ extension HTTPServer {
             let information = try prepareInformationTurn(
                 json: json,
                 headers: headers,
-                agentId: parsed.agentId,
-                messages: parsed.canonicalMessages,
-                sessionID: responsesInformationScope(
-                    parsed: parsed, json: json, headers: headers),
-                queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                    ?? Self.lastUserText(parsed.canonicalMessages),
+                agentId: agentId,
+                messages: messages,
+                sessionID: informationScope,
+                queryOverride: Self.lastUserText(currentInput)
+                    ?? Self.lastUserText(messages),
                 clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                toolChoice: parsed.config.toolChoice,
-                tools: parsed.tools,
-                toolContinuation: Self.isToolContinuation(parsed))
+                toolChoice: toolChoice,
+                tools: tools,
+                toolContinuation: toolContinuation)
             pendingTurn = information.turn
         } catch {
             let failure = Self.clientFacingFailure(error)
