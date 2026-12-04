@@ -13,6 +13,22 @@ final class PathsTests: XCTestCase {
         XCTAssertTrue(derived.path.hasSuffix("/.simigo"))
     }
 
+    /// A test host must not resolve to the real user state: XCTest without an
+    /// explicit SIMIGO_HOME gets a per-process temp root, and SIMIGO_HOME still
+    /// wins when both are present.
+    func testXCTestWithoutOverrideGetsTemporaryRoot() {
+        let testHost = ManagedPaths.managedRoot(
+            env: ["XCTestConfigurationFilePath": "/tmp/x.xctestconfiguration"])
+        XCTAssertTrue(testHost.path.contains("simigo-xctest-"), testHost.path)
+        XCTAssertFalse(testHost.path.hasSuffix("/.simigo"), testHost.path)
+
+        let both = ManagedPaths.managedRoot(env: [
+            "XCTestConfigurationFilePath": "/tmp/x.xctestconfiguration",
+            "SIMIGO_HOME": "/tmp/simigo-explicit-root",
+        ])
+        XCTAssertEqual(both.path, "/tmp/simigo-explicit-root")
+    }
+
     func testNoWorkOrModelsUnderManagedRoot() {
         XCTAssertTrue(ManagedPaths.forbiddenSubdirectories.isSuperset(of: ["work", "models"]))
         for url in ManagedPaths.creatableSubdirectories {

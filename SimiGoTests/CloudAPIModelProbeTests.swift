@@ -54,6 +54,32 @@ final class CloudAPIModelProbeTests: XCTestCase {
         ])
     }
 
+    /// A reported window must win over the 200K declaration, otherwise
+    /// occupancy is scored against the wrong number. Unreported cloud models
+    /// keep the declaration; local models get nothing we did not observe.
+    func testReportedWindowOverridesDeclaredValue() {
+        let data = Data(#"{"data":[{"id":"window-probe-model","context_window":1048576}]}"#.utf8)
+        _ = OpenAICompatibleClient.parseModels(data)
+
+        XCTAssertEqual(ModelContextWindow.tokens(for: "window-probe-model"), 1_048_576)
+        XCTAssertEqual(
+            ModelContextWindow.tokens(for: "window-probe-unreported"),
+            ModelContextWindow.cloudDeclared)
+        XCTAssertNil(ModelContextWindow.tokens(for: "mlx-community/window-probe-local"))
+    }
+
+    /// Same id, different reports: the lookup cannot tell which profile spoke,
+    /// so the smaller window wins and the reading can only overstate occupancy.
+    func testSmallestReportedWindowWinsForTheSameID() {
+        _ = OpenAICompatibleClient.parseModels(
+            Data(#"{"data":[{"id":"window-probe-collide","context_window":500000}]}"#.utf8))
+        XCTAssertEqual(ModelContextWindow.tokens(for: "window-probe-collide"), 500_000)
+
+        _ = OpenAICompatibleClient.parseModels(
+            Data(#"{"data":[{"id":"window-probe-collide","context_window":1000000}]}"#.utf8))
+        XCTAssertEqual(ModelContextWindow.tokens(for: "window-probe-collide"), 500_000)
+    }
+
     func testModelEntryCarriesContextWindowOnlyWhenTheProviderReportedIt() throws {
         let profile = CloudAPIProfile(
             name: "Provider A",

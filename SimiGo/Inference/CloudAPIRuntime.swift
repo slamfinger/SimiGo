@@ -258,6 +258,10 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
                   !trimmedID.isEmpty,
                   seen.insert(trimmedID).inserted
             else { continue }
+            // Keep the reported window: occupancy must be measured against the
+            // provider's own number, or a 1M-context model is scored against
+            // 200K and reads as 5x over budget.
+            ModelContextWindow.record(modelID: trimmedID, contextWindow: contextWindow)
             models.append(ProbedCloudModel(
                 id: trimmedID,
                 displayName: displayName?
