@@ -11,6 +11,7 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
+    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)?
 
     private final class Stub: URLProtocol {
         nonisolated(unsafe) static var hits = 0
@@ -62,10 +63,15 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
         TurnDigestScheduler.resetQueueForTesting()
         Stub.hits = 0
         setenv("SIMIGO_DIGEST_MECHANICAL", "1", 1)
+        // The topic queue calls a model by design; stubbing it keeps this test's
+        // hit counter about the digest job alone.
+        previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
+        TurnDigestScheduler.processTopicSemantics = { _ in false }
     }
 
     override func tearDown() async throws {
         let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
         guard drained else {
             XCTFail("digest drain must finish before SIMIGO_HOME is restored")
             throw NSError(
@@ -73,6 +79,9 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
                 userInfo: [NSLocalizedDescriptionKey: "digest drain timed out; cleanup parked"])
         }
         XCTAssertTrue(TurnDigestScheduler.resetQueueForTesting())
+        if let previousTopicSemantics {
+            TurnDigestScheduler.processTopicSemantics = previousTopicSemantics
+        }
         TurnDigestScheduler.idleQuietPeriodForTesting = previousIdleQuietPeriod
         TurnDigestScheduler.admissionLivenessForTesting = previousAdmissionLivenessForTesting
         TurnDigestScheduler.completeSession = previousSession
@@ -122,7 +131,13 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
             answer: "摘要一律零模型调用，机械产出确定性与关键词一并落库。")
         let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
         XCTAssertTrue(drained, "drain 必须自行排空（不等模型）")
+        // The digest job itself must not call the model. Topic semantics is a
+        // separate queue that may call one later, so the handoff is asserted
+        // instead of the total hit count.
         XCTAssertEqual(Stub.hits, 0, "摘要不得发起任何模型调用")
+        XCTAssertGreaterThanOrEqual(
+            TurnDigestScheduler.topicHandoffsForTesting, 1,
+            "话题语义必须移交给独立队列，不能留在摘要作业里")
         let db = try openDatabase()
         defer { db.close() }
         let record = try db.turnDigest(sessionID: session, turnIndex: 1)

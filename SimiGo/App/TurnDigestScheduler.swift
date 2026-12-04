@@ -206,12 +206,22 @@ enum TurnDigestScheduler {
     /// Queued work is not persisted; `replayPendingDigestsAtLaunch` rebuilds it.
     @discardableResult
     static func resetQueueForTesting() -> Bool {
-        state.sync {
+        let ok = state.sync {
             guard !working, activeKey == nil else { return false }
             pending = []; queued = []; pendingBytes = 0
             attempts = [:]; deferredKeys = []; transientFailure = nil
             return true
         }
+        guard ok else { return false }
+        // The answer is digest-queue ownership, which is what this hook has always
+        // meant. Topic semantics has its own worker; a caller that must not race it
+        // waits for it (`waitForTopicsToBecomeIdleForTesting`) instead of reading a
+        // second queue's state out of this one's answer.
+        if !resetTopicQueueForTesting() {
+            RuntimeTraceLogger.shared.trace(
+                "[topics] reset: a topic pass is still in flight, queue kept")
+        }
+        return true
     }
 
     /// A due backoff needs a wake-up: launch and the next digest write alone leave an
@@ -412,13 +422,11 @@ enum TurnDigestScheduler {
                 try write(job, (digest: digest, keywords: base.keywords),
                           lane: "mechanical")
 
-                do {
-                    _ = try await processTopicSemantics(job.sessionID)
-                } catch {
-                    Service.log(
-                        "[topics] \(job.key) 话题语义未落库，保留持久缺口：\(error)",
-                        level: .warning)
-                }
+                // Topic semantics runs on its own queue, not inside this job: the
+                // digest contract is "mechanical, zero model calls", and an await
+                // here made the whole digest job pay one. The handoff is a durable
+                // ledger row, so a lost handoff is a later pass, not a lost turn.
+                requestTopicSemantics(sessionID: job.sessionID)
 
                 finish(job)
                 Service.log("[digest] 完成 \(job.key)（mechanical，"
@@ -583,6 +591,112 @@ enum TurnDigestScheduler {
 
     static var processTopicSemantics: @Sendable (String) async throws -> Bool = { sessionID in
         try await TopicSemanticCoordinator.processNext(sessionID: sessionID)
+    }
+
+    // MARK: - Topic semantics queue
+    //
+    // Separate from the digest queue on purpose. A digest job is mechanical and must
+    // make zero model calls; topic semantics asks a model which topic a turn belongs
+    // to. Running the two in one job made "zero model calls" false and let a slow
+    // model round delay the digest write. This queue drains only while inference is
+    // idle, so it never takes the engine from a human's turn.
+
+    private static let topicState = DispatchQueue(label: "simigo.topic-semantics")
+    private static var topicPending: [String] = []
+    private static var topicQueued = Set<String>()
+    private static var topicWorking = false
+    /// Test-only: counts handoffs so a test can assert the digest job did not await.
+    static var topicHandoffsForTesting = 0
+
+    /// Hand one session to the topic queue. Never blocks, never throws: the durable
+    /// ledger (`turnsNeedingTopicSemantics`) is the source of truth, so a dropped
+    /// handoff costs a later pass, not a lost turn.
+    static func requestTopicSemantics(sessionID: String) {
+        let start: Bool = topicState.sync {
+            topicHandoffsForTesting += 1
+            guard topicQueued.insert(sessionID).inserted else { return false }
+            topicPending.append(sessionID)
+            if topicWorking { return false }
+            topicWorking = true
+            return true
+        }
+        if start { Task.detached(priority: .utility) { await drainTopics() } }
+    }
+
+    private static func drainTopics() async {
+        while true {
+            let next: String? = topicState.sync {
+                guard !topicPending.isEmpty else {
+                    topicWorking = false
+                    return nil
+                }
+                return topicPending.removeFirst()
+            }
+            guard let sessionID = next else { return }
+            // Idle-only, and never parked. A worker that waits inside a busy stretch
+            // is "live" to every observer for the whole wait while doing nothing —
+            // teardown then cannot tell a stalled queue from a working one — and the
+            // pass it never starts is a pass the durable ledger re-issues. Requeue,
+            // free the worker, and probe again shortly.
+            guard isInferenceIdle() else {
+                topicState.sync {
+                    topicPending.append(sessionID)
+                    topicWorking = false
+                }
+                scheduleTopicRetry()
+                return
+            }
+            do {
+                _ = try await processTopicSemantics(sessionID)
+            } catch {
+                Service.log("[topics] \(sessionID) 话题语义未落库，保留持久缺口：\(error)",
+                            level: .warning)
+            }
+            topicState.sync { topicQueued.remove(sessionID) }
+        }
+    }
+
+    /// One non-blocking probe: is the engine free right now?
+    private static func isInferenceIdle() -> Bool {
+        let live = admissionLiveness()
+        return live.active == 0 && live.waiting == 0
+            && !RuntimeStateReporter.shared.isLocalInferenceBusy
+    }
+
+    /// Re-enter the queue after a short delay. Detached and unowned: the durable
+    /// ledger decides whether a pass is still owed, so a retry that finds nothing
+    /// queued exits at once instead of holding ownership.
+    private static func scheduleTopicRetry() {
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: topicRetryDelayNanos)
+            let start: Bool = topicState.sync {
+                guard !topicWorking, !topicPending.isEmpty else { return false }
+                topicWorking = true
+                return true
+            }
+            if start { await drainTopics() }
+        }
+    }
+
+    private static let topicRetryDelayNanos: UInt64 = 1_000_000_000
+
+    /// Tests swap SIMIGO_HOME and must not race a live topic worker.
+    static func waitForTopicsToBecomeIdleForTesting(timeout: TimeInterval = 15) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let idle: Bool = topicState.sync { !topicWorking && topicPending.isEmpty }
+            if idle { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return topicState.sync { !topicWorking && topicPending.isEmpty }
+    }
+
+    static func resetTopicQueueForTesting() -> Bool {
+        topicState.sync {
+            guard !topicWorking else { return false }
+            topicPending = []; topicQueued = []; topicHandoffsForTesting = 0
+            return true
+        }
     }
 
     /// Persist one round's summary, then decide ownership; tests share this code.

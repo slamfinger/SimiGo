@@ -184,6 +184,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         TurnDigestScheduler.admissionLivenessForTesting = nil
         DigestStubURLProtocol.responder = { _ in (503, "digest-stub-teardown-guard") }
         let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        // Digest handoff moved topic semantics onto its own queue (2026-12-04). A
+        // pass still in flight would write into the next test's SIMIGO_HOME.
+        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
         guard drained else {
             XCTFail("digest drain must release its worker ownership")
             throw NSError(
