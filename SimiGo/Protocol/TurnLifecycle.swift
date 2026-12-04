@@ -88,7 +88,13 @@ extension HTTPServer {
             sendError(
                 failure.message, status: failure.status,
                 on: context.connection, context: context)
-            outcome = .failed("information_preparation_error: \(error.localizedDescription)")
+            // The bridge to NSError drops the associated values, so the failure line
+            // would read "DatabaseError error 2" and name neither the statement nor
+            // the result code. Keep the payload.
+            outcome = .failed(
+                "information_preparation_error: "
+                    + ((error as? ESISDatabase.DatabaseError)?.diagnostic
+                        ?? error.localizedDescription))
             return
         }
 
