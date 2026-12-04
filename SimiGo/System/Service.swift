@@ -632,9 +632,6 @@ public final class Service: ObservableObject {
     /// Local model switch swaps only backend; listener and connection table persist.
     private var hostRuntime: InformationSpaceRuntime?
     private let cloudAPIRoutes = CloudAPIRouteRegistry()
-    private var healthTask: Task<Void, Never>?
-    /// Invalidates delayed restart work as soon as a health loop is cancelled or replaced.
-    private var healthTaskGeneration = UUID()
     private var backendKind: ModelKind?
     private var isStarting = false
     private var isRestarting = false
@@ -1300,7 +1297,8 @@ public final class Service: ObservableObject {
         status = cloudAPIRoutes.modelEntries.isEmpty
             ? "● 运行中 (信息空间服务)"
             : "● 运行中 (信息空间 + Cloud API)"
-        startHealthCheck()
+        // No local engine behind the gateway: the probe would read a nil
+        // runtime, fail, and restart the listener every 10 s.
         await refreshModelChoices()
         // Failed incremental attribution retries persist across restarts.
         TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
@@ -1442,7 +1440,6 @@ public final class Service: ObservableObject {
                 Self.log("🧩 llama.cpp 性能配置: parallel=\(slots) | ngl=\(ngl) | specNMax=\(specNMax) | flash-attn=\(flashAttn)")
             }
 
-            startHealthCheck()
         } catch {
             Self.log("❌ 启动失败: \(error.localizedDescription)", level: .error)
             status = "❌ \(error.localizedDescription)"
@@ -1510,7 +1507,6 @@ public final class Service: ObservableObject {
     /// Stop the current listener (model or host) without automatic fallback: takeover,
     /// restart, network switch and quit use it; only an explicit model stop falls back.
     public func stop() async {
-        stopHealthCheck()
 
         // Record whether a live entity exists before zeroing it: a second stop (after
         // `stopModelService`) must not log "service stopped" again — no-op noise.
@@ -1616,218 +1612,6 @@ public final class Service: ObservableObject {
         }
     }
 
-    // MARK: Slot State
 
-    /// Slot activity is read from the current runtime's own engine port, not
-    /// from the product listener. Non-GGUF runtimes answer `unknown`.
-    private func slotActivity(for runtime: Runtime?) async -> SlotActivity {
-        await SlotActivityResolver.activity(for: runtime)
-    }
 
-    private func waitForIdle(timeout: TimeInterval = 10) async -> Bool {
-        let start = Date()
-
-        while Date().timeIntervalSince(start) < timeout {
-            if Task.isCancelled {
-                return false
-            }
-
-            let runtime = runtimeState.withLock { $0 }
-            let activity = await slotActivity(for: runtime)
-            // Cancellation can race with a successful URLSession response too;
-            // an idle sample from a cancelled wait must not be reported as ready.
-            if Task.isCancelled { return false }
-            if activity == .idle {
-                return true
-            }
-
-            do {
-                try await Task.sleep(nanoseconds: 500_000_000)
-            } catch {
-                return false
-            }
-        }
-
-        return false
-    }
-
-    // MARK: Health Check
-
-    #if SIMIGO_HEALTH_CHECK_FAILURE_INJECTION
-    /// Validation-build-only, one-shot health failure. The environment is read
-    /// inside this compile condition, so a normal Release build has neither the
-    /// state nor the symbol.
-    ///
-    /// This injects a *result*, it does not make the engine's `/health`
-    /// endpoint answer 503. The real endpoint is not contacted on the cycle
-    /// that consumes this flag.
-    private static let injectedHealthFailureState = Mutex(false)
-
-    nonisolated static func consumeInjectedHealthFailureIfRequested() -> Bool {
-        guard
-            ProcessInfo.processInfo.environment["SIMIGO_HEALTH_CHECK_FAIL_NEXT"]
-                == "fail-next-health-check"
-        else { return false }
-        return injectedHealthFailureState.withLock { consumed in
-            guard !consumed else { return false }
-            consumed = true
-            return true
-        }
-    }
-    #endif
-
-    private func startHealthCheck() {
-        let generation = UUID()
-        healthTaskGeneration = generation
-        healthTask?.cancel()
-
-        healthTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            guard !Task.isCancelled else { return }
-
-            while !Task.isCancelled {
-                guard let self else { break }
-                guard self.healthTaskGeneration == generation, self.isRunning else { break }
-
-                let currentRuntime = self.runtimeState.withLock { $0 }
-                #if SIMIGO_HEALTH_CHECK_FAILURE_INJECTION
-                var injectedHealthFailure = false
-                #else
-                let injectedHealthFailure = false
-                #endif
-
-                if let runtime = currentRuntime {
-                    if runtime.isGenerating {
-                        try? await Task.sleep(nanoseconds: 30_000_000_000)
-                        guard !Task.isCancelled,
-                              self.healthTaskGeneration == generation,
-                              self.runtimeState.withLock({ $0 === runtime })
-                        else { return }
-                        continue
-                    }
-
-                    #if SIMIGO_HEALTH_CHECK_FAILURE_INJECTION
-                    if self.backendKind == .gguf {
-                        injectedHealthFailure =
-                            Self.consumeInjectedHealthFailureIfRequested()
-                    }
-                    if injectedHealthFailure {
-                        Self.log(
-                            "🧪 [VALIDATION] 一次性注入健康检查失败结果；"
-                                + "本轮未请求引擎 /health。",
-                            level: .warning)
-                    }
-                    #endif
-
-                    // NativeMLX: suspend is best-effort, but cancellation or
-                    // replacement during the await ends this loop immediately.
-                    if self.backendKind == .mlx,
-                       let nativeMLX = runtime as? NativeMLX {
-                        let _ = await nativeMLX.suspendIfIdle()
-                        guard !Task.isCancelled,
-                              self.healthTaskGeneration == generation,
-                              self.runtimeState.withLock({ $0 === runtime })
-                        else { return }
-                    }
-
-                    // GGUF: a confirmed busy slot skips this health probe.
-                    // Unknown is not treated as idle; injected failures still
-                    // exercise the post-failure busy-slot protection below.
-                    if !injectedHealthFailure,
-                       !runtime.isInProcess,
-                       self.backendKind == .gguf {
-                        let activity = await self.slotActivity(for: runtime)
-                        guard !Task.isCancelled,
-                              self.healthTaskGeneration == generation,
-                              self.runtimeState.withLock({ $0 === runtime })
-                        else { return }
-
-                        if GGUFHealthCheckPolicy.shouldSkipPreflight(
-                            isGGUF: true, isInProcess: false,
-                            injectedFailure: false, slotActivity: activity) {
-                            Self.log(
-                                "⏸ llama.cpp 当前存在活动 slot，跳过健康检查。",
-                                level: .debug)
-                            try? await Task.sleep(nanoseconds: 30_000_000_000)
-                            guard !Task.isCancelled,
-                                  self.healthTaskGeneration == generation,
-                                  self.runtimeState.withLock({ $0 === runtime })
-                            else { return }
-                            continue
-                        }
-                    }
-                }
-
-                let healthy = injectedHealthFailure
-                    ? false
-                    : (await currentRuntime?.checkHealth() ?? false)
-
-                // Do not act on an obsolete health result. A cancelled loop or
-                // a runtime replaced while checkHealth was suspended has no
-                // authority to restart anything.
-                guard !Task.isCancelled,
-                      self.healthTaskGeneration == generation,
-                      self.runtimeState.withLock({ $0 === currentRuntime })
-                else { return }
-
-                if !healthy {
-                    var activity = SlotActivity.unknown
-                    if self.backendKind == .gguf {
-                        activity = await self.slotActivity(for: currentRuntime)
-                        guard !Task.isCancelled,
-                              self.healthTaskGeneration == generation,
-                              self.runtimeState.withLock({ $0 === currentRuntime })
-                        else { return }
-                    }
-
-                    guard GGUFHealthCheckPolicy.shouldRestartAfterFailure(
-                        isCancelled: Task.isCancelled,
-                        runtimeIsCurrent: self.runtimeState.withLock({ $0 === currentRuntime }),
-                        isGGUF: self.backendKind == .gguf,
-                        slotActivity: activity)
-                    else {
-                        Self.log(
-                            "⏸ Health 检查失败但 llama.cpp 仍有活动 slot，暂不重启。",
-                            level: .warning)
-                        try? await Task.sleep(nanoseconds: 30_000_000_000)
-                        guard !Task.isCancelled,
-                              self.healthTaskGeneration == generation,
-                              self.runtimeState.withLock({ $0 === currentRuntime })
-                        else { return }
-                        continue
-                    }
-
-                    Self.log("⚠ 模型服务无响应，触发解耦重启...", level: .warning)
-
-                    Task { @MainActor [weak self] in
-                        guard let self,
-                              self.healthTaskGeneration == generation,
-                              self.runtimeState.withLock({ $0 === currentRuntime })
-                        else { return }
-                        await self.forceRestart()
-                    }
-                    return
-                }
-
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
-                guard !Task.isCancelled,
-                      self.healthTaskGeneration == generation,
-                      self.runtimeState.withLock({ $0 === currentRuntime })
-                else { return }
-            }
-        }
-    }
-
-    // MARK: - Health Check Tuning
-
-    // Adaptive idle-suspend timeout (NativeMLX.adaptiveIdleTimeout): no hot KV →
-    // 120 s (residency only buys a 5 s reload); hot KV → 240–360 s, because unload
-    // drops the session and the next cold prefill costs 58–98 s. KV lifetime is
-    // upstream's, so do not shorten. 30 s health-check loop ⇒ idleTimeout…+30 s.
-
-    private func stopHealthCheck() {
-        healthTaskGeneration = UUID()
-        healthTask?.cancel()
-        healthTask = nil
-    }
 }
