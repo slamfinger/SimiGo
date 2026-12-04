@@ -1981,7 +1981,9 @@ extension HTTPServer {
         // A same-wire upstream receives the client's own request and returns its own
         // events. SimiGo writes those bytes through untouched and reads only what the
         // ledger needs, so no field can be lost by decoding it into another shape.
-        if let requested = json["model"] as? String,
+        // The resolved id, not the raw field: `cloud:` prefixed names and the
+        // `local` alias reach the route table under their normalized form.
+        if let requested = requestedModelID(from: json),
            let route = passthroughProfileProvider?(requested) {
             // The body speaks Responses; an Anthropic upstream cannot read it.
             // Refusing here is the difference between a wrong-body forward and a
