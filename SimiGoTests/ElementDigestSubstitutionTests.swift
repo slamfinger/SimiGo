@@ -19,6 +19,17 @@ final class SideCallShapeTests: XCTestCase {
         XCTAssertFalse(HTTPServer.carriesNoConversation([message("system"), message("user"), message("assistant")]))
         XCTAssertFalse(HTTPServer.carriesNoConversation([message("assistant"), message("tool")]))
     }
+
+    /// A leg whose text restates its own tool arguments is the call, not an answer.
+    func testToolArgumentEchoIsRecognisedAsJSONNotBytes() {
+        let args = #"{"title":"更新 SimiGo 代码图谱"}"#
+        XCTAssertTrue(HTTPServer.echoesToolCall(args, [args]))
+        XCTAssertTrue(HTTPServer.echoesToolCall(
+            "{ \"title\" : \"更新 SimiGo 代码图谱\" }", [args]))
+        XCTAssertFalse(HTTPServer.echoesToolCall(
+            #"{"title":"别的标题"}"#, [args]))
+        XCTAssertFalse(HTTPServer.echoesToolCall("已刷新代码图谱", [args]))
+    }
 }
 
 /// 元素置换的判据（owner 2026-12-03 拆门）。
