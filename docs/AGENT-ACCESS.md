@@ -415,6 +415,19 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 该边界不把手工项目治理操作（例如显式 Topic 变更、项目判断修订或历史消息更正）伪装成普通问答副作用；这些仍是独立的显式写入行为。后续若要完全移除 MCP 对这些兼容操作的依赖，应为它们设计各自的原生资源接口，而不是把全部工具塞进一个通用的 HTTP `operation` RPC。
 
 
+### 4.2 2026-12-04：上游协议由 profile 声明（wire 表）
+
+一个 Cloud API profile 声明它的上游**说的是哪种协议**，SimiGo 只做一次查表，把该协议的路径接上去；不探测、不按 URL 猜、不预判能力。
+
+| `wire` | 追加的路径 | base URL 填什么 | 备注 |
+| --- | --- | --- | --- |
+| `chat`（缺省） | `/chat/completions` | 供应商 API 前缀，例如 `https://host/compatible-mode/v1` | 缺省值；旧 profile 的 JSON 缺 `wire` 时也落在这里，行为不变 |
+| `responses` | `/responses` | 同一前缀，例如 `https://host/compatible-mode/v1` | Codex、Qoder、zcode 客户端使用 Responses 协议 |
+| `anthropic` | `/v1/messages` | **app 根**，例如 `https://host/apps/anthropic` | 不要填到 `/v1` 为止，否则会拼成 `/v1/v1/messages` |
+
+约定是「base URL 就是前缀，SimiGo 只追加协议那一段」。前缀里已经写了什么，SimiGo 不再检查，也不再改写。
+
+
 ## 5. 最小自检
 
 ```bash
