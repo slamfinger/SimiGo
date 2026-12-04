@@ -2977,6 +2977,10 @@
       "output": "tools/check_trace_is_evidence_only.sh"
     },
     {
+      "path": "tools/codex_model_catalog.py",
+      "output": "tools/codex_model_catalog.py"
+    },
+    {
       "path": "tools/dev_install.sh",
       "output": "tools/dev_install.sh"
     },
