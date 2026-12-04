@@ -782,18 +782,26 @@ public final class EnvManager: ObservableObject {
         //    serving path can bind TLS + auth; anything else names the recovery
         //    step (first-run ceremony via the management entry).
         //
-        //    The probe reads the file keychain; a fresh code signature makes
-        //    SecurityAgent demand approval first. That wait must not run on the
-        //    main actor: it blocks launch and outlives the inference listener
-        //    startup deadline.
-        report["localb"] = await Self.localbStatusReport()
+        //    The probe reads the file keychain, and a fresh signature makes
+        //    SecurityAgent demand approval first: a wait too long to sit on the
+        //    main actor, and one nobody answers inside a test run, where it
+        //    would park the launch until the runner gives up.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            report["localb"] = ["status": "skipped_under_test"]
+        } else {
+            report["localb"] = await Self.localbStatusReport()
+        }
         report["finished_at"] = ISO8601DateFormatter().string(from: Date())
         return report
     }
 
     /// Off-main LOCALB status probe. Returns only Sendable report strings so
     /// nothing keychain-derived ever crosses actor boundaries.
-    nonisolated private static func localbStatusReport() async -> [String: String] {
+    ///
+    /// `@concurrent` is what makes "off-main" true: approachable concurrency
+    /// runs a nonisolated async function on its caller's actor, which here is
+    /// the main actor at launch.
+    @concurrent private static func localbStatusReport() async -> [String: String] {
         let resolution: LOCALBHostRuntime.Resolution?
         do {
             resolution = try LOCALBHostRuntime.resolveOperational(
