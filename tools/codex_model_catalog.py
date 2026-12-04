@@ -25,7 +25,7 @@ CATALOG = os.path.expanduser(os.environ.get("CODEX_MODELS_JSON", "~/.codex/model
 MEDIA_PREFIXES = ("qwen-image", "wan", "qwen-audio")
 
 
-def template(slug, display, description, priority, context, tools, vision, reasoning):
+def template(slug, display, description, priority, context, tools, vision):
     return {
         "slug": slug,
         "display_name": display,
@@ -52,7 +52,7 @@ def template(slug, display, description, priority, context, tools, vision, reaso
         "supports_parallel_tool_calls": tools,
         "experimental_supported_tools": [],
         "input_modalities": ["text", "image"] if vision else ["text"],
-    } if reasoning else None
+    }
 
 
 def fetch():
@@ -84,17 +84,16 @@ def build(entries):
                     ctx = other.get("effectiveContextLength") or other.get("contextLength") or ctx
             out.append(template("local", "本地 · 当前加载（local）",
                                 "SimiGo 本机引擎；换模型在设置面板，客户端不跟踪名称",
-                                prio, ctx, True, False, True))
+                                prio, ctx, True, False))
             continue
         if "/" in mid:
             continue  # local weights stay behind the `local` alias
         if any(mid.startswith(p) for p in MEDIA_PREFIXES):
             continue
-        reason = (m.get("simigo") or {}).get("runtime") != "cloud_api" or True
         out.append(template(mid, "SimiGo · " + mid, "SimiGo 转发 · " + mid,
-                            prio, 262144, True, False, reason))
+                            prio, 262144, True, False))
         prio += 1
-    return [e for e in out if e]
+    return out
 
 
 def main():
