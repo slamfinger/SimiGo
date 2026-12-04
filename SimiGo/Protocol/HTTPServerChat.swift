@@ -550,7 +550,26 @@ extension HTTPServer {
                     "need_index": needIndex.map { $0 as Any } ?? NSNull(),
                 ])
         }
-        guard !rawQuery.isEmpty else { return (messages, nil) }
+        // Session identity is question-independent, and the question-less exit below needs it.
+        let requestedInfoSession = sessionID
+            ?? resolveExplicitSession(from: json, headers: headers)
+            ?? resolveThreadId(from: json, headers: headers).map { "codex-thread:\($0)" }
+            ?? Self.informationScope(agentId: agentId, messages: messages)
+        let infoSession = Self.scopedClientSessionID(
+            requestedInfoSession, clientIdentityID: clientIdentityID)
+        // No question = tool-loop continuation: nothing anchors an interval, but the legs carry the bytes.
+        guard !rawQuery.isEmpty else {
+            guard Self.digestPrefixSubstitutionEnabled else { return (messages, nil) }
+            guard let db = try? ESISDatabase(
+                url: ManagedPaths.databaseURL, createIfNeeded: true),
+                  (try? db.runMigrations()) != nil
+            else { return (messages, nil) }
+            let folded = try? elementOnlySubstitutedMessages(
+                db: db, sessionID: infoSession, original: messages,
+                model: selectedModelID,
+                windowTokens: ModelContextWindow.tokens(for: selectedModelID))
+            return (folded ?? messages, nil)
+        }
         // Retrieval, the demand row and the reuse key are keyed on the question,
         // not the client's per-turn envelope: envelope terms pollute the
         // extracted terms with greetings and code, so the answer ignores the
@@ -563,12 +582,6 @@ extension HTTPServer {
         try db.runMigrations()
         perfMark("db")
 
-        let requestedInfoSession = sessionID
-            ?? resolveExplicitSession(from: json, headers: headers)
-            ?? resolveThreadId(from: json, headers: headers).map { "codex-thread:\($0)" }
-            ?? Self.informationScope(agentId: agentId, messages: messages)
-        let infoSession = Self.scopedClientSessionID(
-            requestedInfoSession, clientIdentityID: clientIdentityID)
         let eligibility = Self.turnEligibility(from: json, headers: headers)
         if MessageSignatureDiagnostics.enabled, let diagnosticRequestID {
             let envelopeIndices = userIndices.filter { index in
@@ -1252,6 +1265,27 @@ extension HTTPServer {
         return legs
     }
 
+    /// Question-less continuation: folds the elements the table already knows.
+    ///
+    /// An empty interval makes every element a tail leg, i.e. replace-only-seen:
+    /// a leg never folds below the round it arrived in. Nil when nothing changed.
+    func elementOnlySubstitutedMessages(
+        db: ESISDatabase, sessionID: String,
+        original: [JSONValue], model: String? = nil,
+        windowTokens: Int? = nil
+    ) throws -> [JSONValue]? {
+        let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
+        let observation = VolatileElementSessions.note(
+            session: sessionID, firstUserSHA: firstUserSHA,
+            liveKeys: Self.elementKeys(in: original))
+        return try elementSubstitutedMessages(
+            db: db, sessionID: sessionID,
+            original: original, messages: original,
+            needIndex: 0, from: 0,
+            model: model, observation: observation,
+            firstUserSHA: firstUserSHA, windowTokens: windowTokens)
+    }
+
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
@@ -1468,6 +1502,8 @@ extension HTTPServer {
         // consecutive requests must share its sha. The body segment is this
         // request's rewritten result; element digests are deterministic, so the
         // same history must share its sha — a change means replacement is unstable.
+        // Empty interval: both segments are empty, and all-zero reads as a broken prefix.
+        guard start > 0 || end > 0 else { return out }
         let prefixTexts = out[..<start].compactMap { $0.object?["content"]?.messageText }
         let bodyTexts = out[start..<end].compactMap { $0.object?["content"]?.messageText }
         RuntimeTraceLogger.shared.trace(
