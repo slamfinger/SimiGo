@@ -7,10 +7,29 @@ import Security
 /// the type itself must therefore be public (same convention as
 /// `ModelReference`); its members stay module-internal.
 nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
+    /// Which wire the upstream actually speaks. Declared by the operator, never
+    /// probed: a provider that answers `/responses` natively must not be re-encoded
+    /// through `/chat/completions` first. Absent or unknown means `chat`, which is
+    /// what every profile written before this table existed used.
+    enum Wire: String, Codable, Sendable, CaseIterable {
+        case chat
+        case responses
+        case anthropic
+
+        var label: String {
+            switch self {
+            case .chat: return "Chat Completions"
+            case .responses: return "Responses"
+            case .anthropic: return "Anthropic Messages"
+            }
+        }
+    }
+
     var id: String
     var name: String
     var baseURL: String
     var model: String
+    var wire: Wire
 
     var credentialID: String { id }
 
@@ -18,12 +37,28 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
         id: String = UUID().uuidString.lowercased(),
         name: String = "Cloud API",
         baseURL: String = "https://api.openai.com/v1",
-        model: String = ""
+        model: String = "",
+        wire: Wire = .chat
     ) {
         self.id = id
         self.name = name
         self.baseURL = baseURL
         self.model = model
+        self.wire = wire
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, baseURL, model, wire
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        baseURL = try container.decode(String.self, forKey: .baseURL)
+        model = try container.decode(String.self, forKey: .model)
+        let declared = (try? container.decodeIfPresent(Wire.self, forKey: .wire)) ?? nil
+        wire = declared ?? .chat
     }
 
     /// Validates the operator-supplied base URL and returns the Chat Completions
@@ -31,6 +66,27 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
     /// (commonly `/v1`); SimiGo appends only `/chat/completions`.
     func chatCompletionsURL() throws -> URL {
         try endpoint(appending: "/chat/completions")
+    }
+
+    /// Responses endpoint under the same prefix. The base URL is the compatible-mode
+    /// prefix (for example `https://host/compatible-mode/v1`).
+    func responsesURL() throws -> URL {
+        try endpoint(appending: "/responses")
+    }
+
+    /// Anthropic Messages endpoint. The base URL is the app root (for example
+    /// `https://host/apps/anthropic`), so `/v1/messages` is appended here.
+    func anthropicMessagesURL() throws -> URL {
+        try endpoint(appending: "/v1/messages")
+    }
+
+    /// The single endpoint this profile's declared wire uses. One lookup, no probing.
+    func wireURL() throws -> URL {
+        switch wire {
+        case .chat: return try chatCompletionsURL()
+        case .responses: return try responsesURL()
+        case .anthropic: return try anthropicMessagesURL()
+        }
     }
 
     /// The other endpoint under the same prefix. Both the probe and inference addresses
@@ -70,7 +126,7 @@ nonisolated public struct CloudAPIProfile: Codable, Equatable, Sendable {
         else {
             throw CloudAPIProfileError.missingRequiredField
         }
-        _ = try chatCompletionsURL()
+        _ = try wireURL()
     }
 
     /// Probe catalog address: `<base>/models`. The model name is not decided here; the
