@@ -1805,11 +1805,209 @@ extension HTTPServer {
 
     // MARK: - Responses / Streaming
 
+    /// Same-wire relay. The client's own request goes upstream, the upstream's own
+    /// events come back byte for byte, and the turn is settled from a read-only tap
+    /// on those events. Nothing is decoded into another protocol and re-encoded.
+    func handleResponsesPassthrough(
+        _ json: [String: Any],
+        route: PassthroughRoute,
+        headers: [String: String],
+        context: ConnectionContext
+    ) async {
+        let profile = route.profile
+        guard let parsed = parseResponsesParams(json, headers: headers) else {
+            sendError(
+                Self.responsesPayloadError(
+                    in: json,
+                    requestedModelID: requestedModelID(from: json),
+                    primaryModelID: modelId),
+                status: 400,
+                on: context.connection,
+                context: context)
+            return
+        }
+
+        var pendingTurn: InformationTurn?
+        var isSuccess = false
+        var failureReason: String?
+        defer {
+            terminalizePendingInformationTurn(
+                pendingTurn, terminal: nil, context: context)
+            context.markGenerationFinished()
+            context.finishLifecycle(success: isSuccess, failureReason: failureReason)
+        }
+
+        guard let admissionTicket = await acquireGenerationAdmission(
+            for: context,
+            endpoint: "responses",
+            modelID: parsed.config.requestedModelID ?? modelId
+        ) else {
+            failureReason = "concurrency_rejected"
+            return
+        }
+        defer { releaseGenerationAdmission(admissionTicket, endpoint: "responses") }
+
+        guard context.markGenerationStarted() else { return }
+        context.setIdentity(
+            agentId: parsed.agentId,
+            sessionId: parsed.sessionId,
+            logicalBranchId: parsed.logicalBranchId,
+            clientRequestId: resolveClientRequestId(from: json, headers: headers))
+        await context.registerLifecycle()
+
+        // IS preparation runs on the client's own array, before the bytes leave: the
+        // digest substitution and the consumption contract are the only edits.
+        do {
+            let information = try prepareInformationTurn(
+                json: json,
+                headers: headers,
+                agentId: parsed.agentId,
+                messages: parsed.canonicalMessages,
+                sessionID: responsesInformationScope(
+                    parsed: parsed, json: json, headers: headers),
+                queryOverride: Self.lastUserText(parsed.currentInputMessages)
+                    ?? Self.lastUserText(parsed.canonicalMessages),
+                clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
+                toolChoice: parsed.config.toolChoice,
+                tools: parsed.tools,
+                toolContinuation: Self.isToolContinuation(parsed))
+            pendingTurn = information.turn
+        } catch {
+            failureReason = "information_preparation_error: \(error.localizedDescription)"
+            let failure = Self.clientFacingFailure(error)
+            sendError(
+                failure.message, status: failure.status,
+                on: context.connection, context: context)
+            return
+        }
+
+        var responseHeaders = corsHeaders()
+        responseHeaders["Content-Type"] = "text/event-stream; charset=utf-8"
+        responseHeaders["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        responseHeaders["X-Accel-Buffering"] = "no"
+        responseHeaders["X-Request-Id"] = context.requestId
+        guard sendResponse(
+            status: 200,
+            headers: responseHeaders,
+            body: Data(),
+            on: context.connection,
+            context: context,
+            close: false
+        ) else { return }
+
+        guard var request = try? Self.passthroughRequest(
+            json: json, profile: profile, apiKey: route.apiKey)
+        else {
+            failureReason = "passthrough_request_unavailable"
+            sendPassthroughFailure(context: context, message: "云端凭证不可用")
+            return
+        }
+        request.timeoutInterval = 3600
+
+        do {
+            let summary = try await ResponsesPassthrough.relay(
+                request: request,
+                forward: { [weak self, weak context] chunk in
+                    guard let self, let context, !context.closed else { return }
+                    context.touchOutboundActivity()
+                    context.connection.send(
+                        content: chunk, isComplete: false,
+                        completion: .contentProcessed { error in
+                            if error != nil { self.terminateForClientGone(context) }
+                        })
+                })
+
+            if let turn = pendingTurn {
+                _ = try? settleResponsesInformationTurn(
+                    turn,
+                    assistantText: summary.text,
+                    settlementID: nil,
+                    stateID: nil,
+                    completion: summary.finished && summary.incompleteReason == nil
+                        ? .complete : .unconfirmed,
+                    producedToolCalls: !summary.toolCalls.isEmpty)
+            }
+            isSuccess = summary.finished
+            RuntimeTraceLogger.shared.trace(
+                "[PASSTHROUGH] wire=\(profile.wire.rawValue) "
+                    + "finish=\(summary.finished ? 1 : 0) "
+                    + "text=\(summary.text.count)B tools=\(summary.toolCalls.count) "
+                    + "session=\(RuntimeTraceLogger.short(parsed.sessionId ?? "-"))")
+        } catch {
+            failureReason = "passthrough_failed: \(error)"
+            sendPassthroughFailure(context: context, message: "上游流中断：\(error)")
+        }
+
+        context.connection.send(
+            content: Data(), isComplete: true,
+            completion: .contentProcessed { [weak self, weak context] error in
+                guard let self, let context else { return }
+                if error != nil {
+                    self.terminateForClientGone(context)
+                } else {
+                    self.finish(context)
+                    context.connection.cancel()
+                }
+            })
+    }
+
+    /// The request body is the client's own object, re-serialized only so the wire
+    /// table can decide the path. Field-by-field rebuilding is what lost `custom`.
+    static func passthroughRequest(
+        json: [String: Any],
+        profile: CloudAPIProfile,
+        apiKey: String
+    ) throws -> URLRequest {
+        var request = URLRequest(url: try profile.wireURL())
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        switch profile.wire {
+        case .anthropic:
+            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        case .responses, .chat:
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        return request
+    }
+
+    /// One failed-event frame, so a client waiting on the stream is not left silent.
+    func sendPassthroughFailure(context: ConnectionContext, message: String) {
+        guard !context.closed else { return }
+        let event: [String: Any] = [
+            "type": "response.failed",
+            "response": ["status": "failed", "error": ["message": message]]
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: event) else { return }
+        var payload = Data("event:response.failed\ndata: ".utf8)
+        payload.append(data)
+        payload.append(contentsOf: "\n\n".utf8)
+        context.connection.send(
+            content: payload, isComplete: false,
+            completion: .contentProcessed { _ in })
+    }
+
     func handleResponsesStreaming(
         _ json: [String: Any],
         headers: [String: String],
         context: ConnectionContext
     ) async {
+
+        // A same-wire upstream receives the client's own request and returns its own
+        // events. SimiGo writes those bytes through untouched and reads only what the
+        // ledger needs, so no field can be lost by decoding it into another shape.
+        if let requested = json["model"] as? String,
+           let route = passthroughProfileProvider?(requested) {
+            await handleResponsesPassthrough(
+                json,
+                route: route,
+                headers: headers,
+                context: context)
+            return
+        }
+
         guard
             let parsed = parseResponsesParams(
                 json,

@@ -852,6 +852,10 @@ public final class HTTPServer: @unchecked Sendable {
         /// Route 04 bounded request admission.
         var requestAdmission: RequestAdmissionScheduler
         var kvRepresentationAvailable: CapabilityStatus
+        /// Resolves a model to a provider whose upstream speaks a protocol SimiGo
+        /// can forward verbatim. Nil means this backend has no such upstream (a
+        /// local engine), so the request keeps the translating path.
+        var passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)?
 
         /// Availability is read off the wiring, not declared separately: a nil
         /// handler IS the absence of that authority on this backend.
@@ -897,6 +901,9 @@ public final class HTTPServer: @unchecked Sendable {
     var checkHealthHandler: CheckHealthHandler { backendBox.get().checkHealthHandler }
     var additionalModelEntriesProvider: @Sendable () -> [[String: Any]] {
         backendBox.get().additionalModelEntriesProvider
+    }
+    var passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)? {
+        backendBox.get().passthroughProfileProvider
     }
     private var cancelGenerationHandler: CancelGenerationHandler? {
         backendBox.get().cancelGenerationHandler
@@ -1089,6 +1096,7 @@ public final class HTTPServer: @unchecked Sendable {
         informationTurnProducer: InformationTurnProducerProvider? = nil,
         requestBudget: RequestBudgetHandler? = nil,
         requestAdmission: RequestAdmissionScheduler? = nil,
+        passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)? = nil,
         requestLimits: RequestLimits = .production
     ) {
         self.port = port
@@ -1133,7 +1141,8 @@ public final class HTTPServer: @unchecked Sendable {
                 digestCompactionDefaultKeep: digestCompactionDefaultKeep,
                 requestBudget: requestBudget,
                 requestAdmission: admission,
-                kvRepresentationAvailable: kvRepresentationAvailable))
+                kvRepresentationAvailable: kvRepresentationAvailable,
+                passthroughProfileProvider: passthroughProfileProvider))
     }
 
     /// Best-effort terminal fact for a failed HTTP generation attempt.
@@ -2823,8 +2832,14 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     /// Missing model preserves the existing default (the primary/local model).
-    /// A malformed or unknown explicit model is rejected instead of silently
-    /// executing against whichever backend happens to be primary.
+    ///
+    /// A cloud model id is a real route: it must be one this host was configured
+    /// with, and a name that is not in the list is not silently served by the
+    /// local engine. A local name is only a label: the hardware serves exactly one
+    /// engine, so whatever the client writes resolves to the model actually
+    /// loaded. Refusing that label made every client with its own hardcoded name
+    /// unusable, and the refusal surfaced as "Invalid messages payload", which
+    /// pointed the operator at the wrong field.
     ///
     /// A `cloud:` prefix is stripped before directory lookup and the strip is logged:
     /// cloud uses the bare model name, so one rename must not reject an entire round.
@@ -2833,18 +2848,29 @@ public final class HTTPServer: @unchecked Sendable {
         guard json.keys.contains("model") else { return modelId }
         guard let raw = json["model"] as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
         let normalized = ModelRouteID.normalize(trimmed)
         // Resolve `local` at entry to the serving model: downstream attribution,
         // summary, and branch checks see real ids; the alias never reaches the ledger.
         let requested = normalized == ModelRouteID.localAlias
             ? (ModelArbitration.current.loaded ?? normalized)
             : normalized
-        guard !requested.isEmpty, availableModelIDs.contains(requested) else { return nil }
-        if requested != trimmed {
-            RuntimeTraceLogger.shared.trace(
-                "[PROTOCOL] model_alias from=\(trimmed) to=\(requested)")
+        guard !requested.isEmpty else { return nil }
+        if availableModelIDs.contains(requested) {
+            if requested != trimmed {
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] model_alias from=\(trimmed) to=\(requested)")
+            }
+            return requested
         }
-        return requested
+        // Not a configured cloud route, not a known local id: treat it as a label
+        // for the local engine and pin it to whatever is actually serving.
+        if let serving = ModelArbitration.current.loaded, !serving.isEmpty {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] local_label from=\(trimmed) to=\(serving)")
+            return serving
+        }
+        return nil
     }
 
     /// These fields rely on a local runtime's branch/KV authority. A request

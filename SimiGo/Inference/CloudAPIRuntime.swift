@@ -486,7 +486,8 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
             id: profile.id,
             name: profile.name,
             baseURL: profile.baseURL,
-            model: trimmedModel)
+            model: trimmedModel,
+            wire: profile.wire)
         try normalized.validate()
         self.profile = normalized
         self.routeModelID = trimmedModel
@@ -547,6 +548,18 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     func cancelAll() { client.cancelAll() }
 }
 
+/// One upstream SimiGo can forward to verbatim: the declared wire plus the key to
+/// present on it. Produced by a table lookup, never by probing the provider.
+nonisolated public struct PassthroughRoute: Sendable {
+    public let profile: CloudAPIProfile
+    public let apiKey: String
+
+    public init(profile: CloudAPIProfile, apiKey: String) {
+        self.profile = profile
+        self.apiKey = apiKey
+    }
+}
+
 /// Thread-safe, replaceable Cloud API route table. Reconfiguring credentials
 /// affects new requests immediately; in-flight requests retain the provider
 /// instance that accepted them, so their cancellation still reaches the right
@@ -601,6 +614,23 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
 
     func contains(modelID: String) -> Bool {
         state.withLock { $0.providers[modelID] != nil }
+    }
+
+    /// A same-wire upstream: the provider declared a protocol SimiGo can forward
+    /// verbatim instead of decoding to Chat Completions and re-encoding. Nil for
+    /// `chat`, which stays on the translating path.
+    func passthroughRoute(modelID: String) -> PassthroughRoute? {
+        let profile = state.withLock { current -> CloudAPIProfile? in
+            guard let provider = current.providers[modelID],
+                  provider.profile.wire != .chat
+            else { return nil }
+            return provider.profile
+        }
+        guard let profile else { return nil }
+        guard let key = try? CloudAPIKeychainStore.shared.read(
+            credentialID: profile.credentialID)
+        else { return nil }
+        return PassthroughRoute(profile: profile, apiKey: key)
     }
 
     func generate(
