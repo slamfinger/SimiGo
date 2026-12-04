@@ -1317,6 +1317,10 @@ public final class Service: ObservableObject {
         // Unload only the replaced engine; listener and in-flight cloud streams stay put.
         await stopLocalEngine()
         ModelArbitration.stopServing()
+        // An engine that outlived its app is invisible to arbitration: the table
+        // says nothing is loaded while the weights still hold memory. Clear those
+        // before loading, or the new engine coexists with the orphan.
+        await EngineOrphanSweep.sweep(executables: [BackendConfig.llama.executable])
 
         guard !path.isEmpty else {
             ModelArbitration.fail()
@@ -1383,13 +1387,16 @@ public final class Service: ObservableObject {
         }
 
         do {
-            try await runtime.start(info, port: node.port)
-
-            // Gateway: start listener if absent, then install this engine's backend.
-            // From here on, the listener on 8000 and existing connections are untouched.
+            // Listener first: it belongs to the information space, not to the model.
+            // A cold load that hangs or dies must not take 8000 off the air — cloud
+            // forwarding, IS read/write and /mcp stay reachable while the engine is
+            // still loading (and after it fails).
             guard let gateway = await ensureHostListening() else {
                 throw ServiceError.backendNotAvailable("信息空间网关没有起来")
             }
+            try await runtime.start(info, port: node.port)
+            // The engine serves: install its backend. The listener and its existing
+            // connections are untouched by the swap.
             gateway.installLocalBackend(runtime.gatewayBackend)
 
             let statusLabel = info.backendName
