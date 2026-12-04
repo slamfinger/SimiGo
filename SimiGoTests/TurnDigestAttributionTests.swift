@@ -12,6 +12,7 @@ final class TurnDigestAttributionTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
+    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)?
     private var previousMechanical: String?
     private var previousLocalModelAvailable: Bool?
     private var previousLocalInferenceBusy: Bool?
@@ -69,10 +70,13 @@ final class TurnDigestAttributionTests: XCTestCase {
         {"choices":[{"message":{"role":"assistant","content":"摘要：这一轮定的是归属怎么记\\n关键词：摘要 归属 路由"}}]}
         """
         unsetenv("SIMIGO_DIGEST_MECHANICAL")
+        previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
+        TurnDigestScheduler.processTopicSemantics = { _ in false }
     }
 
     override func tearDown() async throws {
         let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
         guard drained else {
             XCTFail("digest drain must finish before SIMIGO_HOME is restored")
             throw NSError(
@@ -92,6 +96,9 @@ final class TurnDigestAttributionTests: XCTestCase {
             setenv("SIMIGO_DIGEST_MECHANICAL", previousMechanical, 1)
         } else {
             unsetenv("SIMIGO_DIGEST_MECHANICAL")
+        }
+        if let previousTopicSemantics {
+            TurnDigestScheduler.processTopicSemantics = previousTopicSemantics
         }
         try? FileManager.default.removeItem(at: homeURL)
         try await super.tearDown()
