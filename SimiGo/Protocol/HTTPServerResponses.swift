@@ -1814,7 +1814,6 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
-        let profile = route.profile
         guard let parsed = parseResponsesParams(json, headers: headers) else {
             sendError(
                 Self.responsesPayloadError(
@@ -1827,117 +1826,60 @@ extension HTTPServer {
             return
         }
 
-        var pendingTurn: InformationTurn?
-        var isSuccess = false
-        var failureReason: String?
-        defer {
-            terminalizePendingInformationTurn(
-                pendingTurn, terminal: nil, context: context)
-            context.markGenerationFinished()
-            context.finishLifecycle(success: isSuccess, failureReason: failureReason)
-        }
+        await withTurn(
+            json: json, headers: headers, parsed: parsed,
+            endpoint: "responses", context: context
+        ) { sink in
+            var responseHeaders = corsHeaders()
+            responseHeaders["Content-Type"] = "text/event-stream; charset=utf-8"
+            responseHeaders["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            responseHeaders["X-Accel-Buffering"] = "no"
+            responseHeaders["X-Request-Id"] = context.requestId
+            guard sendResponse(
+                status: 200,
+                headers: responseHeaders,
+                body: Data(),
+                on: context.connection,
+                context: context,
+                close: false
+            ) else { return .failed("stream_head_refused") }
 
-        guard let admissionTicket = await acquireGenerationAdmission(
-            for: context,
-            endpoint: "responses",
-            modelID: parsed.config.requestedModelID ?? modelId
-        ) else {
-            failureReason = "concurrency_rejected"
-            return
-        }
-        defer { releaseGenerationAdmission(admissionTicket, endpoint: "responses") }
-
-        guard context.markGenerationStarted() else { return }
-        context.setIdentity(
-            agentId: parsed.agentId,
-            sessionId: parsed.sessionId,
-            logicalBranchId: parsed.logicalBranchId,
-            clientRequestId: resolveClientRequestId(from: json, headers: headers))
-        await context.registerLifecycle()
-
-        // IS preparation runs on the client's own array, before the bytes leave: the
-        // digest substitution and the consumption contract are the only edits.
-        do {
-            let information = try prepareInformationTurn(
-                json: json,
-                headers: headers,
-                agentId: parsed.agentId,
-                messages: parsed.canonicalMessages,
-                sessionID: responsesInformationScope(
-                    parsed: parsed, json: json, headers: headers),
-                queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                    ?? Self.lastUserText(parsed.canonicalMessages),
-                clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                toolChoice: parsed.config.toolChoice,
-                tools: parsed.tools,
-                toolContinuation: Self.isToolContinuation(parsed))
-            pendingTurn = information.turn
-        } catch {
-            failureReason = "information_preparation_error: \(error.localizedDescription)"
-            let failure = Self.clientFacingFailure(error)
-            sendError(
-                failure.message, status: failure.status,
-                on: context.connection, context: context)
-            return
-        }
-
-        var responseHeaders = corsHeaders()
-        responseHeaders["Content-Type"] = "text/event-stream; charset=utf-8"
-        responseHeaders["Cache-Control"] = "no-cache, no-store, must-revalidate"
-        responseHeaders["X-Accel-Buffering"] = "no"
-        responseHeaders["X-Request-Id"] = context.requestId
-        guard sendResponse(
-            status: 200,
-            headers: responseHeaders,
-            body: Data(),
-            on: context.connection,
-            context: context,
-            close: false
-        ) else { return }
-
-        guard var request = try? Self.passthroughRequest(
-            json: json, profile: profile, apiKey: route.apiKey)
-        else {
-            failureReason = "passthrough_request_unavailable"
-            sendPassthroughFailure(context: context, message: "云端凭证不可用")
-            return
-        }
-        request.timeoutInterval = 3600
-
-        do {
-            let summary = try await ResponsesPassthrough.relay(
-                request: request,
-                forward: { [weak self, weak context] chunk in
-                    guard let self, let context, !context.closed else { return }
-                    context.touchOutboundActivity()
-                    context.connection.send(
-                        content: chunk, isComplete: false,
-                        completion: .contentProcessed { error in
-                            if error != nil { self.terminateForClientGone(context) }
-                        })
-                })
-
-            if let turn = pendingTurn {
-                _ = try? settleResponsesInformationTurn(
-                    turn,
-                    assistantText: summary.text,
-                    settlementID: nil,
-                    stateID: nil,
-                    completion: summary.finished && summary.incompleteReason == nil
-                        ? .complete : .unconfirmed,
-                    producedToolCalls: !summary.toolCalls.isEmpty)
+            guard var request = try? Self.passthroughRequest(
+                json: json, profile: route.profile, apiKey: route.apiKey)
+            else {
+                sendPassthroughFailure(context: context, message: "云端凭证不可用")
+                closeStream(context)
+                return .failed("credential_unavailable")
             }
-            isSuccess = summary.finished
-            RuntimeTraceLogger.shared.trace(
-                "[PASSTHROUGH] wire=\(profile.wire.rawValue) "
-                    + "finish=\(summary.finished ? 1 : 0) "
-                    + "text=\(summary.text.count)B tools=\(summary.toolCalls.count) "
-                    + "session=\(RuntimeTraceLogger.short(parsed.sessionId ?? "-"))")
-        } catch {
-            failureReason = "passthrough_failed: \(error)"
-            sendPassthroughFailure(context: context, message: "上游流中断：\(error)")
-        }
+            request.timeoutInterval = 3600
 
+            do {
+                let summary = try await ResponsesPassthrough.relay(
+                    request: request,
+                    forward: { chunk in _ = sink.emit(chunk) })
+                sink.settle(
+                    summary.text,
+                    summary.finished && summary.incompleteReason == nil
+                        ? .complete : .unconfirmed,
+                    !summary.toolCalls.isEmpty)
+                RuntimeTraceLogger.shared.trace(
+                    "[PASSTHROUGH] wire=\(route.profile.wire.rawValue) "
+                        + "finish=\(summary.finished ? 1 : 0) "
+                        + "text=\(summary.text.count)B tools=\(summary.toolCalls.count) "
+                        + "session=\(RuntimeTraceLogger.short(parsed.sessionId ?? "-"))")
+                closeStream(context)
+                return TurnOutcome(success: summary.finished, reason: nil)
+            } catch {
+                sendPassthroughFailure(context: context, message: "上游流中断：\(error)")
+                closeStream(context)
+                return .failed("passthrough_failed: \(error)")
+            }
+        }
+    }
+
+    /// Ends an SSE stream the way every other path does: a final empty send, then
+    /// close the connection. Shared so a new adapter cannot invent its own ending.
+    func closeStream(_ context: ConnectionContext) {
         context.connection.send(
             content: Data(), isComplete: true,
             completion: .contentProcessed { [weak self, weak context] error in
