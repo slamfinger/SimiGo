@@ -4,7 +4,7 @@ import Foundation
 
 public struct Detector: Sendable {
 
-    /// 检测模型格式并返回 ModelInfo
+    /// Resolves ModelInfo here so callers branch on the detected format, not on file names.
     nonisolated
     public static func detect(path: String) -> ModelInfo {
         let fm = FileManager.default
@@ -14,17 +14,17 @@ public struct Detector: Sendable {
             fatalError("❌ 模型路径不存在: \(path)")
         }
 
-        // 1. 单个 GGUF 文件
+        // 1. Single GGUF file: the path is the model itself, so no directory scan is needed.
         if !isDirectory.boolValue {
             return detectSingleGGUFFile(path: path, fm: fm)
         }
 
-        // 2. MLX 目录检测
+        // 2. MLX directory: identified by layout, since MLX ships no single-file form.
         if let mlxInfo = detectMLX(in: path, fm: fm) {
             return mlxInfo
         }
 
-        // 3. GGUF 目录检测
+        // 3. GGUF directory: shards live in a directory, so the contents must be scanned first.
         if let ggufInfo = detectGGUF(in: path, fm: fm) {
             return ggufInfo
         }

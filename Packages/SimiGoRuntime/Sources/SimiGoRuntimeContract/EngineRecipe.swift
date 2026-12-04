@@ -47,7 +47,8 @@ public struct EngineRecipe: Codable, Equatable, Sendable {
     public let expectedSourceSHA256: String?
     /// Binary path relative to the build tree (e.g. `build/bin/llama-server`).
     public let producedBinaryRelPath: String?
-    /// Default command template used to launch an adopted external server.
+    /// Default command template for launching an adopted external server when
+    /// the adoption supplies no launch command.
     public let serveCommand: [String]?
     /// OpenAI-compatible base URL SimiGo routes to when ADOPTING an external
     /// server (ollama / LM Studio / slang). `nil` means SimiGo has no concrete
@@ -109,7 +110,7 @@ public struct EngineRecipe: Codable, Equatable, Sendable {
     }
 
     /// Relative paths to REMOVE after a successful build, keeping only the
-    /// installed binary. This realises "构建完成后删除缓存只保留二进制".
+    /// installed binary.
     public var cachePathsToRemoveAfterBuild: [String] { ["sources", "build", "staging"] }
 
     /// Retained-binary location under the engine root after pruning.
@@ -118,8 +119,8 @@ public struct EngineRecipe: Codable, Equatable, Sendable {
         return "bin/\(id)/\(name)"
     }
 
-    /// Enforce "构建完成后删除缓存只保留二进制": relocate the freshly built binary
-    /// to a stable `bin/<id>/` path, THEN delete the source/build/staging caches.
+    /// Keep the binary and drop the rest: relocate the freshly built binary to a
+    /// stable `bin/<id>/` path, THEN delete the source/build/staging caches.
     ///
     /// Pure with respect to app state and driven only by an injected FileManager,
     /// so it is unit-testable against a temp directory without running a real

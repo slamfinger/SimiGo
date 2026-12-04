@@ -2,14 +2,14 @@ import Foundation
 import SimiGoRuntimeContract
 import Synchronization
 
-/// 易失元素的会话记忆：上一请求的「首个 user 问句」指纹，加上它当时的元素键集。
+/// Volatile-element session memory: prior first-user fingerprint plus element keys.
 ///
-/// 判据只有一条（owner 2026-12-03）：**首个 user 问句对不上，就是另一段对话**，
-/// 已保留的易失记录跟当前 prompt 毫无关系，全部可删。不造窗口 ID——窗口是
-/// 我们编的，首个问句是客户端真发来的。
+/// One criterion: a mismatched first user question means another conversation, so
+/// retained volatile records do not match the current prompt and are all deletable. Do not
+/// invent a window ID: the window is ours, but the first question is what the client sent.
 ///
-/// 这里只存状态，不判去留；删不删由渲染路径按这条观察决定。探针读同一份
-/// 观察，于是「读数」和「机制」看到的是同一个事实，不会各算一套。
+/// Stores state only; it does not decide retention. The render path deletes based on this
+/// observation; the probe reads it too, so readings and mechanism see the same fact.
 enum VolatileElementSessions {
     struct State {
         let firstUserSHA: String
@@ -17,14 +17,14 @@ enum VolatileElementSessions {
     }
 
     struct Observation {
-        /// 首个 user 问句变了（或本会话第一次见）：易失记录整表作废。
+        /// First user question changed or first seen: drop the whole volatile table.
         let firstUserChanged: Bool
-        /// 上一请求的元素键集；第一次见为 nil（第一次没有可比）。
+        /// Previous request's element keys; nil on first sight, nothing to compare.
         let previousKeys: Set<String>?
         let previousFirstUserSHA: String?
     }
 
-    /// FIFO 上限：这是记忆不是数据库，超出就丢最旧的一条。
+    /// FIFO cap: this is memory, not a database; evict the oldest entry when exceeded.
     private static let capacity = 512
     private static let lock = Mutex<[String: State]>([:])
     private static let order = Mutex<[String]>([])
@@ -63,8 +63,8 @@ enum VolatileElementSessions {
         }
     }
 
-    /// 本请求的「首个 user 问句」指纹：客户端数组里第一条 role=user 的正文。
-    /// 数组里没有 user 就是空串——那也不是任何一段对话的开头。
+    /// This request's first-user fingerprint: content of the first role=user entry in the
+    /// client array. No user entry yields an empty string, which starts no conversation.
     static func firstUserSHA(in messages: [JSONValue]) -> String {
         for message in messages where message.object?["role"]?.string == "user" {
             return TurnDigestText.sourceSHA256(
@@ -73,7 +73,7 @@ enum VolatileElementSessions {
         return TurnDigestText.sourceSHA256("")
     }
 
-    /// 测试用：清空记忆，不让用例之间互相污染。
+    /// Test-only: clear memory so test cases do not contaminate each other.
     static func reset() {
         lock.withLock { $0.removeAll() }
         order.withLock { $0.removeAll() }

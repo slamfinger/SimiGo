@@ -1,29 +1,29 @@
 import Foundation
 import CryptoKit
 
-/// Execution State 引擎只读投影（2026-10-16 收敛：窗口接真身）。
+/// Read-only projection of the Execution State engine: the view reflects the live engine.
 ///
-/// 纯数据快照：由 NativeMLX 在 state 锁内抄会话表；血统经 ExecutionLineage
-/// 自有锁先行快照（弱一致、展示专用——两个状态源无共同原子边界）。
-/// 零行为、零 IO、零新执行语义——不参与 reuse/restore/驱逐任何决策，
-/// 只作展示层事实源（与 S5 血统红线同一纪律：记录与查询，不做决策）。
-/// 外部进程 / 云后端无进程内执行状态，投影为 nil。
+/// Pure data snapshot: NativeMLX copies the session table under the state lock;
+/// lineage is snapshotted first under ExecutionLineage's own lock — weakly
+/// consistent and display-only, as the two sources share no atomic boundary.
+/// No behavior, no IO, no execution semantics: it feeds no reuse/restore/eviction
+/// decision, only display. External/cloud backends have no state, so projection is nil.
 nonisolated public struct EngineExecutionStateSnapshot: Sendable {
     nonisolated public struct SessionCard: Sendable {
-        /// 列表身份：完整会话表键（含 client-split 分片后缀），字典键级
-        /// 唯一。展示标签经有损压缩、可碰撞（V1.7-2 探针实证长 session
-        /// id 折叠同 traceKey）——身份与展示必须分离，ForEach 不得用
-        /// label 作 id（2026-10-16 外审 F1）。
+        /// List identity: the full session-table key (including the client-split shard
+        /// suffix), unique at dictionary-key level. Display labels are lossily compressed
+        /// and can collide, so identity and display must stay separate — ForEach must not
+        /// use label as its id.
         public let mapKey: String
-        /// 紧凑展示键（traceKey 惯例 + client-split 分片后缀）。
+        /// Compact display key: traceKey convention plus the client-split shard suffix.
         public let label: String
-        /// 消息级账本条数（history）。
+        /// Number of message-level ledger entries (history).
         public let historyCount: Int
-        /// checkpoint 恢复态会话（raw-cache，vendor 侧无账本）。
+        /// Session restored from a checkpoint: raw cache only, the vendor side keeps no ledger.
         public let isRestoredSnapshot: Bool
-        /// 活执行新于 durable checkpoint（挂起重试路径会补落盘）。
+        /// Live execution is newer than the durable checkpoint; the suspend-retry path persists it.
         public let checkpointDirty: Bool
-        /// 请求级一次性会话（*-request:UUID，不参与跨请求 reuse）。
+        /// Per-request session (`*-request:UUID`); never reused across requests.
         public let requestScoped: Bool
         public let lastActivity: Date
     }
@@ -35,10 +35,10 @@ nonisolated public struct EngineExecutionStateSnapshot: Sendable {
     public let lineageRecords: [ExecutionRecord]
     public let forks: [BranchForkEvent]
 
-    /// mapKey → 紧凑展示键：镜像 AgentExecutionKey.traceKey 语义
-    /// （default agent 省略、session id 折叠到末段 ≤6 位）；storageKey
-    /// 非标准三段时退化为末 12 字符。client-split 分片后缀（#指纹）
-    /// 原样保留——双客户端分片在 UI 上必须可区分。
+    /// mapKey → compact display key: mirrors AgentExecutionKey.traceKey semantics
+    /// (default agent omitted, session id folded to its last ≤6 characters); a
+    /// non-standard storageKey degrades to its last 12 characters. The client-split
+    /// shard suffix (#fingerprint) is kept verbatim so shards stay distinguishable.
     nonisolated public static func compactLabel(mapKey: String) -> String {
         var base = mapKey
         var shard = ""
@@ -54,10 +54,10 @@ nonisolated public struct EngineExecutionStateSnapshot: Sendable {
         return agent + block + "/" + parts[2] + shard
     }
 
-    /// 会话卡片标签：executionKey 在场时用其 traceKey（权威口径），
-    /// 并以 storageKey 前缀差还原 client-split 分片后缀（与
-    /// sessionClientSplit trace 同法）；否则按 mapKey 推导。
-    /// internal：签名含内部类型 AgentExecutionKey。
+    /// Session card label: when executionKey is present its traceKey is
+    /// authoritative and the client-split shard suffix is restored from the
+    /// storageKey prefix difference, as sessionClientSplit traces do; otherwise it
+    /// derives from mapKey. internal: the signature takes AgentExecutionKey.
     nonisolated static func label(mapKey: String, executionKey: AgentExecutionKey?) -> String {
         guard let executionKey else { return compactLabel(mapKey: mapKey) }
         var label = executionKey.traceKey
@@ -67,18 +67,18 @@ nonisolated public struct EngineExecutionStateSnapshot: Sendable {
         return label
     }
 
-    /// fork 溯源展示标识：紧凑标签 + 完整 storageKey 的稳定摘要后缀
-    /// （2026-10-16 外审 F2 残余收口）。compactLabel 是有损压缩——
-    /// 同 agent/同 session 尾段/同 branch 即碰撞（本仓测试已构造出
-    /// 该案例），fork 行只靠它会显示成相同文字。摘要位把「完整键
-    /// 不同」压制为展示可辨；恒等身份仍是 mapKey / checkpoint meta，
-    /// 此处不承诺无碰撞的数学恒等（32 位摘要，现实会话规模下碰撞
-    /// 概率可忽略）。普通会话卡片仍用既有 traceKey 规则，不受影响。
+    /// Fork provenance display id: compact label plus a stable digest suffix of the
+    /// full storageKey. compactLabel is lossy — same agent, same session tail and
+    /// same branch collide, so fork rows would render identically on label alone;
+    /// the digest makes differing full keys visually distinguishable. Identity
+    /// stays mapKey / checkpoint meta, and no collision-free guarantee is implied
+    /// (32-bit digest, negligible at realistic session counts). Ordinary session
+    /// cards keep the existing traceKey rules and are unaffected.
     nonisolated public static func forkProvenanceLabel(storageKey: String) -> String {
         compactLabel(mapKey: storageKey) + "~" + digestSuffix(storageKey)
     }
 
-    /// SHA-256 前 4 字节（8 hex）。~ 前缀与 session 尾段视觉区隔。
+    /// First 4 bytes of SHA-256 (8 hex); the ~ prefix separates it from the session tail.
     nonisolated static func digestSuffix(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8))
             .prefix(4)

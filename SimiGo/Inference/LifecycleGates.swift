@@ -256,8 +256,8 @@ actor SessionGenerationGate {
     }
 
     private func enqueue(id: UUID, key: AgentExecutionKey, continuation: CheckedContinuation<Bool, Never>) {
-        // Only a previously admitted transaction reaches enqueue(). New
-        // transactions are rejected before receiving their admission permit.
+        // Only an admitted transaction reaches enqueue(); new transactions are
+        // rejected before receiving their admission permit.
         if Task.isCancelled {
             continuation.resume(returning: false)
             return
@@ -571,9 +571,9 @@ public final class RequestAdmissionScheduler: @unchecked Sendable {
         lock.withLock { snapshotLocked() }
     }
 
-    /// 当前排队等准入的 requestId（按队列序）。孤儿让位判定据此区分
-    /// 「同题重试」与「异题竞争」：同题重试是孤儿答案的消费者，不该让位。
-    /// 只读，不改调度状态。
+    /// requestIds queued for admission, in queue order. Orphan-yield decisions use
+    /// it to tell a same-question retry from cross-question contention: the retry
+    /// consumes the orphan answer, so it must not yield. Read-only; no state change.
     func waitingRequestIDs() -> [String] {
         lock.withLock {
             waiters.filter { $0.state == .waiting }.map { $0.requestId }

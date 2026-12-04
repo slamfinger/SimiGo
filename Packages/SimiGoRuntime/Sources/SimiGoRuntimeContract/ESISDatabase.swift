@@ -89,13 +89,13 @@ public final class ESISDatabase {
         /// The source messages for a turn changed after a digest job captured them.
         /// The caller must discard that generated digest and requeue the current source.
         case staleTurnDigestSource(sessionID: String, turnIndex: Int)
-        /// 这一条 root 的定位符当下不可用：身份旗标未采纳、device/inode 变了、
-        /// 文件系统给不出持久 inode，或压根没有路径定位符。
+        /// The locator for this root is currently unavailable: identity flags not adopted, device/inode changed,
+        /// file system cannot provide a persistent inode, or no path locator at all.
         ///
-        /// 它是**单点存疑，不是载体故障**——所以检索侧可以据此把这一条 root
-        /// 降级成「不参与本次检索」，其余 root 照常（R-17①）；写入/扫描侧
-        /// 仍然照抛，fail-closed 的方向不变。SQLite 层的错误不走这个 case，
-        /// 那才是载体故障，不能被降级掩盖。
+        /// It is **single-point suspicion, not storage failure** — so the retrieval side can accordingly downgrade this root
+        /// to "do not participate in this retrieval", while other roots proceed normally (R-17①); the write/scan side
+        /// still propagates errors, fail-closed direction unchanged. SQLite-layer errors do not take this path —
+        /// those are storage failures and must not be masked by downgrade.
         case rootLocatorUnusable(rootID: String, detail: String)
         case contractVersionMismatch(String)
         case migrationMismatch(String)
@@ -126,10 +126,11 @@ public final class ESISDatabase {
     private let closeLock = NSLock()
     private var handleIsClosed = false
     private var handleIsRetired = false
-    /// `ensureRoomSchema` 已在这个连接上跑过。见该函数的注释。
+    /// `ensureRoomSchema` has already run on this connection. See that function's comments.
     private var roomSchemaReady = false
 
-    /// One-shot mutation hook for the deterministic same-inode read regression.
+    /// One-shot hook that mutates the root file between the identity proof and the
+    /// content verification, so the same-inode read path can be exercised.
     var beforeRootFileVerificationForTesting: (() -> Void)?
     /// Inject a carrier failure at the root-identity content-proof boundary.
     var beforeRootIdentityProofForTesting: (() throws -> Void)?
@@ -150,7 +151,8 @@ public final class ESISDatabase {
     /// Deterministic failure injection for room-axis error propagation tests.
     var beforeSpaceAxisLookupForTesting: ((String) throws -> Void)?
     var beforeMergeSpaceAbsorbedCountForTesting: (() throws -> Void)?
-    /// One-shot barrier for the answered-demand validity race regression.
+    /// One-shot barrier that parks a read between validity check and answer, so the
+    /// answered-demand race can be exercised.
     var beforeAnsweredDemandTransactionForTesting: (() -> Void)?
     /// Simulate a same-inode/different-device root replacement without mounting a test volume.
     var rootDirectoryIdentityProbeForTesting: ((String) throws -> RootDirectoryIdentity)?
@@ -171,14 +173,14 @@ public final class ESISDatabase {
             .appendingPathComponent(url.lastPathComponent).path
     }
 
-    /// 打开既有载体时，整库 `integrity_check` 跑多勤。
+    /// How often `integrity_check` runs over the whole database when opening an existing store.
     ///
-    /// `integrity_check` 要走完整个载体的每一页。活库 2026-12-03 是 700 MB，
-    /// 单次 1.9 s；而服务端每个请求都自己开连接，实测每一轮对话因此白付
-    /// `db=1719ms`（`[PERF] prepare` 读数）。默认仍是 `.everyOpen`：契约测试
-    /// 把「开库时的锁竞争必须被看见」钉在这个行为上。产品进程显式选
-    /// `.memoized`——同一份全量检查，按载体路径每个 TTL 最多跑一次；其余
-    /// 开库仍做一次第 1 页探测（`sqlite_master`），非数据库依旧当场失败。
+    /// `integrity_check` must walk every page of the store. A 700 MB live database
+    /// takes 1.9 s per check; with per-request connection opening, each conversation round
+    /// incurs `db=1719ms` (`[PERF] prepare` reading). Default remains `.everyOpen`: contract tests
+    /// pin "lock contention at open must be visible" on this behavior. Production processes explicitly select
+    /// `.memoized` — the same full check runs at most once per TTL per store path; other
+    /// opens still perform a page-1 probe (`sqlite_master`), so non-database files still fail immediately.
     public enum OpenIntegrityPolicy: Sendable, Equatable {
         case everyOpen
         case memoized(ttl: TimeInterval)
@@ -209,18 +211,18 @@ public final class ESISDatabase {
     }
 
     private static let openIntegrityMemo = OpenIntegrityMemo()
-    /// 产品进程启动时设置一次；默认值保持契约测试依赖的逐次全量检查。
+    /// Set once at product process start; the default preserves the per-open full check contract tests rely on.
     public static var openIntegrityPolicy: OpenIntegrityPolicy = .everyOpen
 
-    /// 忘掉「这条路径刚验过」的记忆，下一次打开重新跑全量检查。
+    /// Forget the "this path was just verified" memory, so the next open runs a full check again.
     public static func forgetOpenIntegrity(_ url: URL) {
         openIntegrityMemo.clear()
     }
 
     /// Open (and optionally create) the database at `url`, applying PRAGMAs.
     ///
-    /// `busyTimeoutMS` 只为测试存在：契约测试要制造真正的 SQLITE_BUSY（锁被
-    /// 另一个连接持住），默认 5000 会让每个用例白等五秒。产品路径一律默认值。
+    /// `busyTimeoutMS` exists only for testing: contract tests need to produce genuine SQLITE_BUSY (lock held by
+    /// another connection); a default of 5000 would make each test case wait five seconds for nothing. The production path always uses the default.
     public init(
         url: URL, createIfNeeded: Bool = true, readOnly: Bool = false,
         busyTimeoutMS: Int32 = 5000
@@ -400,8 +402,8 @@ public final class ESISDatabase {
         }
     }
 
-    /// 第 1 页探测：不是数据库的文件在这里就失败，不再等一句业务语句
-    /// 撞上它。代价是一次 schema 读取，不是整库遍历。
+    /// Page-1 probe: a file that is not a database fails here, without waiting for a business statement
+    /// to hit it. The cost is one schema read, not a whole-database traversal.
     private static func probeSchemaReadable(_ db: OpaquePointer, url: URL) throws {
         var stmt: OpaquePointer?
         let prepareRC = sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master;", -1, &stmt, nil)
@@ -739,12 +741,12 @@ public final class ESISDatabase {
     END;
     """;
 
-    /// v59：项目判断进检索投影。
+    /// Project judgments are included in the search projection.
     ///
-    /// 判断（brief / contract / status / window …）也是信息，写进 project_notes
-    /// 之后就该能被 is_search 找到；此前它们的正文对象不在 is_search_indexed 里，
-    /// 于是「写进去了、读不回来」。这里只登记投影，不改写对象与判断本身。
-    /// 历史条目回填一次，新条目由触发器自动登记——登记不该依赖调用方记得做。
+    /// Judgments (brief / contract / status / window …) are also information; once written into project_notes,
+    /// they must be findable via is_search. Only the projection is registered here;
+    /// the objects and judgments themselves are not rewritten. Existing entries are backfilled once;
+    /// new entries are automatically registered by triggers — registration must not depend on callers remembering to do it.
     private static let projectNoteSearchProjectionV59 = """
     INSERT INTO is_objects_fts(rowid, content)
     SELECT o.rowid, CAST(o.content AS TEXT) FROM is_objects o
@@ -1036,9 +1038,8 @@ public final class ESISDatabase {
 
     /// v15 is turn eligibility for chat retrieval. A user row is written when
     /// the request starts, but it only becomes ordinary semantic memory when
-    /// that same turn produces its reply. Rows written before this migration
-    /// keep the default 'committed': their turns already happened and this
-    /// migration must not rewrite history.
+    /// that same turn produces its reply. The default 'committed' covers rows
+    /// whose turn already has its reply, and that state is not rewritten.
     private static let v15Columns: [(table: String, column: String, sql: String)] = [
         ("chat_messages", "turn_state",
          "ALTER TABLE chat_messages ADD COLUMN turn_state TEXT NOT NULL DEFAULT 'committed';"),
@@ -1054,8 +1055,7 @@ public final class ESISDatabase {
     /// is not its standing: rows are written `recorded` with the provider and
     /// the request that produced them, and only `verifyExternalTurn` — which
     /// requires that request's own question and answer to both be present —
-    /// promotes them to `committed`. Rows written before this migration are
-    /// local conversation and keep the defaults; history is not rewritten.
+    /// promotes them to `committed`.
     private static let v16Columns: [(table: String, column: String, sql: String)] = [
         ("chat_messages", "source_kind",
          "ALTER TABLE chat_messages ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'local';"),
@@ -1473,13 +1473,11 @@ public final class ESISDatabase {
         }
         if try schemaVersion() < 23 {
             try transaction {
-                // v3 put dynamic validity on the settlement row itself, so
-                // "this result no longer holds" was a mutation of the result.
-                // Split the two axes: a settlement row carries only sealed
-                // content and provenance; validity is an append-only event
-                // ledger, and the current value is derived from it. Nothing
-                // rewrites a settlement to record that its evidence moved,
-                // and a settlement that was never invalidated carries one
+                // Sealed content and dynamic validity are two axes. A settlement
+                // row carries only sealed content and provenance; validity is an
+                // append-only event ledger, and the current value is derived from
+                // it. Nothing rewrites a settlement to record that its evidence
+                // moved, and a settlement that was never invalidated carries one
                 // 'valid' event and no invalid one.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS settlement_validity_events(
@@ -1587,8 +1585,8 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 26 {
             try transaction {
-                // 标题只是给人看的名字，不进唯一键（键是 root_id + relative_path）。
-                // 默认值由文件名推导；人改过之后，重新导入不再覆盖。
+                // Title is only a human-readable name, not part of the unique key (key is root_id + relative_path).
+                // Default value is derived from the file name; after a human edit, re-import does not overwrite it.
                 if try !columnExists("external_files", "title") {
                     try rawExec( "ALTER TABLE external_files ADD COLUMN title TEXT;")
                 }
@@ -1598,14 +1596,14 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 27 {
             try transaction {
-                // 检索索引。正文只在 is_objects 里存一份（47 MB，最大单条 1.6 MB），
-                // 按 LIKE 全扫是 0.21 s，关键词一多就线性叠上去；trigram 查询 < 0.01 s。
-                // trigram 是唯一能吃中文子串的分词器——unicode61 放中文进去是
-                // 0 命中且不报错，所以不能用默认分词。
+                // Search index. Text is stored once in is_objects (47 MB, max single entry 1.6 MB).
+                // A full LIKE scan takes 0.21 s, growing linearly with more keywords; trigram queries stay below 0.01 s.
+                // trigram is the only tokenizer that handles Chinese substrings — unicode61 on Chinese returns
+                // zero hits silently, so the default tokenizer cannot be used.
                 //
-                // 用 external content：索引只存 3 字片段，不复制正文（复制一份
-                // 实测让 47 MB 变成 84 MB）。is_objects 是只增的内容寻址表：
-                // 全仓没有 UPDATE / DELETE，所以只需要一条 INSERT 触发器。
+                // Using external content: the index stores only 3-character fragments, not a copy of the text (a duplicated
+                // text copy would nearly double the store). is_objects is an append-only content-addressable table:
+                // the whole store has no UPDATE / DELETE, so only one INSERT trigger is needed.
                 try rawExec( """
                 CREATE VIRTUAL TABLE IF NOT EXISTS is_objects_fts USING fts5(
                     content,
@@ -1619,7 +1617,7 @@ public final class ESISDatabase {
                     VALUES (new.rowid, CAST(new.content AS TEXT));
                 END;
                 """)
-                // 已有对象一次性补进索引（建表时 INSERT 触发器还不存在）。
+                // Existing objects are indexed once (the INSERT trigger is not yet present when the table is created).
                 try rawExec(
                     "INSERT INTO is_objects_fts(is_objects_fts) VALUES('rebuild');")
                 try recordMigrationRow(27, "simigo-object-fts-trigram-v27")
@@ -1628,35 +1626,35 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 28 {
             try transaction {
-                // v28：索引只覆盖结算产物/摘要，不再覆盖全部正文。
+                // Index covers settlement artifacts/summaries only, not all body text.
                 //
-                // v27 对 is_objects 全表建 trigram（7,098 个对象 / 45 MB 正文），
-                // 索引 88 MB，比正文还大；其中绝大多数是从没进过结算的会话
-                // 正文与登记文件。结算真正引用过的对象只有 714 个 / 9 MB。
-                // 索引是派生物，不是历史：重建它不抹任何记录。
+                // A trigram index over all is_objects rows costs 88 MB for 45 MB of
+                // body text; most of that text belongs to sessions that never settle.
+                // Settlement references only 714 objects / 9 MB.
+                // The index is derived, so rebuilding it erases no records.
                 //
-                // 未进索引的行不丢：检索 SQL 对「不在索引里的行」回落 LIKE，
-                // 两条路的并集仍是原来的命中集合。
+                // Rows outside the index are not lost: retrieval SQL falls back to LIKE
+                // for rows not indexed; the union of both paths is the full hit set.
                 try rawExec( ESISDatabase.settledObjectFTSSchemaV43)
                 try recordMigrationRow(28, "simigo-object-fts-settled-only-v28")
             }
         }
 
         if try schemaVersion() < 29 {
-            // 清理要绕过两层保护：append-only 触发器，和 authorizer 对受保护表
-            // 的 DELETE 拒绝。两者都只在这一次迁移里摘掉，跑完立刻装回。
+            // Cleanup bypasses two protections: append-only triggers and authorizer DELETE
+            // denial on protected tables; dropped for this migration, restored.
             _ = sqlite3_set_authorizer(handle, nil, nil)
             do {
                 try transaction {
-                // v29：一次性清掉 demand-input 历史。
+                // Delete demand-input rows: disposable copies, not source records.
                 //
-                // v28 起不再写这类行，但库里已有 184,512 条——388 个 demand，
-                // 每个约 475 条候选，同一份候选清单被重复抄了一遍。它们不是
-                // 历史事实：query、时间、状态都在 information_demands 里，
-                // 依赖表里这些行只是检索过程的副本。
+                // These rows are not source facts: query, time, and status live in
+                // information_demands; dependency rows duplicate the retrieval process.
+                // 184,512 rows cover 388 demands (~475 candidates each), repeating one
+                // candidate list.
                 //
-                // append-only 触发器是给常规写入用的保护；这里是显式维护，
-                // 所以先把触发器摘掉、删完再装回去，并把删除行数写进迁移记录。
+                // Append-only triggers guard normal writes; explicit maintenance drops
+                // it, deletes, then restores it and logs the deleted row count.
                 let candidates: Int = try {
                     let stmt = try prepare(
                         "SELECT COUNT(*) FROM is_dependency_entries WHERE reason='demand-input';")
@@ -1688,16 +1686,17 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 30 {
             try transaction {
-                // v30：settlement_summaries.query 只留问题开头，全文留在摘要对象里。
+                // settlement_summaries.query stores a prefix; full text in the object.
                 //
-                // 这一列原本是第二份全文：184 行 3.2 MB，而 96k 压测把同一份
-                // 384 KB 文本在对象、这一列、FTS 三处各存了一遍。摘要对象是
-                // 权威副本，每次读 summary 都要解开它并校验（verified(_:)），
-                // 所以这一列不必再存全文。
+                // This column is a second full-text copy: 184 rows / 3.2 MB; a 96k
+                // stress case stores the same 384 KB text in the object, this column,
+                // and FTS. The summary object is authoritative, and every read decodes
+                // it and calls verified(_:), so this column must not store full text.
                 //
-                // query_truncated 记住这一行存的是前缀还是全文：读的时候全文
-                // 必须逐字相等、前缀必须 hasPrefix，校验通过再把对象里的全文
-                // 还给调用方——对外拿到的仍是完整问题，只有落盘的行变短了。
+                // query_truncated records whether the row holds a prefix or the full
+                // text: a full-text read must compare exactly; a prefix read must use
+                // hasPrefix; after verification, return the full text from the object.
+                // Callers get the complete question; only the stored row is shorter.
                 if try !columnExists("settlement_summaries", "query_truncated") {
                     try Self.rawExec(
                         handle,
@@ -1732,17 +1731,18 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 31 {
             try transaction {
-                // v31：轮次摘要 + 关键字索引，另加 external_files.title_source。
+                // Turn summaries/keyword indexes: auxiliary; title_source tracks origin
                 //
-                // 三张表都是辅助层：删掉整张表，ES/IS 照常工作——摘要对应的
-                // 问题与回答正文在 is_objects 里，经 chat_messages.content_object_id
-                // 取回，这里不再存第二份指针。v30 刚因为「同一事实存两处」把
-                // query 列截短，这张表不重犯。
+                // All three tables are auxiliary: dropping them leaves ES/IS working;
+                // summary question and answer text live in is_objects, reached via
+                // chat_messages.content_object_id. This table stores no second pointer,
+                // avoiding a second copy of the same fact.
                 //
-                // 主键用 (session_id, turn_index) 而不是 answer_message_id：
-                // turn_index 就是 chat_turn_ledger 的编号，「摘要缺哪轮」和
-                // 「轮号缺口」是同一件事，一次对齐即可核。同一轮再摘要一次
-                // 是覆盖（派生内容可重建），不是写第二行。
+                // The primary key is (session_id, turn_index), not answer_message_id:
+                // turn_index is the chat_turn_ledger number, so 'which turn lacks a
+                // summary' and 'turn-number gap' are one check. Re-summarizing a
+                // turn overwrites (derived content is rebuildable), not a second
+                // row.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS turn_digests(
                     session_id TEXT NOT NULL,
@@ -1772,13 +1772,15 @@ public final class ESISDatabase {
                         REFERENCES turn_digests(session_id, turn_index) ON DELETE CASCADE
                 );
                 """)
-                // 标题的来源。人整理文件时文件名常常就是标题，这种行标
-                // 'filename'；标题从文内读出的是 'document'，人改过的是
-                // 'human'。有了这一列，占位标题和真标题才分得开：以后文内
-                // 标题补上了，只换 'filename' 那些行，人定的不被覆盖。
+                // Title source: when a person organizes files, the filename often is
+                // the title, so such rows mark 'filename'; a title read from the
+                // document is 'document'; a human edit is 'human'. This column
+                // separates placeholder from real title: when a document title becomes
+                // available, only 'filename' rows are replaced; human-set titles are
+                // never overwritten.
                 //
-                // 目录不另建节点表：人按类别分文件夹，就是先定了粗身份，
-                // 那个身份就在 relative_path 的前缀里，derive 得出来。
+                // No separate node table for directories: category folders establish
+                // coarse identity in the relative_path prefix; derive reconstructs it.
                 if try !columnExists("external_files", "title_source") {
                     try rawExec( """
                     ALTER TABLE external_files ADD COLUMN title_source TEXT;
@@ -1792,12 +1794,12 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 32 {
             try transaction {
-                // v32：空间（归集键）。
+                // Space is the aggregation key; it narrows retrieval scope first.
                 //
-                // 身份和位置分开：space_id 是身份，root 是它今天落在哪个目录。
-                // 空间只做归集、只用来把检索范围先切小，绝不进 object_id、
-                // canonical_digest、dependency_id、复用判据——一旦进去，同一份
-                // 内容放在两个空间下就会被认成两条依赖，复用就失效了。
+                // Identity and location are separate: space_id=identity, root=location.
+                // Space only aggregates and narrows retrieval scope; it never enters
+                // object_id, canonical_digest, dependency_id, reuse criteria—otherwise
+                // the same content in two spaces becomes two dependencies; reuse fails.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS spaces(
                     space_id TEXT PRIMARY KEY,
@@ -1817,9 +1819,9 @@ public final class ESISDatabase {
                         ON agent_sessions(space_id);
                     """)
                 }
-                // 回填：现有每个 root 一个空间，标题取路径最后一段，标成占位
-                // （'filename'），人改过就是 'human'。space_id 不从路径算：这几个
-                // 空间是此刻建的，跟它今天待在哪个目录无关，以后搬家也不变。
+                // Backfill: one space per root; title=last path segment ('filename', or
+                // 'human' if edited). space_id is not path-derived: created, not tied
+                // to the current directory; it stays stable when the space moves.
                 var pending: [(rootID: String, title: String, kind: String)] = []
                 let listing = try prepare("""
                 SELECT root_id, COALESCE(display_name,''), COALESCE(locator_type,'')
@@ -1861,14 +1863,14 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 33 {
             try transaction {
-                // v33：root 所在目录的 inode。
+                // Root's directory inode: filesystem-level identity for that directory.
                 //
-                // 路径只是名字。同一个名字可以是另一个目录——挂载被替换、
-                // bind mount、整个卷换掉——这时候「看不到文件」不是删除。
-                // MemPalace 的 source_identity.py 把这几种形状写全了，并且
-                // 解释为什么只能靠目录自己的 inode：st_dev 分不开 bind mount
-                // （两边同设备），而目录的 inode 属于文件系统结构。
-                // 取不到就存 NULL：没建立过身份，绝不当成「变了」。
+                // A path is only a name; same name can be another directory: replaced
+                // mount, bind mount, or volume swap. "no file visible" is not
+                // deletion. MemPalace's source_identity.py documents these shapes; why
+                // directory's own inode works: st_dev cannot separate bind mounts (same
+                // device on both sides), while a directory inode belongs to filesystem
+                // structure. If unavailable, store NULL; never treat it as changed.
                 if try !columnExists("roots", "locator_inode") {
                     try Self.rawExec(
                         handle, "ALTER TABLE roots ADD COLUMN locator_inode INTEGER;")
@@ -1878,18 +1880,18 @@ public final class ESISDatabase {
         }
 
         if try schemaVersion() < 34 {
-            // 受保护表的 ALTER 会被 authorizer 拒（is_dependency_entries 在
-            // 保护名单里）。和 v29 一样，只在这一次迁移里摘掉，跑完立刻装回。
+            // ALTER on protected is_dependency_entries is rejected by authorizer;
+            // remove the guard for this migration only, then restore it immediately.
             //
-            // v34：依赖有了两个时钟。
+            // Dependencies carry two clocks: world time for bytes, record time for ES.
             //
-            //   valid_from / valid_to  世界时间——这份字节从哪里到什么时候为真
-            //   known_from / known_to  记录时间——ES 从哪里到哪里这么认为
+            //   valid_from / valid_to  world time: when these bytes are true
+            //   known_from / known_to  record time: when ES believes it
             //
-            // 只用一个时钟会出错：拿「上一版的 ES 时间」当 valid_to，而
-            // valid_from 用文件自己的修改时间，两个版本之间就会重叠（内容
-            // 早就变了，我们才在几小时后发现）。两个时钟分开，区间就不重叠，
-            // 也仍然答得出「那天这个文件是什么」。
+            // One clock fails: prior ES time as valid_to with valid_from from file
+            // mtime makes versions overlap: content changes long before we notice.
+            // Two clocks keep intervals disjoint and still answer what the file was
+            // on that day.
             _ = sqlite3_set_authorizer(handle, nil, nil)
             do {
                 try transaction {
@@ -1925,15 +1927,15 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 35 {
             try transaction {
-                // v35：轮次账要写清「谁的轮号」。
+                // The turn ledger must name the producer of each turn number.
                 //
-                // chat_turn_ledger 原本只记 MCP 的 chat_round：轮号是调用方
-                // 自己选的，缺号就是漏写——这个判断只对调用方成立。
+                // chat_turn_ledger records MCP chat_round: caller picks turn number,
+                // so a gap means a missed write—valid only for caller-numbered rows.
                 //
-                // 采集桥导入的历史没有调用方编号，轮序只能由到达序排出来。
-                // 这种行的轮号必然连续，「缺号」对它不成立。两种行混在一起
-                // 读，缺号会被当成漏写去补，所以 origin 写进行里，不靠
-                // session 前缀去猜。
+                // Bridge-imported history has no caller-assigned number; its order is
+                // determined by arrival. Such rows are contiguous, so gap is not
+                // a missed write. Mixed rows make gaps look like missing writes, origin
+                // is stored per row, never inferred from the session prefix.
                 if try !columnExists("chat_turn_ledger", "origin") {
                     try rawExec( """
                     ALTER TABLE chat_turn_ledger
@@ -1946,13 +1948,13 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 36 {
             try transaction {
-                // v36：结算行要落「哪一版任务级结果契约授权了它」。
+                // Settlement rows store the task-contract version that authorized them.
                 //
-                // 放开派生后，同一份输入可以被不同任务契约结算成不同结果。
-                // 只记 payload 摘要分不清这是复述还是某个派生任务的产物，也
-                // 审计不到它依据的契约版本。所以把契约 id 与契约内容摘要写进
-                // 行里：id 命名契约，摘要钉住那一版的确切字节。旧行没有这两列，
-                // 留 NULL——不回填、不猜历史契约。
+                // Derived outputs let one input settle differently under different task
+                // contract. A payload digest alone cannot tell restatement from derived
+                // output, nor audit its contract version. Store contract id and
+                // contract digest per row: id names contract, digest pins exact bytes
+                // of that version. Missing columns stay NULL; never backfill or guess.
                 if try !columnExists("settlements", "result_contract_id") {
                     try rawExec( """
                     ALTER TABLE settlements ADD COLUMN result_contract_id TEXT;
@@ -1969,16 +1971,16 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 37 {
             try transaction {
-                // v37：更正通道。
+                // Correction channel: new rows only; settled rows are never edited.
                 //
-                // E3 的另一半。拒绝冲突只保证「后来的正文不会静默覆盖旧的」，
-                // 但错误内容需要一个合法出口，否则只能被掩盖、不能被纠正：
-                // 同一幂等键的任一次再提交都会被拒，正确文本永远进不来。
+                // The other half: reject-on-conflict stops silent overwrite by a later
+                // body, but bad content needs a legal exit; every resubmit under the
+                // same idempotency key is rejected, so the correct text cannot enter.
                 //
-                // 这张表只记更正事件：原行不删，原对象不改（is_objects 不可变），
-                // 原 digest 与新 digest 同时留下，配合原因、执行者、时间，事后能
-                // 还原「谁在何时把哪一段错文本改成了什么」。行内指针随更正移到新
-                // 对象，于是读取与检索看到的是更正后的正文，而错误本身仍是记录。
+                // Correction events only: the original row stays and original object
+                // is immutable; old and new digests remain with reason, actor, time.
+                // Audit reconstructs who corrected which text and when; error remains
+                // recorded; pointer moves to new object, so reads/search see the fix.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS chat_message_corrections(
                     correction_id TEXT PRIMARY KEY,
@@ -2032,10 +2034,10 @@ public final class ESISDatabase {
         }
         if try schemaVersion() < 40 {
             try transaction {
-                // Append-only audit of risk-accepted settlement writes (ruling ④,
-                // A7195E7A). A row exists only when a caller explicitly accepted an
-                // invalidated or missing dependency; the notice annotates the
-                // preserved result, never rewrites it.
+                // Append-only audit of risk-accepted settlement writes. A row
+                // exists only when a caller explicitly accepted an invalidated or
+                // missing dependency; the notice annotates the preserved result,
+                // never rewrites it.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS settlement_risk_notices(
                     settlement_id TEXT NOT NULL,
@@ -2716,13 +2718,13 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 56 {
             try transaction {
-                // v56：摘要归属。`lane` 分模型档与机械档——机械档零模型调用，
-                // 生成方式不同，不能和模型档共用同一个 model 值；`source_route`
-                // 记这一轮回答的模型 id，照抄会话行的 model 列。旧行没记过，
-                // 保持 NULL：补不出来的事不冒充。
-                // （2026-12-02 起不再合成 `local:` / `cloud:` 前缀：云端就是模型
-                // 名，本地是 org/name，带不带 `/` 本身就是路由判据。此前带前缀的
-                // 行原样留着，只追加不改写。）
+                // `lane` splits model and mechanical lanes: mechanical makes zero model
+                // calls, so it cannot share one model value with the model lane.
+                // `source_route` stores this answer's model id, copied from the session
+                // row's model column. Rows without it stay NULL: do not fabricate
+                // what cannot be recovered. No `local:` / `cloud:` prefix is added:
+                // cloud is model name, local is org/name, and presence of `/` is the
+                // routing criterion. Prefix rows stay as-is; append, never rewrite.
                 if try !columnExists("turn_digests", "lane") {
                     try rawExec("ALTER TABLE turn_digests ADD COLUMN lane TEXT;")
                 }
@@ -2783,10 +2785,10 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 58 {
             try transaction {
-                // v58：结算载荷的 JSON 包装进了检索投影，但同一份事实正文
-                // （按内容寻址的另一个 is_objects 行）没有。回填既有结算，
-                // 新结算由 insertNativeSettlementRows 调用同一条登记规则。
-                // 投影是派生物，回填不新增也不改写任何对象字节。
+                // The settlement payload's JSON wrapper enters the search projection; the
+                // same fact body, another content-addressed is_objects row, does not.
+                // insertNativeSettlementRows registers new settlements by same rule;
+                // projection is derived; backfill adds and rewrites no object bytes.
                 _ = try backfillSettlementFactBodies()
                 try recordMigrationRow(58, "simigo-settlement-fact-body-v58")
             }
@@ -2794,10 +2796,10 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 59 {
             try transaction {
-                // v59：项目判断（project_notes）的正文从来没有进检索投影，于是
-                // 「写了一条 brief / status」在 is_search 里查不到——判断写进去了，
-                // 却读不回来。回填既有条目，新条目由 payload 的触发器自动登记；
-                // 投影是派生物，不改写任何对象字节，也不改动判断本身。
+                // `project_notes` body is absent from search projection, so a brief or
+                // status write cannot be found in `is_search`: the judgment is written
+                // but cannot be read back. Entries are backfilled; new ones register by
+                // payload trigger; projection derived, changes no object bytes or note
                 try rawExec(ESISDatabase.projectNoteSearchProjectionV59)
                 try recordMigrationRow(59, "simigo-project-note-search-v59")
             }
@@ -2805,16 +2807,16 @@ public final class ESISDatabase {
 
         if try schemaVersion() < 60 {
             try transaction {
-                // v60：元素键摘要（owner 2026-12-02）。一个 assistant/tool 元素
-                // 一条，键是 sha256(role + 0x1e + sha256(text))：客户端每轮重发
-                // 同一元素字节不变，键不变，摘要也就不变——替换不重写前缀。
+                // Element-key digest: one row per assistant/tool element, keyed by
+                // sha256(role + 0x1e + sha256(text)). Identical element bytes on each
+                // resend keeps key and digest unchanged; replacement rewrites no prefix
                 //
-                // 为什么不是问句键：实测 qoder（11:03–11:06）3 个问句发了 11
-                // 条轮账、7 条摘要为 0；工具腿的字节按问句折不掉，covered 永远
-                // 追不上 ledger。元素键的账与摘要一一对应，缺口按构造为 0。
+                // Why not a question key: tool-leg bytes do not fold into a question, so
+                // covered can never catch ledger. Element keys keep ledger and digest
+                // one-to-one, so the gap is zero by construction.
                 //
-                // 只存摘要本身，原文仍在 chat_messages 与客户端数组里；删表即
-                // 整体回退，不影响 ES/IS 任何一行。
+                // Only the digest is stored; source text remains in chat_messages and
+                // client array. Dropping table rolls back all and leaves ES/IS intact.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS element_digests(
                     session_id TEXT NOT NULL,
@@ -2836,11 +2838,11 @@ public final class ESISDatabase {
         }
 
         if try schemaVersion() < 61 {
-            // v61：形状探针落库（owner 2026-12-03）。原来是 JSONL + 外部脚本读，
-            // 那是把一份证据放在了库外面：库里有账、有摘要、有结算，唯独工具
-            // 那一层没有落处——`chat_messages` 只有 user/assistant 两种角色，
-            // 工具元素只活在请求数组里。所以给它一张表，跟别的记录同一个地方，
-            // 一条 SQL 就能看，不需要第二个工具。
+            // Shape probe rows live in the database: the tool layer otherwise has no
+            // home. Ledger, digest, and settlement have tables, but tool elements live
+            // only in request arrays; `chat_messages` has only user/assistant roles.
+            // A table beside other records makes evidence queryable with one SQL
+            // statement, without a second tool.
             try transaction {
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS prompt_shapes(
@@ -2881,13 +2883,13 @@ public final class ESISDatabase {
         }
 
         if try schemaVersion() < 62 {
-            // v62：一条腿（工具调用/工具结果）在易失表里要有身份（owner 2026-12-03）。
+            // A leg (tool call or tool result) needs identity in the volatile table.
             //
-            // 之前这张表只存「被折过的东西」，于是它回答不了「这一次请求里，
-            // 哪条腿进来了、它属于哪个调用」。腿的身份是 call_id + name：
-            // 一个 tool_call 和它的 tool_result 靠 call_id 对上，结果正文的
-            // sha 就是依赖边指向的实物。这三列不需要新表——同一张易失表，
-            // 加身份即可；删表依旧整体回退。
+            // A table of folded items alone cannot answer which leg entered a request
+            // or which call it belongs to. Leg identity is `call_id` + `name`: a
+            // `tool_call` and its `tool_result` match by `call_id`, and the result
+            // body's sha is the object the dependency edge points to. These columns
+            // fit the same volatile table; dropping it remains a full rollback.
             try transaction {
                 for (column, type) in [
                     ("call_id", "TEXT"), ("name", "TEXT"), ("kind", "TEXT"),
@@ -2900,14 +2902,15 @@ public final class ESISDatabase {
         }
 
         if try schemaVersion() < 63 {
-            // v63：检索投影的两个相关子查询缺索引（owner 2026-12-03 实测）。
+            // Two correlated subqueries in the search projection lack indexes.
             //
-            // `forEachSearchableObjectRow` 的 SELECT 里有两条按行求值的子查询：
-            // 取该对象最新一条判断 `MAX(q.rowid) WHERE q.object_id=?`，以及
-            // 「是否已被取代」`EXISTS(... WHERE q.supersedes=?)`。project_notes
-            // 原来只有 (kind, recorded_at) 一条索引，两条都退化成逐行全表扫。
-            // planner 又因为这两条子查询放弃了 FTS、改成 `SCAN o`（66k 行）：
-            // 同一条 SQL 在活库上 6.68 s，加索引后 0.385 s，输出逐行相同。
+            // `forEachSearchableObjectRow`'s SELECT has two row-evaluated subqueries:
+            // the object's latest judgment, `MAX(q.rowid) WHERE q.object_id=?`, and
+            // whether it is superseded, `EXISTS(... WHERE q.supersedes=?)`. With only
+            // `(kind, recorded_at)` on `project_notes`, both degrade to a full scan per
+            // row. The planner then abandons FTS for `SCAN o`, so the same SQL reads
+            // every object row instead of using the index. The indexes keep the output
+            // identical while removing that scan.
             try transaction {
                 try rawExec("""
                 CREATE INDEX IF NOT EXISTS idx_project_notes_object
@@ -2920,15 +2923,15 @@ public final class ESISDatabase {
         }
 
         if try schemaVersion() < 64 {
-            // v64：轮次的中筛标签（turn_semantics）与话题范围的追加澄清。
-            // 这里**不另立话题身份表**：main 的 topic_chains 本身就是 genesis
-            //（defining_paragraph_object_id 内容寻址 + 不可变触发器）。owner
-            // 2026-12-03 裁定：话题链收到 genesis，归属仍只走主线那套
-            // topic_assignments。故本版只加两张挂在 topic_chains 上的附表。
+            // Turn-semantics labels and topic-scope clarification do not get a separate
+            // topic identity table: main's `topic_chains` is itself genesis, with
+            // `defining_paragraph_object_id` is content-addressed, with an immutable
+            // trigger. Topic chains receive genesis; attribution goes only through the
+            // mainline `topic_assignments`. Two side tables attach to `topic_chains`.
             //
-            // suggested_topic_id 是 brief 的分段键：连续落在同一话题的轮次合成
-            // 一个子项（owner 2026-12-03：不能每个 digest 行都建 brief）。它不
-            // 构成归属，故不设外键——归属由 topic_assignments 的显式动作决定。
+            // `suggested_topic_id` is the brief segmentation key: consecutive turns in
+            // one topic forms one subitem; not every digest row creates a brief. It is
+            // not attribution, hence no foreign key; `topic_assignments` decides that.
             try transaction {
                 try rawExec("""
                 CREATE TABLE IF NOT EXISTS topic_scope_clarification(
@@ -2965,21 +2968,21 @@ public final class ESISDatabase {
             }
         }
 
-        // 已释放的页不会自己还给文件系统：v28 收窄索引、v29 清候选各留下几万页
-        // freelist（实测 38,732 页 / 158 MB）。打开时看一眼，超过阈值就 VACUUM。
+        // Freed pages are not returned to the filesystem automatically, so the freelist
+        // can grow large; check its size on open and VACUUM above a threshold.
         //
-        // 不能写成「只在跨过某个版本时做一次」：真机上那次 VACUUM 撞上另一个
-        // 连接会失败，而迁移已经提交，于是文件永远停在 258 MB，再也没人回收。
-        // 所以判据是实际状态（freelist），不是版本号；失败也不阻断启动，
-        // 下次打开再试。
+        // The trigger must be actual freelist state, not a one-time migration step:
+        // VACUUM can fail when another connection holds the database, and the
+        // migration may already have committed. Failure must not block launch;
+        // retry on the next open.
         let freedPages: Int = try {
             let stmt = try prepare("PRAGMA freelist_count;")
             defer { sqlite3_finalize(stmt) }
             return try stepRowOrDone(stmt) ? Int(sqlite3_column_int64(stmt, 0)) : 0
         }()
-        // 门槛 400 页（1.6 MB）：v30 只把 query 列截短，实测释放 783 页。
-        // 门槛定在 2000 的话这次回收永远够不着，文件就停在原大小——和上面
-        // 那个「一次性判据」是同一类错。400 页以下不值得一次全库重写。
+        // 400 pages (~1.6 MB) is the threshold: shortening the query column frees
+        // 783 pages in practice, while a 2000-page threshold would never trigger
+        // and leave the file oversized. Below 400 pages a full rewrite is not worth it.
         // Diagnostics open read-only: they must neither rewrite the store nor
         // leave a maintenance verdict behind.
         if freedPages > 400, !readOnly {
@@ -2996,13 +2999,10 @@ public final class ESISDatabase {
         // shape the code does not expect. Keep that loud.
         //
         // A store that is *ahead* of the declared head is not a bug — it is the
-        // older binary meeting a newer file. This app is rolled back routinely
-        // (owner keeps the previous .app on disk for exactly that), and the
-        // newer tables are ones the older binary never reads. Failing here turned
-        // a rollback into "every turn answers 503 information_space_unavailable",
-        // which is what happened on 2026-12-03 03:21 when a test run stamped the
-        // production store to v61 under a v60 build. Serve what this binary
-        // knows; the columns it needs are still there.
+        // older binary meeting a newer file. Rollbacks are routine, and the
+        // newer tables are ones the older binary never reads. Failing here makes
+        // every turn answer 503 information_space_unavailable. Serve what this
+        // binary knows; the columns it needs are still there.
         let head = try schemaVersion()
         if head > Self.currentSchemaVersion {
             FileHandle.standardError.write(Data(
@@ -3101,9 +3101,7 @@ public final class ESISDatabase {
 
     /// VACUUM cannot run on the product connection: its SQLITE_OPEN_NOFOLLOW
     /// hardening makes the system SQLite's vacuum temp open fail with
-    /// CANTOPEN(14) on every attempt (probe matrix 2026-11-19: plain=0,
-    /// nofollow=14), so the freelist was never reclaimed and each open left a
-    /// failure verdict. A short-lived maintenance connection without NOFOLLOW
+    /// CANTOPEN(14). A short-lived maintenance connection without NOFOLLOW
     /// carries only this statement; product connections keep the hardening.
     /// Lock contention still reports BUSY and retries at the next open.
     private static func vacuumViaMaintenanceConnection(at url: URL) throws {
@@ -3149,8 +3147,8 @@ public final class ESISDatabase {
         return false
     }
 
-    /// 表在不在。用于外部工具建的附属表（如 `space_turns`）：新库上没有它们，
-    /// 读状态与房间维护必须照常可用。
+    /// Table presence check for external auxiliary tables (e.g. `space_turns`):
+    /// a fresh database lacks them, but status and room maintenance must still work.
     func tableExists(_ table: String) throws -> Bool {
         let stmt = try prepare("PRAGMA table_info(\(table));")
         defer { sqlite3_finalize(stmt) }
@@ -3184,14 +3182,14 @@ public final class ESISDatabase {
         public let corruptObjects: Int
         public let inlineLegacyPayloads: Int
         public let deepVerified: Bool
-        /// 空间（人给的分类）有几行。
+        /// Row count for spaces (user-assigned categories).
         public let spaces: Int
-        /// 依赖区间：闭合几段、还开着几段、世界时间轴上相邻两版接不上的有几处。
-        /// 断点正常应当恒为 0——不是 0 就说明有一版的诞生时间早于上一版。
+        /// Dependency intervals: closed/open spans and adjacent-version timeline gaps.
+        /// Gap count must be 0; nonzero means a version was born before its predecessor.
         public let dependencyIntervalsClosed: Int
         public let dependencyIntervalsOpen: Int
         public let dependencyIntervalBreaks: Int
-        /// 轮次摘要覆盖：已写入的摘要数，以及来源完整、可补录但尚无摘要的轮数。
+        /// Turn summary coverage: written summaries and backfillable turns lacking one.
         public let turnDigests: Int
         public let turnsWithoutDigest: Int
         /// Set when the last startup VACUUM failed and the space it would have
@@ -3326,13 +3324,13 @@ public final class ESISDatabase {
             recordedAt: sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? "")
     }
 
-    // MARK: - 依赖的区间（两个时钟）
+    // MARK: - Dependency intervals (two clocks)
 
-    /// 一条依赖的一段有效期。
+    /// One validity span of a dependency.
     ///
-    /// `validFrom/validTo` 是世界时间：这份字节从哪里到什么时候为真。
-    /// `knownFrom/knownTo` 是记录时间：ES 从哪里到哪里这么认为。两者分开，
-    /// 因为文件可能早就改了、我们几小时后才发现——合成一个时钟，区间就会重叠。
+    /// `validFrom/validTo` are world time: when these bytes are true.
+    /// `knownFrom/knownTo` are record time: when ES believes so. Keep them separate
+    /// because a file may change earlier and be discovered later; one clock overlaps.
     public struct DependencyInterval: Equatable, Sendable {
         public let dependencyID: String
         public let contentAddress: String
@@ -3340,8 +3338,7 @@ public final class ESISDatabase {
         public let validTo: String?
         public let knownFrom: String
         public let knownTo: String?
-        /// `false` 表示这一版的 validFrom 没有源时间可用，回落到 ES 时间
-        /// （v34 之前写下的行都是这样）。
+        /// `false`: validFrom has no source time and falls back to ES time.
         public let validFromIsSourceTime: Bool
     }
 
@@ -3371,10 +3368,10 @@ public final class ESISDatabase {
         return rows
     }
 
-    /// 某一时刻（世界时间）为真的地址。`nil` 表示那一刻没有记录在案的版本。
+    /// Address true at a world-time instant; `nil` if no version is recorded then.
     ///
-    /// 比较按数值走，不按文本：时间戳是 `%.17g`（`date.timeIntervalSinceReferenceDate`），
-    /// 文本序和数值序在 2001 年之前（负值）和 1e9 之后（位数变多）不一致。
+    /// Compare numerically, not textually: timestamps are `%.17g`
+    /// (`date.timeIntervalSinceReferenceDate`); text order fails for negatives and >1e9
     public func dependencyAddress(dependencyID: String, validAt date: Date) throws -> String? {
         let moment = Self.stamp(date)
         let stmt = try prepare("""
@@ -4324,8 +4321,8 @@ try apply(stmt)
         /// True when this call returned an already-recorded settlement. A reuse
         /// writes no state, settlement, object, index entry, or summary.
         public let reused: Bool
-        /// Risk notices accepted on this write (ruling ④). Empty unless the caller
-        /// explicitly accepted an invalidated or missing dependency.
+        /// Risk notices accepted on this write. Empty unless the caller explicitly
+        /// accepted an invalidated or missing dependency.
         public let riskNotices: [SettlementRiskNotice]
     }
 
@@ -5101,8 +5098,8 @@ try apply(stmt)
             at: Self.stamp(settled.settledAt))
         _ = try appendIndexEntryInTransaction(
             identity: "settlement:\(settlementID)", objectID: payloadObject)
-        // 结算载荷是 JSON 包装；同一份事实正文按内容寻址另有对象。登记它，
-        // 事实本体才能被检索到（与 migration v58 的回填规则相同）。
+        // Settlement payload is a JSON wrapper; the same fact body has a separate
+        // content-addressed object. Register it so the body can be retrieved.
         if (validationStatusOverride ?? settled.trace.validationStatus) != "IS_RETRIEVAL" {
             _ = try registerSettlementFactBody(payloadObjectID: payloadObject)
         }
@@ -5790,7 +5787,7 @@ try apply(stmt)
         return snapshots
     }
 
-    // MARK: - Spaces（归集键：只缩范围，不参与任何身份计算）
+    // MARK: - Spaces (grouping key: narrows scope only, never part of identity).
 
     public struct SpaceRow: Equatable, Sendable {
         public let spaceID: String
@@ -5814,8 +5811,8 @@ try apply(stmt)
             createdAt: text(5))
     }
 
-    /// 建一个空间。`title` 就是身份，`titleSource` 记它是怎么来的：
-    /// 文件夹名占位（'filename'）、文内标题（'document'）、人写的（'human'）。
+    /// Creates a space. `title` is the identity; `titleSource` records its origin:
+    /// folder name ('filename'), in-document title ('document'), or human ('human').
     @discardableResult
     public func createSpace(
         title: String, kind: String = "collection", titleSource: String = "human",
@@ -5851,7 +5848,7 @@ try apply(stmt)
         return spaceRow(stmt)
     }
 
-    /// 一个 root 今天挂在哪个空间下。
+    /// Which space a root is currently attached to.
     public func space(forRoot rootID: String) throws -> SpaceRow? {
         let stmt = try prepare("""
         SELECT s.space_id, s.title, s.title_source, s.kind,
@@ -5865,8 +5862,8 @@ try apply(stmt)
         return spaceRow(stmt)
     }
 
-    /// 把 root 挂到空间下。人确认「这是搬家」时用它——同一个空间换一个新
-    /// 目录，身份、标题、历史都留在原处。
+    /// Attaches a root to a space. Used when the user confirms a move: same space,
+    /// new directory; identity, title, and history stay in place.
     public func setRootSpace(rootID: String, spaceID: String?) throws {
         let changed = try execBinding("UPDATE roots SET space_id=? WHERE root_id=?;") { stmt in
             try bind(stmt, 1, spaceID)
@@ -5886,10 +5883,10 @@ try apply(stmt)
         return rows
     }
 
-    // MARK: - 房间维护（人工操作）
+    // MARK: - Room maintenance (manual operations)
 
-    /// 一个房间今天挂着什么：外部目录、轮次归属、会话归属。
-    /// 删除前先看这张账——房间是「归属」，不是内容，所以删房间绝不连带删内容。
+    /// What a room holds: external directories, turn ownership, session ownership.
+    /// Checked first: a room is ownership, not content, so delete never cascades.
     public struct SpaceOccupancy: Equatable, Sendable {
         public let roots: Int
         public let turns: Int
@@ -5907,9 +5904,9 @@ try apply(stmt)
             }
             return Int(sqlite3_column_int64(stmt, 0))
         }
-        // `space_turns` 不是本模块建的表——它由 tools/assign_turn_spaces.py
-        // 维护。没跑过那个工具的新库上这张表不存在，此时「轮次归属」这本账
-        // 就是 0，不能因此让读状态或删空房间失败。
+        // `space_turns` is not created here — tools/assign_turn_spaces.py owns it.
+        // On a database where that tool has not run the table is absent; turn
+        // ownership then reads as 0, and must not fail status reads or room deletes.
         let hasTurnLedger = try tableExists("space_turns")
         return SpaceOccupancy(
             roots: try count("SELECT COUNT(*) FROM roots WHERE space_id=?;"),
@@ -5918,8 +5915,8 @@ try apply(stmt)
             sessions: try count("SELECT COUNT(*) FROM agent_sessions WHERE space_id=?;"))
     }
 
-    /// 只删空房间。非空时抛错并带上占用数——界面据此说清「为什么删不了」。
-    /// 不做级联：把「删房间」解释成「删内容」是一次不可逆的语义跳跃。
+    /// Deletes empty rooms only; a non-empty room throws its occupancy count for the UI.
+    /// No cascade: reading "delete room" as "delete content" is an irreversible leap.
     public func deleteEmptySpace(_ spaceID: String) throws {
         try transaction {
             let occupancy = try spaceOccupancy(spaceID)
@@ -5937,8 +5934,8 @@ try apply(stmt)
         }
     }
 
-    /// 改房间名。房间是标签，改名就是改标签；`titleSource` 跟着标成人写的，
-    /// 免得以后自动命名再把它盖掉。
+    /// Renames a room. A room is a label; renaming relabels it.
+    /// `titleSource` becomes human so later automatic naming cannot overwrite it.
     public func renameSpace(_ spaceID: String, title: String, titleSource: String = "human")
         throws
     {
@@ -5958,16 +5955,16 @@ try apply(stmt)
         }
     }
 
-    /// 删掉一个房间名之前，谁接管它的归属。
+    /// Who takes over a room's ownership before that room name is deleted.
     ///
-    /// 顺序是「已有的名字」优先：同轴房间（库里标过 axis 时）→「其他」→ 成员最多
-    /// 的那个。都不合适就返回 nil——界面据此提示「新建房间」或「这个名字留着改个名」，
-    /// 而不是把归属悬在半空。
+    /// Existing names win, in order: same-axis room (when the database carries an axis
+    /// column) → "Other" → the room with most members. Nil when none fits, so the UI
+    /// can offer "create a room" or "rename this name" rather than dangling ownership.
     public func spaceDeletionTarget(for spaceID: String) throws -> SpaceRow? {
         let others = try listSpaces().filter { $0.spaceID != spaceID }
         guard !others.isEmpty else { return nil }
 
-        // 同轴：axis 是外部归类工具加的列，没有这一列时这一步自然跳过。
+        // Same axis: `axis` comes from an external tool; absent, this step is skipped.
         if try columnExists("spaces", "axis"), let axis = try spaceAxis(spaceID),
             !axis.isEmpty
         {
@@ -5987,11 +5984,11 @@ try apply(stmt)
                 best = (candidate, total)
             }
         }
-        // 全员皆空时也要给一个：名字总得落在一个房间上，选名单里的第一个。
+        // All empty still returns one: a name must land on a room, so pick the first.
         return best?.row ?? others.first
     }
 
-    /// `spaces.axis` 的当前取值。列不存在（外部归类工具还没跑过）时返回 nil。
+    /// Current `spaces.axis` value, nil when an external tool has not added the column.
     public func spaceAxis(_ spaceID: String) throws -> String? {
         try beforeSpaceAxisLookupForTesting?(spaceID)
         guard try columnExists("spaces", "axis") else { return nil }
@@ -6007,14 +6004,14 @@ try apply(stmt)
         public let movedRoots: Int
         public let movedTurns: Int
         public let movedSessions: Int
-        /// 本来就已经挂在目标房间里、不需要再搬的轮次。
+        /// Turns already attached to the target room that need no move.
         public let absorbedTurns: Int
     }
 
-    /// 把 source 的归属整体搬到 target，再删掉已经空掉的 source。
-    /// `space_turns` 的主键含 `space_id`，同一个轮次可以同时属于两个房间，
-    /// 所以先 `INSERT OR IGNORE` 再 `DELETE`：不撞键，也不丢归属。
-    /// 搬完复查 source 的占用必须归零，否则整笔回滚——宁可留着让人看见。
+    /// Moves all of source's ownership to target, then deletes the now-empty source.
+    /// `space_turns`' key includes `space_id`, so a turn can belong to two rooms at once:
+    /// `INSERT OR IGNORE` before `DELETE` avoids key collisions without dropping ownership.
+    /// Source occupancy must re-read zero afterwards, else the transaction rolls back.
     @discardableResult
     public func mergeSpace(source sourceID: String, into targetID: String) throws
         -> SpaceMergeReport
@@ -6074,9 +6071,9 @@ try apply(stmt)
                 throw DatabaseError.sql(
                     "mergeSpace: source still holds \(leftover.total) after move")
             }
-            // 名字和判据一起交给目标。不记别名的话，下一次全量判断会照原判据
-            // 把源房间再造回来——人看到的就是「合并了又长出来」。
-            // 已经指向源房间的别名也一并转到目标，合并链不留悬空。
+            // Hand the name and criteria to the target. Without an alias, the next full
+            // pass recreates the source room from its criteria—merged, then regrown.
+            // Existing aliases to the source follow; no merge chain dangles.
             _ = try execBinding("""
             UPDATE space_room_aliases SET target_space_id=? WHERE target_space_id=?;
             """) {
@@ -6109,19 +6106,19 @@ try apply(stmt)
         }
     }
 
-    // MARK: - 前期一次性收口：轮次进房间 / 来源时间回填
+    // MARK: - One-time upfront closeout: turns into rooms / source time backfill
     //
-    // 这两件事原来是 tools/assign_turn_spaces.py 与 tools/backfill_source_time.py
-    // 手工跑的。规则写在脚本里，App 就做不到——「刷新状态」按下去只能摊手。
-    // 脚本没退役：`tools/` 下那两个仍然能用，云端代理那条路就靠它们跑。
-    // 这里这一份是 App 自己跑的路——人不在终端前面时，按钮得有人接。
+    // The App runs these two itself: tools/assign_turn_spaces.py and
+    // tools/backfill_source_time.py remain usable; the cloud proxy path relies on them.
+    // With rules only in scripts, Refresh Status has nothing to call—the button
+    // needs an in-app path when no terminal is open.
     //
-    // 边界：这里补的是**历史**（一次性收口）。新轮次进库时由
-    // `TurnDigestScheduler.schedule` 当场补摘要与关键词，那是增量，不走这条路。
+    // Boundary: this backfills **history** (one-time). New turns get summaries/keywords
+    // from `TurnDigestScheduler.schedule`; that is incremental, not this path.
 
-    /// 会话型房间的判据。产品自己的轴写在这里；客户/项目目录的判据**不写死**，
-    /// 从库里 `kind='directory' AND axis IS NOT NULL` 读——目录名进代码就是泄露，
-    /// 而且每加一个目录就得改一次代码。
+    /// Criteria for conversation rooms. Product axes live here; client/project
+    /// directory criteria are **not hardcoded**—read from `kind='directory' AND
+    /// axis IS NOT NULL`. Directory names in code leak and cost a code change each.
     private static let contentRoomRules:
         [(id: String, title: String, axis: String, pattern: String)] = [
             ("space-room-simigo", "SimiGo", "project",
@@ -6132,9 +6129,9 @@ try apply(stmt)
              #"信息空间|拓扑|结算|is_objects|turn_digests|检索"#),
         ]
     private static let directoryBusinessWords = "合同|招标|考核|造价"
-    /// 一个会话要有这么多条命中，才有资格给同会话「没命中的轮次」当默认房间；
-    /// 还要占本会话轮数的 10%。否则 475 轮里提了 17 次 SimiGo，整场都会被划进去
-    /// ——那是顺带提了一句，不是内容归属。
+    /// A conversation needs this many hits to qualify as the default room for its
+    /// unhit turns, and must be 10% of its turns. Otherwise 17 SimiGo mentions in
+    /// 475 turns pull the session in—a passing mention, not ownership.
     private static let roomMajorityMinHits = 3
     private static let roomMajorityMinShare = 0.10
 
@@ -6171,8 +6168,8 @@ try apply(stmt)
         regex.firstMatch(in: term, range: NSRange(term.startIndex..., in: term)) != nil
     }
 
-    /// 目录型房间的判据：标题去掉序号前缀与扩展名，再加一组通用业务词。
-    /// 通用词是「合同」「招标」这类词，不是身份，换个项目也成立，所以留在代码里。
+    /// Directory-room criteria: strip the title's numeric prefix and extension, add
+    /// generic terms like “contract”/“tender” are not identities; code keeps them.
     private func directoryRoomRules() throws -> [(id: String, title: String, axis: String)] {
         let stmt = try prepare("""
         SELECT space_id, title, axis FROM spaces
@@ -6190,7 +6187,8 @@ try apply(stmt)
         return rows
     }
 
-    /// 「26.秦沈项目.md」→「秦沈项目」。序号和扩展名不是内容，是书的页码。
+    /// `26.<name>.md` becomes `<name>`: the leading number and the extension are
+    /// page numbering, not content.
     private static func directoryRoomPattern(_ title: String) -> String {
         var core = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if let r = core.range(
@@ -6206,8 +6204,8 @@ try apply(stmt)
             .joined(separator: "|")
     }
 
-    /// 按 id、再按标题复用已有房间（目录型房间也是房间，可以接轮次），
-    /// 都没有才新建。新建的标 `title_source='content'`——它来自内容判定，不是人起的。
+    /// Reuse an existing room by id, then title (directory rooms accept turns too);
+    /// create if neither matches. Rooms get `title_source='content'`, not human-named.
     private func resolveRoom(id: String, title: String, axis: String) throws -> String {
         if try space(id: id) != nil {
             _ = try execBinding("UPDATE spaces SET axis=COALESCE(axis,?) WHERE space_id=?;") {
@@ -6241,19 +6239,19 @@ try apply(stmt)
         return id
     }
 
-    /// 把每一轮按**内容**归进房间（不是按来源、不是按 agent：谁写的不重要，
-    /// 写的是什么才决定进哪个房间）。每轴每轮最多一个房间——一轮可以同时在
-    /// 「项目」轴和「性质」轴各挂一个，这是平铺加轴，不是单路径嵌套。
+    /// Assign each turn to rooms by **content** (not source, not agent: who wrote it
+    /// does not matter; what it says decides the room). At most one room per axis per
+    /// turn—it can sit on project and nature axes at once; axes are flat, not nested.
     ///
-    /// 「每轴一个」由写入方保证：这一轮先清空，再按本次判断重写。`assigned_by`
-    /// 只记这次判断怎么来的（content / inherit / other）。人的操作在房间这一层
-    /// （建 / 改名 / 合并 / 删名 / 挂目录），轮次进哪个房间没有人工入口——它由
-    /// 这里的判据决定，不是谁手工指定的。
-    /// `space_turns` 与 `spaces.axis` 原本都归外部脚本管。判据现在也住在这里，
-    /// 表和列一起归这里建；脚本那边是 `CREATE IF NOT EXISTS`，两边都跑不打架。
+    /// “One room per axis” is guaranteed by the writer: clear this turn, then rewrite it
+    /// from this judgment. `assigned_by` records only how the judgment arose (content /
+    /// inherit / other). Human actions stay at the room layer (create / rename / merge /
+    /// delete name / attach directory); no manual entry assigns a turn to a room—the
+    /// criteria here decide. `space_turns` and `spaces.axis` are created here alongside
+    /// the criteria; scripts use `CREATE IF NOT EXISTS`, so both can run together.
     func ensureRoomSchema() throws {
-        // 建表是写操作：连接缓存住「已经建过」，重放路径才能在别人持锁时
-        // 只读不写——否则每次重放都先撞一次 DDL 的锁，退避逻辑根本没机会跑。
+        // Creating tables is a write: cache “already created” so replay stays read-only
+        // under another's lock; otherwise each replay hits DDL first and backoff never runs.
         if roomSchemaReady { return }
         try rawExec( """
         CREATE TABLE IF NOT EXISTS space_turns(
@@ -6293,19 +6291,19 @@ try apply(stmt)
             try rawExec( "ALTER TABLE spaces ADD COLUMN axis TEXT;")
         }
         if try !columnExists("space_assignment_retry", "next_attempt_at") {
-            // 老库的表是上一版建的，没有这一列：退避要靠它，缺了就补上。
+            // Tables can lack this column; backoff needs it, so add it when missing.
             try Self.rawExec(
                 handle, "ALTER TABLE space_assignment_retry ADD COLUMN next_attempt_at TEXT;")
         }
         roomSchemaReady = true
     }
 
-    /// 当前该用哪几条判据：产品自己的轴 + 库里标了轴的目录房间。
+    /// Criteria in force: product axes plus directory rooms with a database axis.
     private func roomRules() throws -> (rules: [RoomRule], titles: [String: String]) {
         let aliases = try roomAliases()
         let mergedAway = Set(aliases.map(\.source))
-        // 同一个房间在一条轴上的词并成一条规则再打分。拆成两条会各算各的，
-        // 合并来的词与自己的词就要分开去和第三个房间比，谁都不够。
+        // Words for one room on one axis merge into one rule before scoring; split,
+        // they score apart, and merged plus own words each face a third room and lose.
         var words: [String: (id: String, title: String, axis: String,
                              patterns: [String])] = [:]
         var order: [String] = []
@@ -6325,14 +6323,14 @@ try apply(stmt)
         for room in try directoryRoomRules() where !mergedAway.contains(room.id) {
             add(room.id, room.title, room.axis, Self.directoryRoomPattern(room.title))
         }
-        // 并掉的房间，判据词交给目标。
+        // A merged-away room hands its criterion word to the target.
         for alias in aliases {
             add(alias.target, alias.title, alias.axis, alias.pattern)
         }
 
         var rules: [RoomRule] = []
         var titles: [String: String] = [:]
-        // 顺序按先来后到：打分平手时先出场者胜，顺序一变平手就跟着漂。
+        // First-come-first-served: ties go to the earlier entrant, so order matters.
         for key in order {
             guard let entry = words[key] else { continue }
             let pattern = entry.patterns.count == 1
@@ -6354,8 +6352,8 @@ try apply(stmt)
         let pattern: String
     }
 
-    /// 合并过的房间：源 → 目标 + 源当时的判据词。目标已不存在的别名不再参与
-    /// 判断（正常情况下 mergeSpace 会把它转到新目标，这里是兜底）。
+    /// Merged rooms: source → target plus the source's criterion word at merge time.
+    /// An alias whose target is gone is skipped; mergeSpace normally retargets it.
     private func roomAliases() throws -> [RoomAlias] {
         guard try tableExists("space_room_aliases") else { return [] }
         let stmt = try prepare("""
@@ -6375,8 +6373,8 @@ try apply(stmt)
         return out
     }
 
-    /// 这个房间靠什么词被选中。没有判据的房间（人新建的会话房间）返回 nil：
-    /// 删掉它不会影响下一次判断，也就不需要记别名。
+    /// The word by which this room is selected. A room with no criterion returns nil:
+    /// deleting it cannot change the next decision, so no alias needs to be kept.
     private func roomRulePattern(forSpaceID id: String) throws
         -> (axis: String, pattern: String)?
     {
@@ -6396,7 +6394,7 @@ try apply(stmt)
                 Self.directoryRoomPattern(String(cString: title)))
     }
 
-    /// 一轮的关键词，一条一个词。
+    /// The keywords of one turn, one word per row.
     private func turnKeywords(sessionID: String, turnIndex: Int) throws -> [String] {
         guard try tableExists("turn_keywords") else { return [] }
         let stmt = try prepare("""
@@ -6413,8 +6411,8 @@ try apply(stmt)
         return terms
     }
 
-    /// 元素键摘要，整会话一次取齐。渲染路径每请求只差几个元素，逐键查库会把
-    /// 一次 prefill 拆成几十次 SQL；键集在千级以内，一次读全表更便宜。
+    /// Element key digests, one read per session. A render request differs by a few
+    /// elements; per-key SQL splits one prefill into dozens of queries, so scan all.
     public func elementDigests(sessionID: String) throws -> [String: String] {
         guard try tableExists("element_digests") else { return [:] }
         let stmt = try prepare("""
@@ -6432,12 +6430,12 @@ try apply(stmt)
         return out
     }
 
-    /// 一条「腿」：请求数组里一个 assistant/tool 元素，连同它的调用身份。
+    /// One leg: an assistant/tool element in the request array plus its call identity.
     ///
-    /// 这是易失层的实体（owner 2026-12-03）：工具调用的参数和结果都活在
-    /// 客户端数组里，一次请求结束就不在别处存在了。记下它的键、机械摘要、
-    /// 以及 call_id / name / kind，才可能回答「这条腿带了什么进来、它属于
-    /// 哪次调用、结果正文的实物是哪个 sha」。
+    /// A volatile-layer entity: tool-call arguments and results live only in the
+    /// client array and exist nowhere else once the request ends. Its key, mechanical
+    /// digest, and call_id / name / kind are recorded so that what this leg carried
+    /// in, which call it belongs to, and which sha holds the result body stay answerable.
     public struct ElementLeg: Sendable {
         public let key: String
         public let role: String
@@ -6461,11 +6459,11 @@ try apply(stmt)
         }
     }
 
-    /// 把这一请求里所有的腿登记进易失表（不折叠也登记）。
+    /// Registers every leg in this request into the volatile table, folded or not.
     ///
-    /// 与 `storeElementDigests` 同一张表、同一主键：内容寻址，同一腿第二次
-    /// 进来 DO NOTHING。写它不改变发出去的字节，只让「这条腿存在过、摘要
-    /// 是什么、属于哪个调用」可查——折叠与否是后面的事。
+    /// Same table and primary key as `storeElementDigests`: content-addressed, so a
+    /// leg seen again hits DO NOTHING. The write never changes the bytes sent; it only
+    /// records that the leg existed, its digest, and its call — folding comes later.
     public func storeElementLegs(
         sessionID: String, legs: [ElementLeg]
     ) throws {
@@ -6501,7 +6499,7 @@ try apply(stmt)
         }
     }
 
-    /// 读回本会话的腿，按 call_id 就能把「调用」和「结果」配成一对。
+    /// Reads back this session's legs; by call_id a call pairs with its result.
     public func elementLegRows(
         sessionID: String
     ) throws -> [(key: String, kind: String, role: String,
@@ -6530,8 +6528,8 @@ try apply(stmt)
         }
     }
 
-    /// 摘要只写一次：同一键再次出现 DO NOTHING。元素字节一旦改写就换了键，
-    /// 旧行不再被任何渲染引用，留着无害；删表即整体回退。
+    /// A digest is written once: a repeated key hits DO NOTHING. Rewritten bytes make
+    /// a new key, orphaning the stale row harmlessly; a table drop undoes everything.
     public func storeElementDigests(
         sessionID: String,
         rows: [(key: String, role: String, textSHA256: String,
@@ -6562,10 +6560,10 @@ try apply(stmt)
         }
     }
 
-    /// 一条请求的形状：谁发的、多大、折叠了多少、上一轮丢了什么。
+    /// Request shape: sender, size, folded amount, what the last turn dropped.
     ///
-    /// 落库而不是落文件：`prompt_shapes` 与账、摘要、结算在同一处，
-    /// 读它不需要第二个工具（owner 2026-12-03）。
+    /// In the database, not a file: `prompt_shapes` sits beside the ledger, digests,
+    /// settlements, so reading it needs no second tool.
     public func recordPromptShape(
         sessionID: String, model: String?, windowTokens: Int?,
         messages: Int, chars: Int, liveElements: Int, knownElements: Int,
@@ -6609,8 +6607,8 @@ try apply(stmt)
         }
     }
 
-    /// 一张请求形状的一行读数。读数要能被人和别的工具直接取，所以给同步读取，
-    /// 不要求调用方自己写 SQL（owner 2026-12-03：证据在库里，一条查询就够）。
+    /// One row read of a request shape. It is consumable by humans and other tools, so
+    /// this is a synchronous read; callers never write their own SQL.
     public struct PromptShapeRow: Sendable {
         public let recordedAt: String
         public let messages: Int
@@ -6670,16 +6668,16 @@ try apply(stmt)
         return out
     }
 
-    /// 清掉本会话里已经不在客户端数组中的元素摘要（owner 2026-12-03）。
+    /// Drop digests for elements of this session that are no longer in the client array.
     ///
-    /// 元素摘要是「易失过程」的摘要：agent 在给出结论时往往不再重发中间工具
-    /// 轮，留在表里的行再没有任何渲染会引用，只是白占空间。每轮按当前请求里
-    /// 真有的键扫一遍，不在其中的删掉——不是判据，是清理。
+    /// Element digests cover an ephemeral process: the agent does not resend
+    /// intermediate tool turns, so leftover rows are never rendered and only waste
+    /// space. Each turn deletes keys absent from request — cleanup, not a criterion.
     ///
-    /// 万一某个元素又回到数组里，摘要按内容重算即可：机械摘要确定性，字节相同。
-    /// 并发的另一请求正在读同一批行也不受影响（读到已删的行只是少一条缓存）。
+    /// If an element returns to the array, its digest recomputes to the same bytes:
+    /// the digest is deterministic; concurrent readers only lose a cache entry.
     ///
-    /// 返回删除行数，供调用方作为「这一轮有多少元素消失」的实测读数。
+    /// Returns the deleted row count so callers can measure how many elements vanished.
     public func pruneElementDigests(
         sessionID: String, keeping keys: Set<String>
     ) throws -> Int {
@@ -6698,8 +6696,8 @@ try apply(stmt)
         }
         let stale = stored.subtracting(keys)
         guard !stale.isEmpty else { return 0 }
-        // 分块删：SQLite 的绑定参数有上限（999），键集按元素数计不会太大，
-        // 但一条会话堆过几千个工具轮时按 400 一批仍然更稳。
+        // Delete in chunks: SQLite caps bind parameters (999), and 400 per batch stays
+        // safe when one session accumulates thousands of tool turns.
         try transaction {
             let all = Array(stale)
             var cursor = 0
@@ -6722,7 +6720,7 @@ try apply(stmt)
         return stale.count
     }
 
-    /// 一轮的摘要正文。判据要读内容，不只读贴在上面的标签。
+    /// The digest body of one turn. Criteria read content, not just the labels on it.
     private func turnDigestText(sessionID: String, turnIndex: Int) throws -> String? {
         guard try tableExists("turn_digests") else { return nil }
         let stmt = try prepare("""
@@ -6738,8 +6736,8 @@ try apply(stmt)
         return text.isEmpty ? nil : text
     }
 
-    /// 房间判据的取词面：关键词加摘要正文。关键词是标签，标签没命中
-    /// 而正文说得很清楚时，只认标签会把这一轮判进「其他」。
+    /// Room criteria read keywords plus digest body: labels alone, when they miss
+    /// but the body is explicit, labels alone would file the turn under "other".
     private func turnEvidence(sessionID: String, turnIndex: Int) throws -> [String] {
         var terms = try turnKeywords(sessionID: sessionID, turnIndex: turnIndex)
         if let digest = try turnDigestText(sessionID: sessionID, turnIndex: turnIndex) {
@@ -6748,7 +6746,7 @@ try apply(stmt)
         return terms
     }
 
-    /// 每轴挑一个赢家：命中条数最多者。一条都没命中的轴不返回。
+    /// Pick one winner per axis: the most hits. Axes with no hits are not returned.
     private func bestRooms(
         for terms: [String], rules: [RoomRule]
     ) -> [String: RoomRule] {
@@ -6763,8 +6761,8 @@ try apply(stmt)
         return perAxis.mapValues { $0.rule }
     }
 
-    /// 整个会话的判据取词，一次取齐：轮次来自摘要表，词来自关键词，
-    /// 正文来自摘要本身。会话多数与同会话补判共用这一份，不逐轮打 SQL。
+    /// Fetch a whole session's criteria tokens in one pass: turns from digest table,
+    /// tokens from keywords, body from the digest; majority and repair share one fetch.
     private func sessionEvidence(sessionID: String) throws
         -> [(turn: Int, terms: [String])]
     {
@@ -6804,8 +6802,8 @@ try apply(stmt)
         return turns.map { (turn: $0, terms: termsByTurn[$0] ?? []) }
     }
 
-    /// 与全量重算相同的会话多数判定。直接从每轮判据取词重新计算命中轴，
-    /// 不读取已落库的继承行，避免合并房间跨轴以及继承自我强化。
+    /// Same session-majority rule as a full recompute, from each turn's criteria tokens
+    /// rather than stored inherited rows: no cross-axis merge, no self-reinforcement.
     private func sessionMajorityRooms(
         in evidence: [(turn: Int, terms: [String])], rules: [RoomRule]
     ) throws -> [String: String] {
@@ -6833,12 +6831,12 @@ try apply(stmt)
         return inherited
     }
 
-    /// 增量：一轮刚写下摘要与关键词，立刻把它放进房间。
+    /// Incremental: a turn's digest and keywords are written, then it enters its room.
     ///
-    /// 新轮次不归属，等于素材进来了但没人认识它——下一轮检索就找不到它。
-    /// 判据与全量同一套；本轮一条都没命中时，仅在同会话该轴的直接内容命中
-    /// 达到全量多数门槛（至少 3 轮且占比不低于 10%）时继承，否则落「其他」。
-    /// 返回 axis → space_id。
+    /// An unassigned turn is unrecognized material: the next retrieval cannot find it.
+    /// Criteria match the full pass; with no hit this turn, inherit only if that axis's
+    /// same-session direct hits reach full majority threshold (at least 3 turns and a
+    /// share of at least 10%), else file under "other". Returns axis → space_id.
     @discardableResult
     public func assignTurnSpace(sessionID: String, turnIndex: Int) throws -> [String: String] {
         try ensureRoomSchema()
@@ -6866,8 +6864,8 @@ try apply(stmt)
                 chosen[axis] = resolved[rule.id]
                 provenance[axis] = "content"
             }
-            // 会话多数每轮都算：不只给本轮补轴，也用来补判同会话里早先
-            // 按旧证据落成「其他」的轮次（见 reconcileSessionAssignments）。
+            // Session majority runs each turn: it fills this turn's axes and re-judges
+            // same-session turns now in "other" (see reconcileSessionAssignments).
             let inheritedRooms = try sessionMajorityRooms(in: evidence, rules: rules)
             for axis in ["project", "nature"] where chosen[axis] == nil {
                 if let room = inheritedRooms[axis] {
@@ -6884,8 +6882,9 @@ try apply(stmt)
                 provenance["fallback"] = "other"
             }
 
-            // 落表。先清空这一轮：词后来补过，房间就可能换，旧行留着等于同一轮
-            // 在同一轴挂着两个。清完再按本次判断写，每轴最多一行由这里保证。
+            // Persist: clear this turn first — later keywords can change its room, and
+            // stale rows would leave the same turn on one axis twice. Clear, then
+            // write this pass's verdict; this site guarantees at most one row per axis.
             let stamp = Self.stamp(Date())
             _ = try execBinding("""
             DELETE FROM space_turns WHERE session_id=? AND turn_index=?;
@@ -6925,8 +6924,8 @@ try apply(stmt)
                     throw failure
                 }
             }
-            // 归属是会话证据的函数，不是轮次到达顺序的函数：多数晚到时，
-            // 早先落成「其他」的轮次按当前判据补判，与全量重算对齐。
+            // Assignment follows session evidence, not arrival order: a late majority
+            // re-judges turns now in "other" on current criteria, like a full pass.
             try reconcileSessionAssignments(
                 sessionID: sessionID, evidence: evidence, inherited: inheritedRooms,
                 rules: rules, excludingTurn: turnIndex)
@@ -6934,10 +6933,10 @@ try apply(stmt)
         }
     }
 
-    /// 同一会话内按当前证据补判。全量重算本来就按「当前全部证据」一次判完；
-    /// 增量路径没有那一步，早到的轮次会一直停在当时落下的「其他」上。
-    /// 只重写判据不同的行；判据没变的行不碰，assigned_at 保留第一次判定的时刻。
-    /// 边界：多数出现／变大时向上收敛；多数消失不回收——那要全量重建。
+    /// Re-judges with current evidence in-session; a full recompute judges once. The
+    /// incremental path has no such step, so early turns keep their stale "Other". It
+    /// rewrites only rows whose criterion differs; unchanged rows keep assigned_at.
+    /// A growing majority converges upward; a vanishing one waits for a full rebuild.
     private func reconcileSessionAssignments(
         sessionID: String,
         evidence: [(turn: Int, terms: [String])],
@@ -6973,7 +6972,7 @@ try apply(stmt)
             if perAxis.isEmpty {
                 perAxis["fallback"] = ("space-room-other", "other")
             }
-            // 合并的房间会同时占两条轴：一轮一行，保留最硬的那个来源。
+            // A merged room occupies both axes: one row per turn, strongest source wins.
             var target: [String: String] = [:]
             for pick in perAxis.values {
                 if target[pick.room] == nil
@@ -6983,7 +6982,7 @@ try apply(stmt)
             }
             guard target != (existing[entry.turn] ?? [:]) else { continue }
 
-            // space_turns 有外键：先把这个房间落成真房间再写行。
+            // space_turns has a foreign key: insert the room before its rows.
             for roomID in target.keys {
                 if let rule = rules.first(where: { $0.id == roomID }) {
                     _ = try resolveRoom(id: rule.id, title: rule.title, axis: rule.axis)
@@ -7015,7 +7014,7 @@ try apply(stmt)
     }
 
 
-    // MARK: - Space-assignment retry queue (#187)
+    // MARK: - Space-assignment retry queue
 
     /// Outcome of recording an assignment failure. Stale sources are discarded,
     /// not counted as retryable work; an assignment completed by another worker
@@ -7042,19 +7041,19 @@ try apply(stmt)
         }
     }
 
-    /// 队列现状（诊断与设置页用）。
+    /// Queue status, for diagnostics and the settings page.
     public struct SpaceAssignmentRetryStatus: Equatable, Sendable {
-        /// 还在队列里的轮数（含已放弃的）。
+        /// Turns still in the queue, including abandoned ones.
         public let pending: Int
-        /// 达到重试上限、不再自动重试的轮数。
+        /// Turns that hit the retry limit and are no longer retried automatically.
         public let abandoned: Int
-        /// 最近一次失败的原因；没失败过为 nil。
+        /// Reason for the most recent failure; nil if none has failed.
         public let lastError: String?
     }
 
-    /// 第 n 次失败之后该等多久再试：base、2×base、4×base……封顶 30 分钟。
-    /// 上限要「次数」和「时间」两道：只有次数时，连续几次摘要写入就能把额度
-    /// 一口气耗光，那不是给锁竞争留的恢复时间（#187 审核 2026-11-13）。
+    /// Delay before retry after failure n: base, 2×base, 4×base … capped at 30 min.
+    /// The cap needs both a count and a time bound: with count alone, a few summary
+    /// writes drain the budget, leaving no recovery time for lock contention.
     public static func assignmentRetryDelay(
         attempts: Int, base: TimeInterval = 30
     ) -> TimeInterval {
@@ -7062,9 +7061,9 @@ try apply(stmt)
         return min(base * step, 1800)
     }
 
-    /// 「这一轮还欠一次归属判断」——和摘要写在同一个事务里（#187）。撞锁时
-    /// 摘要已经落库、归属没写上，待办必须先落；写完再判，判失败也已有据可查。
-    /// 已在队列里的行不重置：attempts 与退避时间都还算数。
+    /// The pending attribution mark is written in the same transaction as the summary,
+    /// so a lock hit can land the summary without attribution; the pending mark must
+    /// land first. Rows already queued are not reset: attempts and backoff still count.
     func markSpaceAssignmentPending(
         sessionID: String, turnIndex: Int, now: Date
     ) throws {
@@ -7082,8 +7081,8 @@ try apply(stmt)
         }
     }
 
-    /// 归属已经写上，欠账销掉。删失败不是数据问题：重放会再判一次，而
-    /// `assignTurnSpace` 对自己那一轮先删后写，重放是幂等的。
+    /// Attribution is written, so the debt is cleared. A failed delete is not a data
+    /// problem: `assignTurnSpace` deletes then writes its turn; replay is idempotent.
     public func clearSpaceAssignmentPending(sessionID: String, turnIndex: Int) throws {
         try ensureRoomSchema()
         try transactionResult {
@@ -7177,7 +7176,7 @@ try apply(stmt)
         return try stepRowOrDone(stmt)
     }
 
-    /// 这一轮现在有没有房间归属。欠账只在「没判上」时才有意义。
+    /// Whether this turn has a room attribution; the debt only matters if none landed.
     private func turnHasRoomAssignment(sessionID: String, turnIndex: Int) throws -> Bool {
         let stmt = try prepare("""
         SELECT 1 FROM space_turns
@@ -7210,13 +7209,13 @@ try apply(stmt)
         }
     }
 
-    /// 当前待重试的归属轮数（含已放弃；诊断用，补完归零）。
+    /// Turns pending attribution retry, abandoned included; zero after backfill.
     public func pendingSpaceAssignmentRetries() throws -> Int {
         try ensureRoomSchema()
         return try scalarCount("SELECT COUNT(*) FROM space_assignment_retry;")
     }
 
-    /// 队列现状：待办多少、多少已经放弃、最近一次为什么失败。
+    /// Queue status: pending count, abandoned count, and the last failure reason.
     public func spaceAssignmentRetryStatus(maxAttempts: Int = 5) throws
         -> SpaceAssignmentRetryStatus
     {
@@ -7239,15 +7238,15 @@ try apply(stmt)
             pending: pending, abandoned: abandoned, lastError: lastError)
     }
 
-    /// 一次补录最多入队这么多行：调用方传多大的数都按这个封顶。
+    /// At most this many rows per backfill; larger caller limits are clamped here.
     private static let maxOrphanEnqueueBatch = 4_096
 
-    /// 有摘要、没归属、也不在队列里的轮，补进队列（#188 第五项的口子）。
-    /// 队列只记得住「记下来过的失败」；工具补的摘要、早于队列存在的轮、
-    /// 断电丢掉的那一行都不在队列里——只重放队列，等于永远补不上它们。
+    /// Turns with a summary, no attribution, and no queue row are enqueued here.
+    /// The queue only remembers recorded failures; tool-written summaries, turns older
+    /// than it, and power-loss rows are absent; replaying only it never fills them.
     ///
-    /// `limit` 为负直接拒绝（SQLite 把负数 LIMIT 当无上限）；上界见
-    /// `maxOrphanEnqueueBatch`，超了按上界截断。返回值是本轮真正新增的行数。
+    /// Reject a negative `limit`: SQLite treats a negative LIMIT as unlimited. Upper
+    /// bound is `maxOrphanEnqueueBatch`; larger values truncate. Returns inserted rows.
 
     @discardableResult
     public func enqueueDigestsWithoutRoom(limit: Int = 2000) throws -> Int {
@@ -7286,12 +7285,12 @@ try apply(stmt)
         return added
     }
 
-    /// 把放弃的轮重新武装：attempts 归零、退避清掉，下一次重放就再试。
-    /// 人按「重放」是明确表态——锁的问题已经过去了，值得再给一轮。
+    /// Re-arm abandoned rounds: zero `attempts`, clear backoff, retry on next replay.
+    /// A human replay says the lock issue has passed; one more round is worth it.
     ///
-    /// 重放之前先 `enqueueDigestsWithoutRoom`：有摘要、没归属、又不在队列里的
-    /// 轮（工具补的摘要、早于这个队列写入的轮、断电丢掉的那一行）只有那一步
-    /// 才捞得回来——队列再重试也不会凭空长出它们。
+    /// Before replay, call `enqueueDigestsWithoutRoom`: rounds with a digest but no
+    /// attribution and absent from the queue (tool-added, written outside it, lost to
+    /// power loss) are recovered only there; queue retries cannot create them.
     @discardableResult
     public func resetSpaceAssignmentRetries(now: Date = Date()) throws -> Int {
 
@@ -7309,10 +7308,10 @@ try apply(stmt)
         return pending
     }
 
-    /// 重放一遍待重试的归属。归属判断只吃关键词与判据词（不碰模型），所以
-    /// 重放可以在任何时刻跑：下一次摘要写入、补录收尾、进程启动。每行一次
-    /// 尝试：成功删行；失败 `attempts+1` 并按退避定下一次；没到时间的这次不碰
-    /// （`deferred`）；`attempts >= maxAttempts` 的行跳过并计入 `abandoned`。
+    /// Replay pending attributions. Attribution uses only keywords and criterion terms, never
+    /// the model, so replay can run anytime: digest write, backfill end, process start.
+    /// One attempt per row: success deletes it; failure bumps `attempts`, sets backoff;
+    /// not-yet-due rows stay (`deferred`); `maxAttempts` rows skip, counted `abandoned`
     @discardableResult
     public func retryPendingSpaceAssignments(
         maxAttempts: Int = 5, maxRows: Int = 64, now: Date = Date()
@@ -7322,9 +7321,9 @@ try apply(stmt)
         let boundedLimit = min(max(1, maxRows), 256)
         let nowText = Self.stamp(now)
 
-        // deferred / abandoned 用两条 COUNT 数全表：报数要覆盖整个队列，
-        // 但不该为了报数把整张队列读进内存。每条语句读完就 finalize，
-        // 不把活动游标带进后面的队列删除/更新。
+        // Count `deferred` / `abandoned` with two whole-table COUNTs: reporting covers
+        // the whole queue without loading it into memory. Finalize each statement after
+        // reading so no active cursor reaches the later queue deletes/updates.
         let deferred: Int
         do {
             let stmt = try prepare("""
@@ -7342,9 +7341,9 @@ try apply(stmt)
             deferred = Int(sqlite3_column_int64(stmt, 0))
         }
 
-        // 一次只处理有限批次。已放弃与未到点的行必须在 LIMIT **之前**就排掉，
-        // 否则它们占满窗口，后面真正到期的轮永远轮不到。排序按存进去的
-        // reference-date 数值比，不按字符串比。
+        // Process a finite batch per call. Filter abandoned and not-yet-due rows before
+        // `LIMIT`; otherwise they fill the window and due rounds are never reached.
+        // Sort by the stored `reference-date` numeric value, not by string comparison.
         var rows: [(session: String, turn: Int)] = []
         do {
             let stmt = try prepare("""
@@ -7412,8 +7411,8 @@ try apply(stmt)
                 }
             }
         }
-        // 处理完再数：最后这一次尝试失败的轮，也要在本次调用里就报成已放弃，
-        // 监视器才会当轮告警，而不是等下一次调用（#197）。
+        // Count after processing: a round whose final attempt fails must be reported
+        // abandoned in this call so the monitor alerts this round, not the next call.
         let abandoned: Int
         do {
             let stmt = try prepare("""
@@ -7480,7 +7479,7 @@ try apply(stmt)
             var hits = 0
             for key in turns {
                 var terms = keywords[key] ?? []
-                // 判据取词与增量路径同面：关键词加摘要正文。
+                // Criterion terms match incremental path: keywords plus digest body.
                 if let digest = digestText[key] { terms.append(digest) }
                 var perAxis: [String: (n: Int, rule: RoomRule)] = [:]
                 for rule in rules {
@@ -7495,7 +7494,7 @@ try apply(stmt)
                 hits += 1
             }
 
-            // 会话多数：给「本轮在该轴没命中」的轮次继承。按轴各算一份。
+            // Session majority: rounds missing on this axis inherit it; one per axis.
             var counters: [String: [String: Int]] = [:]
             for (key, perAxis) in chosen {
                 for (axis, pick) in perAxis {
@@ -7537,8 +7536,8 @@ try apply(stmt)
                 var rooms: [String: Int] = [:]
                 var sources: [String: Int] = [:]
                 for perAxis in chosen.values {
-                    // 合并过的房间会同时占两条轴，落表时按 space_id 去重；
-                    // 统计也按同一口径，否则报表比实际行数多。
+                    // Merged rooms occupy two axes; dedupe by `space_id` on write.
+                    // Stats use the same rule; otherwise reports exceed actual rows.
                     var seen = Set<String>()
                     for pick in perAxis.values where seen.insert(pick.room).inserted {
                         rooms[titles[pick.room] ?? pick.room, default: 0] += 1
@@ -7564,8 +7563,8 @@ try apply(stmt)
 
             let stamp = Self.stamp(Date())
             var written = 0
-            // 全量重建会覆盖每一条有摘要轮次的归属，因此先清空整个投影表。
-            // 没有摘要的轮次不再有合法归属；这也清除旧版本留下的孤儿行。
+            // Full rebuild overwrites digest-round attribution, so clear the projection
+            // table first. Rounds without a digest lose attribution; orphan rows go too
             beforeRoomRebuildWriteForTesting?()
             _ = try execBinding("DELETE FROM space_turns;") { _ in }
             let insert = try prepare("""
@@ -7579,8 +7578,8 @@ try apply(stmt)
             beforeSpaceAssignmentInsertBindingsForTesting?()
             let byRank = ["content": 3, "other": 2, "inherit": 1]
             for (key, perAxis) in chosen {
-                // 合并过的房间会同时占两条轴：一轮在同一房间只能有一行，
-                // provenance 也只有一个——保留最硬的那个（content > other > inherit）。
+                // Merged room occupies two axes; a round has one row per room, so keep
+                // one `provenance`: the strongest (`content > other > inherit`).
                 var rows: [String: String] = [:]
                 for pick in perAxis.values {
                     let spaceID = ids[pick.room] ?? pick.room
@@ -7606,8 +7605,8 @@ try apply(stmt)
                 }
             }
 
-            // 全量重建已给每条带摘要的轮写过归属（#187）：待重试队列里的行
-            // 全部过时，清空。重放上限不再是唯一的出队口，补录也是。
+            // Full rebuild writes attribution for each digest round; retry rows are
+            // stale, so clear them. Backfill dequeues too, not only replay.
             let clear = try prepare("DELETE FROM space_assignment_retry;")
             defer { sqlite3_finalize(clear) }
             let clearRC = sqlite3_step(clear)
@@ -7622,16 +7621,16 @@ try apply(stmt)
         }
     }
 
-    // MARK: - 来源时间回填
+    // MARK: - Source-time backfill
 
-    /// `seen_at` 是导入批次时间（实测整库只差几分钟），排不出「7 月→8 月→…→11 月」
-    /// 这条线。原始时间在源文件或会话 id 里。只写 `source_time`，不碰其他列。
+    /// `seen_at` is import-batch time (whole DB differs by minutes), so it cannot sort
+    /// months; original time is in source file or session id. Write only `source_time`.
     public struct SourceTimeReport: Equatable, Sendable {
         public let updated: Int
         public let missing: Int
         public let hitByPrefix: [String: Int]
         public let missByPrefix: [String: Int]
-        /// 缺口的会话（前缀 + id → 缺几轮），够人说清「哪一批没对上」。
+        /// Gap sessions (prefix + id → missing rounds) name which batch missed.
         public let missingSessions: [String: Int]
     }
 
@@ -7645,8 +7644,8 @@ try apply(stmt)
         return formatter.string(from: date)
     }
 
-    /// 本地（东八区）时刻 → UTC ISO。兼容 `2026-11-03T19-13-50`（rollout 文件名）
-    /// 与 `2026-08-02T20:59:12`。只有日期（`2026-07-29`）时原样保留：那天是本地那天。
+    /// Local (UTC+8) → UTC ISO. Accepts `2026-11-03T19-13-50` (rollout file name) and
+    /// `2026-08-02T20:59:12`; date-only (`2026-07-29`) stays as-is: that local day.
     private static func localToUTC(_ raw: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let r = text.range(of: #"T(\d{2})-(\d{2})-(\d{2})$"#, options: .regularExpression) {
@@ -7666,13 +7665,13 @@ try apply(stmt)
         return nil
     }
 
-    /// Core Data 时间戳（2001-01-01 起秒，`seen_at` 就是这种）→ UTC ISO。
+    /// Core Data timestamp (seconds since 2001-01-01; `seen_at` uses this) → UTC ISO.
     private static func coreDataToUTC(_ raw: String) -> String? {
         guard let seconds = Double(raw) else { return nil }
         return isoUTC(Date(timeIntervalSinceReferenceDate: seconds))
     }
 
-    /// 深寻的 `inserted_at`（`2025-01-28T02:17:33.787000+08:00`）→ UTC ISO。
+    /// DeepSeek `inserted_at` (`2025-01-28T02:17:33.787000+08:00`) → UTC ISO.
     private static func offsetISOToUTC(_ raw: String) -> String? {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -7682,7 +7681,7 @@ try apply(stmt)
         return nil
     }
 
-    /// 深寻：`{会话 id: [每轮 REQUEST 的 inserted_at，按主链顺序]}`。
+    /// DeepSeek: `{session id: [inserted_at per REQUEST turn, main-chain order]}`.
     private static func deepseekTimes(_ url: URL) -> [String: [String]] {
         guard let data = try? Data(contentsOf: url),
             let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
@@ -7717,7 +7716,7 @@ try apply(stmt)
         return out
     }
 
-    /// AI Studio：`chunkedPrompt.chunks[]` 里第 N 个带 text 的 user chunk 的 createTime。
+    /// AI Studio: createTime of the Nth user chunk holding text in `chunkedPrompt.chunks[]`.
     private static func aistudioTimes(_ url: URL) -> [String]? {
         guard let data = try? Data(contentsOf: url),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -7739,7 +7738,7 @@ try apply(stmt)
         return times
     }
 
-    /// codex rollout 文件名里的本地时刻：`rollout-2026-11-03T19-13-50-<uuid>.jsonl`。
+    /// Local time in the codex rollout name: `rollout-2026-11-03T19-13-50-<uuid>.jsonl`.
     private static func codexRolloutTimes(_ roots: [URL]) -> [String: String] {
         var out: [String: String] = [:]
         let regex = try? NSRegularExpression(
@@ -7762,9 +7761,9 @@ try apply(stmt)
         return out
     }
 
-    /// 逐条轮账回填 `source_time`。六条来源：aistudio / deepseek / codex / qoder /
-    /// flat-export / zcode。前两条要读源文件（导出目录是外部选择，不由这里猜），
-    /// 没给目录就记成缺口，不假装对上。
+    /// Backfill `source_time` per turn. Sources: aistudio / deepseek / codex / qoder /
+    /// flat-export / zcode. The first two read source files: the export directory is an
+    /// external choice, not guessed here; with no directory the turn is a gap.
     @discardableResult
     public func backfillSourceTimes(
         deepseekJSON: URL? = nil,
@@ -7831,9 +7830,9 @@ try apply(stmt)
             }
             var when: String?
             if row.origin == "mcp" {
-                // 实时入账的行自己记着发生时刻：写库那一刻就是这一轮发生的那一
-                // 刻，逐轮都有。从会话 id 或 rollout 文件里推只能得到会话级的一
-                // 个时间——实测把 500 多轮的 source_time 全写成了同一个值。
+                // Live rows carry their own timestamp: the moment of the write is the
+                // moment the turn happened, one per turn. Deriving from a session id or rollout
+                // file yields a single session-level time for every turn.
                 when = Self.coreDataToUTC(row.seenAt)
             } else {
             switch prefix {
@@ -7898,8 +7897,8 @@ try apply(stmt)
             case "zcode":
                 when = Self.coreDataToUTC(row.seenAt)
             default:
-                // 认不出的前缀，源里没有它的时刻：宁可记缺口，不拿 seen_at 冒充
-                // 对话时间（导入批次的 seen_at 是导入那一刻）。
+                // Unrecognized prefix: the source has no timestamp for it. Record a gap,
+                // never pass off `seen_at` (the import moment) as conversation time.
                 when = nil
             }
             }
@@ -7913,8 +7912,8 @@ try apply(stmt)
                     try bind($0, 1, when)
                     try bind($0, 2, row.session)
                     try bind($0, 3, Int64(row.turn))
-                    // 实时行每轮都按自己的 seen_at 重写（旧版本曾把它们写成一
-                    // 个会话级时间，得能自己纠回来）；导入行只补空着的。
+                    // Live rows rewrite from their own `seen_at` on every pass, so a
+                    // session-level value cannot stick; imported rows only fill blanks.
                     try bind($0, 4, Int64(row.origin == "mcp" ? 1 : 0))
                 }
                 hits[prefix, default: 0] += 1
@@ -8481,8 +8480,8 @@ try apply(stmt)
         /// written afterwards.
         public let sourceBindings: [SourceBinding]
         /// Successful per-file query-scope observations. These can establish
-        /// that a previously consumed item is absent, but only after the exact
-        /// source digest has been re-verified under the same write lock.
+        /// that a consumed item is absent, but only after the exact source
+        /// digest has been re-verified under the same write lock.
         public let sourceItemScopes: [SourceItemScopeObservation]
         /// Settlements cited by this result. Each is validated (own validity,
         /// payload digest, upstream closure) inside the write transaction, so
@@ -8696,9 +8695,9 @@ try apply(stmt)
                 try bind(stmt, 6, write.demandID)
                 try bind(stmt, 7, write.retainingDemandID ?? "")
             }
-            // 候选不写依赖表：write.inputs 是这次检索的候选集，不是结果依赖的
-            // 信息。依赖边由 settlement_bindings 与 content-settle 那条路记，
-            // 这里再记一遍只会让每次检索多出几百行路径。
+            // Candidates are not written to the dependency table: write.inputs is this
+            // retrieval's candidate set, not a dependency of the result.
+            // `settlement_bindings` and content-settle; a repeat adds hundreds of rows.
             // Sources and cited settlements are part of the same atomic claim
             // as the result itself. Writing them after COMMIT left a window in
             // which the source update could invalidate the (empty) closure and
@@ -8825,11 +8824,11 @@ try apply(stmt)
         }
     }
 
-    /// A successfully read file that is no longer valid UTF-8 cannot contain
-    /// any of the previously extracted textual items. Retire only those existing
-    /// item identities, preserving their history and invalidating their consumers.
-    /// This is not used for missing/unavailable files: only an observed byte read
-    /// with a verified file digest can call it.
+    /// A successfully read file that is not valid UTF-8 cannot contain any
+    /// extracted textual item, so retire only those existing item identities:
+    /// preserve their history and invalidate their consumers.
+    /// Callers must have an observed byte read and a verified file digest;
+    /// missing or unavailable files do not qualify.
     func markAllSourceItemsAbsentInTransaction(
         dependencyID: String, reason: String
     ) throws -> [String] {
@@ -9917,8 +9916,8 @@ try apply(stmt)
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    /// Bind a legacy or previously unbound execution state once. A different
-    /// continuity can never take ownership of an already-bound ES.
+    /// Bind an unbound execution state exactly once. A different continuity
+    /// can never take ownership of an already-bound ES.
     public func bindExecutionStateContinuityID(
         _ continuityID: String, to stateID: String
     ) throws {
@@ -10073,13 +10072,13 @@ try apply(stmt)
         }
     }
 
-    /// 目录导入（复核）：把选定目录里每个文件按（目录，文件名）落一行，标题从文件名推。
+    /// Directory import (reconcile): one row per (directory, name); title from name.
     ///
-    /// 这就是「目录内文件路径和文件名复核」：磁盘上有的都有一行（二进制也一样，
-    /// 内容为空、只落档）；库里有的、磁盘上没了，标 `missing`，**不删**——来源消失
-    /// 不改历史。人改过的标题不覆盖：标题是显示名，重新导入只复核路径与文件名。
+    /// Every file on disk gets a row, binaries too (empty content); files that vanish
+    /// are marked `missing`, **not deleted** — a lost source never edits history.
+    /// Human-edited titles are never overwritten: a title is a display name only.
     ///
-    /// 幂等：同名同路径重复导入只是刷新 size / modified / last_seen_at。
+    /// Idempotent: re-import refreshes only size / modified / last_seen_at.
     @discardableResult
     public func importDirectoryNames(
         rootID: String, rootURL: URL, maxDepth: Int = 64,
@@ -10136,11 +10135,11 @@ try apply(stmt)
                 try upsertRoot(rootID: rootID, category: "work", displayName: root.path,
                                locatorType: "path", status: "registered")
             }
-            // 甲：加目录这个人的动作顺带定下空间的身份。已经有空间就不动——
-            // 重新导入只复核路径与文件名，人改过的标题不会被覆盖。
+            // Adding the directory also fixes the space's identity. An existing space is left
+            // untouched: re-import only rechecks path and file name, so human-edited titles survive.
             try ensureSpaceForRoot(rootID: rootID, folderName: root.lastPathComponent)
-            // 同一个路径换了目录（挂载被替换 / bind mount / 换卷）：这份
-            // 清单证明不了旧文件已经不在，不许据此标 missing。
+            // A path may resolve to another directory (mount replaced, bind mount, volume
+            // change): manifest cannot prove old file is gone; must not mark missing.
             let identityChanged = try noteLocatorIdentity(
                 rootID: rootID, path: root.path)
             guard !identityChanged else {
@@ -10207,8 +10206,8 @@ try apply(stmt)
         }
     }
 
-    /// 目录第一次进来时给它一个空间：标题取文件夹名，标成占位（'filename'）。
-    /// 已有空间就什么都不做——重新导入是复核路径，不是重新定身份。
+    /// First import creates the space: title = folder name, marked placeholder
+    /// ('filename'). Existing space is untouched; re-import only rechecks path.
     private func ensureSpaceForRoot(rootID: String, folderName: String) throws {
         guard !folderName.isEmpty else { return }
         let probe = try prepare("SELECT space_id FROM roots WHERE root_id=?;")
@@ -10222,8 +10221,8 @@ try apply(stmt)
         try setRootSpace(rootID: rootID, spaceID: space.spaceID)
     }
 
-    /// 人改标题：只改给人看的名字，不动唯一键（root_id + relative_path）。
-    /// 改过之后重新导入目录不会覆盖它。
+    /// A human title edit changes only the display name, not the unique key
+    /// (root_id + relative_path). Re-import does not overwrite an edited title.
     public func updateExternalFileTitle(
         rootID: String, relativePath: String, title: String
     ) throws {
@@ -10237,7 +10236,7 @@ try apply(stmt)
         }
     }
 
-    /// 读一行的标题（复核用）。
+    /// Reads a row's title for recheck.
     public func externalFileTitle(rootID: String, relativePath: String) throws -> String? {
         let stmt = try prepare(
             "SELECT title FROM external_files WHERE root_id=? AND relative_path=?;")
@@ -10303,9 +10302,9 @@ try apply(stmt)
     // closure is invalidated and unrelated valid results are preserved. Nothing
     // here copies external file bytes; the DB stores digests and references only.
 
-    /// Append one location event. Location history is stored as path snapshots,
-    /// not a foreign key to external_files: deleting/rebuilding the inventory must
-    /// never erase the identity's previously observed locations.
+    /// Append one location event. Store location history as path snapshots,
+    /// not a foreign key to external_files: deleting or rebuilding the inventory
+    /// must never erase the identity's observed locations.
     private func appendExternalSourceLocationEventInTransaction(
         dependencyID: String, rootID: String, relativePath: String,
         contentDigest: String?, action: String, reason: String
@@ -10728,7 +10727,7 @@ try apply(stmt)
             settlementID, acceptInvalidated: false, notices: &notices)
     }
 
-    /// Risk-aware variant (ruling ④, A7195E7A). The integrity of the settlement's
+    /// Risk-aware variant. The integrity of the settlement's
     /// OWN sealed object — admission row present and not MIGRATED_LEGACY, payload
     /// digest matching, payload object present — is ALWAYS fail-closed; an explicit
     /// acceptance never bypasses it. When `acceptInvalidated` is true the freshness
@@ -10736,15 +10735,15 @@ try apply(stmt)
     /// missing) become risk notices appended to `notices` instead of refusals, so
     /// a deliberate, risk-acknowledged write may proceed against a preserved but
     /// stale result. Default false preserves the original fail-closed behavior.
-    /// Ruling-④ gate core shared by the IS read side (ISAdmission.admit) and the
+    /// The one gate core shared by the IS read side (ISAdmission.admit) and the
     /// consumption write side (validatedSettlementDependencyObjectID): one
     /// evaluation, one order — admission row (present, not MIGRATED_LEGACY),
     /// sealed payload digest, own validity, then the full upstream closure.
     /// Integrity findings stop immediately with the row nil and the refusal
     /// returned; no acceptance bypasses them. A freshness finding either appends
     /// its risk notice (acceptInvalidated) or stops evaluation and returns as
-    /// `refusal` for the caller's own refusal vocabulary — the historical
-    /// first-failure read pattern, unchanged. Storage I/O failures still throw.
+    /// `refusal` for the caller's own refusal vocabulary. Storage I/O failures
+    /// still throw.
     func settlementFreshnessGate(
         settlementID: String,
         acceptInvalidated: Bool,
@@ -11218,7 +11217,7 @@ try apply(stmt)
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    /// Append risk notices accepted on a settlement write (ruling ④). Append-only:
+    /// Append risk notices accepted on a settlement write. Append-only:
     /// a notice annotates the preserved result, never rewrites it. Caller owns the
     /// transaction. No-op when there are no notices.
     func recordRiskNoticesInTransaction(
@@ -11241,7 +11240,7 @@ try apply(stmt)
         }
     }
 
-    /// Read-only risk report (ruling ⑤): the preserved value plus validity and
+    /// Read-only risk report: the preserved value plus validity and
     /// risk notices. The settlement's own payload digest and non-legacy status are
     /// still mandatory; only freshness / dependency-lineage warnings are surfaced
     /// without blocking the historical read. This performs no write.
@@ -11781,8 +11780,9 @@ try apply(stmt)
             sourceSettlementID: record.sourceSettlementID)
     }
 
-    /// The settlement a derived consumption record consumed. Used to stamp the
-    /// summary's provenance chain in the SAME transaction as the consumption.
+    /// The settlement a derived consumption record consumed. Stamp the summary's
+    /// provenance chain in the SAME transaction as the consumption so neither
+    /// record can exist without the other.
     private func consumptionSource(consumerSettlementID: String) throws -> String? {
         let stmt = try prepare("""
         SELECT source_settlement_id FROM settlement_consumptions
@@ -12604,17 +12604,16 @@ try apply(stmt)
         return try stepRowOrDone(stmt)
     }
 
-    /// Lossless timestamp codec for the authoritative store. The legacy JSON graph
-    /// round-tripped `Date` exactly (its `Codable` form stores the raw reference-date
-    /// double); making SQLite the authority must NOT lose sub-second precision, or a
-    /// graph rebuilt via `readGraph()` would drift from the live in-memory document
-    /// (the durable-persist contract). We persist `timeIntervalSinceReferenceDate` —
-    /// the exact value `Date.==` compares — as a 17-significant-digit string and
-    /// reconstruct via `Date(timeIntervalSinceReferenceDate:)`, so the round-trip is
-    /// bit-identical. (Using 1970-relative seconds is NOT safe: the constant epoch
-    /// offset is not bit-exact for ~1.7e9 values, so equal 1970 seconds can hide
-    /// unequal reference bits and `Date ==` fails.) Legacy ISO-8601 rows written
-    /// before this codec still parse, so existing databases keep loading.
+    /// Lossless timestamp codec for the authoritative store. A stored timestamp
+    /// must not lose sub-second precision, or a graph rebuilt via `readGraph()`
+    /// would drift from the live in-memory document (the durable-persist
+    /// contract). Persist `timeIntervalSinceReferenceDate` — the exact value
+    /// `Date.==` compares — as a 17-significant-digit string and reconstruct via
+    /// `Date(timeIntervalSinceReferenceDate:)`, so the round-trip is bit-identical.
+    /// 1970-relative seconds are NOT safe: the constant epoch offset is not
+    /// bit-exact for ~1.7e9 values, so equal 1970 seconds can hide unequal
+    /// reference bits and `Date ==` fails. ISO-8601 rows still parse, so existing
+    /// databases keep loading.
     static func stamp(_ date: Date) -> String {
         String(format: "%.17g", date.timeIntervalSinceReferenceDate)
     }

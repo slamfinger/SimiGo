@@ -167,7 +167,7 @@ nonisolated public struct ToolChoiceSelection: Codable, Equatable, Sendable {
 // MARK: - Model Configuration
 
 nonisolated public struct ModelConfig: Codable, Equatable, Sendable {
-    /// 出厂默认（合成 init 为 internal，无法用于 public API 默认参数）。
+    /// Factory default; synthesized init is internal, unusable for public API defaults.
     public init() {}
 
     public var temperature: Float = 1.0
@@ -201,10 +201,9 @@ nonisolated public struct ModelConfig: Codable, Equatable, Sendable {
     /// Request-scoped Responses reasoning tier. Forwarded to OpenAI-compatible
     /// cloud routes as `reasoning_effort`; local runtimes ignore it.
     public var reasoningEffort: String?
-    /// 请求级输出上限：只有客户端在请求里真写了 `max_*_tokens` 才非 nil。
-    /// `maxTokens` 是「本地推理参数」（UI 分组就写着仅 MLX/LLaMA.cpp），把它
-    /// 塞进云端转发就是拿本地默认 4096 给供应商定预算——上游照着收尾，客户端
-    /// 收到 incomplete/max_output_tokens（owner 2026-12-03 拆门）。
+    /// Request-level cap: non-nil only when the client writes `max_*_tokens`.
+    /// `maxTokens` is a local inference parameter (UI: MLX/LLaMA.cpp only); using it
+    /// for cloud forwarding sets budget to 4096, so the client sees max_output_tokens.
     public var requestedMaxTokens: Int?
 
     nonisolated public static func fromModel(_ path: String) -> ModelConfig {
@@ -227,12 +226,12 @@ nonisolated public struct ModelConfig: Codable, Equatable, Sendable {
     }
 }
 
-/// 官方 `KVCacheConfiguration` 的最小映射（nil = 官方默认 fullPrecision、不限容量）。
+/// Minimal map of `KVCacheConfiguration` (nil = default fullPrecision, unlimited).
 ///
-/// 策略名与官方预设一一对应：`affine4` / `affine8`（Affine 量化）、
-/// `turboQuality` / `turboBalanced` / `turboMemory`（TurboQuant 官方预设）、
-/// `fullPrecision`。注意：切换 KV 策略或容量会使官方 token 账本失效，
-/// 下一轮请求将全量 prefill（README_base §5.1.1）。
+/// Policy names map one-to-one to official presets: `affine4` / `affine8` (Affine
+/// quantization), `turboQuality` / `turboBalanced` / `turboMemory` (TurboQuant
+/// official presets), and `fullPrecision`. Switching KV policy or capacity invalidates
+/// the official token ledger, so the next request does a full prefill.
 nonisolated public struct KVCacheSettings: Codable, Equatable, Sendable {
     public var strategy: String?
     public var maxTokens: Int?
@@ -251,15 +250,15 @@ nonisolated public struct KVCacheSettings: Codable, Equatable, Sendable {
 
 // MARK: - Model Capability Contract（P1-1）
 
-/// 能力三态。unsupported = 明确知道不支持；unverified = 尚未验证。
-/// 不允许从"无证据"推断 unsupported（SimiGo 不猜测）。
+/// Capability states: unsupported = known unsupported; unverified = not yet verified.
+/// Absence of evidence must not imply unsupported (SimiGo does not guess).
 nonisolated public enum CapabilityStatus: String, Codable, Equatable, Sendable {
     case supported
     case unsupported
     case unverified
 }
 
-/// 能力集合：模型/协议层能力，三态。
+/// Capability set: model/protocol-layer capabilities, tri-state.
 nonisolated public struct ModelCapabilitySet: Codable, Equatable, Sendable {
     public var chat: CapabilityStatus = .unverified
     public var streaming: CapabilityStatus = .unverified
@@ -271,12 +270,12 @@ nonisolated public struct ModelCapabilitySet: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// 运行约束/特征——描述当前 Runtime 形态，不与能力混装。
+/// Runtime constraints/characteristics: Runtime shape, not mixed with capabilities.
 nonisolated public struct RuntimeCharacteristics: Codable, Equatable, Sendable {
     public var concurrency: String
-    /// KV 配置变更时的失效策略声明（P0-5）。
+    /// Invalidation policy declaration for KV configuration changes.
     public var cacheInvalidation: String
-    /// 显式约束清单（如串行化开关的缘由）。
+    /// Explicit constraint list (for example, the reason for the serialization switch).
     public var constraints: [String]
     public var maxKVSize: Int?
 
@@ -288,7 +287,7 @@ nonisolated public struct RuntimeCharacteristics: Codable, Equatable, Sendable {
     }
 }
 
-/// 协议端点能力。
+/// Protocol endpoint capabilities.
 nonisolated public struct ProtocolCapabilities: Codable, Equatable, Sendable {
     public var chatCompletions: CapabilityStatus = .unverified
     public var textCompletions: CapabilityStatus = .unverified
@@ -297,9 +296,9 @@ nonisolated public struct ProtocolCapabilities: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// P1-1 能力契约：来源分离的显式声明。
-/// 四层来源（declared / backend / runtime / config）在此解析层汇成最终三态；
-/// 未知能力保持 unverified，不反向驱动 Runtime 行为（不自动 serialize/切换 cache）。
+/// Capability contract: explicit declarations from four separated sources;
+/// (declared / backend / runtime / config) merge into the tri-state here; unknown
+/// capabilities stay unverified and never drive Runtime or auto-serialize/switch cache.
 nonisolated public struct ModelCapabilityContract: Codable, Equatable, Sendable {
     public var backend: String
     public var architecture: String?
@@ -363,10 +362,10 @@ nonisolated public struct RuntimeAuthorityStatus: Codable, Equatable, Sendable {
 }
 
 nonisolated public extension ModelCapabilityContract {
-    /// V1 解析器：已实测架构族（兼容矩阵 2026-09-11/12 实证）走 runtime 数据，
-    /// 未实测架构族全部保持 unverified——不从无证据推断。
-    /// 已实测族：qwen3_5_moe（单请求/串行 ✓，并发 ⚠ 已由 serializeGeneration 缓解）、
-    /// qwen3_moe（全 ✓ 含并发）。
+    /// Parser: measured architecture families use runtime data; unmeasured families
+    /// stay unverified, with no inference from absent evidence.
+    /// Measured: qwen3_5_moe (single/serial ✓, concurrency ⚠ mitigated by
+    /// serializeGeneration), qwen3_moe (all ✓ including concurrency).
     static func resolve(
         backend: String,
         modelType: String?,
@@ -378,14 +377,15 @@ nonisolated public extension ModelCapabilityContract {
         let verified = modelType.map { verifiedFamilies.contains($0) } ?? false
 
         var caps = ModelCapabilitySet()
-        // 通用路径：任何经 ChatSession 加载的 LLM 均走 chat/streaming。
+        // General path: any LLM loaded through ChatSession uses chat/streaming.
         caps.chat = .supported
         caps.streaming = .supported
-        // 以下按兼容矩阵实测填充；未实测族保持 unverified。
+        // Filled from measured matrix results; unmeasured families stay unverified.
         caps.toolCalling = verified ? .supported : .unverified
-        caps.vision = .unsupported      // Runtime 未接入视觉输入处理（明确不支持）
-        // thinking 过滤已实现；本运行时（MLX）不上报 reasoning 事件。
-        // GGUF 受管入口的 reasoning 走 Chat 独立字段透出，不进结算。
+        caps.vision = .unsupported      // no vision input handling in this runtime
+        // Thinking filtering is implemented; this runtime (MLX) reports no
+        // reasoning events. The managed GGUF entry surfaces reasoning as a
+        // separate Chat field that never enters settlement.
         caps.reasoning = .unverified
         caps.structuredOutput = .unverified
 
@@ -418,8 +418,8 @@ nonisolated public extension ModelCapabilityContract {
 
 // MARK: - Generation Usage Report（P1-2）
 
-/// 真实 token ledger 报告——NativeMLX 从官方 GenerateCompletionInfo 透出，
-/// Responses/Chat 的 usage 字段消费此结构，不做估算。
+/// Token ledger sourced from the official GenerateCompletionInfo, so the usage
+/// fields in Responses/Chat report measured tokens rather than estimates.
 /// Why a generation stopped. Only the engine can know this, so the value
 /// travels with the text: engine → `GenerationResult` → protocol wire →
 /// settlement gate.
@@ -476,7 +476,7 @@ nonisolated public enum GenerationCompletion: Equatable, Sendable {
     }
 }
 
-/// 生成结果：文本 + 真实 usage（GenerateCompletionInfo 透传）+ 终止原因。
+/// Text plus GenerateCompletionInfo usage and stop reason, so callers avoid estimates.
 /// `completion` has no default: a producer that cannot say how generation
 /// ended must say so, which is what keeps a budget-capped answer from ever
 /// being reported—or settled—as a finished one.
@@ -520,7 +520,7 @@ nonisolated public struct GenerationUsageReport: Codable, Equatable, Sendable {
         self.tokensPerSecond = tokensPerSecond
     }
 
-    /// OpenAI usage 语义映射。
+    /// Maps usage fields to OpenAI semantics so clients parse them unchanged.
     public var inputTokens: Int { promptTokens }
     public var outputTokens: Int { generationTokens }
     public var totalTokens: Int { promptTokens + generationTokens }

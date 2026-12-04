@@ -2,14 +2,14 @@ import Foundation
 import SwiftUI
 import SimiGoRuntimeContract
 
-// 首次运行安装向导（owner 验收 2026-10-26）：
-//   删除 ~/.simigo 后安装 DMG 打开 App，向导引导完成
-//   ① 选定外部工作目录（写入权威数据库 roots）
-//   ② 导入自定义外部二进制（转移至 <root>/bin，0755）
-//   ③ 自动自举完整生成环境（目录树/llama.cpp/hf/空白数据库——已存在则复用，绝不替换/
-//      LOCALB/DMG 留存）
-//   ④ 把 App 落位 /Applications 并重启
-// 菜单栏常驻同等入口（见 MenuPanelView 的"环境"分区）。
+// First-run setup wizard: a fresh install must reach a complete, usable state.
+// A missing ~/.simigo is the only precondition; the wizard completes the install.
+// ① Choose an external working directory; it is written to the database roots.
+// ② Import custom external binaries; they move to <root>/bin with mode 0755.
+// ③ Bootstrap generation environment: directory tree, llama.cpp, hf, blank database.
+//    Existing parts are reused, never replaced; LOCALB and the DMG copy are preserved.
+// ④ Place the App in /Applications and restart.
+// The menu bar exposes the same entries (see the "Environment" section in MenuPanelView).
 
 enum FirstRunWizard {
 
@@ -53,9 +53,9 @@ enum FirstRunWizard {
         return panel.urls
     }
 
-    /// 把当前运行的 App 落位 /Applications（DMG 拖装后的规范位置）并重启。
-    /// 已在 /Applications 时为 no-op；目标已存在不同内容时先移入废纸篓级替换
-    /// （直接删除旧副本——安装场景语义）。
+    /// Places running App in /Applications (canonical after DMG install) and restarts.
+    /// No-op when already in /Applications; a different target is replaced via Trash.
+    /// Trashing the old copy is the install-scenario semantic, not data loss.
     @MainActor
     static func moveToApplicationsAndRelaunch() -> Bool {
         let src = Bundle.main.bundleURL
@@ -71,7 +71,7 @@ enum FirstRunWizard {
         } catch {
             return false
         }
-        // 重启到新位置
+        // Restart so the process runs from the new location.
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         process.arguments = [dst.path]
@@ -91,8 +91,8 @@ struct FirstRunWizardView: View {
     @State private var isRunning = false
     @State private var moveResult: String?
 
-    /// 标题里的版本只取 CFBundleShortVersionString；读不到就退回不带版本号的文案，
-    /// 不显示可能过期的硬编码版本。构建号 CFBundleVersion 独立，不进标题。
+    /// Title version: CFBundleShortVersionString only; if unreadable, omit the version.
+    /// Never show a hardcoded version that can go stale; CFBundleVersion is not shown.
     private var marketingVersion: String? {
         let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         guard let raw, !raw.isEmpty else { return nil }
@@ -101,8 +101,8 @@ struct FirstRunWizardView: View {
 
     private var wizardTitle: String {
         guard let marketingVersion else { return "SimiGo 安装向导" }
-        // 构建号一起进标题：同一版本号的多颗包只差 build，装完到底在跑哪一颗，
-        // 得在这个窗口里就能看出来（不然只能去设置里翻）。
+        // Build number goes in the title: same-version packages differ only by build,
+        // and this window must show which one is running without a trip to Settings.
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         guard let build, !build.isEmpty else { return "SimiGo \(marketingVersion) 安装向导" }
         return "SimiGo \(marketingVersion)（构建 \(build)）安装向导"
@@ -138,7 +138,7 @@ struct FirstRunWizardView: View {
         }
     }
 
-    // MARK: Step 0 欢迎与说明
+    // MARK: Step 0 Welcome and instructions
 
     private var welcomeStep: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -157,7 +157,7 @@ struct FirstRunWizardView: View {
         }
     }
 
-    // MARK: Step 1 工作目录（进入即弹出选择器）
+    // MARK: Step 1 Working directory (selector on demand)
 
     private var workRootStep: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -192,9 +192,9 @@ struct FirstRunWizardView: View {
                 Button("下一步") { step = 2 }.keyboardShortcut(.defaultAction)
             }
         }
-        // 进这一页不自动弹目录面板（owner 2026-11-15）：工作目录是可以没有的，
-        // 弹出来的是「必须选」的形状，而实际语义是「想加就加，不加按无处理」。
-        // 面板仍挂在「选择目录…」上，页面本身说清现状与后果即可。
+        // Do not auto-open the directory panel: a working directory is optional,
+        // an automatic panel implies a required choice; add-if-desired is valid.
+        // The panel stays behind "Choose Directory…"; the page states the consequences.
     }
 
     private func pickAnother() {
@@ -203,10 +203,10 @@ struct FirstRunWizardView: View {
         }
     }
 
-    // MARK: Step 2 外部二进制（引擎适配清单）
+    // MARK: Step 2 External binaries (engine adaptation list)
 
-    /// 勾选的 sourceBuild 引擎 id（目前仅 llama.cpp 已适配；适配一个
-    /// 增加一个 = 在引擎清单 engine-recipes.json 里加 recipe 即出现在此）。
+    /// Checked sourceBuild ids; each engine-recipes.json recipe adapts one engine.
+    /// Adding a recipe makes the engine appear here; llama.cpp has the only recipe.
     @State private var selectedEngines: Set<String> = []
 
     private var engineRecipes: [EngineRecipe] {
@@ -225,7 +225,7 @@ struct FirstRunWizardView: View {
                     engineRow(recipe)
                 }
                 Divider()
-                // hf 是默认组件而非可选引擎：模型下载工具随生成环境一起装。
+                // hf is default, not an optional engine; the downloader is included.
                 HStack {
                     Image(systemName: "arrow.down.circle").foregroundStyle(.purple)
                     VStack(alignment: .leading, spacing: 1) {
@@ -305,7 +305,7 @@ struct FirstRunWizardView: View {
         }
     }
 
-    // MARK: Step 3 执行自举
+    // MARK: Step 3 Run bootstrap
 
     private var runStep: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -316,7 +316,7 @@ struct FirstRunWizardView: View {
                 Text(envMgr.commandStatus).font(.caption).foregroundStyle(.secondary)
             }
             // Live console: setupEnvironment streams progress into commandLog,
-            // and showing only runLog made a long build look like "无进展".
+            // and runLog alone leaves a long build looking stalled.
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 3) {
@@ -355,11 +355,11 @@ struct FirstRunWizardView: View {
         .task { await runInstall() }
     }
 
-    // MARK: Step 4 落位 /Applications
+    // MARK: Step 4 Place in /Applications
 
-    /// 已经在 /Applications 里跑（DMG 安装器装好之后就是这种情形）时，这一页
-    /// 没有任何事可做：再要求点一次「完成」，只是把「已装好」说第二遍
-    /// （owner 2026-11-15）。留一下让人看见那个对勾，然后自己收尾。
+    /// When the App already runs from /Applications, this page has nothing to do:
+    /// requiring another "Finish" click only repeats that the install is complete.
+    /// The page pauses long enough to show the checkmark, then closes itself.
     private var alreadyInstalled: Bool {
         Bundle.main.bundleURL.deletingLastPathComponent().path == "/Applications"
     }
@@ -453,7 +453,7 @@ struct FirstRunWizardView: View {
         }
         log("== 生成环境自举 ==")
         var report = await EnvManager.shared.bootstrapGenerationEnvironment(workRoot: nil)
-        // LOCALB first-run ceremony（产品自身首启即完成；无交互 prepare→activate）
+        // LOCALB first-run ceremony: non-interactive prepare→activate on first launch.
         let ceremony = EnvBootstrapEntry.bootstrapLOCALBCeremonyIfNeeded(optIn: true)
         report["localb_ceremony"] = ceremony
         for key in ["engine_manifest", "llama_cpp", "hf", "database", "localb", "localb_ceremony"] {

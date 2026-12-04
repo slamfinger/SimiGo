@@ -13,22 +13,20 @@ enum DigestPrefixCompaction {
         case charFloor3 = "char-floor-3"
     }
 
-    /// TRIGGER policy (owner 2026-11-22): the brief is the cold-rebuild point,
-    /// so compact at checkpoints — NOT every turn. Pure function of the raw
-    /// turn sizes + thresholds => deterministic and cross-process reproducible
-    /// (no mutable boundary state). Walks the eligible turns placing a
-    /// checkpoint whenever accumulated raw chars reach `triggerChars` OR turns
-    /// reach `triggerTurns` (first to hit); returns the LAST checkpoint index B
-    /// (0 = none yet). Between checkpoints B is fixed and the raw tail appends
-    /// => the engine message-prefix gate passes (append-only reuse); at a
-    /// checkpoint B jumps and the bounded brief prefix cold-rebuilds once,
-    /// amortized over the interval. The checkpoint size is the turn/token
-    /// choice derived from the h100 minimum cold-fill rate (~1100 tok/s clean,
-    /// turn1 2303tok/2.1s) so the inter-checkpoint prefix's predicted cold
-    /// prefill stays under a deadline; failure/coverage gap stays fail-open.
-    /// A threshold <= 0 disables that trigger; both <= 0 => never compact.
-    /// `legacy` keeps first-to-hit behavior; opt-in policies can disable the
-    /// char trigger or require a three-turn floor before it may fire.
+    /// The brief is the cold-rebuild point, so compaction happens at checkpoints,
+    /// NOT every turn. The decision is a pure function of raw turn sizes and
+    /// thresholds, hence deterministic and cross-process reproducible (no mutable
+    /// boundary state). It walks the eligible turns placing a checkpoint whenever
+    /// accumulated raw chars reach `triggerChars` OR turns reach `triggerTurns`
+    /// (first to hit), and returns the LAST checkpoint index B (0 = none yet).
+    /// Between checkpoints B is fixed and the raw tail appends, so the engine
+    /// message-prefix gate passes (append-only reuse); at a checkpoint B jumps and
+    /// the bounded brief prefix cold-rebuilds once, amortized over the interval.
+    /// Checkpoint size is the turn/token choice that keeps the inter-checkpoint
+    /// prefix's predicted cold prefill under a deadline; failure or a coverage gap
+    /// stays fail-open. A threshold <= 0 disables that trigger; both <= 0 => never
+    /// compact. `legacy` keeps first-to-hit behavior; opt-in policies can disable
+    /// the char trigger or require a three-turn floor before it may fire.
     static func boundary(
         rawTurnChars: [Int], triggerChars: Int, triggerTurns: Int,
         policy: TriggerPolicy = .legacy
@@ -56,21 +54,17 @@ enum DigestPrefixCompaction {
         return last
     }
 
-    /// ponytail: deterministic extractive compactor — join old digests, hard-cap
-    /// to a char budget. Bounds the prefix regardless of depth.
+    /// Deterministic extractive compactor — join digests, hard-cap to a char
+    /// budget. Bounds the prefix regardless of depth.
     ///
-    /// KEY-ANCHORED (owner 2026-11-23): the old prefix-only truncation kept the
-    /// first ~budget chars (≈t1–t5) and DROPPED every later digest entirely, so
-    /// late-turn precise keys vanished from the rendered prefix (perf-full normal
-    /// needle 7/29 ≪ 27/29 bar; the IS block channel is a line-granularity lexical
-    /// echo carrying only 4/29 keys, and the model filled gaps with standard
-    /// defaults). The digest chain itself carries 24/29 keys verbatim. Fix: when
-    /// truncation would drop digests, first preserve the verbatim fact tokens
-    /// (codes / grades / numbers+unit) from ALL digests as a key anchor, then fill
-    /// the remaining budget with the narrative prefix. Precise facts ride the
-    /// anchor (never truncated); only narrative prose is lossy. This restores the
-    /// digest chain's own key-retention floor instead of the prefix-drop floor.
-    /// A model-synthesized judgment brief remains the quality upgrade arm.
+    /// Key-anchored: prefix-only truncation keeps the first ~budget chars and drops
+    /// later digests, so late-turn precise keys vanish from the rendered prefix.
+    /// The digest chain carries those keys verbatim. When truncation would drop
+    /// digests, first preserve the verbatim fact tokens (codes / grades /
+    /// numbers+unit) from ALL digests as a key anchor, then fill the remaining
+    /// budget with the narrative prefix. Precise facts ride the anchor (never
+    /// truncated); only narrative prose is lossy. A model-synthesized judgment
+    /// brief remains the quality upgrade arm.
     static func brief(
         _ digests: [(turnIndex: Int, digest: String)], budgetChars: Int
     ) -> String {
@@ -78,16 +72,16 @@ enum DigestPrefixCompaction {
               budgetChars: budgetChars)
     }
 
-    /// 初筛 brief 的生产口。
+    /// Production entry point for the triage brief.
     ///
-    /// 分组（owner 2026-12-03）：**不能每个 digest 行都建一条**。时间上连续、
-    /// 且中筛落点相同（`group` 相同）的轮次合成一个子项 `t3–t9: …`；`group`
-    /// 为 nil 的轮次各自成一项。整份 brief 仍是"要不要往下查"的索引，细节在
-    /// digest（中筛）与 IS 原文（细筛）里，所以预算是均分的硬上限，不是摘要长度。
+    /// Grouping: **never create one item per digest row**. Time-consecutive rounds
+    /// with the same mid-screen landing point (`group`) merge into one sub-item
+    /// `t3–t9: …`; nil-`group` rounds stand alone. The brief only indexes whether
+    /// to dig further, so the budget is an evenly split hard cap, not summary length.
     ///
-    /// 没有任何分组信息时（turn_semantics 还没写），逐字退回旧形状：一次
-    /// 全部拼接 + 全局事实锚 + 叙事前缀。这保证"语义层未就绪"的会话渲染结果
-    /// 与历史逐字节一致，前缀不因这次改动而重算。
+    /// With no grouping information (`turn_semantics` not yet written), fall back to
+    /// one full concatenation + global fact anchor + narrative prefix; the result is
+    /// deterministic and byte-identical, and the prefix is never recomputed.
     static func brief(
         _ digests: [(turnIndex: Int, digest: String, group: String?)], budgetChars: Int
     ) -> String {
@@ -96,7 +90,7 @@ enum DigestPrefixCompaction {
                                budgetChars: budgetChars)
         }
         guard budgetChars > 0 else {
-            // 预算 <=0 在旧实现里就是"不封顶"，分组路径保持同一含义。
+            // Budget <= 0 means no cap; the grouping path preserves that meaning.
             return digests.map { "t\($0.turnIndex): \($0.digest)" }.joined(separator: "\n")
         }
         let items = subitems(digests)
@@ -130,13 +124,13 @@ enum DigestPrefixCompaction {
         return items.map { (first: $0.first, last: $0.last, digests: $0.digests) }
     }
 
-    /// 子项内的确定性裁剪：放不下就截断并标记。精确事实已由事实锚点兜住。
+    /// Per-item trim: truncate and mark overflow; the fact anchor keeps exact facts.
     private static func squeeze(_ text: String, budget: Int) -> String {
         guard text.count > budget else { return text }
         return String(text.prefix(max(0, budget - 1))) + "…"
     }
 
-    /// 语义层未就绪时的旧形状：确定性、可复算，且与改动前逐字节一致。
+    /// No-semantics fallback: deterministic, recomputable, byte-identical to ungrouped.
     private static func legacyBrief(
         _ digests: [(turnIndex: Int, digest: String)], budgetChars: Int
     ) -> String {

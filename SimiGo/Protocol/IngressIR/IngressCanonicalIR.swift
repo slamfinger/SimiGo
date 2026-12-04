@@ -1,15 +1,16 @@
 import Foundation
 
-/// Canonical context IR 的**最小消息层**（owner 裁定 00142793 的 L2 落地）。
+/// The **minimal message layer** of the canonical context IR.
 ///
-/// 三条 ingress（OpenAI Chat Completions／Responses／MCP）的语义形状先收敛到
-/// 本层，再由渲染层消费；wire 形态继续沿用事实标准（OpenAI-compatible），
-/// 不重造 wire。本层只收「语义结构」：role／text content／tool 调用与声明；
-/// image 等非文本 part、非 function 工具、MCP isError 等超出最小集的形状
-/// 一律由 adapter 显式拒绝（fail-closed），不静默降级。
+/// The semantic shapes of the three ingresses (OpenAI Chat Completions／Responses／MCP)
+/// converge here first, then the render layer consumes them; the wire form stays the de
+/// facto standard (OpenAI-compatible) and is not reinvented. This layer carries only
+/// semantic structure: role／text content／tool calls and declarations. Shapes outside
+/// the minimal set — image and other non-text parts, non-function tools, MCP isError —
+/// are rejected explicitly by the adapter (fail-closed), never silently downgraded.
 ///
-/// 写集边界（L35）：纯新文件，不接入 HTTPServerChat／HTTPServerResponses／
-/// HTTPServerMCP 的现有解析路径；接入另立票。
+/// Write scope: new files only; it does not attach to the existing parse paths in
+/// HTTPServerChat／HTTPServerResponses／HTTPServerMCP. Integration is separate work.
 nonisolated public enum IRRole: String, Codable, Sendable, Equatable, CaseIterable {
     case system, developer, user, assistant, tool
 }
@@ -21,8 +22,8 @@ nonisolated public enum IRContentPart: Codable, Sendable, Equatable {
 nonisolated public struct IRToolCall: Codable, Equatable, Sendable {
     public let callID: String
     public let name: String
-    /// arguments 的 JSON 文本形态，逐字保留：不重排键、不重渲染。
-    /// canonicalBytes 的稳定性以「入参文本本身稳定」为前提。
+    /// The JSON text form of arguments is preserved verbatim: no key reordering, no
+    /// re-rendering. canonicalBytes is stable only because the input text is stable.
     public let argumentsJSON: String
 
     public init(callID: String, name: String, argumentsJSON: String) {
@@ -41,7 +42,7 @@ nonisolated public struct IRToolCall: Codable, Equatable, Sendable {
 nonisolated public struct IRToolSpec: Codable, Equatable, Sendable {
     public let name: String
     public let description: String?
-    /// parameters schema 的 canonical JSON 文本形态；缺省即 nil。
+    /// The canonical JSON text form of the parameters schema; nil when absent.
     public let parametersJSON: String?
     /// Structured output enforcement requested by the caller, when supplied.
     public let strict: Bool?
@@ -63,7 +64,7 @@ nonisolated public struct IRToolSpec: Codable, Equatable, Sendable {
 
 nonisolated public struct IRMessage: Codable, Equatable, Sendable {
     public let role: IRRole
-    /// nil＝该消息无文本面（assistant 仅带 tool_calls、或 tool 仅带结果引用）。
+    /// nil = no text surface (assistant with only tool_calls, or tool with only result).
     public let content: [IRContentPart]?
     public let toolCalls: [IRToolCall]?
     public let toolCallID: String?
@@ -90,7 +91,7 @@ nonisolated public struct IRMessage: Codable, Equatable, Sendable {
 
 nonisolated public struct IRConversation: Codable, Equatable, Sendable {
     public let messages: [IRMessage]
-    /// 客户端声明的 function 工具表；system／developer 语义由消息 role 承载。
+    /// Client-declared function tools; system／developer semantics are carried by role.
     public let tools: [IRToolSpec]
 
     public init(messages: [IRMessage], tools: [IRToolSpec] = []) {
@@ -98,9 +99,9 @@ nonisolated public struct IRConversation: Codable, Equatable, Sendable {
         self.tools = tools
     }
 
-    /// 字节稳定面：同一 conversation 恒产同一字节串（sortedKeys 全递归排序、
-    /// 紧凑输出、UTF-8）。这是「同输入同输出」自测与跨 adapter 等价断言的
-    /// 依据；调用方不得再对其输出做任何键序假设。
+    /// Byte-stable: the same conversation always yields the same byte string (sortedKeys
+    /// recursive sort, compact output, UTF-8). This grounds same-input/same-output
+    /// self-tests and cross-adapter equivalence checks; callers must not assume key order.
     public func canonicalBytes() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

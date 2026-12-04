@@ -4,10 +4,10 @@ import Foundation
 /// line.
 ///
 /// The log is a stream of events, not a conversation: reasoning items, tool
-/// calls and tool outputs are most of the bytes (measured on one 20 MB session:
-/// 836 reasoning items, 1,076 function calls, 1,075 function outputs against
-/// 171 message items). Only `response_item` / `message` lines carry what was
-/// actually said, so only those become turns.
+/// calls and tool outputs are most of the bytes (in a typical 20 MB session,
+/// reasoning items and function calls/returns outnumber message items several
+/// times over). Only `response_item` / `message` lines carry what was actually
+/// said, so only those become turns.
 ///
 /// One round can produce several assistant messages (commentary while working,
 /// then the reply). They are joined in arrival order into one answer: the
@@ -59,8 +59,8 @@ public enum RolloutSource: SnapshotTranscriptSource {
                         sessionID: sessionID, turnID: "turn-\(turnIndex)",
                         messageID: "turn-\(turnIndex)"),
                     provider: RolloutSource.sourceType,
-                    // 与显式写入（`simigo_chat_round` 的 `codex-<id>`）同一
-                    // 会话键：两条路径写的是同一段对话，内容去重才对得上。
+                    // Same session key as the explicit `codex-<id>` write in
+                    // `simigo_chat_round`: one conversation, so dedup matches.
                     sessionKey: "codex-\(sessionID)",
                     promptText: prompt,
                     answerText: answer,

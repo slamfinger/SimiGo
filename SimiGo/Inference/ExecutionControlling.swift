@@ -1,24 +1,24 @@
 import Foundation
 
-/// V1.6 S4：Execution Controlling 协议面（外审八轮放行；红线=薄封装
-/// 零新语义——五个动作全部直映射既有运行路径，不得产生第二套执行语义）。
+/// Execution Controlling protocol surface: a thin wrapper with no new semantics —
+/// all five actions map onto existing run paths; no second execution semantics.
 ///
-/// 映射表（唯一事实源，S4 期间不得偏离）：
+/// Action-to-call mapping: single source of truth; entries must not diverge.
 /// ```text
-/// execute    → NativeMLX.generate（新执行）
-/// continue   → NativeMLX.generate（同 lineage 续跑；reuse 决策在
-///              generate 内部，lineage 区分留 S5）
-/// checkpoint → NativeMLX.saveSessionCache（BranchFork v1 存储语义）
-/// restore    → NativeMLX.loadSessionCache（raw-cache 恢复语义）
-/// fork       → NativeMLX.forkSessionBranch（磁盘 checkpoint fork v1；
-///              fork 点持久化 + registry 登记。真共享 fork 的经济性在
-///              admission 层（poolBind）；上游原语路线已裁定关闭
-///              （UPSTREAM_BACKUP_ON_FORK），不再等待 mlx-swift-lm#629）
+/// execute    → NativeMLX.generate (new execution)
+/// continue   → NativeMLX.generate (same lineage; the reuse decision lives
+///              inside generate; this surface does not distinguish lineage)
+/// checkpoint → NativeMLX.saveSessionCache (BranchFork storage semantics)
+/// restore    → NativeMLX.loadSessionCache (raw-cache restore semantics)
+/// fork       → NativeMLX.forkSessionBranch (on-disk checkpoint fork;
+///              fork point persisted + registry entry). True shared-fork
+///              economy lives in the admission layer (poolBind); the
+///              upstream primitive route stays closed.
 /// ```
 
-/// Execution 身份 = 现有 AgentExecutionKey 三元组的直映射。
-/// S4 红线：不发明新身份语义；独立 ExecutionID（随机 id8）已在 S1 以
-/// 遥测形式存在（trace 观测用），与本协议的寻址身份分属不同职责。
+/// Execution identity is a direct mapping of the existing AgentExecutionKey triple.
+/// No new identity semantics: the standalone ExecutionID (random id8) exists only
+/// for trace observation and is a separate concern from addressing identity here.
 public struct ExecutionID: Equatable, Sendable {
     public var agentId: String?
     public var sessionId: String
@@ -31,11 +31,10 @@ public struct ExecutionID: Equatable, Sendable {
     }
 }
 
-/// checkpoint 身份 = Execution 身份 + 存储目录（BranchFork v1 语义）。
-/// 注意（外审九轮 P2-2 方案 A）：S4 协议面 checkpoint/restore 以
-/// ExecutionID + 显式 store URL 为参数——不改动已稳定的
-/// save/loadSessionCache API；CheckpointID 作为 S5 lineage 的
-/// checkpoint 关联模型预留，当前非协议参数类型。
+/// Checkpoint identity is execution identity plus the store directory (BranchFork).
+/// checkpoint/restore take ExecutionID + an explicit store URL, which keeps the
+/// stable save/loadSessionCache API unchanged; CheckpointID is reserved for the
+/// lineage checkpoint-association model and is not a protocol parameter type.
 public struct CheckpointID: Equatable, Sendable {
     public var identity: ExecutionID
     public var store: URL
@@ -46,7 +45,7 @@ public struct CheckpointID: Equatable, Sendable {
     }
 }
 
-/// 执行请求 = 现有 generate 入参的直映射（含流式回调，缺省空实现）。
+/// Execution request mirrors generate's parameters; the streaming callback may be empty.
 public struct ExecutionRequest: Sendable {
     public var requestId: String
     public var identity: ExecutionID
@@ -76,17 +75,17 @@ public struct ExecutionRequest: Sendable {
 }
 
 public protocol ExecutionControlling: Sendable {
-    /// 新执行：直映射 NativeMLX.generate。
+    /// New execution: direct mapping of NativeMLX.generate.
     func execute(_ request: ExecutionRequest) async throws -> GenerationResult
-    /// 同 lineage 续跑：当前与 execute 同映射（reuse 决策在底层内部）；
-    /// lineage 区分是 S5 交付，不在 S4 虚构。
+    /// Same-lineage continuation: same mapping as execute; the reuse decision stays
+    /// inside the lower layer, and this surface adds no lineage distinction.
     func `continue`(_ request: ExecutionRequest) async throws -> GenerationResult
-    /// 持久化：直映射 saveSessionCache（BranchFork v1 checkpoint 语义）。
+    /// Persist: direct mapping of saveSessionCache (BranchFork checkpoint semantics).
     func checkpoint(_ id: ExecutionID, to store: URL?) async throws -> URL
-    /// 恢复：直映射 loadSessionCache（raw-cache + fragment-continuation）。
+    /// Restore: maps loadSessionCache (raw cache + fragment continuation).
     func restore(_ id: ExecutionID, from store: URL?) async throws -> SessionCacheMetadata
-    /// 派生：直映射 forkSessionBranch（磁盘 checkpoint fork；一个 parent
-    /// → 一个 child，不做 merge）。
+    /// Fork: maps forkSessionBranch (on-disk checkpoint fork; one parent
+    /// → one child, never a merge).
     func fork(
         _ id: ExecutionID, sourceBranch: String, targetBranch: String,
         in store: URL?
@@ -108,8 +107,8 @@ extension NativeMLX: ExecutionControlling {
     }
 
     public func `continue`(_ request: ExecutionRequest) async throws -> GenerationResult {
-        // 与 execute 同映射：reuse/restore/extend 的分派是底层执行语义，
-        // 协议面只提供统一入口（S4 红线：薄封装零新语义）。
+        // Same mapping as execute: reuse/restore/extend dispatch is lower-layer execution
+        // semantics; this surface only provides a single entry point.
         try await execute(request)
     }
 

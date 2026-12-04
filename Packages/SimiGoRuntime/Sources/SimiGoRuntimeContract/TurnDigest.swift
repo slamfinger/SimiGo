@@ -1,8 +1,9 @@
 import Foundation
 
-/// 一轮摘要的输入输出约定。摘要是**精编**，不是节选：说清这一轮要解决
-/// 什么、结论是什么、哪件明确没做。语气必须跟原文一致——提出就是提出，
-/// 没被认可的不能写成「决定」。
+/// A turn digest's input/output contract. A digest is an edited account, not an
+/// excerpt: what the turn set out to solve, what it concluded, what it
+/// explicitly did not do. Tone follows the source — a proposal stays a
+/// proposal, and nothing unaccepted is written as a decision.
 public enum TurnDigestText {
     public struct SourceRecord: Equatable, Sendable {
         public let sourceID: String
@@ -144,9 +145,10 @@ public enum TurnDigestText {
         NativeSHA256.hexDigest(Data(text.utf8))
     }
 
-    // MARK: 机械摘要档（L44 占位，ms 级、零模型调用）
+    // MARK: - Mechanical digest (no model call, millisecond cost)
 
-    /// 占位摘要器的停用词：虚词与标点性词面，不进关键词。
+    /// Stopwords for the mechanical digest: function words and punctuation-like
+    /// forms never become keywords.
     private static let mechanicalStopwords: Set<String> = [
         "什么", "这个", "那个", "哪些", "还是", "以及", "或者", "然后", "因此",
         "所以", "但是", "如果", "需要", "可以", "一个", "一些", "一下", "这个",
@@ -154,24 +156,24 @@ public enum TurnDigestText {
         "the", "and", "for", "with", "that", "this", "from", "into", "your",
     ]
 
-    /// 机械摘要（L44）：确定性抽提，零模型调用，输出即落库形态。
+    /// Mechanical digest: deterministic extraction, zero model calls, emitted in
+    /// the form it is stored in.
     ///
-    /// 摘要＝问题首句＋答案散文首句（「这一轮要解决什么、结论是什么」的
-    /// 机械近似）；「哪件明确没做」机械不可判，不编。关键词＝Q+A 词频
-    /// TopN（2–8 字，首现序稳定）。同输入恒同输出——它是渲染前缀与
-    /// 检索词表的字节稳定源。模型合成（`prompt` 产出）是质量升级档；
-    /// 本档只为摘掉「digest 占主 backend、成为轮距来源」的性能尾巴。
+    /// The digest is the question's first sentence plus the answer's first prose
+    /// sentence — a mechanical approximation of "what this turn addressed and
+    /// what it concluded". Whether something was explicitly skipped is not
+    /// mechanically decidable, so it is never invented. Keywords are Q+A term
+    /// frequencies (2–8 characters, stable first-seen order). The same input
+    /// always yields the same output, which makes this the byte-stable source
+    /// for both the rendered prefix and the retrieval vocabulary.
     public static func mechanical(
         question: String, answer: String
     ) -> (digest: String, keywords: [String]) {
         /// The injected briefing arrives as context and agents routinely echo it
         /// back at the head of their answer. Taking "the first sentence" then
-        /// summarises the receipt instead of the answer: measured 2026-12-01 on
-        /// real codex traffic, the round's text was
-        ///   简报已注入 · 59D1371D … / brief 原文… / 协议已注入 … / 70
-        /// and the digest it produced was the receipt — the answer `70` was cut,
-        /// so the next two rounds could not use it and the model said so.
-        /// These lines are ours, not the model's, so dropping them is exact.
+        /// summarises the receipt instead of the answer, and the answer itself
+        /// is cut. These lines are ours, not the model's, so dropping them is
+        /// exact.
         func stripInjectionReceipts(_ text: String) -> String {
             let markers = [
                 "简报已注入", "简报未注入", "协议已注入", "brief 原文", "[SimiGo",
@@ -186,9 +188,10 @@ public enum TurnDigestText {
         func firstSentence(_ text: String, limit: Int) -> String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return "" }
-            // 句边界：中文句号/问号/叹号直接断；拉丁标点只在后随空白或结尾
-            // 时才算句末——`127.0.0.1:8000`、`config.toml` 里的点，`!=` 里的
-            // 叹号不是句子（实测 2026-12-03：见点就断会吞掉主语）。
+            // Sentence boundary: CJK terminators end a sentence outright, Latin
+            // terminators only when followed by whitespace or end of text. The
+            // dots in `127.0.0.1:8000` and `config.toml` stay inside the
+            // sentence, so the subject is never truncated away.
             let cjkEnders: Set<Character> = ["。", "！", "？", "；", "\n"]
             let latinEnders: Set<Character> = [".", "!", "?", ";"]
             let chars = Array(trimmed)
@@ -216,28 +219,31 @@ public enum TurnDigestText {
         var digest = "问题：\(q)。回答要点：\(a)。"
         if a.isEmpty { digest = "问题：\(q)。" }
         // Keywords come from the same cleaned text: otherwise the receipt's own
-        // n-grams (简报已/已注入…) enter the index as if they were content.
+        // n-grams enter the index as if they were content.
         let keywords = mechanicalKeywords(question: cleanQuestion, answer: cleanAnswer)
         return (digest, keywords)
     }
 
-    /// 元素摘要（元素键账本，owner 2026-12-02）。
+    /// Element digest: one row per assistant/tool element, mechanical,
+    /// deterministic, zero model calls. A tool reading is not "the turn's
+    /// answer", so folding by question cannot represent it — folding by element
+    /// keeps the ledger and the digests in one-to-one correspondence.
     ///
-    /// 一个 assistant/tool 元素一条，机械、确定性、零模型调用。工具读数不是
-    /// 「一轮的答案」，按问句折段折不掉它（实测 qoder 3 问 → 11 条账、7 条
-    /// 摘要为空、covered 永远追不上 ledger）；按元素折，账与摘要一一对应。
+    /// Short elements are returned verbatim: rewriting them saves no bytes. The
+    /// same input always yields the same output, which is what keeps the
+    /// rendered prefix byte-stable.
     ///
-    /// 短元素原样返回——换与不换字节相同，不做无收益的改写。同输入恒同输出，
-    /// 这是渲染前缀字节稳定的前提。
+    /// Tool legs go through `MechanicalDigest`: segmented, classified, and cut by
+    /// evidence and conclusion, carrying source line coordinates. Head/tail
+    /// truncation is only the fallback for shapes it cannot recognise. The rule
+    /// that conclusions never enter a digest is unchanged.
     ///
-    /// 2026-12-03 起工具腿改走 `MechanicalDigest`（v2）：分段、分类、按证据
-    /// 与结论选段，每行带原文行号坐标；头尾截断降为「形状认不出」时的兜底。
-    /// 结论不进摘要的规则不变——assistant 分支原样保留。
-    ///
-    /// assistant 元素默认不折（阈值 4000）：折掉的字节买不回结论。真实 qoder
-    /// 快照的分项是 tool 38959B / 腿内叙述 3590B / 最终答复 1258B——只折工具
-    /// 就能去掉可折字节的 87%，而结论一字不丢。超过 4000 字的答案本身已经
-    /// 是一份文档，才按头 3000 + 尾 900 折。
+    /// Assistant elements are not folded below 4000 characters: the bytes saved
+    /// do not buy back the conclusion. In a real snapshot the tool legs hold the
+    /// overwhelming share of foldable bytes while the final reply holds the
+    /// conclusion, so folding tools alone removes most of the reducible weight
+    /// with no loss. Past 4000 characters the answer is itself a document and is
+    /// folded head 3000 + tail 900.
     public static func elementDigest(role: String, text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -245,7 +251,8 @@ public enum TurnDigestText {
             let digest = MechanicalDigest.toolDigest(trimmed)
             return digest.count < trimmed.count ? digest : trimmed
         }
-        // assistant：结论正文不进摘要。只有超过 4000 字的文档级答案才折。
+        // assistant: the conclusion itself never enters a digest. Only
+        // document-sized answers over 4000 characters are folded.
         let head = 3000
         let tail = 900
         guard trimmed.count > 4000 else { return trimmed }
@@ -256,8 +263,10 @@ public enum TurnDigestText {
             + headText + "\n…\n" + tailText
     }
 
-    /// 关键词抽提：CJK 词面（2–8 字，按字符 n-gram 频次）＋拉丁词（≥3 字母），
-    /// 频次降序、首现升序，5–8 个（语料不足时按实际产出，至少 1）。
+    /// Keyword extraction: CJK terms (2–8 characters, by character n-gram
+    /// frequency) plus Latin words (3+ letters), ordered by frequency then
+    /// first appearance, 5–8 of them (fewer when the corpus is thin, at least
+    /// one).
     public static func mechanicalKeywords(
         question: String, answer: String
     ) -> [String] {
@@ -271,9 +280,9 @@ public enum TurnDigestText {
             counts[term, default: 0] += 1
             if firstSeen[term] == nil { firstSeen[term] = order; order += 1 }
         }
-        // CJK 连续段内滑窗 2–4 字，命中频次即候选词。标点、拉丁词和换行都是
-        // 词的边界：跨边界滑窗会拼出原文不存在的词（`收到`+`收到`→`到收`，
-        // 实测 2026-12-03 占关键词 24%）。
+        // Slide a 2–4 character window inside CJK runs; frequency makes a
+        // candidate. Punctuation, Latin words and newlines all bound a term:
+        // sliding across them would spell words the source never contains.
         var cjkRuns: [String] = []
         var run = ""
         for scalar in full.unicodeScalars {
@@ -296,15 +305,17 @@ public enum TurnDigestText {
                 }
             }
         }
-        // 拉丁/数字词。
+        // Latin and numeric words.
         for token in full.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
             let word = String(token).lowercased()
             if word.count >= 3, word.range(of: "^[a-z0-9]+$", options: .regularExpression) != nil {
                 note(word)
             }
         }
-        // CJK 2 字窗会把 3–4 字真词拆碎刷频次：只保留不被更长高频词包含的短窗，
-        // 规则固定＝同频次下先取长窗（firstSeen 序受窗口枚举序影响，长度优先更稳）。
+        // A 2-character window shatters real 3–4 character terms and inflates
+        // their counts, so short windows contained in a longer high-frequency
+        // term are dropped. At equal frequency the longer term wins: first-seen
+        // order depends on enumeration order, length does not.
         let ranked = counts
             .sorted { lhs, rhs in
                 if lhs.value != rhs.value { return lhs.value > rhs.value }
@@ -321,11 +332,13 @@ public enum TurnDigestText {
         return picked
     }
 
-    /// 投喂上限。超长的轮次按已给部分总结，宁可少说，不编。
+    /// Feed limit. Over-long turns are summarised from what was fed: say less
+    /// rather than invent.
     ///
-    /// 分层投喂：散文行全留，代码块只留前几行、声明行和报错行——长回答里
-    /// 代码占 86%–97%，语义全在散文里（2026-11-11 实测：纯散文用 178 字
-    /// 写出比喂 3004 字更具体的摘要；头尾切法把六成预算花在代码尾巴上）。
+    /// Layered feed: prose lines are kept whole, code blocks reduced to their
+    /// opening lines, declarations and error lines. In long answers code is
+    /// 86–97% of the bytes while the meaning sits in the prose, and a head/tail
+    /// cut spends most of its budget on code tails.
     public static let maxQuestion = 1_200
     public static let maxFeed = 1_800
     public static let maxDigest = 300
@@ -370,10 +383,11 @@ public enum TurnDigestText {
         line.trimmingCharacters(in: .whitespaces).hasPrefix("```")
     }
 
-    /// 散文行 + 每块前 6 行 + 声明行 + 报错行。代码体不进 prompt。
-    ///
-    /// 代码体是「修饰」不是「主谓宾」，且留着它会把预算吃光。
-    /// 第二个返回值：有没有代码行被藏掉——藏了才需要向模型交代一句。
+    /// Prose lines, the first 6 lines of each block, declaration lines and error
+    /// lines. Code bodies never reach the prompt: they are decoration rather
+    /// than subject and predicate, and keeping them consumes the whole budget.
+    /// The second return value says whether any code line was hidden — only then
+    /// does the model need to be told.
     static func feed(_ answer: String) -> (text: String, layered: Bool) {
         var prose: [String] = [], heads: [String] = []
         var errors: [String] = [], decls: [String] = []
@@ -415,10 +429,9 @@ public enum TurnDigestText {
                 true)
     }
 
-    /// 代码概况：几块、多少行、有哪些声明。
-    ///
-    /// 只留散文时模型会误判成「没给代码 / 只给了片段」（实测同一轮连出三次）。
-    /// 补这一行规模与声明清单，它不用看代码体也知道给了什么。
+    /// Code overview: how many blocks, how many lines, which declarations. Given
+    /// prose alone the model reads the turn as "no code" or "only a fragment";
+    /// this line tells it what was supplied without showing the bodies.
     static func codeMeta(_ answer: String) -> String {
         var blocks = 0, lines = 0, inside = false
         var decls: [String] = []
@@ -441,8 +454,9 @@ public enum TurnDigestText {
             + "声明：\(decls.joined(separator: "；"))"
     }
 
-    /// 简报背景的上限。简报是项目级判断，摘要是单轮精编——背景只用来
-    /// 消歧术语与上下文，不能喧宾夺主，更不能被抄进摘要正文。
+    /// Upper bound for the briefing background. The briefing is project-level
+    /// judgement, the digest a single-turn edit — background only disambiguates
+    /// terminology and context, and is never copied into the digest body.
     public static let maxBackground = 1_200
 
     private static func backgroundSection(_ background: String?) -> String {
@@ -464,8 +478,9 @@ public enum TurnDigestText {
         var body = fed
         let meta = codeMeta(answer)
         if !meta.isEmpty { body += "\n\n" + meta }
-        // 说明了「这一层你看不到」比只说「别提」管用：只写别提，模型照样
-        // 报「代码未全部提供」。
+        // Stating that this layer is invisible works where a bare "don't
+        // mention it" does not: told only to stay quiet, the model still
+        // reports the code as incomplete.
         let note = layered ? """
         注意：回答里的代码体已略去，只留下散文、声明行与报错行。所以你**看不到**\
         代码是否完整，这一层也不在摘要范围内——不要评价代码完不完整、有没有给全、\
@@ -493,9 +508,11 @@ public enum TurnDigestText {
         """
     }
 
-    /// 解析模型的两行输出。显式标签始终优先；仅当完全没有标签且正好
-    /// 两条非空行时，才按「首行摘要、末行关键词」兼容模型漏标签的输出。
-    /// 其他结构仍返回 nil，不把解释文字猜成摘要。
+    /// Parse the model's two-line output. Explicit labels always win; only when
+    /// there are no labels at all and exactly two non-empty lines does it fall
+    /// back to "summary first, keywords last" for models that drop labels. Any
+    /// other shape returns nil — explanation text is never guessed into a
+    /// summary.
     public static func parse(
         _ raw: String,
         onReject: ((String) -> Void)? = nil
@@ -542,15 +559,17 @@ public enum TurnDigestText {
         return (String(digest.prefix(maxDigest)), terms)
     }
 
-    /// 只问关键词。摘要正文不动——已经有摘要的轮次缺的是检索入口，不是再写一遍。
+    /// Keywords only. The digest body is left alone: a turn that already has a
+    /// digest is missing retrieval entries, not another rewrite.
     ///
-    /// 和整轮摘要同一把尺子：**尽量**用原文里的字面（2026-11-12 裁定「尽量
-    /// 用原文里出现过的词，这是正确的」），必要时才用同义说法。
+    /// Same yardstick as the full-turn digest: prefer wording that appears in
+    /// the source, fall back to a synonym only when needed.
     ///
-    /// 「尽量」是偏好不是门槛：检索走 `digest LIKE ? OR keywords LIKE ?`，
-    /// 摘要已经覆盖了字面，词表比摘要多出来的那部分入口正是「原文里没有、
-    /// 讲的却是这件事」的说法。所以 `mergeKeywords` 不按原文筛，也让别名词
-    /// 进得来（同一次实测：只留原文里有的词，别名查询召回 177/177 → 54/177）。
+    /// "Prefer" is a bias, not a gate. Retrieval runs `digest LIKE ? OR keywords
+    /// LIKE ?`, so the digest already covers literal matches; the entries a
+    /// keyword list adds beyond it are exactly the phrasings the source does not
+    /// contain but which name the same thing. `mergeKeywords` therefore does not
+    /// filter against the source, so alias terms survive.
     public static func keywordPrompt(question: String, answer: String) -> String {
         let (fed, _) = feed(answer)
         return """
@@ -569,9 +588,10 @@ public enum TurnDigestText {
         """
     }
 
-    /// 只认关键词。有标签按标签取；没有标签按最后一行取——问的就是一行词，
-    /// 不能因为少了「关键词」四个字就判成失败（本机模型单行提问时 10/10
-    /// 不带标签，2026-11-12 实测）。两行都认不出就是 nil，调用方不猜。
+    /// Keywords only. A label wins when present; without one the last line is
+    /// taken, because the request asked for a single line of words and a missing
+    /// "keywords" prefix is not a failure. Anything else returns nil — the
+    /// caller does not guess.
     public static func parseKeywords(_ raw: String) -> [String]? {
         var lines: [String] = []
         for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -584,17 +604,19 @@ public enum TurnDigestText {
             let terms = splitTerms(String(line.dropFirst(label.count)))
             if !terms.isEmpty { return terms }
         }
-        // 兜底只吃「一整行词」：带冒号的说明是别的字段（摘要 / 解释），不猜。
+        // The fallback accepts a whole line of words only: a line with a colon
+        // is some other field (summary or explanation) and is not guessed at.
         guard let last = lines.last, !last.contains("："), !last.contains(":") else { return nil }
         let terms = splitTerms(last)
         return terms.isEmpty ? nil : terms
     }
 
-    /// 合并已有的词与新要来的词：已有顺序不动，新增只去重、截到上限。
+    /// Merge the existing words with new ones: existing order is preserved, new
+    /// entries are deduplicated and truncated at the cap.
     ///
-    /// 这里**不**按「是否出现在原文」筛。原文里没有的字面恰恰是关键词层比
-    /// 摘要多出来的入口；把它筛掉，词表就退化成摘要的副本（同一次实测：
-    /// 别名查询召回 177/177 → 54/177）。
+    /// Nothing is filtered by "appears in the source". A literal the source lacks
+    /// is precisely the entry the keyword layer adds beyond the digest; filtering
+    /// it out would degrade the vocabulary into a copy of the digest.
     public static func mergeKeywords(_ existing: [String], _ proposed: [String]) -> [String] {
         var seen = Set(existing)
         var out = existing
@@ -605,7 +627,8 @@ public enum TurnDigestText {
         return out
     }
 
-    /// 模型爱在行首行尾加星号、项目符号：先剥掉再认标签，认完再剥一次值。
+    /// Models decorate line heads and tails with asterisks and bullets: strip
+    /// before reading a label, and strip again on the value.
     private static func stripNoise(_ text: String) -> String {
         var out = Substring(text)
         let noise = CharacterSet(charactersIn: "*-• \t")
@@ -615,8 +638,9 @@ public enum TurnDigestText {
         return out.trimmingCharacters(in: .whitespaces)
     }
 
-    /// 词表的切法与上限：两种路径（整轮摘要、只修词）共用一把尺子，
-    /// 否则同一批词在两条路上会被切出不同结果。
+    /// Vocabulary splitting and cap: both paths (full-turn digest, keyword-only
+    /// repair) share one yardstick, otherwise the same words would split
+    /// differently depending on the route.
     private static func splitTerms(_ keywordLine: String) -> [String] {
         var seen = Set<String>()
         var terms: [String] = []
@@ -630,14 +654,15 @@ public enum TurnDigestText {
     }
 }
 
-/// 一次补摘要/补词的回执（#189）：「成 N 轮，败 M 轮」说不出为什么，这里把
-/// 每一轮的失败原因留下来。让位与停止不是这一轮的错，不计入 `failed`，但
-/// 回执要能说清「让位 N 次、停止于哪一轮」。
+/// Receipt for one digest/keyword repair pass. A bare "N done, M failed" cannot
+/// say why, so each turn's failure reason is retained. Yielding and stopping are
+/// not this turn's fault and do not count as `failed`, but the receipt still
+/// records how often the run yielded and which turn it stopped at.
 public struct DigestRepairReceipt: Equatable, Sendable {
     public struct Failure: Equatable, Sendable {
         /// `sessionID#turnIndex`。
         public let key: String
-        /// 人读得懂的一行：格式不合 / HTTP：… / 写库：…
+        /// One human-readable line: bad format / HTTP: … / database: …
         public let reason: String
 
         public init(key: String, reason: String) {
@@ -646,15 +671,17 @@ public struct DigestRepairReceipt: Equatable, Sendable {
         }
     }
 
-    /// 真正补上的轮数。
+    /// Turns actually filled.
     public let done: Int
-    /// 真失败的轮数（格式、HTTP、写库），不含让位与停止。
+    /// Turns that genuinely failed (format, HTTP, database), excluding yield and
+    /// stop.
     public let failed: Int
-    /// 逐轮失败明细，与 `failed` 一一对应。
+    /// Per-turn failure detail, one entry per count in `failed`.
     public let failures: [Failure]
-    /// 让位次数（这一轮没轮到引擎，等下一个空窗再来）。
+    /// How often the run yielded because the engine was busy.
     public let yielded: Int
-    /// 人按了停止时，停在哪一轮（`sessionID#turnIndex`）；没停止为 nil。
+    /// The turn the operator stopped at (`sessionID#turnIndex`), nil if never
+    /// stopped.
     public let stoppedAt: String?
 
     public init(done: Int, failed: Int, failures: [Failure],
@@ -669,9 +696,10 @@ public struct DigestRepairReceipt: Equatable, Sendable {
     public static let empty = DigestRepairReceipt(
         done: 0, failed: 0, failures: [], yielded: 0, stoppedAt: nil)
 
-    /// 失败原因的用词。分类必须可区分：格式不合（模型输出没通过解析）、
-    /// HTTP（请求层失败）、写库（生成成功但落库失败）。让位/停止不在这里——
-    /// 它们不是失败。
+    /// Failure wording. The classes stay distinguishable: bad format (model
+    /// output failed parsing), HTTP (request layer failed), database (generated
+    /// but not persisted). Yield and stop are not failures and are reported
+    /// separately.
     public enum FailureReason {
         public static let badFormat = "格式不合"
         public static let noContent = "HTTP：模型返回里没有 content"
@@ -693,16 +721,18 @@ public struct DigestRepairReceipt: Equatable, Sendable {
         }
     }
 
-    /// 调度器内部的消化错误。放在契约包里是为了让失败分类可被契约测试
-    /// 直接断言（`FillMissing` 在 App 目标，包测试够不到）。
+    /// Digestion errors raised inside the scheduler. They live in the contract
+    /// package so contract tests can assert the failure classification directly;
+    /// the scheduler itself sits in the App target, out of reach of package
+    /// tests.
     public enum DigestionError: Error, Equatable, Sendable {
-        /// 人按了停止。
+        /// The operator pressed stop.
         case stopped
-        /// 有人要用引擎，这一轮让位。
+        /// The engine is needed elsewhere; this turn yields.
         case yielded
-        /// 模型输出没通过解析。
+        /// Model output failed parsing.
         case badFormat
-        /// 写库失败。
+        /// Persisting failed.
         case database(String)
         /// The turn changed while this snapshot was being summarized; discard
         /// this output and enqueue the current message version.

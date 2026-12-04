@@ -70,9 +70,9 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             generateHandler: { requestId, _, _, _, messages, tools, config, onChunk, onToolCall, onReasoning in
                 guard let requestedModelID = config.requestedModelID,
                       cloudRoutes.contains(modelID: requestedModelID) else {
-                    // 本地点名/代称：这个宿主没有引擎，但切换由 SimiGo 自己
-                    // 开起来——「POST 再轮询」不该是客户端的义务（那是个门，
-                    // codex 只会整轮失败）。
+                    // Local model name/alias: the host has no engine, but SimiGo
+                    // performs the switch itself. POST-then-poll is not a client
+                    // duty; that gate makes codex fail the whole turn.
                     if let requestedModelID = config.requestedModelID,
                        requestedModelID == ModelRouteID.localAlias
                         || ModelHubCatalog.plan(for: requestedModelID) != nil {
@@ -137,11 +137,11 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         }
     }
 
-    /// 当前实际监听的端口（`nil` = 没在听）。换端口时网关据此重建。
+    /// Actual listen port (`nil` = not listening); gateway rebuilds on port change.
     var listeningPort: Int? { state.withLock { $0.running ? $0.port : nil } }
 
-    /// 把本地引擎的后端装到常驻监听器上；传 nil 退回宿主自身的后端。
-    /// 只换"由谁回答"，不 cancel listener、不动 connection 表。
+    /// Installs local engine backend on resident listener; nil restores host.
+    /// Changes only who answers; no listener cancel, no connection-table change.
     func installLocalBackend(_ backend: HTTPServer.Backend?) {
         let (server, hostBackend) = state.withLock {
             ($0.httpServer, $0.hostBackend)
@@ -168,10 +168,10 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         isRunning
     }
 
-    /// 走到这里只有一种情况：请求点名的模型在本宿主没有路由（能加载但没加载的
-    /// 本地模型在调用点就单独报过了）。原文案说「本宿主不提供模型推理」是不诚实
-    /// 的——它天天在转发云端路由；真实原因是这个名字既不在云端声明里，也不是
-    /// 目录里的本地模型。把两条出路都写清楚，客户端不用猜。
+    /// Reached only when the requested model has no route on this host (loadable but
+    /// unloaded local models are reported at the call site). The host forwards
+    /// cloud routes, so the cause is a name absent from cloud declarations and not a
+    /// catalog local model. List both exits so clients need not guess.
     private static func unsupportedGenerate(
         requestId: String,
         agentId: String?,
@@ -190,8 +190,8 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         if requested.isEmpty {
             asked = "请求没有带模型名，本宿主没有路由可走"
         } else if requested == ModelRouteID.informationSpace {
-            // 入口对不认的名字一律退回宿主自己的伪 id（HTTPServer.requestedModelID），
-            // 所以这一支既可能是「没点名」，也可能是「点了一个本宿主不认的名字」。
+            // Any unrecognized name falls back to the host pseudo id
+            // (HTTPServer.requestedModelID): this branch is unnamed or an unknown name.
             asked = "请求点名的模型本宿主不认，没有路由可走"
         } else {
             asked = "模型 \(requested) 在本宿主没有路由"

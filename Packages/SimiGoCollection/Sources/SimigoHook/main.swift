@@ -1,18 +1,18 @@
 import Foundation
 import SQLite3
 
-// Codex 会话钩子（SessionStart / PostCompact / SessionEnd）。
+// Codex session hooks (SessionStart / PostCompact / SessionEnd).
 //
-// 为什么是 Swift 可执行而不是脚本：钩子属于产品运行时的一部分，不该把解释器
-// 和产品外的 .py 文件当成前置条件。三个子命令共用同一个二进制，配置里只出现
-// 一个路径。
+// Why a Swift executable and not a script: hooks are part of the product runtime, so
+// they must not require an interpreter and a .py file outside the product. The three
+// subcommands share one binary, so config carries a single path.
 //
-// 三件事必须写死，否则钩子会安静地谎报：
-//   1. 写入成功要读服务端的 error 字段。HTTP 200 + {"error": ...} 是失败，
-//      旧脚本只看 urlopen 不抛异常，于是长期把「每轮都被拒」记成「回填成功」。
-//   2. 不传 turn_index。轮号由服务端分配，客户端给不得。
-//   3. 读走 /v1/simigo/brief?kind=，写走 /v1/simigo/notes 与
-//      /v1/simigo/chats/rounds。MCP 是旧 Agent 的兼容入口，不是内部话路。
+// Three things must be hard-coded, or the hook silently reports false success:
+//   1. Writes must inspect the server's error field: HTTP 200 + {"error": ...}
+//      is a failure, so a status-only check logs rejected rounds as backfilled.
+//   2. Do not send turn_index: the server assigns turn numbers, not the client.
+//   3. Reads use /v1/simigo/brief?kind=, writes use /v1/simigo/notes and
+//      /v1/simigo/chats/rounds; MCP is the legacy-agent entry, not an internal channel.
 
 let base = ProcessInfo.processInfo.environment["SIMIGO_BASE"]
     ?? "http://127.0.0.1:8000"
@@ -67,7 +67,7 @@ enum HTTP {
         return object
     }
 
-    /// 服务端拒绝是 200 + error（或 JSON-RPC 的 isError），不是抛异常。
+    /// Server rejection is 200 + error (or JSON-RPC isError), not a thrown error.
     static func failure(_ object: [String: Any]?) -> String? {
         guard let object else { return "no response" }
         if let error = object["error"] as? String { return error }
@@ -85,7 +85,7 @@ enum HTTP {
     }
 }
 
-// MARK: - 小工具
+// MARK: - Small helpers
 
 func nowStamp() -> String {
     let formatter = DateFormatter()
@@ -99,7 +99,7 @@ func hmStamp() -> String {
     return formatter.string(from: Date())
 }
 
-/// ISO（UTC）→ 本地 "YYYY-MM-DD HH:MM"；读不懂就原样给。
+/// ISO (UTC) to local "YYYY-MM-DD HH:MM"; returns the input unchanged if unparseable.
 func localStamp(_ iso: String) -> String {
     guard !iso.isEmpty else { return "未知" }
     let parser = ISO8601DateFormatter()
@@ -155,7 +155,7 @@ func logLine(_ text: String) {
                nowStamp() + " " + text)
 }
 
-// MARK: - Brief 读取
+// MARK: - Brief reading
 
 struct BriefRead {
     var kind: String
@@ -174,8 +174,8 @@ func fetchBrief(_ kind: String) -> BriefRead? {
         HTTP.failure(object) == nil,
         let noteID = object["note_id"] as? String, !noteID.isEmpty
     else { return nil }
-    // 老服务端不认 kind 时照旧返回 brief；回显对不上就是没升级，不能把简报
-    // 当成协议再注一遍。
+    // An old server ignores kind and returns the brief anyway; a mismatched echo
+    // means it is not upgraded, so the brief must not be injected again as protocol.
     guard (object["kind"] as? String) == kind else { return nil }
     var counts: [String: Int] = [:]
     if let raw = object["newer_counts"] as? [String: Any] {
@@ -407,7 +407,7 @@ func runSessionStart() {
     if let block = lastEndBlock() { print(block, terminator: "") }
 }
 
-// MARK: - 跨窗共用的 rollout 位置
+// MARK: - Rollout location shared across windows
 
 func newestRollout(_ sessionID: String?) -> String? {
     let sessions = home.appendingPathComponent(".codex/sessions")
@@ -447,7 +447,7 @@ func readJSONLines(_ path: String, _ body: ([String: Any]) -> Void) {
     }
 }
 
-// MARK: - PostCompact：把一次压缩的摘要留档
+// MARK: - PostCompact: archive the summary of one compaction
 
 func compactCaptureSeen() -> Set<String> {
     let url = hookDir.appendingPathComponent(".simigo_compaction_seen.json")
@@ -508,7 +508,7 @@ func runCompactCapture() {
                 .data(using: .utf8)!)
         return
     }
-    // 只补最近一次：历史窗由 rollout 留档，不回填成新事实。
+    // Only the latest: the rollout archives older windows, which are not backfilled.
     let (_, newest, timestamp) = fresh.last!
     let window = newest["window_number"].map { "\($0)" } ?? "?"
     let claim = "上下文窗口 \(window) 压缩留档（\(timestamp)）。"
@@ -532,7 +532,7 @@ func runCompactCapture() {
             .data(using: .utf8)!)
 }
 
-// MARK: - SessionEnd：把这一窗的轮次补进 IS
+// MARK: - SessionEnd: append this window's rounds to IS
 
 struct Turn {
     var users: [String] = []
@@ -598,8 +598,8 @@ func parseRollout(_ path: String) -> RolloutRead {
             completed += 1
             if current != nil {
                 current?.done = true
-                // 收尾事件自带这一轮最后给用户的那段话：它才是本轮正文，
-                // 比「最后一条 assistant message」可靠（那可能只是评论）。
+                // The end-of-turn event carries the last text shown to the user: that is
+                // the round body; the last assistant message may be only a comment.
                 let last = (payload["last_agent_message"] as? String ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !last.isEmpty { current?.assistant = last }
@@ -656,11 +656,11 @@ func parseRollout(_ path: String) -> RolloutRead {
 private let sqliteTransient = unsafeBitCast(
     -1, to: sqlite3_destructor_type.self)
 
-/// 这个会话里 IS 已经存下的 assistant 正文（只读，取最新几十条）。
+/// Assistant bodies already stored in IS for this session (read-only, latest few dozen).
 ///
-/// 为什么非看 IS 不可：更正过的那一轮在 rollout 里依然「有正文、没有
-/// chat_round 调用」，按 rollout 对账它和真缺口长得一模一样。不比对已存正文，
-/// 钩子会用下一个号把同一段回复再写一遍。
+/// Why IS must be consulted: a corrected round still has body text and no chat_round
+/// call in the rollout, so rollout-only reconciliation cannot tell it from a real gap.
+/// Without comparing stored bodies the hook rewrites the same reply under a new number.
 func storedBodies(_ sid: String, limit: Int = 60) -> [String] {
     var database: OpaquePointer?
     guard sqlite3_open_v2(
@@ -739,7 +739,7 @@ func writeEndReport(
     sid: String, turns: Int, ok: Int, mismatch: Int, gaps: Int,
     filled: String, dry: Bool
 ) {
-    guard !dry else { return }  // dry-run 不许覆盖真回执
+    guard !dry else { return }  // a dry run must never overwrite a real receipt
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
     let payload: [String: Any] = [
@@ -764,8 +764,8 @@ func postRound(
                 .data(using: .utf8)!)
         return (true, requestID)
     }
-    // turn_index 是服务端所有权：这里不传。旧脚本传了它，于是每次都被拒，
-    // 而它只看 HTTP 200，长期把失败记成「回填成功」。
+    // turn_index is owned by the server: it is not sent here. Sending it gets the
+    // request rejected, and a caller checking only HTTP 200 records that as success.
     let body: [String: Any] = [
         "session_id": sid, "request_id": requestID,
         "user": user, "assistant": assistant,
@@ -795,8 +795,8 @@ func runSessionEnd() {
         ?? payload["session_id"] as? String
         ?? payload["sessionId"] as? String ?? ""
     guard explicit != nil || !uuid.isEmpty else {
-        // 没有 stdin、也没有显式参数时不要拿「最新 rollout」顶替：一次 codex exec
-        // 收尾会把另一条仍在跑的会话记成自己，sid 与轮数全错。
+        // With no stdin or explicit argument, never fall back to the "latest rollout":
+        // a finishing codex exec would then claim a live session's sid and turns.
         FileHandle.standardError.write(
             "no stdin payload and no --transcript/--session; skipped\n"
                 .data(using: .utf8)!)
@@ -848,8 +848,8 @@ func runSessionEnd() {
     }
 
     var seen = loadEndSeen()
-    // 序号按「已完成轮」数，不能按段落数：被打断的段落没有 task_complete，
-    // 也不产生交付正文，但它照样占一个 task_started。
+    // The index counts completed turns, not segments: an interrupted segment emits
+    // no task_complete and no delivered body, yet still consumes a task_started.
     var ordinal: [Int: Int] = [:]
     var counter = 0
     for (offset, turn) in read.turns.enumerated() {
@@ -864,9 +864,9 @@ func runSessionEnd() {
             $0.assistant == turn.assistant && $0.users == turn.users
         }), let index = ordinal[offset], index > 0
         else { continue }
-        // 这里不能拿「我以前写过」当证据：状态文件记的是一次自述，假绿过一次
-        // 就会永久跳过。是否已存在由 classify 对着库里的正文判断；重复提交由
-        // (session, request_id) 的幂等兜住。状态文件只用来少打日志。
+        // "I wrote it before" is not evidence: the state file is a self-report, and one
+        // false green skips it forever. classify checks the stored body;
+        // (session, request_id) idempotency covers duplicates; the file trims logging.
         let (sent, requestID) = postRound(
             sid: sid, index: index,
             user: turn.users.joined(separator: "\n\n"),
@@ -891,7 +891,7 @@ func runSessionEnd() {
     FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
 }
 
-// MARK: - isq：只读检索（原 py 版的 Swift 替代）
+// MARK: - isq: read-only lookup
 
 func runSearch(_ query: String) {
     guard let response = HTTP.post(
@@ -918,7 +918,7 @@ func runSearch(_ query: String) {
                                   options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         if kind == "note" || kind == "note-superseded" {
-            // 同一条判断可能命中多行，只报一次；非现行的标出来。
+            // A judgment may match several rows: report once, mark non-current ones.
             guard seenNotes.insert(locator).inserted else { continue }
             notes.append((locator, kind, text))
         } else {
@@ -998,10 +998,10 @@ func runGet(_ reference: String) {
     }
 }
 
-// MARK: - 入口
+// MARK: - Entry points
 
-// `isq` 是同一支二进制的第二个名字（符号链接）：它没有子命令，`--open`/`--get`
-// 就是它的开关。一条实现，两个入口，免得再有一支脚本自己拼 SQL。
+// `isq` is a symlink to the same binary: it has no subcommands; `--open`/`--get`
+// are its switches, so one implementation serves both and no script builds SQL.
 let invokedAs = (CommandLine.arguments.first as NSString?)?.lastPathComponent ?? ""
 var command = CommandLine.arguments.dropFirst().first ?? ""
 var parameters = Array(CommandLine.arguments.dropFirst(2))
@@ -1016,7 +1016,7 @@ if invokedAs == "isq" {
     case "":
         break
     default:
-        // isq "关键词…"：整串都是查询，第一段也不例外。
+        // isq "keywords…": the entire string is the query, first segment included.
         command = "search"
         parameters = Array(CommandLine.arguments.dropFirst(1))
     }

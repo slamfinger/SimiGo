@@ -345,8 +345,8 @@ extension HTTPServer {
         } else {
             arguments = [:]
         }
-        // L41：MCP 面 IR 收敛观测——一次 tools/call ＝ (name, arguments) 工具交互
-        // 片段（fail-open 只记账，不改变任何工具的分派行为）。
+        // Observes MCP-side IR convergence: one tools/call is a (name, arguments) tool
+        // interaction fragment; fail-open only records, never alters dispatch.
         IngressIRTrace.emit("mcp", Result {
             IRConversation(messages: [try MCPIngressAdapter().adaptCall(
                 name: name,
@@ -379,8 +379,8 @@ extension HTTPServer {
             let text = (try? JSONSerialization.data(
                 withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes]))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            // L41：MCP 的 (call → result) 片段同样收敛到三面共用的 IR；content 块从
-            // 片段末条渲染（与 text 同值），形状不合法时回落到原文本，不改判结果。
+            // MCP (call → result) fragments converge into the three-surface IR; content
+            // renders from the last entry; malformed shapes fall back to raw text.
             let fragment = IngressNormalization.mcp(
                 name: name, arguments: JSONValue.any(arguments),
                 callID: "mcp:\(name)", resultText: text)
@@ -954,9 +954,9 @@ extension HTTPServer {
             arguments = object
         }
 
-        // 表单/URL 编码把空格写成 `+`（curl --data-urlencode、浏览器表单），
-        // 而 URLComponents 只解 %20：不解 `+` 的话 `?query=007+segment` 会变成
-        // 一个含 `+` 的假词，命中 0。这里只把 `+` 当空格，`%2B` 仍是字面加号。
+        // Form/URL encoding writes spaces as `+` (curl --data-urlencode, browser
+        // forms) but URLComponents decodes only %20: unhandled, `?query=007+segment`
+        // yields a bogus token containing `+`. `%2B` stays a literal plus.
         let normalizedTarget = requestTarget.replacingOccurrences(of: "+", with: "%20")
         let queryItems = URL(string: "http://x" + normalizedTarget)
             .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
@@ -1147,8 +1147,8 @@ extension HTTPServer {
             "unavailable_sources": resolution.unavailableSourceIDs,
             "index": resolution.unindexedTerms.isEmpty ? "fts5-trigram" : "partial-scan",
             "unindexed_terms": resolution.unindexedTerms,
-            // 0 命中不是空结果：说得出是没有索引、全被回声排除，还是没有
-            // 一个候选行通过引用窗口。非空结果里这两项保持为 0/空串。
+            // Zero hits must state its cause (no index, all echo-excluded, or no
+            // candidate through the reference window); non-empty results keep 0/empty.
             "empty_reason": resolution.emptyReason ?? "",
             "candidates_examined": resolution.candidatesExamined ?? 0,
             "echo_excluded": resolution.echoExcluded ?? 0,
@@ -1234,7 +1234,7 @@ extension HTTPServer {
 
     /// The user question of a corrected turn, for digest rescheduling. A missing
     /// row is a legitimate empty question; a SQLite execution failure must
-    /// propagate to the MCP error path, never collapse into semantic input (#277).
+    /// propagate to the MCP error path, never collapse into semantic input.
     static func correctedTurnQuestion(
         db: ESISDatabase, sessionID: String, requestID: String
     ) throws -> String {
@@ -2000,12 +2000,11 @@ extension HTTPServer {
                 }
             }
 
-            // Owner ruling 2026-11-16, shape (iii): the settle request may carry
-            // the reuse terms inline, so a caller that already knows them
-            // declares in one step instead of two. Additive like the demand
-            // publish above — the settlement is already authoritative, so a
-            // refused declaration is reported beside it instead of turning into
-            // a false "settle failed".
+            // The settle request may carry the reuse terms inline, so a caller
+            // that already knows them declares in one step instead of two. This
+            // is additive: the settlement is already authoritative, so a refused
+            // declaration is reported beside it instead of turning into a false
+            // "settle failed".
             var reuseReply: [String: Any] = [:]
             var reuseError = ""
             if let terms = reuseContract {
@@ -2149,8 +2148,8 @@ extension HTTPServer {
             ]
 
         case "simigo_project_brief":
-            // 读取面只开放明确列举的类型：底层 kind 是自由字符串（status、
-            // window、open-question 都在用），会话入口不能因此把每种都暴露出去。
+            // Only listed types are readable: the underlying kind is a free string
+            // (status, window, open-question); the session entry must not expose all.
             let kind = try strictOptionalString(arguments, "kind") ?? "brief"
             guard Self.readableProjectKinds.contains(kind) else {
                 throw MCPToolError.invalidArguments(
@@ -2159,8 +2158,8 @@ extension HTTPServer {
             }
             let requestedScope = try strictOptionalString(arguments, "scope")
             let requestedSessionID = try strictOptionalString(arguments, "session_id")
-            // L55 分页读：section／query 只对 brief 开放，二者互斥；非法组合
-            // 在开库前拒绝。
+            // Paged read: section and query are valid only for brief and are mutually
+            // exclusive; invalid combinations are rejected before the store opens.
             let sectionParam = try strictOptionalString(arguments, "section")
             let queryParam = try strictOptionalString(arguments, "query")
             if sectionParam != nil || queryParam != nil {
@@ -2209,8 +2208,8 @@ extension HTTPServer {
             }
             let noteKind = ESISDatabase.scopedKind(kind, scope: scope)
             let note = try db.currentProjectNote(kind: noteKind)
-            // L55 分页读：命中节的全文＋note_id＋记录时间；不含 claim 全文
-            //（分页的目的就是避免整份 20 万字往返）。
+            // Paged read returns the matched section's full text, note_id and record
+            // time — never claim text: paging avoids a 200k-character round trip.
             if let note, sectionParam != nil || queryParam != nil {
                 let sections = Self.parseBriefSections(note.claim)
                 let selected = try sectionParam.map {
@@ -2269,10 +2268,10 @@ extension HTTPServer {
             // calls, bearer digest for external MCP. Client display names are not identity.
             // This read only reports newer material and does not rewrite the judgement.
             //
-            // 不限 kind（滚动摘要已在库层滤掉）。stale 与 newer_counts 是同一份
-            // 数据的账面：有材料没被收进判断，这条判断就是过期的，而过期必须看得
-            // 见——「多了个窗口」和「多了条裁定」不是一回事，后者意味着清单可能
-            // 已失效，所以按 kind 分开计数，不揉成一个布尔。
+            // No kind filter: rolling digests are already dropped at the store layer.
+            // stale and newer_counts are the same ledger: material not folded into a
+            // verdict makes that verdict stale, and staleness must be visible — a new
+            // window and a new adjudication differ; count per kind, never one boolean.
             if kind == "brief", let note {
                 let newer: [ESISDatabase.ProjectNote]
                 if let clientIdentityID {
@@ -2299,8 +2298,8 @@ extension HTTPServer {
             }
             // The consumer-contract addendum is app-local configuration, independent
             // of MCP client identity. Only the contract kind exposes this field.
-            // 设置页那格「自定义追加」跟着契约一起交付，否则它只是摆设。只有
-            // contract 有这一格：别的 kind 是项目判断，不该被一段自由文本改写。
+            // The "custom append" settings field ships with the contract or is dead
+            // weight; only contract has it, and no other kind takes free text there.
             if kind == "contract" {
                 let extra = (UserDefaults.standard.string(
                     forKey: AppKey.isContractAddendum.rawValue) ?? "")
@@ -2548,8 +2547,8 @@ extension HTTPServer {
             return response
 
         case "simigo_chat_correct":
-            // 拒绝冲突只保护「不许覆盖」，正确内容还需要一个合法出口：否则一个
-            // 写错的正文会让这条请求永久停在错误状态，因为任何再提交都会被拒。
+            // Conflict rejection enforces "no overwrite" only; correct content still
+            // needs a legal exit, or a miswritten body is stuck forever in error.
             let sessionID = try requiredString(arguments, "session_id")
             let requestID = try requiredString(arguments, "request_id")
             let role = try strictOptionalString(arguments, "role") ?? "assistant"
@@ -2563,9 +2562,9 @@ extension HTTPServer {
             let correction = try db.correctChatMessage(
                 sessionID: sessionID, requestID: requestID, role: role,
                 correctedText: text, reason: reason, actor: actor)
-            // 更正让这一轮的派生摘要失效（DB 层已删）。立刻排一次补算，别把它
-            // 停在「缺摘要」的账上等人手动点：正文已经换了，旧摘要还留在发现
-            // 路径里，等于同一轮有两个互相矛盾的表示。
+            // A correction invalidates this round's derived digest (deleted at the DB
+            // layer), so recompute immediately instead of parking it on the missing-
+            // digest ledger: a stale digest leaves two contradictory representations.
             if let turn = correction.invalidatedTurnIndex {
                 let question = try Self.correctedTurnQuestion(
                     db: db, sessionID: sessionID, requestID: requestID)
@@ -2599,7 +2598,7 @@ extension HTTPServer {
                     ]
                 },
             ]
-            // 只有真的删了一轮摘要才报这个字段：没删就是没有，不拿 0 冒充轮号。
+            // Set only when a round's digest was really deleted; 0 is never a round id.
             if let turn = correction.invalidatedTurnIndex {
                 response["digest_invalidated_turn"] = turn
             }
@@ -2612,15 +2611,15 @@ extension HTTPServer {
 
     // MARK: - Reuse declaration: three entrances, one door
 
-    /// Declare the reuse terms of one settled result. Owner ruling 2026-11-16
-    /// opened three entrances — the MCP tool `simigo_is_declare_reuse`, the HTTP
-    /// route `POST /v1/simigo/is/declare-reuse`, and `reuse_contract` carried on
-    /// `simigo_es_settle` — and all three land here, so what counts as a
-    /// declaration cannot drift between doors. Terms are required, never
-    /// defaulted: reusability is a declared property of the settled result, so
-    /// an unstated term is a refusal rather than a guess. `settlementID` and
-    /// `defaultQuery` are the settle path's inline shape — the settlement it just
-    /// wrote, and the query the result was produced for.
+    /// Declare the reuse terms of one settled result. Three entrances — the MCP
+    /// tool `simigo_is_declare_reuse`, the HTTP route
+    /// `POST /v1/simigo/is/declare-reuse`, and `reuse_contract` carried on
+    /// `simigo_es_settle` — all land here, so what counts as a declaration
+    /// cannot drift between doors. Terms are required, never defaulted:
+    /// reusability is a declared property of the settled result, so an unstated
+    /// term is a refusal rather than a guess. `settlementID` and `defaultQuery`
+    /// are the settle path's inline shape — the settlement it just wrote, and
+    /// the query the result was produced for.
     @discardableResult
     static func declareReuseContract(
         _ db: ESISDatabase,
@@ -2840,10 +2839,10 @@ extension HTTPServer {
             sourceRevision: revision.map(String.init))
     }
 
-    /// 会话入口可读的 note 类型。新增一种之前先想清楚它是否该进入每个会话的
-    /// 上下文——这份清单是白名单，不是 kind 全集的投影。
-    /// `digest` 也在这里：它已经随每次握手交付，读不到才是怪事，而且分客户端
-    /// 存了几份，只有让它可读才谈得上「看各自的那份 / 看全部的」。
+    /// Note types readable from the session entry. Before adding one, decide whether it
+    /// belongs in every session's context: a whitelist, not a projection of all kinds.
+    /// `digest` is included: it ships with every handshake, is stored per client, so
+    /// reading it is what makes "mine / all" meaningful.
     static let readableProjectKinds: Set<String> = [
         "brief", "contract", "digest",
     ]
@@ -2872,12 +2871,13 @@ extension HTTPServer {
             from: Date(timeIntervalSinceReferenceDate: seconds))
     }
 
-    /// 客户端自报的名字（MCP 握手 `clientInfo.name`）→ 会话前缀。
+    /// Client-reported name (MCP handshake `clientInfo.name`) → session prefix.
     /// MCP ownership itself is stored in client_identity_id, not inferred from provider names.
-    /// 握手时交付的判断：简报、比简报新的窗口材料、消费协议。
+    /// Delivered at handshake: brief, newer window material, consumption protocol.
     ///
-    /// 只交付，不合并：窗口材料是一张清单，写不写进简报仍由读的人决定。读库失败
-    /// 也要留下可见的回执要求——静默是这个环节最大的漏洞。
+    /// Deliver only; do not merge: window material is a list, and whether it enters the brief
+    /// remains the reader's decision. A failed store read must still leave a visible receipt
+    /// requirement—silence is the largest failure mode here.
     static func sessionInstructions(
         client: String, databaseURL: URL = ManagedPaths.databaseURL
     ) -> String {
@@ -2895,9 +2895,9 @@ extension HTTPServer {
         }
         var consumptionContractInjected = false
         let namespace = client.isEmpty ? ESISDatabase.ownerNamespace : client
-        // L55：先拼「简报块之后」的全部固定尾段（新材料＋digest＋contract＋footer），
-        // 索引态的上限扣减才是精确账；输出顺序仍是 简报块 → 新材料 → digest →
-        // contract → footer，full 态与旧实现逐字节同序。
+        // Build the fixed tail first, after the brief block: new material + digest +
+        // contract + footer. Only then is the index-mode cap deduction exact. Output
+        // order: brief → new material → digest → contract → footer; full mode same.
         var tail = ""
         var briefNote: ESISDatabase.ProjectNote?
         var briefReadError: String?
@@ -2927,8 +2927,8 @@ extension HTTPServer {
                     tail += "- 未读或无法核验时，不得推进 brief 的 supersede 时间。\n"
                 }
             }
-            // 动态交接：自动摘录的最近若干轮，和 brief 分开写、分开读。
-            // 摘录里有旧值，时刻在行首，读的人自己打折。
+            // Dynamic handoff: auto-excerpted recent turns are written and read separately.
+            // Separate from the brief; older values have line-start timestamps to discount.
             if let rolling = try ownNote("digest"),
                !rolling.claim.isEmpty {
                 tail += "\n" + rolling.claim + "\n"
@@ -2979,8 +2979,8 @@ extension HTTPServer {
             if RuntimeTuning.mcpBriefInjectMode == "full" {
                 out += "## SimiGo 项目简报（IS · kind=\(brief.kind)，随 MCP 握手交付；"
                     + "数字均为旧值，须回仓重取）\n\n"
-                // 回执是握手交付的注入凭证，由服务端给出，不再要求模型写进回复正文：
-                // 旧指令让模型把凭证抄进答案，答案被结算后随复用回放（2026-11-24 实证）。
+                // Receipt is server-issued for handshake injection; the model must not
+                // copy it into the answer body, which is settled and replayed on reuse.
                 out += "简报已注入 · \(short) · 记录 "
                     + "\(stamp(brief.recordedAt)) · \(brief.claim.count) 字 · \(clock())\n"
                 out += "（上行是钩子的注入凭证，已由钩子给出；勿抄进回复正文，回复只写答案。）\n\n"
@@ -2998,21 +2998,21 @@ extension HTTPServer {
         return out
     }
 
-    // MARK: - L55 索引态握手（brief 章节目录＋分页读）
+    // MARK: - Index-mode handshake (brief section directory + paged reads)
 
-    /// 一节＝一个 `════════ 节号、标题 ════════` 头及其后的正文。textRange 含节头、
-    /// 到下一节头（或文末）为止——各节 textRange 依序拼接＝claim 原文，这是
-    /// 「分页读单节与全量逐字一致」的根据。
+    /// A section is a `════════ ordinal, title ════════` header plus its body.
+    /// textRange covers the header through the next header (or EOF); concatenating all
+    /// textRanges in order equals the claim text, so paged reads match the full text.
     struct BriefSection {
-        let ordinal: Int   // −1＝首节头之前的未编节正文（序）；≥0＝节号
+        let ordinal: Int   // -1 = preamble before the first numbered section; >=0 = section number
         let label: String
         let title: String
         let firstLine: String
         let textRange: Range<String.Index>
     }
 
-    /// 中文数字节号 → Int（"〇"=0、"十"=10、"九十六"=96、"一百〇八"=108）。
-    /// 解析不出返回 nil，不猜。
+    /// Chinese numeral section ordinal → Int (e.g. "十" = 10, "九十六" = 96).
+    /// Unparseable input returns nil; guessing would misaddress a section.
     static func chineseNumeralValue(_ raw: String) -> Int? {
         let digits: [Character: Int] = [
             "〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4,
@@ -3045,8 +3045,9 @@ extension HTTPServer {
         return digitsValue(chars[...])
     }
 
-    /// 节头行解析：`════════ 九十六、补丁九十六·…（主窗 …） ════════` →
-    /// （节号，标题）。标题剥掉尾部的（主窗 …）元数据段，时刻在分页读里随全文取。
+    /// Header parse: a rule-bracketed numbered heading becomes (ordinal, title).
+    /// The title drops the trailing provenance parenthesis; the timestamp comes
+    /// with the full text.
     static func parseBriefHeader(_ line: String) -> (label: String, title: String)? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         let bar = "════════"
@@ -3073,7 +3074,7 @@ extension HTTPServer {
         return String(line.prefix(limit)) + "…"
     }
 
-    /// 全文分节。无节头时整份 claim 是一节（序）——短简报在索引态仍然逐字可见。
+    /// Split into sections; no header makes the whole claim one preamble section.
     static func parseBriefSections(_ claim: String) -> [BriefSection] {
         var headers: [(label: String, title: String, start: String.Index, bodyStart: String.Index)] = []
         var cursor = claim.startIndex
@@ -3113,10 +3114,10 @@ extension HTTPServer {
         return sections
     }
 
-    /// L55 索引态简报块：凭证行＋章节目录＋最近 3 条补丁标题。全文不进握手，
-    /// 用 `simigo_project_brief` 的 section／query 分页取。目录超预算时从最旧
-    /// 条目逐级降档（标题＋首行 → 仅标题 → 仅节号 → 略去），最近的最后降；
-    /// 上限对「简报块＋固定尾段」整体核算（tailChars 由调用方传入）。
+    /// Index-mode brief block: receipt line + section directory + latest 3 patch titles.
+    /// Full text stays out of handshake; page via `simigo_project_brief` section/query.
+    /// Over budget, downgrade oldest first (title+first line → title only → ordinal
+    /// only → omit); latest downgrades last. Cap = brief block + fixed tail (tailChars).
     static func briefIndexPart(
         brief: ESISDatabase.ProjectNote, stamp: String, clock: String,
         tailChars: Int, cap: Int
@@ -3124,7 +3125,7 @@ extension HTTPServer {
         let claim = brief.claim
         let sections = parseBriefSections(claim)
         let numberedCount = sections.filter { $0.ordinal >= 0 }.count
-        // 阶段：2＝标题＋首行，1＝仅标题，0＝仅节号，−1＝从目录略去。
+        // Stage: 2 = title + first line, 1 = title only, 0 = ordinal only, −1 = omit.
         var phases = [Int](repeating: 2, count: sections.count)
 
         func entryLine(_ section: BriefSection, _ phase: Int) -> String {
@@ -3138,7 +3139,7 @@ extension HTTPServer {
         func render(_ phases: [Int]) -> String {
             var text = "## SimiGo 项目简报（IS · kind=\(brief.kind) · 索引态握手；"
                 + "数字均为旧值，须回仓重取）\n\n"
-            // 凭证行（note id／记录时间／节数／总字数）。
+            // Receipt line (note id / recorded time / section count / total chars).
             text += "简报已注入（索引态） · \(String(brief.noteID.prefix(8))) · 记录 \(stamp)"
                 + " · 节 \(numberedCount) · 全文 \(claim.count) 字 · \(clock)\n"
             text += "（上行是钩子的注入凭证，已由钩子给出；勿抄进回复正文，回复只写答案。）\n"
@@ -3171,7 +3172,8 @@ extension HTTPServer {
             } else if let index = phases.firstIndex(of: 0) {
                 phases[index] = -1
             } else {
-                break  // 目录已全略去；剩下是凭证行＋固定尾段，不再压
+                break  // table of contents fully elided; only credential lines and the
+                       // fixed tail remain, so stop compacting
             }
             text = render(phases)
             attempts += 1
@@ -3179,8 +3181,9 @@ extension HTTPServer {
         return text
     }
 
-    /// 节选择器："96"／"九十六"＝单节；"94-96"（–／至 同）＝闭区间；"-1"＝序；
-    /// 其余＝节号＋标题的子串匹配（可多节）。
+    /// Section selector: "96" or its Chinese numeral = one section; "94-96" (any
+    /// dash) = closed
+    /// range; "-1" = preamble; else substring match on ordinal + title (may hit many).
     static func selectBriefSections(
         _ token: String, sections: [BriefSection]
     ) throws -> [BriefSection] {
@@ -3191,7 +3194,7 @@ extension HTTPServer {
         let parts = ["-", "–", "至"]
             .compactMap { separator -> [String]? in
                 var split = token.components(separatedBy: separator)
-                // 前导负号（"-1-999" 取序到尾）会切出空首段，并回后两段。
+                // A leading minus ("-1-999") yields an empty head; keep the next two.
                 if split.count == 3, split[0].isEmpty {
                     split = [separator + split[1], split[2]]
                 }
@@ -3242,7 +3245,7 @@ extension HTTPServer {
         return nil
     }
 
-    /// 秒表箱：`InformationLoop` 的阶段读数按请求各自归集，不跨请求串行。
+    /// Stopwatch: `InformationLoop` stage readings per-request, never cross-request.
     final class ISPhaseMarks: @unchecked Sendable {
         var items: [String] = []
     }

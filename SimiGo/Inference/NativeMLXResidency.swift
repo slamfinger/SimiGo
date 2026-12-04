@@ -1,39 +1,39 @@
 import Foundation
 
-/// #90 B — 活会话（引擎内 `ChatSession` 缓存数组）驻留字节的口径与上限。
+/// Resident-byte accounting and cap for live sessions (engine `ChatSession` caches).
 ///
-/// 计的是**内存里的缓存数组本身**，不是磁盘快照：注意力层 K/V 随已处理
-/// token 线性增长，状态空间层（GDN / Mamba 的卷积态与递归态）是每会话
-/// 固定量、与上下文长度无关。两部分都由模型 `config.json` 的几何字段算出。
+/// Counts the **in-memory cache arrays**, not disk snapshots: attention K/V
+/// grows linearly in processed tokens; state-space layers (GDN/Mamba conv + recurrent)
+/// are fixed per session, independent of context length, from `config.json` geometry.
 ///
-/// 与真实数组的对账（qwen3_6-35b-a3b，40 层 = 10 full + 30 linear；实测样本
+/// Matches the real arrays byte-for-byte (40 layers = 10 full + 30 linear):
 /// `~/.simigo/prefix-pool/44eaa202ce92e06d/e4890e3f1b45e353-12.safetensors`，
-/// T = 10 102，张量段合计 271 278 080 B，与本公式逐项相加**逐字节相等**）：
-/// - 注意力：`20 × (1, 2, T, 256) bf16`（每层 K、V 各一）⇒
+/// T = 10 102, tensor total 271 278 080 B, byte-for-byte equal to the per-term sum:
+/// - Attention: `20 × (1, 2, T, 256) bf16` (one K and one V per layer) ⇒
 ///   `10×2×2×256×2 = 20 480 B/token`；
-/// - 卷积态：`30 × (1, 3, 8192) bf16 = 30 × 49 152 = 1 474 560 B`；
-/// - 递归态：`30 × (1, 32, 128, 128) f32 = 30 × 2 097 152 = 62 914 560 B`；
-///   两者相加 `64 389 120 B` 是每会话固定量。
-/// dtype 规则取自 fork 实现而不是猜：`Qwen35.swift` 的卷积态
-/// `convState = zeros([B, convKernel-1, convDim], dtype: inputs.dtype)` 用**激活
-/// dtype**（实测 bf16），递归态走 `mamba_ssm_dtype`（实测 f32）。
-/// 磁盘侧只用于交叉验证，不是本类型的取数来源。
+/// - Conv state: `30 × (1, 3, 8192) bf16 = 30 × 49 152 = 1 474 560 B`;
+/// - Recurrent state: `30 × (1, 32, 128, 128) f32 = 30 × 2 097 152 = 62 914 560 B`;
+///   the two sum to `64 389 120 B`, the fixed per-session amount.
+/// dtype rules follow the fork implementation, not guesswork: `Qwen35.swift` conv state
+/// `convState = zeros([B, convKernel-1, convDim], dtype: inputs.dtype)` uses
+/// the **activation dtype** (bf16); recurrent state follows `mamba_ssm_dtype` (f32).
+/// The disk side is cross-validation only, not a data source for this type.
 ///
-/// 方向性：KV 宽度同样取激活 dtype。若启用压缩策略（affine / turboquant）真实
-/// 占用更小，本估读因此**偏高**——上限提前逐出，保守方向。
+/// Directionality: KV width uses the activation dtype; compression (affine/turboquant)
+/// shrinks the real footprint, so this estimate is **high** — a conservative direction.
 nonisolated struct LiveSessionResidency: Equatable, Sendable {
-    /// 每个已处理 token 的注意力缓存字节（全部注意力层的 K+V）。
+    /// Attention cache bytes per processed token (K+V across all attention layers).
     let bytesPerToken: Int
-    /// 每会话固定状态缓存字节（卷积态 + 递归态），与上下文长度无关。
+    /// Fixed per-session state cache bytes (conv/recurrent), independent of context length.
     let fixedBytesPerSession: Int
 
     func estimatedBytes(processedTokens: Int) -> Int {
         fixedBytesPerSession + max(0, processedTokens) * bytesPerToken
     }
 
-    /// 上限 = 既有两条预算的物理形态，不引入新常数：
-    /// `RuntimeTuning.sessionLimit` 份固定状态 + `warmTokenBudget` token 的
-    /// 注意力缓存。显式 env 覆盖优先。
+    /// The bound is the physical form of the two existing budgets, with no new constants:
+    /// `RuntimeTuning.sessionLimit` fixed states plus `warmTokenBudget` tokens of
+    /// attention cache. An explicit env override takes precedence.
     static func byteBudget(
         residency: LiveSessionResidency,
         override: Int? = RuntimeTuning.liveSessionByteBudgetOverrideBytes
@@ -43,11 +43,11 @@ nonisolated struct LiveSessionResidency: Equatable, Sendable {
             + residency.bytesPerToken * RuntimeTuning.warmTokenBudget
     }
 
-    /// 由模型目录的 `config.json` 解析。几何字段不足以算出某一部分时返回
-    /// `nil`——上限宁缺毋滥，不拿猜出来的几何冒充计量。
+    /// Parsed from the model directory's `config.json`. Returns `nil` when the geometry
+    /// fields cannot compute a part — a missing bound beats guessed geometry as measurement.
     static func resolve(modelPath: String) -> LiveSessionResidency? {
         guard let config = readModelConfig(modelPath: modelPath) else { return nil }
-        // 复合 VLM 的几何字段在 `text_config` 里（Qwen35 / Gemma4 一类）。
+        // For composite VLMs the geometry fields live in `text_config` (Qwen35/Gemma4).
         let text = (config["text_config"] as? [String: Any]) ?? config
 
         guard let layers = intValue(text["num_hidden_layers"]), layers > 0 else { return nil }
@@ -55,7 +55,7 @@ nonisolated struct LiveSessionResidency: Equatable, Sendable {
         let attentionLayers = layers - stateLayers
         guard attentionLayers >= 0 else { return nil }
 
-        // 注意力部分：层数 × (K,V) × kv_heads × head_dim × 激活宽度。
+        // Attention part: layers × (K,V) × kv_heads × head_dim × activation width.
         let activationBytes = dtypeBytes(text["torch_dtype"]) ?? 2
         let kvHeads = intValue(text["num_key_value_heads"])
             ?? intValue(text["num_attention_heads"])
@@ -70,8 +70,8 @@ nonisolated struct LiveSessionResidency: Equatable, Sendable {
             bytesPerToken = attentionLayers * 2 * kvHeads * headDim * activationBytes
         }
 
-        // 状态部分：GDN 卷积态 (convKernel-1, 2·k 通道 + v 通道) 按 fork 实现
-        // 用激活 dtype；递归态 (vHeads, kHeadDim, vHeadDim) 用 mamba_ssm_dtype。
+        // State part: GDN conv state (convKernel-1, 2·k + v channels) uses activation dtype;
+        // recurrent state (vHeads, kHeadDim, vHeadDim) uses mamba_ssm_dtype, per the fork.
         var fixedBytes = 0
         if stateLayers > 0 {
             guard
@@ -94,8 +94,8 @@ nonisolated struct LiveSessionResidency: Equatable, Sendable {
             bytesPerToken: bytesPerToken, fixedBytesPerSession: fixedBytes)
     }
 
-    /// 层类型分布：`layer_types` 优先，其次 `full_attention_interval`（每 N 层
-    /// 一个全注意力层），都没有就按纯注意力模型处理（无固定状态）。
+    /// Layer types: `layer_types` first, then `full_attention_interval` (one full
+    /// attention layer per N layers); otherwise pure attention (no fixed state).
     private static func stateSpaceLayerCount(text: [String: Any], layers: Int) -> Int {
         if let types = text["layer_types"] as? [String] {
             let recurrent: Set<String> = ["linear_attention", "mamba", "ssm", "recurrent"]
@@ -121,7 +121,7 @@ nonisolated struct LiveSessionResidency: Equatable, Sendable {
         return nil
     }
 
-    /// dtype 名 → 字节宽度。未知名字返回 nil 由调用侧决定默认值。
+    /// dtype name → byte width. Unknown names return nil so the caller decides the default.
     private static func dtypeBytes(_ value: Any?) -> Int? {
         guard let name = value as? String else { return nil }
         switch name.lowercased() {
@@ -133,12 +133,12 @@ nonisolated struct LiveSessionResidency: Equatable, Sendable {
     }
 }
 
-/// #90 B — 字节上限的逐出选择（纯函数，测试层可证伪）。
+/// Byte-cap eviction selection (pure function; falsifiable at the test layer).
 ///
-/// 调用侧负责将分片按 LRU 排序并排除本轮正在使用的分片（`keeping`）；本函数
-/// 只做「超上限则按 LRU 释放，直到回到上限内」这一条判定。在途分片永不
-/// 选中——淘汰对象与正在执行的请求隔离。若保护分片自身已超上限，循环会在
-/// 可逐出集合耗尽后停止：不为了回到上限而打掉正在跑的会话。
+/// Caller sorts by LRU and excludes shards in use this round (`keeping`); this function
+/// only evicts by LRU until back under the cap. In-flight shards are never selected —
+/// eviction stays isolated from running requests. If protected shards alone exceed the
+/// cap, the loop stops when evictable shards run out: no running session is killed.
 nonisolated enum ResidencyGovernor {
     struct Resident: Sendable {
         let key: String
@@ -147,9 +147,9 @@ nonisolated enum ResidencyGovernor {
     }
 
     struct Plan: Sendable {
-        /// 需要逐出的键，按 LRU 顺序。
+        /// Keys to evict, in LRU order.
         let victims: [String]
-        /// 逐出后的驻留总量（含保护分片与仍在途的分片）。
+        /// Resident total after eviction (includes protected and still in-flight shards).
         let warmBytesAfter: Int
         var fired: Bool { !victims.isEmpty }
     }
@@ -171,22 +171,21 @@ nonisolated enum ResidencyGovernor {
     }
 }
 
-/// #90 A — 跨请求活会话采纳的判据与选择（纯函数，测试层可证伪）。
+/// Cross-request live-session adoption: criteria and selection (pure, test-falsifiable).
 ///
-/// 现象：客户端逐轮换 `sessionId`（`HTTPServer` 在无显式身份时铸造
-/// `openai-request:<uuid>`）却回传逐条追加的同一份转录。按 `storageKey`
-/// 查表必然 miss，于是每轮都新建分片、每轮都全量冷 prefill。采纳只发生在
-/// 引擎层：身份解析规则、ES/IS 数据行与结算权威都不动。
+/// Clients rotate `sessionId` per turn (`HTTPServer` mints `openai-request:<uuid>`) yet
+/// resend the same transcript; `storageKey` lookup misses, so each turn builds a shard
+/// and pays a cold prefill. Adoption is engine-layer only; ES/IS rows unchanged.
 nonisolated enum SessionAdoption {
     struct Candidate: Sendable {
         let key: String
         let historyCount: Int
         let historyIsStrictPrefixOfIncoming: Bool
         let kvFingerprint: String?
-        /// `nil` = 该分片创建时未记录 thinking 配置 ⇒ 不可采纳（未知不相容）。
+        /// `nil` = no recorded thinking config at creation ⇒ not adoptable (unknown).
         let thinkingDisabled: Bool?
         let inFlightRequestId: String?
-        /// 分片登记的作用域身份。`nil` = 未登记 ⇒ 不可采纳（未知不相容）。
+        /// Scope identity the shard registered. `nil` = unregistered ⇒ not adoptable (unknown).
         let agentId: String?
         let lastActivity: Date
     }
@@ -198,23 +197,22 @@ nonisolated enum SessionAdoption {
         let agentId: String
     }
 
-    /// 单条判据的结果。`eligible` 之外每个 case 都对应一个可读进拒绝理由：
-    /// 采纳失败时把拒绝理由写进 trace，验收窗口据此证明「候选集合真的检过、
-    /// 且没有一份合格」，而不是只看到「没有采纳」这一条否定结果。
+    /// Result of one criterion. Non-`eligible` cases carry a readable rejection reason so
+    /// the trace distinguishes `checked and none qualified` from `never checked`.
     enum Eligibility: Equatable, Sendable {
         case eligible
-        /// 分片未登记作用域身份（未知不相容）。
+        /// Shard has no registered scope identity (unknown ⇒ incompatible).
         case unknownAgent
         case differentAgent
         case inFlight
         case unknownThinking
         case thinkingMismatch
         case fingerprintMismatch
-        /// 既有账本不短于入站转录（含重放自己的旧转录）。
+        /// Existing ledger is at least as long as the inbound transcript (own replays count).
         case notShorter
         case notStrictPrefix
 
-        /// trace 理由码；`eligible` 无理由码。
+        /// Trace reason code; `eligible` has none.
         var reason: String? {
             switch self {
             case .eligible: return nil
@@ -230,9 +228,9 @@ nonisolated enum SessionAdoption {
         }
     }
 
-    /// 判据顺序与拒绝理由优先级一致：作用域先判（隔离裁定优先于复用收益；
-    /// 跨会话共享只属于 #92/W2′，本窗口未开启），其后依次为在途、thinking
-    /// 配置、KV 指纹、长度、严格前缀。
+    /// Criterion order matches rejection-reason priority: scope first (isolation outranks
+    /// reuse benefit; cross-session sharing is excluded), then in-flight, thinking
+    /// config, KV fingerprint, length, strict prefix.
     static func eligibility(_ candidate: Candidate, for request: Request) -> Eligibility {
         guard let candidateAgent = candidate.agentId else { return .unknownAgent }
         guard candidateAgent == request.agentId else { return .differentAgent }
@@ -245,8 +243,8 @@ nonisolated enum SessionAdoption {
         return .eligible
     }
 
-    /// 全部判据满足才可采纳；多个合格候选取最近活跃者。
-    /// 返回 `nil` = 没有可继续使用的活分片，走原有冷路径。
+    /// Adoption requires every criterion to pass; among qualifying candidates the most
+    /// recently active wins. `nil` = no live shard to continue, so the cold path runs.
     static func eligibleCandidates(_ candidates: [Candidate], for request: Request) -> [Candidate] {
         candidates.filter { eligibility($0, for: request) == .eligible }
     }
@@ -257,14 +255,14 @@ nonisolated enum SessionAdoption {
     }
 }
 
-/// A 杠杆跨请求兜底 donor 判据（纯函数，测试层可证伪）。
+/// Cross-request fallback donor criteria (pure function; falsifiable at the test layer).
 ///
-/// 消息级采纳 miss（无历史客户端每轮全量重写转录，notShorter）之后，
-/// 元数据门仍成立且首消息（客户端 system 分片）逐字相等，才值得交给
-/// 引擎 token-LCP 裁定 trim/rebuild。复用 SessionAdoption 的元数据裁定：
-/// 调用方传前缀占位 false，notShorter/notStrictPrefix = 长度/前缀之前
-/// 全部通过；其余裁定是元数据不相容，一律拒绝。首消息门防不同客户端
-/// 的 system 分片互借表示（隔离裁定优先于复用收益）。
+/// After a message-level adoption miss (notShorter), the metadata gate must hold
+/// and the first message (client system shard) must match verbatim before
+/// token-LCP decides trim/rebuild. SessionAdoption's metadata verdict is reused:
+/// prefix placeholder false, notShorter/notStrictPrefix mean all length/prefix
+/// checks passed; other verdicts are metadata mismatch and rejected; the
+/// first-message gate stops cross-client shard borrowing (isolation outranks reuse).
 enum TrimForkDonor {
     static func isDonorEligible(
         _ candidate: SessionAdoption.Candidate,
@@ -279,40 +277,40 @@ enum TrimForkDonor {
     }
 }
 
-/// #90 C — 取消时「逐出哪一份分片」的判据（纯函数，测试层可证伪）。
+/// Which shard to evict on cancellation (pure function, falsifiable in tests).
 ///
-/// 取消不得产生有效提交（铁律 10）管的是账本；分片是否连带逐出是另一条
-/// 决定，原先只写在生成流程的 if 链里，无权重就无法证伪。两条逐出理由
-/// 语义不同，不能合并成一个条件：
-/// - 本轮新建的分片：零流事件即被打断 ⇒ 内部执行状态可疑，留在表里会让
-///   后续命中它的请求挂死（2026-09-17 真机实证连续 10 次无自愈）。判据沿用
-///   既有的「零事件 + 非复用」。
-/// - 本轮采纳来的分片：借用方无法为别人的表示背书，无论取消落在起点还是
-///   中途一律逐出 ⇒ **不看**零事件条件。下一轮宁可重新冷 prefill。
-/// 同一会话自己的复用轮（`reuse` 真且非采纳）行为不变，不因 #90 扩大逐出面。
+/// Cancellation must not produce a valid commit (invariant 10) governs the ledger;
+/// whether the shard is evicted too is separate. The two eviction reasons are
+/// semantically distinct and must not be merged:
+/// - Shard created this round: zero events then interrupted ⇒ execution state suspect;
+///   leaving it in the table hangs later hits; criterion: zero events + not reuse.
+/// - Shard adopted this round: the borrower cannot vouch for another's representation,
+///   so evict regardless of where cancellation lands ⇒ do **not** check the zero-event
+///   condition; the next round prefers a cold prefill. Same-session reuse rounds
+///   (`reuse` true and not adoption) are unchanged; eviction scope is not expanded.
 ///
-/// 2026-10-29 owner 裁定（#134）：零输出**本身**不再单独定罪。上游
-/// `ChatSession.record()` 在取消轮会把可证明的预填前缀留在分片里（trim 到
-/// `retainedTokenCount` 并把账本重基为同长度的 token 数组），本层的 `clear()`
-/// 会连带丢掉这份已证明的表示。因此「新建 + 零事件」这一支先问一条正向证据：
-/// 账本非空**且**与物理 cache 的 `processedTokenCount` 逐字相等 ⇒ 保留内存
-/// 会话。两个数不一致或账本为空 ⇒ 沿用既有驱逐。判据只认上游已经证明过的
-/// 形状，不引入新的推断，也不放宽使用资格（复用仍要过 ES/IS 结算与绑定授权）。
+/// Zero output alone is not grounds for eviction. On cancelled rounds upstream
+/// `ChatSession.record()` leaves a provable prefill prefix in the shard (trim to
+/// `retainedTokenCount`, ledger rebased to a same-length token array), which this
+/// layer's `clear()` would discard. The "created + zero events" branch first asks
+/// for positive evidence: ledger non-empty **and** equal to the physical cache's
+/// `processedTokenCount` ⇒ keep the in-memory session; empty or unequal ⇒ evict.
+/// Trusts only upstream-proven shapes; reuse still needs ES/IS settlement and binding.
 nonisolated enum CancelEviction {
-    /// 观测契约：两条驱逐行的标记。调用方直接引用这两个常量，测试断言的
-    /// 也是它们 ⇒ 字符串不可能与产品路径分叉（`poisonedSessionEvict` 沿用
-    /// 既有名字，不改观测）。
+    /// Observation contract: markers for the two eviction lines. Callers reference
+    /// these constants directly and tests assert on them ⇒ strings cannot diverge
+    /// from the product path (`poisonedSessionEvict` is part of that contract).
     static let freshShardMarker = "poisonedSessionEvict"
     static let adoptedShardMarker = "adoptedCancelEvict"
 
     enum Decision: Equatable, Sendable {
-        /// 保持驻留。
+        /// Keep resident.
         case keepResident
-        /// 保留：上游已证明这一段取消前缀可用（记账并留驻，不清 cache）。
+        /// Retain: the cancelled prefix is proven usable (accounted, resident; cache kept).
         case retainProvenPrefix
-        /// 逐出本轮新建的分片及其别名条目。
+        /// Evict the shard created this round and its alias entries.
         case evictFreshShard
-        /// 逐出本轮采纳来的分片及其别名条目。
+        /// Evict the shard adopted this round and its alias entries.
         case evictAdoptedShard
     }
 

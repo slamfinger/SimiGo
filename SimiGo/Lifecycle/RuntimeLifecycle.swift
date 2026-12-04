@@ -1,9 +1,9 @@
 import Foundation
 
 /// SimiGo v4.5 Lifecycle Control Plane
-/// 依据 SimiGo架构收敛.md Commits 1-3 重建：RuntimeState + 合法迁移表 + 唯一终止入口。
-/// 纯被动账本：不触碰 Physical KV / Gate / Scheduler / Tool Protocol（白皮书 §58 准入）。
-/// Trace 统一落盘到 RuntimeTraceLogger（native_mlx_trace.log）。
+/// RuntimeState + legal transition table + single terminal exit; nothing else owns termination.
+/// Passive ledger only: it never touches Physical KV / Gate / Scheduler / Tool Protocol.
+/// All trace output goes through RuntimeTraceLogger (native_mlx_trace.log).
 
 public enum RuntimeState: String, Sendable, CaseIterable {
     case created = "CREATED"
@@ -23,26 +23,26 @@ public enum RuntimeState: String, Sendable, CaseIterable {
 }
 
 public struct RuntimeTransitionRule {
-    /// 合法迁移表 —— SimiGo架构收敛.md §3。表外一律 INVALID。
-    /// ponytail: RUNNING→COMPLETING 是文档表格外的补充边（非流式请求没有 STREAMING 阶段）；
-    /// CREATED→COMPLETING 同理：SSE 直发收口后协议层不再执行 QUEUED/RUNNING 迁移，
-    /// 请求从 CREATED 直接进入完成路径，表必须承认这一现实，否则每次正常完成都触发 FORCE_RELEASED。
-    /// CREATED→RUNNING 同理：协议层 QUEUED 补位缺失的入口（2026-09-12 实测 OpenAI 协议
-    /// 请求全部死于 INVALID_TRANSITION CREATED→RUNNING → cancelled_internally），
-    /// 请求既已持有 generation gate，事实状态即 RUNNING；trace 线 from=CREATED to=RUNNING
-    /// 即漏补位入口的定位标记。
-    /// QUEUED→COMPLETING（2026-11-06）：不占引擎窗口就完成的路径客观存在——
-    /// IS 复用（model_calls=0）、工具调用轮被跳过结算、`max_tokens` 直发收口。
-    /// 这些请求从未拿到引擎，事实状态就该停在 QUEUED；若表不承认这条边，
-    /// 每次复用答案都触发 FORCE_RELEASED，把「表拒绝」这个异常信号稀释成噪音。
-    /// 注意：这条边**不**用来掩盖「真跑了引擎却没置 RUNNING」——那条由推理层
-    /// 收口（NativeMLX 在拿到 gate 后置位，ManagedGGUFRuntime 自 2026-11-06 起同法）。
+    /// Legal transition table. Any edge not listed here is INVALID.
+    /// RUNNING→COMPLETING and CREATED→COMPLETING are required: non-streaming and SSE
+    /// direct-dispatch requests close without passing STREAMING, QUEUED or RUNNING, so
+    /// rejecting these edges fires FORCE_RELEASED on every normal completion.
+    /// CREATED→RUNNING is required because a request holding the generation gate
+    /// is factually RUNNING; trace from=CREATED to=RUNNING marks the absent QUEUED
+    /// entry, not a state error.
+    /// QUEUED→COMPLETING covers completion without an engine slot: IS reuse
+    /// (model_calls=0), skipped settlement of a tool-call round, `max_tokens` direct
+    /// close. These never acquire the engine, so their factual state stays QUEUED;
+    /// without the edge every reused answer fires FORCE_RELEASED and dilutes the
+    /// table-rejected signal into noise.
+    /// This edge must not mask a real engine run that never set RUNNING; the inference
+    /// layer sets RUNNING after acquiring the gate (NativeMLX, ManagedGGUFRuntime).
     public nonisolated static func isValid(
         from: RuntimeState,
         to: RuntimeState
     ) -> Bool {
         if to == .cancelling {
-            // 收敛文档 §2：任何状态（除 RELEASED 终态）都可进入取消管道
+            // Any state except the terminal RELEASED can enter the cancel pipeline
             return from != .released
         }
 
@@ -67,21 +67,23 @@ public struct RuntimeTransitionRule {
     }
 }
 
-/// 拒绝风暴首尾记录器（2026-10-16）。
+/// Collapses a rejection storm into one head record plus one aggregated tail line.
 ///
-/// 客户端压缩失准时会以亚秒级间隔连发超限请求（2026-10-16 实测：
-/// 222 笔/约 90s，每笔 7 行流水 ≈ 1100 行噪音，同期真实生成仅 3 笔）。
-/// 语义上这是同一事件的重复：头笔完整记录；成员笔的 REJECT 行与 LC
-/// 收尾流水抑制（arrive 与 QUEUED→RUNNING 在判定前已发出，天然保留
-/// ——排枪节奏是客户端行为取证锚，execution_bench 依赖 to=RUNNING）；
-/// 风暴结束（同键过门或窗口超时）补一行聚合尾。异常路径（表外迁移/
-/// FORCE_RELEASED/INVALID_*/*_UNKNOWN）事件名不在抑制白名单内，永不抑制。
+/// A client with broken compression emits over-limit requests at sub-second intervals:
+/// hundreds per minute, each adding log lines that drown out the few real generations.
+/// The run is one event repeated, so the first request is recorded in full and member
+/// requests have their REJECT and LC closing lines suppressed. arrive and
+/// QUEUED→RUNNING are emitted before the decision and stay: the salvo rhythm is the
+/// client-behaviour evidence anchor and execution_bench depends on to=RUNNING.
+/// Storm end (same-key request passing the gate, or window timeout) flushes one
+/// aggregated tail line. Exception events (off-table transitions, FORCE_RELEASED,
+/// INVALID_*, *_UNKNOWN) are not on the suppression allowlist and never suppressed.
 public final class RejectBurstTracker: @unchecked Sendable {
 
     public static let shared = RejectBurstTracker()
 
-    /// 窗口：相邻两笔拒绝间隔 < 10s 视为同一风暴（实测排枪间隔 ~370ms；
-    /// 正常用户轮次间隔远大于 10s，不会误并）。
+    /// Window: rejections less than 10s apart belong to one storm; salvo spacing is
+    /// ~370ms while normal user turns are far wider, so distinct turns never merge.
     private static let burstWindow: TimeInterval = 10
 
     private struct Burst {
@@ -99,8 +101,9 @@ public final class RejectBurstTracker: @unchecked Sendable {
 
     private init() {}
 
-    /// REJECT 判定处调用。true = 本笔是风暴成员（其 REJECT 行与 LC
-    /// 收尾流水由抑制钩子接管）；false = 头笔，调用方照常记录完整行。
+    /// Called at the REJECT decision. true means this request is a storm member and its
+    /// REJECT and LC closing lines belong to the suppression hook; false means it is the
+    /// head, and the caller records the full line set as usual.
     public func noteReject(
         key: String,
         requestID: String,
@@ -133,12 +136,12 @@ public final class RejectBurstTracker: @unchecked Sendable {
         return member
     }
 
-    /// 同键请求过门（真实生成开始）时调用：立即冲刷聚合尾行。
+    /// Called when a same-key request passes the gate: flushes the aggregated tail now.
     public func noteAdmitted(key: String) {
         flush(key: key)
     }
 
-    /// LC trace 抑制查询：该请求是否为活跃风暴成员。
+    /// LC trace suppression query: whether this request is a member of an active storm.
     public func isQuiet(requestID: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -191,20 +194,21 @@ private struct RequestIdentity: Sendable {
     }
 }
 
-/// 生命周期聚合快照（2026-11-06）。
+/// Lifecycle aggregate snapshot: the runtime facts callers read instead of log text.
 ///
-/// 状态是**运行期事实**：任何需要"现在有没有在途请求""这次取消走的是哪条
-/// 管道"的判断，都从这份快照读，不要求调用方（测试、外部工具）去解析
-/// `native_mlx_trace.log` 的文本。日志只承担事后取证，不承担判定。
+/// State is a runtime fact: any decision that needs "is a request in flight now" or
+/// "which pipeline handled this cancellation" reads this snapshot, so callers (tests,
+/// external tools) never parse the text of `native_mlx_trace.log`. The log serves
+/// post-hoc evidence only, never judgement.
 public struct LifecycleSnapshot: Sendable, Equatable {
-    /// 当前各状态的在册请求数（RELEASED 超过上限即逐出，不进这里）。
+    /// Requests currently registered per state; RELEASED is evicted past the cap.
     public let byState: [String: Int]
-    /// 累计迁移计数，键形如 `queued→running`；异常兜底另记 `forced`。
+    /// Cumulative transition counts keyed `queued→running`; fallbacks keyed `forced`.
     public let transitions: [String: Int]
-    /// 本进程注册过的请求总数。
+    /// Total requests registered by this process.
     public let registered: Int
 
-    /// 已进队或已在跑、尚未收口的请求数——"有没有在途生成"的唯一判据。
+    /// Queued or running, not yet closed — the sole test for generation in flight.
     public var inFlight: Int {
         (byState[RuntimeState.queued.rawValue] ?? 0)
             + (byState[RuntimeState.running.rawValue] ?? 0)
@@ -216,8 +220,8 @@ public actor RuntimeLifecycleCoordinator {
 
     private var states: [String: RuntimeState] = [:]
     private var identities: [String: RequestIdentity] = [:]
-    /// 每请求的迁移路径（`finish` 时一次写入），供进程内读取；
-    /// 与 `states` 同寿命，随 RELEASED 逐出一并清理。
+    /// Per-request transition path, written once at `finish` and read in-process.
+    /// Lives and dies with `states`: both are evicted together on RELEASED.
     private var paths: [String: [String]] = [:]
     private var transitionCounts: [String: Int] = [:]
     private var forcedCount = 0
@@ -225,7 +229,7 @@ public actor RuntimeLifecycleCoordinator {
 
     public init() {}
 
-    /// 注册请求唯一身份（收敛文档 §1）。必须在首次 transition 之前完成。
+    /// Registers the request identity; must complete before the first transition.
     public func register(
         requestID: String,
         agentID: String? = nil,
@@ -246,7 +250,7 @@ public actor RuntimeLifecycleCoordinator {
         publishSnapshot()
     }
 
-    /// 受状态机校验的迁移（收敛文档 §3）：表外迁移一律 INVALID 并记录 Trace。
+    /// State-machine-checked transition: off-table transitions are INVALID and traced.
     @discardableResult
     public func transition(
         requestID: String,
@@ -274,9 +278,9 @@ public actor RuntimeLifecycleCoordinator {
         return target
     }
 
-    /// 统一终止入口（收敛文档 §5）：正常完成 / 取消 / 错误 / 断连全部汇入。
-    /// 成功 → COMPLETING→COMPLETED→RELEASING→RELEASED；失败/取消 → CANCELLING→DRAINING→RELEASING→RELEASED。
-    /// 幂等：重复 finish 只记录 Trace，不崩溃（收敛文档 §10：重复 release 不崩溃）。
+    /// Single termination entry: completion, cancel, error, disconnect all funnel here.
+    /// Success → COMPLETING→COMPLETED→RELEASING→RELEASED; failure/cancel →
+    /// CANCELLING→DRAINING→RELEASING→RELEASED. Repeated finish/release must not crash.
     public func finish(
         requestID: String,
         success: Bool,
@@ -298,14 +302,14 @@ public actor RuntimeLifecycleCoordinator {
                : [.completing, .completed, .releasing, .released])
             : [.cancelling, .draining, .releasing, .released]
 
-        // 收尾路径一次成型（2026-11-05 日志瘦身）：取消/完成的逐跳迁移由
-        // 迁移表本身保证，逐跳 trace 没有独立信息量，只留一行带 `path=`
-        // 的 RELEASED。异常（表外迁移被拒）照旧单独告警，不合并。
+        // The tail is logged in one shot: the transition table already guarantees
+        // per-hop correctness, so hops carry no independent signal. A single RELEASED
+        // line with `path=`; rejected off-table transitions still warn separately.
         var hops: [String] = [current.rawValue]
         for step in path {
             let from = states[requestID] ?? .released
             if !RuntimeTransitionRule.isValid(from: from, to: step) {
-                // 迁移表意外拒绝时不允许卡死：收敛文档最终原则 —— 活跃 Runtime 必须收敛到 RELEASED
+                // A table rejection must not wedge; live Runtime converges to RELEASED.
                 forcedCount += 1
                 trace(requestID, event: "FORCE_RELEASED", from: from.rawValue, reason: "unexpected table rejection")
             }
@@ -320,8 +324,8 @@ public actor RuntimeLifecycleCoordinator {
         publishSnapshot()
     }
 
-    /// 收敛文档 §9 Invariant 1 观测点：NativeMLX 请求任务真实收尾时回报。
-    /// RELEASED 之后才收到 ⇒ 释放先于任务收尾（取消路径的固有窗口），记入 Trace 供审计。
+    /// Observation point: the NativeMLX task reports when it actually finishes.
+    /// Arriving after RELEASED ⇒ release preceded task teardown (cancel); traced.
     public func noteRequestTaskEnded(requestID: String) {
         guard let current = states[requestID] else {
             trace(requestID, event: "TASK_ENDED_UNKNOWN")
@@ -339,12 +343,12 @@ public actor RuntimeLifecycleCoordinator {
         states[requestID]
     }
 
-    /// 该请求已走过的迁移路径（含起点）。收口后仍可读，直到被逐出。
+    /// Transition path walked by this request, start included; readable until eviction.
     public func path(of requestID: String) -> [String] {
         paths[requestID] ?? []
     }
 
-    /// 进程内聚合快照：判定"有没有在途生成""取消走了哪条管道"的唯一入口。
+    /// In-process aggregate snapshot: sole source for in-flight state and cancel path.
     public func snapshot() -> LifecycleSnapshot {
         var byState: [String: Int] = [:]
         for state in states.values {
@@ -363,12 +367,12 @@ public actor RuntimeLifecycleCoordinator {
         transitionCounts[key, default: 0] += 1
     }
 
-    /// 结构化状态外发：跨进程消费者读 JSON，不解析 trace 文本。
+    /// Structured state export: cross-process consumers read JSON, never trace text.
     private func publishSnapshot() {
         RuntimeStateReporter.shared.report(snapshot())
     }
 
-    /// 防状态积累：RELEASED 条目只用于短期审计，超过上限即逐出（收敛目标：Runtime 归零）。
+    /// Bounds growth: RELEASED entries are audit-only and evicted past the cap.
     private func evictReleasedIfNeeded() {
         guard states.count > 512 else { return }
 
@@ -387,23 +391,22 @@ public actor RuntimeLifecycleCoordinator {
         reason: String? = nil,
         path: String? = nil
     ) {
-        // 拒绝风暴成员（2026-10-16）：REJECT 语义已由风暴头笔 +
-        // burstSuppressed 聚合尾行承载，成员笔的收尾流水抑制。
-        // 收尾已合并为单行 RELEASED（2026-11-05），此处只剩这一处抑制点；
-        // 异常路径（表外迁移/FORCE_RELEASED/INVALID_*/*_UNKNOWN）事件名
-        // 不匹配，永不抑制。
+        // Storm members: REJECT lives in the head entry and burstSuppressed tail;
+        // member teardown lines are suppressed. Teardown is a single RELEASED line, so
+        // this is the only suppression point. Off-table, FORCE_RELEASED, INVALID_* and
+        // *_UNKNOWN events do not match and are never suppressed.
         if event == "RELEASED" {
             if RejectBurstTracker.shared.isQuiet(requestID: requestID) {
                 return
             }
         }
 
-        // 生产降噪（2026-09-29）：正常路径只留两条定位锚——QUEUED→RUNNING
-        // （在途标记：execution_bench preflight 与在途生成判别依赖 " to=RUNNING"）
-        // 和 RELEASED（带 reason + path 收口）。被抑制的 REGISTER / CREATED→QUEUED /
-        // RUNNING→COMPLETING / CREATED→COMPLETING 及收尾各跳：回归时签名仍在
-        // ——漏 QUEUED 会以 from=CREATED to=RUNNING 现形（2026-09-12 实证），
-        // 表外迁移/取消/FORCE_RELEASED 等异常路径永不抑制。
+        // Normal path keeps only two anchors: QUEUED→RUNNING (the in-flight marker;
+        // execution_bench preflight and in-flight detection match on " to=RUNNING")
+        // and RELEASED (reason + path). Suppressed: REGISTER, CREATED→QUEUED,
+        // RUNNING→COMPLETING, CREATED→COMPLETING, and each teardown hop; their
+        // signatures still surface on regression — a dropped QUEUED shows up as
+        // from=CREATED to=RUNNING. Off-table, cancel, FORCE_RELEASED never suppressed.
         if event == "REGISTER" {
             return
         }
@@ -463,13 +466,13 @@ public actor RuntimeLifecycleCoordinator {
         }
     }
 
-    /// 短 id 只有一份口径（`RuntimeTraceLogger.short`）：这里曾经自己截 6 位，
-    /// 与 trace 侧各自演化，加宽时必须两处同步改，漏一处就对不上账。
+    /// Short id has one source of truth (`RuntimeTraceLogger.short`): widening it
+    /// there keeps the trace side and this side in agreement.
     private static func shortID(_ id: String) -> String {
         RuntimeTraceLogger.short(id)
     }
 
-    /// 启动自检（收敛文档 §10 最小矩阵）。不使用 assert，Release 构建下同样生效。
+    /// Startup self-check: runs in Release too, so it must not rely on `assert`.
     public static func demoSelfCheck() {
         Task {
             let coordinator = RuntimeLifecycleCoordinator()
@@ -481,7 +484,7 @@ public actor RuntimeLifecycleCoordinator {
                 }
             }
 
-            // 1. 正常完成 → RELEASED
+            // 1. Normal completion reaches RELEASED
             await coordinator.register(requestID: "selfcheck-ok")
             var happyOK = true
             for step: RuntimeState in [.queued, .running, .completing, .completed, .releasing, .released] {
@@ -492,17 +495,17 @@ public actor RuntimeLifecycleCoordinator {
             }
             check(happyOK, "happy path")
 
-            // 2. 取消管道收敛到 RELEASED；重复 finish 幂等不崩溃
+            // 2. Cancel converges to RELEASED; repeat finish is idempotent, no trap
             await coordinator.register(requestID: "selfcheck-cancel")
             await coordinator.finish(requestID: "selfcheck-cancel", success: false, reason: "selfcheck-cancel")
             await coordinator.finish(requestID: "selfcheck-cancel", success: false, reason: "selfcheck-duplicate")
             check(await coordinator.state(of: "selfcheck-cancel") == .released, "cancel converges + idempotent")
 
-            // 3. Invariant 6：RELEASED 是终态，拒绝任何后续迁移
+            // 3. Invariant 6: RELEASED is terminal; later transitions are rejected
             let terminal = (try? await coordinator.transition(requestID: "selfcheck-ok", to: .running)) == nil
             check(terminal, "RELEASED is terminal")
 
-            // 4. 未知身份迁移必须拒绝（唯一身份原则）
+            // 4. Transitions from an unknown identity are rejected (single identity)
             let unknown = (try? await coordinator.transition(requestID: "selfcheck-missing", to: .queued)) == nil
             check(unknown, "unknown identity rejected")
 

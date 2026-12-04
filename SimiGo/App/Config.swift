@@ -8,9 +8,9 @@ public enum AppKey: String, CaseIterable, Sendable {
     case llamaModelPath = "LLaMAModelPath"
     case backendSelection = "BackendSelection"
     case cloudAPIProfile = "CloudAPIProfile"
-    /// 云端上游的声明列表：每条一个云端路由，id 就是供应商的模型名本身
-    /// （2026-12-02 起不再加 `cloud:` 前缀）。单条的老键 `cloudAPIProfile`
-    /// 仍被读取（迁移），但新写入只落到这里。
+    /// Declared cloud upstreams: one cloud route per entry, with the provider's
+    /// model name as the id itself (no `cloud:` prefix). The singular `cloudAPIProfile`
+    /// key remains readable for compatibility; new writes go only here.
     case cloudAPIProfiles = "CloudAPIProfiles"
     case selectedEngine = "SelectedEngine"
     case llamaCppRoot = "LlamaCppRoot"
@@ -20,19 +20,19 @@ public enum AppKey: String, CaseIterable, Sendable {
     case bonjourName = "BonjourName"
     case qoderCollectionEnabled = "QoderCollectionEnabled"
     case qoderScanRoot = "QoderScanRoot"
-    /// 操作者选过的模型目录（换行分隔的绝对路径）。空 = 只扫 Hugging Face
-    /// 缓存候选根。这里存的是"去哪些目录找"，不是"用哪个模型"——装载仍按
-    /// `/v1/models` 的 id 走一次引擎切换。
+    /// Operator-selected model directories (newline-separated absolute paths). Empty
+    /// means scan only Hugging Face cache candidate roots. This stores where to look,
+    /// not which model; loading still switches the engine once by `/v1/models` id.
     case localModelRoots = "LocalModelRoots"
-    /// 最后一次真正装载成功的本地模型 id。重启不保留内存里的权重，但保留
-    /// 「上次用的是哪个」——启动时按它恢复，客户端才不会撞上「尚未加载」。
+    /// Last successfully loaded local model id. A restart drops weights from memory
+    /// but keeps which model was last used; startup restores it to avoid "not loaded".
     case lastLocalModelID = "LastLocalModelID"
     case sourceTimeExportDirectory = "simigo.sourceTimeExportDirectory"
-    /// 人在设置里给 IS 消费契约加的一段自定义追加：跟着契约一起交付，
-    /// 但不写回 note——正文一旦可编辑，就不再是同一份约定了。
+    /// User addendum to the IS consumption contract: delivered with the contract but not
+    /// written back to the note; an editable body is no longer the same contract.
     case isContractAddendum = "simigo.isContractAddendum"
-    /// 诊断日志总开关。不设 = 跟构建默认走（Debug 开、Release 关），
-    /// 设了就以它为准——装机后的 Release 也要能不开具重编就把日志打开。
+    /// Diagnostic log master switch. Unset follows build default: on in Debug, off in
+    /// Release. When set, it wins; installed Release can enable logs without a rebuild.
     case traceDiagnostics = "simigo.traceDiagnostics"
 
     nonisolated public var defaultValue: String? {
@@ -68,8 +68,8 @@ public enum AppKey: String, CaseIterable, Sendable {
             // third-party transcript tree, so it must never start implicitly.
             return "0"
         case .qoderScanRoot:
-            // nil = Qoder 自己的默认根（~/.qoder-cn/projects）。用户在采集桥
-            // 窗口里选过的目录才落盘。
+            // nil means Qoder's default root (~/.qoder-cn/projects). Only a directory
+            // chosen in the collection bridge window is persisted.
             return nil
         case .localModelRoots:
             return nil
@@ -80,14 +80,14 @@ public enum AppKey: String, CaseIterable, Sendable {
         case .isContractAddendum:
             return nil
         case .traceDiagnostics:
-            // nil = 没设过，跟构建默认走（Debug 开、Release 关）。
+            // nil means unset: follow the build default (on in Debug, off in Release).
             return nil
         }
     }
 }
 
-/// 时间回填的来源目录：信息采集时选的同一个目录（一次性导入，不是监听器）。
-/// 设置页的手动补录与启动时的自动补时间吃同一份路径，所以只在这里解一次。
+/// Time backfill source: the collection directory (one-time import, not a watcher).
+/// Settings manual backfill and startup auto-backfill resolve that path only once.
 public enum SourceTimeExport {
     public static var directory: URL? {
         guard
@@ -98,8 +98,8 @@ public enum SourceTimeExport {
         return URL(fileURLWithPath: path)
     }
 
-    /// 导出目录下面还常有一层：`<目录>/deepseek_data-*/conversations.json`、
-    /// `<目录>/Google AI Studio/<标题>`。只往下看一层——再深就是在猜别人的目录结构了。
+    /// Export dirs often have one more level: `deepseek_data-*/conversations.json`
+    /// and `<dir>/Google AI Studio/<title>`. Only one level inspected; deeper guesses.
     public static func subdirectories(_ dir: URL) -> [URL] {
         let entries =
             (try? FileManager.default.contentsOfDirectory(
@@ -187,11 +187,11 @@ public struct AppConfig: Sendable {
         }
     }
 
-    /// 声明给 Agent 的云端上游列表。每条在 `/v1/models` 里就是一个
-    /// 以模型名为 id 的路由；不同 Agent 可以在同一个 SimiGo 上选不同的那条。
+    /// Cloud upstreams declared to agents: each entry is one route in `/v1/models` with
+    /// the model name as id; different agents on one SimiGo can pick different routes.
     ///
-    /// 老的单条键 `cloudAPIProfile` 只在列表键不存在时读一次（迁移），
-    /// 一旦有了列表，读写都只看列表——否则「删掉最后一条」会被迁移复活。
+    /// The singular `cloudAPIProfile` key is read only when the list key is absent;
+    /// once list exists, read/write use only it; deleting last entry cannot revive it.
     nonisolated public static var cloudAPIProfiles: [CloudAPIProfile] {
         get {
             if let raw = get(.cloudAPIProfiles),
@@ -211,8 +211,8 @@ public struct AppConfig: Sendable {
                let raw = String(data: data, encoding: .utf8) {
                 set(raw, for: .cloudAPIProfiles)
             }
-            // 单条键跟着最后一条走：旧版本读到的仍是「一个能用的配置」，
-            // 而不是删除后残留的幽灵。
+            // The singular key mirrors the last entry: a reader of the key still gets a
+            // usable configuration, not a ghost left behind after deletion.
             cloudAPIProfile = newValue.last
         }
     }
@@ -328,7 +328,7 @@ public struct AppConfig: Sendable {
         }
     }
 
-    /// 采集桥的扫描根。nil = Qoder 默认 `~/.qoder-cn/projects`。
+    /// Collection bridge scan root. nil means Qoder's default `~/.qoder-cn/projects`.
     nonisolated public static var qoderScanRootPath: String? {
         get {
             guard let raw = get(.qoderScanRoot) else { return nil }
@@ -342,8 +342,8 @@ public struct AppConfig: Sendable {
 
     // MARK: - Local model roots
 
-    /// 上次装载成功的本地模型（`/v1/models` 的 id）。只用于启动恢复；
-    /// 装载本身仍按 id 走一次引擎切换。
+    /// Last successfully loaded local model (`/v1/models` id). Used only for startup
+    /// restore; loading itself still switches the engine once by id.
     nonisolated public static var lastLocalModelID: String? {
         get {
             let value = (get(.lastLocalModelID) ?? "")
@@ -353,7 +353,7 @@ public struct AppConfig: Sendable {
         set { set(newValue, for: .lastLocalModelID) }
     }
 
-    /// 模型发现用的目录列表。顺序即扫描顺序；空列表表示只扫 HF 缓存。
+    /// Model discovery directories. Order is scan order; empty means scan only HF cache.
     nonisolated public static var localModelRoots: [String] {
         get {
             (get(.localModelRoots) ?? "")

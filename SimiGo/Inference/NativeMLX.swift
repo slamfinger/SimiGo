@@ -13,7 +13,7 @@ import SimiGo2Experimental
 import SimiGoRuntimeContract
 
 /// Select the next idle LRU candidate without consuming protected in-flight entries.
-/// Shared by count- and pressure-driven eviction; pure for model-free regression tests.
+/// Shared by count- and pressure-driven eviction; pure so it can be tested without a model.
 enum SessionEvictionSelection {
     static func takeNextUnprotected<Candidate>(
         _ candidates: inout [Candidate],
@@ -30,11 +30,11 @@ enum SessionEvictionSelection {
         inFlightRequestId == nil
     }
 
-    /// 活跃保护（owner 2026-11-23：首算不驱逐）：本轮 key 之外最近活跃的
-    /// 会话豁免驱逐。digest 回环请求落在用户两轮之间，主会话不在途，旧
-    /// 逻辑把它当 LRU victim——主分片单独超 warmTokenBudget 时每次 digest
-    /// admission 都驱逐刚重建的主分片（2026-11-23 复核实证：11:51/12:01
-    /// 两次驱逐 → t19–21 全 cold，ttft 517–553s）。纯函数，无模型回归可测。
+    /// Active protection: the most recently active session other than the current
+    /// key's is exempt from eviction. This prevents digest round-trip requests—
+    /// which arrive between user rounds when the main session is not in flight—
+    /// from evicting a freshly rebuilt primary shard when that shard alone
+    /// exceeds warmTokenBudget. Pure function, testable without a model.
     static func activeProtectedKey(
         _ entries: [(key: String, lastActivity: Date)], keeping currentKey: String
     ) -> String? {
@@ -113,16 +113,18 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         /// reloaded session continues the delta contract; NOT a token ledger.
         var historyJSON: [JSONValue]
         var lastActivity = Date()
-        /// P0-5：创建时会话的 KV 配置指纹。配置变更 → 禁止复用旧缓存。
+        /// KV configuration fingerprint at session creation. Configuration change
+        /// forbids reuse of old cache.
         let kvFingerprint: String?
         /// Tool schema used by the last successfully completed generation.
         /// Nil means the cache's tool-template prefix is unknown (e.g. restored
         /// checkpoint or a generation interrupted before completion).
         var toolSchemaFingerprint: String?
-        /// 由 checkpoint 快照恢复（performLoad）：vendor 侧无 conversation
-        /// 账本（ChatSession "raw cache without transcript" 模式），走
-        /// delta-only 前缀续接，info 归因块整体跳过。轮末遥测据此把
-        /// cacheTokensBefore 补回 cacheHit 归因，消除 cacheEff=0.00 歧义。
+        /// Restored from checkpoint snapshot via performLoad: vendor side lacks a
+        /// conversation ledger (ChatSession "raw cache without transcript" mode),
+        /// so delta-only prefix continuation is used and the info attribution block
+        /// is skipped entirely. End-of-turn telemetry credits cacheTokensBefore
+        /// back into cacheHit attribution, avoiding misinterpretation of cacheEff=0.00.
         let isRestoredSnapshot: Bool
         /// The gate identity of the live execution. It is assigned when a
         /// generation uses the session; restored sessions acquire it lazily.
@@ -130,18 +132,19 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         /// A successful generation makes the live execution newer than its
         /// durable checkpoint until the automatic checkpoint completes.
         var checkpointDirty = false
-        /// v2.1.1 官方内存 fork：forkSessionBranch 设置的分叉点溯源。
-        /// 随 child 的每次 performSave 戳进 checkpoint meta——fork 溯源是
-        /// 分支的永久血统属性，不只属于首次落盘。
+        /// Fork point provenance set by forkSessionBranch. Stamped into checkpoint
+        /// metadata on every child performSave because fork provenance is a permanent
+        /// lineage attribute of the branch, not just of the first persist.
         var pendingForkPoint: BranchForkPoint? = nil
-        /// EXP-B 实验字段（B_HEDGE_SKIP_EXPERIMENT_DESIGN §1；运行时态，
-        /// 不持久化）：上一轮 completion 的 vendor mode 与 cacheEff。
-        /// 重启后为 nil → 对冲保守开启（未知状态不跳过 restore）。
+        /// Runtime-only field (not persisted) holding the previous turn completion's
+        /// vendor mode and cacheEff. Nil after restart forces conservative hedging:
+        /// unknown state must not skip restore.
         var lastCompletionMode: String?
         var lastCompletionCacheEff: Double?
-        /// #90 A：本表示创建时的 thinking 配置。`nil` = 未记录 ⇒ 跨请求采纳
-        /// 时必须拒绝（未知不等于相容）。同键复用沿用既有 kvFingerprint 门，
-        /// 此字段只为「不同请求级 sessionId 采纳陌生分片」增加判据。
+        /// Thinking configuration at creation. nil means not recorded; cross-request
+        /// adoption must reject because unknown is not compatible. Same-key reuse
+        /// uses the existing kvFingerprint gate; this field adds a criterion for
+        /// adopting an unfamiliar shard under a different request-level sessionId.
         let thinkingDisabled: Bool?
         /// Active generation or lifecycle-operation owner. The eviction planner
         /// treats every non-nil owner as protected; fork/save use operation-scoped ids.
@@ -165,13 +168,15 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    /// evictSessionsIfNeeded 的驱逐报告：admission 观测行消费。
+    /// Eviction report from evictSessionsIfNeeded, consumed by admission observation
+    /// for row-level accounting.
     private struct SessionEvictionReport {
         var evicted = 0
         var evictedTokens = 0
         var warmSessions = 0
         var warmTokens = 0
-        /// #90 B：驻留字节维度的读数（residency 未知时全为 0，维度不触发）。
+        /// Residency byte dimension reading; all zero when residency is unknown,
+        /// so the dimension does not trigger eviction.
         var warmBytes = 0
         var evictedBytes = 0
         var byteBudget = 0
@@ -179,7 +184,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
     struct State {
         var modelContainer: ModelContainer?
-        /// v2.0 beta: oversized models are served by the segmented runtime
+        /// Oversized models are served by the segmented runtime
         /// instead of the container path; nil for fitting models.
         var oversized: OversizedRuntime?
         var httpServer: HTTPServer?
@@ -192,8 +197,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         /// Request intent survives the async ensureLoaded → task-registration
         /// gap. Suspend must not unload the runtime while this is non-empty.
         var pendingRequestIds: Set<String> = []
-        /// W4/#138：加载后的第一笔完成预填含 kernel 首次编译/权重驻留代价，
-        /// 只能消费一次，不能充当吞吐证据（加载/恢复完成时复位）。
+        /// The first completion after load includes kernel first-compile and weight
+        /// residency costs. These costs may only be consumed once and must not be
+        /// used as throughput evidence; they are reset on load or restore completion.
         var postLoadWarmup = PostLoadWarmupTracker()
     }
 
@@ -209,15 +215,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     let state = Mutex(State())
     let modelPath: String
     let baseConfig: ModelConfig
-    /// #90 B：活会话驻留字节的口径（模型 config.json 几何推出）。
-    /// `nil` = 读不到几何 ⇒ 字节维度不启用：宁可不逐出，也不用猜的常数
-    /// 打掉暖会话。
+    /// Active session byte residency metric derived from model config.json geometry.
+    /// nil when geometry unreadable → byte dimension disabled: it is better not to
+    /// evict than to evict warm sessions with a guessed constant.
     private let residency: LiveSessionResidency?
     private let lifecycleGate = RuntimeLifecycleGate()
     let gateHolder = Mutex(SessionGenerationGate())
-    /// V1.6 S5：执行血统日志（有界 128 条；只记录查询，不参与决策）。
+    /// Execution lineage log bounded to 128 entries; records queries only and does
+    /// not influence decisions.
     let lineage = ExecutionLineage()
-    /// G1/G3 §5 read-only observability recorder. It NEVER participates in
+    /// Read-only observability recorder. It never participates in
     /// cache-hit decisions or the inference lifecycle — each hook is a single
     /// increment beside an existing trace/engine value. See NativeMLXObservation.
     public let observation = NativeMLXObservation()
@@ -230,9 +237,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// engine builds its backend but never binds a port, so a model switch
     /// cannot cancel a live cloud stream.
     private let servesHTTP: Bool
-    /// W4/A：预算身份（model + tokenizer 内容指纹 + 模板口径）按模型路径
-    /// 缓存一次。tokenizer 指纹要对 tokenizer 文件做内容哈希，逐请求重算
-    /// 会把门本身变成新的开销来源。
+    /// Budget identity (model + tokenizer content fingerprint + template format)
+    /// cached once per model path. The tokenizer fingerprint is a content hash of
+    /// tokenizer files; recomputing per request would turn the gate itself into a
+    /// new overhead source.
     private let budgetIdentityCache =
         Locked<(path: String, model: String, tokenizer: String)?>(nil)
 
@@ -269,7 +277,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         Memory.cacheLimit = RuntimeTuning.mlxCacheLimitBytes
     }
 
-    /// P1-1：从模型仓库 config.json 读声明层（model_type / 上下文长度）。
+    /// Declared model_type and context length read from the model repository's
+    /// config.json.
     private nonisolated static func readDeclaredCapabilities(
         modelPath: String
     ) -> (modelType: String?, contextLength: Int?) {
@@ -293,8 +302,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return (modelType, contextLength)
     }
 
-    /// P1-1：来源分离解析器——声明 + 实测 + 配置汇成三态契约；
-    /// 未实测架构保持 unverified，不反向驱动 Runtime 行为。
+    /// Source-separated parser combining declared, measured, and config data into
+    /// a three-state contract. Architectures not measured remain unverified and do
+    /// not drive runtime behavior.
     private nonisolated static func buildCapabilityContract(
         modelPath: String, config: ModelConfig
     ) -> ModelCapabilityContract {
@@ -314,15 +324,15 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return contract
     }
 
-    /// P0-3/4/5 后的对外查询入口（HTTPServer capabilitiesProvider 消费）。
+    /// Public query entry consumed by HTTPServer's capabilitiesProvider.
     public func capabilityContract() -> ModelCapabilityContract? {
         state.withLock { $0.modelCapabilityContract }
     }
 
-    // MARK: - Context Safety Gate（2026-10-15 复线）
+    // MARK: - Context Safety Gate
 
-    /// 有效上下文预算：请求/基底 ctx 配置与模型声明长度取严；
-    /// 均无效则门关闭（nil）。
+    /// Effective context budget: the tighter of request/base ctx config and the
+    /// model's declared length. If both are invalid, the gate is closed (nil).
     private nonisolated static func contextSafetyBudget(
         config: ModelConfig,
         base: ModelConfig,
@@ -337,9 +347,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return configured
     }
 
-    /// 内容 token 精确计数（tokenizer 复核）。只统计字符串内容、不渲染
-    /// 模板——内容 token 是渲染后 prompt token 的严格下界，下界超限即
-    /// 必超限，判定无假阳性；tools 文本一并计入。
+    /// Exact content token count via tokenizer verification. Only string content
+    /// is counted, not rendered templates. Content tokens form a strict lower
+    /// bound of rendered prompt tokens; if this lower bound exceeds the budget,
+    /// the actual prompt definitely exceeds it, ensuring no false positives.
+    /// Tools text is included in the count.
     private nonisolated static func contentTokenDemand(
         messages: [JSONValue],
         tools: [JSONValue]?,
@@ -469,8 +481,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    /// 内容字节量。token 数 ≤ 字节数，字节不超预算即可免 tokenize 放行
-    /// ——常规请求零 tokenize 成本，只有巨型 payload 才付一次精确复核。
+    /// Content byte size. Since token count ≤ byte count, a byte budget check
+    /// allows requests to pass without tokenization. Regular requests have zero
+    /// tokenization cost; only giant payloads incur a single exact tokenization
+    /// verification.
     private nonisolated static func contentByteDemand(
         messages: [JSONValue],
         tools: [JSONValue]?
@@ -507,12 +521,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    /// 逐请求 prompt 分量检测（字节，免 tokenize，纯遥测零行为变更）。
-    /// 客户端 agent 前缀、工具 schemas、skill 随客户端与配置变化，prompt
-    /// 构成必须每请求实测，不得用「总数减注入块=客户端开销」之类硬编码
-    /// 假设（zcode/qoder/codex 各不相同）。bytes/4 即产品既有 token 估算
-    /// 口径。system=客户端前缀，tools=工具 schemas，user/assistant/tool=
-    /// 会话历史（含 IS 注入块与当前问题）。
+    /// Per-request prompt component measurement (bytes, no tokenization, pure
+    /// telemetry, no behavior change). Because client agent prefix, tool schemas,
+    /// and skills vary with client and config, prompt composition must be measured
+    /// per request; no hardcoded assumption like 'total minus injected blocks =
+    /// client overhead' is allowed (zcode/qoder/codex differ). bytes/4 is the
+    /// existing product token estimation metric. system=client prefix, tools=tool
+    /// schemas, user/assistant/tool=conversation history (including IS injected
+    /// blocks and the current query).
     private nonisolated static func tracePromptComposition(
         messages: [JSONValue], tools: [JSONValue]?, requestId: String
     ) {
@@ -545,7 +561,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             case .array(let items):
                 collectStringLeaves(items, into: &sink)
             case .object(let object):
-                // 键名（role/tool 名等）是模板结构的极小常量，不计数。
+                // Key names (role/tool names, etc.) are template structure constants
+                // and are not counted.
                 collectStringLeaves(Array(object.values), into: &sink)
             default:
                 break
@@ -553,15 +570,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    // MARK: - Session Client Split（2026-10-15 双客户端互踩修复）
+    // MARK: - Session Client Split
 
-    /// 内存会话表键：先对完整 storageKey 做 Base64URL 编码，再追加可选
-    /// system-prompt shard 指纹。编码后的主体不含 '#'，因此任意合法用户
-    /// branch 名都不会与其他 branch 的 shard key 发生字符串别名。
-    /// checkpoint、prefix 池、fork 血统、磁盘命名仍用原 storageKey；
-    /// 无 system 首消息时键不变，完全向后兼容。
-    /// 判定取 makeChatMessages 展平后的首条 Chat.Message——raw content
-    /// 的字符串/数组两种形态在此统一（14:28 实证数组形态曾漏判）。
+    /// In-memory session table key: Base64URL encode the full storageKey, then
+    /// optionally append a system-prompt shard fingerprint. The encoded body does
+    /// not contain '#', so no legitimate user branch name can cause a string alias
+    /// with another branch's shard key. Checkpoint, prefix pool, fork lineage, and
+    /// disk naming still use the original storageKey. When there is no system first
+    /// message, the key is unchanged, ensuring full backward compatibility. The
+    /// determination uses the first Chat.Message after flattening via
+    /// makeChatMessages, which unifies both string and array forms of raw content.
     /// Encode the complete storage identity before appending a client shard.
     /// Base64URL has no '#', so a user-supplied branch containing the old
     /// '#sp-' marker cannot collide with a system-prompt shard belonging to a
@@ -586,10 +604,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return base + "#sp-" + ExecutionPolicy.fingerprint(firstMessage.content)
     }
 
-    /// key-external 操作（save/load/fork）解析会话表键：编码后的精确 base
-    /// key 优先，miss 后只扫描该 base key 的 shard 前缀取最近活跃分片。
-    /// nonisolated：从 withExclusive 的 @Sendable 闭包内调用，state 锁
-    /// 本身线程安全。
+    /// Key-external operations (save/load/fork) resolve the session table key:
+    /// the encoded exact base key is tried first; on miss, only the shard prefix
+    /// of that base key is scanned to find the most recently active shard.
+    /// nonisolated because it is called from within a withExclusive @Sendable
+    /// closure; the state lock itself is thread-safe.
     nonisolated func resolveSessionMapKey(for storageKey: String) -> String {
         state.withLock { state in
             let base = Self.baseSessionMapKey(storageKey: storageKey)
@@ -602,15 +621,15 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    // MARK: - Composite VLM checkpoint routing（v2.1.2）
+    // MARK: - Composite VLM checkpoint routing
 
-    /// 复合 VLM 检查点判定（ukisai/Swift-1.5-4bit-MLX、mavis Gemma4-26B-MoE
-    /// 一类）：同一 model_type（qwen3_5 / gemma4）在文本工厂与 VLM 工厂都
-    /// 有注册，但文本模型无法消费 `language_model.*` / `visual.*` 前缀的
-    /// 权重布局（2026-10-13/14 实测："Unhandled keys [visual]" 与
-    /// "Key language_model... not found"）。判据取**权重键布局**而非
-    /// architectures——mavis 稠密 QAT Q5 同为 Gemma4ForConditionalGeneration
-    /// 但权重无前缀、今天走文本工厂正常，不得被误路由。
+    /// Compound VLM checkpoint determination (e.g., ukisai/Swift-1.5-4bit-MLX,
+    /// mavis Gemma4-26B-MoE): The same model_type (qwen3_5 / gemma4) is
+    /// registered in both text and VLM factories, but the text model cannot consume
+    /// weight layouts with `language_model.*` / `visual.*` prefixes. The criterion
+    /// uses **weight key layout**, not architectures, because some models (e.g.,
+    /// mavis dense QAT Q5) share the architecture name but have unprefixed weights
+    /// and must be routed through the text factory, not misrouted.
     nonisolated static func isCompositeVLMCheckpoint(path: String) -> Bool {
         let prefixes = [
             "language_model.", "visual.", "vision_tower.", "multi_modal_projector.",
@@ -628,7 +647,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         {
             return hasCompositeKey(weightMap.keys)
         }
-        // 单文件布局：safetensors header = 8 字节 LE 头长 + JSON 元数据。
+        // Single-file layout: safetensors header = 8 bytes LE header length + JSON metadata.
         let singleURL = URL(fileURLWithPath: path + "/model.safetensors")
         guard
             let handle = try? FileHandle(forReadingFrom: singleURL),
@@ -642,15 +661,13 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return hasCompositeKey(header.keys.filter { $0 != "__metadata__" })
     }
 
-    /// 统一模型装载入口（v2.1.6 起：文本优先 + 复合布局回落）。
+    /// Unified model loading entry: text pipeline first, fallback to VLM factory for composite layouts.
     ///
-    /// 文本工厂认识 model_type 的（qwen3_5_moe、gemma4 稠密等）一律先走
-    /// 文本路径——那是本血统验证数周的栈；仅当装载失败且检查点为复合
-    /// VLM 布局（语言/视觉权重带前缀，文本栈无法消费其命名——如
-    /// Gemma4-MoE 的专家键、纯 VLM-only 类型）时回落 VLMModelFactory。
-    /// 取代 v2.1.2 的「复合即 VLM」直路由——它把 Nail-Qwen3.6
-    /// （qwen3_5_moe 复合布局，文本路径长期正常）误送进 VLM 路径导致
-    /// 启动失败（2026-10-15 "The data couldn't be read..."）。
+    /// The text factory recognizes known model types (e.g., qwen3_5_moe, gemma4 dense) and
+    /// always tries the text path first—this stack is validated. Only when loading fails and the
+    /// checkpoint is a composite VLM layout (language/vision weights with prefixes the text stack
+    /// cannot consume, such as expert keys of Gemma4-MoE, or purely VLM-only types) does
+    /// it fall back to VLMModelFactory.
     nonisolated static func loadModelContainer(path: String) async throws -> ModelContainer {
         do {
             return try await LLMModelFactory.shared.loadContainer(
@@ -658,14 +675,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 using: #huggingFaceTokenizerLoader())
         } catch let textError {
             guard isCompositeVLMCheckpoint(path: path) else { throw textError }
-            // 释放文本尝试的瞬态权重再重试，避免 20G 级双重驻留。
+            // Release transient weights from the text attempt before retrying, to avoid ~20 GB double memory pressure.
             Memory.clearCache()
             do {
                 return try await VLMModelFactory.shared.loadContainer(
                     from: URL(fileURLWithPath: path),
                     using: #huggingFaceTokenizerLoader())
             } catch {
-                // 两条路径的失败原因都留档，避免下次排查丢前一半线索。
+                // Log failure reasons from both paths to avoid losing half the clues in later diagnostics.
                 throw RuntError.loadFailed(
                     "text path: \(textError.localizedDescription)"
                         + "; vlm fallback: \(error.localizedDescription)")
@@ -706,7 +723,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
             logMemory("beforeLoad")
             self.state.withLock { $0.lifecycle = .loading }
-            // v2.0 beta: oversized models route to the segmented engine
+            // Oversized models route to the segmented engine
             // (controller-driven segment residency + strict Execution State
             // sessions); every other model loads through the unchanged
             // container path below.
@@ -767,7 +784,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 identity: informationSeeds.producer)
 
             // Digest-compaction default declared off the engine itself (owner
-            // 2026-11-28, L31): the loaded model's own KV cache factory is the
+            // The loaded model's own KV cache factory is the
             // sole authority — no model-family hardcoding here. All layers
             // trimmable ⇒ trimmable engine ⇒ declare 0 (compaction would
             // shorten the reusable prefix, opposite of arm-A semantics); any
@@ -801,10 +818,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     bonjourEnabled: nodeConfiguration.bonjourEnabled,
                     digestCompactionDefaultKeep: engineCompactionDefaultKeep,
                     generateHandler: { [weak self] requestId, agentId, sessionId, branchId, messages, tools, config, onChunk, onToolCall, onReasoning in
-                        // 路由判据是「这个名字是不是云端路由」，不是「是不是
-                        // 我这个权重名」：本机只有一个本地槽，槽里装谁由 SimiGo
-                        // 的选择决定（点哪个装哪个），客户端写死的本地名不该
-                        // 把它换走。
+                        // Routing criterion: is this name a cloud route? Not whether it matches the local weight name.
+                        // There is only one local slot; what occupies it is determined by SimiGo's choice (load on click).
+                        // The client's hardcoded local name must never evict it.
                         if let requestedModelID = config.requestedModelID,
                            cloudRoutes.contains(modelID: requestedModelID) {
                             return try await cloudRoutes.generate(
@@ -940,7 +956,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 )
             }
 
-            // LOCALB B1: one shared transport-policy decision for every
+            // One shared transport-policy decision for every
             // listener site. Secure by default; LAN binds can never fall
             // back to plaintext; legacy plaintext only via explicit loopback
             // opt-in (SIMIGO_TRANSPORT=legacy-http). Fail-closed decisions
@@ -991,7 +1007,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 $0.postLoadWarmup.modelLoaded()
             }
 
-            // B-6：跨会话 token 前缀池钩子（基配置命名空间）。
+            // B-6: Cross-session token prefix pool hook (base configuration namespace).
             NativeMLXPrefixPool.shared.installHook(
                 modelID: modelName(from: info.path),
                 kvFingerprint: baseConfig.kvCache.map { String(describing: $0) },
@@ -1119,19 +1135,17 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    /// 自适应闲置超时，三段分开算（2026-11-09）：
+    /// Adaptive idle timeout, computed in three tiers:
     ///
-    /// · **没有热 KV**（一次都没跑过，或会话已空）：驻留只值一次 5 s 重载，用
-    ///   `idleResidencyNoSessionSeconds`。这覆盖"加载完大模型放着不动"那段——
-    ///   旧实现让它按 240–360 s 计，等于用 4 分钟黄色换 5 秒重载。
-    /// · **有热 KV**：240–360 s。卸载会丢掉整个会话，下次整段冷 prefill
-    ///   （58.3–98.4 s），多轮连续性只能靠保温买。KV 的存续归上游
-    ///   `mlx-swift-lm`，在它给出可跨卸载复用的缓存之前，这段窗口不许缩短
-    ///   ——压力期间除外（owner 方案 B 2026-11-21：黄/红压力下压到
-    ///   `pressureSuspendIdleSeconds`，宽裕时窗口原样）。
+    /// · **No hot KV** (never ran, or session empty): residency is only worth one 5 s reload, so `idleResidencyNoSessionSeconds` applies.
+    ///   Without hot KV, a long timeout would trade minutes of idle for a 5 s reload.
+    /// · **With hot KV**: 240–360 s. Unloading discards the entire session, leading to a full cold prefill
+    ///   (58.3–98.4 s) on next use. Multi-turn continuity relies on keep-alive. KV custody belongs to
+    ///   upstream `mlx-swift-lm`, and until it provides reusable cross-unload cache, this window must
+    ///   not shorten—except under pressure (yellow/red pressure reduces to `pressureSuspendIdleSeconds`,
     ///
-    /// 重建时长按上下文档的实测吞吐估算（`prefillThroughputFloor(contextTokens:)`），
-    /// 不再一律按 512 档的 150 tok/s——那让 28K 会话估出 247 s，是真实 58 s 的三倍。
+    /// Rebuild duration is estimated using measured throughput from the context (`prefillThroughputFloor(contextTokens:)`),
+    /// not a fixed 150 tok/s for 512-token documents—that would inflate a 28K session estimate to 247 s, triple the real 58 s.
     /// The shortest idle window adaptiveIdleTimeout() can ever return. An idle
     /// shorter than this is definitively ineligible, so the admission-closing
     /// `.suspending` barrier is never opened for it — without this floor the
@@ -1184,7 +1198,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         guard maxTokens > 0 else { return RuntimeTuning.idleResidencyNoSessionSeconds }
         let estimate = Double(maxTokens)
             / RuntimeTuning.prefillThroughputFloor(contextTokens: maxTokens) + 60
-        // 收敛驻留窗口：floor 兜底工具间隙、cap 封顶大会话（见 RuntimeTuning）。
+        // Clamp residency window: floor ensures coverage of tool gaps, cap bounds large sessions (see RuntimeTuning).
         return min(RuntimeTuning.idleResidencyCapSeconds,
                    max(RuntimeTuning.idleResidencyFloorSeconds, estimate))
     }
@@ -1389,10 +1403,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    // MARK: - W4/A request budget (P2)
+    // MARK: - Request budget
 
-    /// 渲染后计数：与引擎 `ChatSession` 同一条 `processor.prepare` 与同一组
-    /// tools/additionalContext，得到的就是本轮会被预填的 token 序列。
+    /// Post-render token count: using the same `processor.prepare` and same `tools/additionalContext`
+    /// as the engine's `ChatSession`, the resulting token sequence is what will be pre-filled this turn.
     private static func budgetRenderedTokens(
         chat: [Chat.Message],
         tools: [ToolSpec]?,
@@ -1443,9 +1457,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
     private func budgetIdentity(thinkingDisabled: Bool) -> RequestBudgetIdentity? {
         let identity = currentEngineIdentity()
-        // 模板身份：tokenizer 内容指纹已覆盖 tokenizer_config.json（含
-        // chat_template 原文）与 vocab 文件；逐请求唯一会改写模板行为的
-        // 开关是 thinking，单独进身份——禁用模板的样本不得喂给启用请求。
+        // Template identity: tokenizer fingerprint covers tokenizer_config.json (including raw chat_template)
+        // and vocab files. The only per-request switch that alters template behavior is thinking, which
+        // is part of the identity—samples with thinking disabled must not be fed to requests with thinking enabled.
         return RequestBudgetIdentity(
             model: identity.model,
             tokenizer: identity.tokenizer,
@@ -1479,12 +1493,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             memoryMatchedTokens: 0)
     }
 
-    /// W4/A：协议层在 IS 注入准备完成后、任何 SSE 流头与生成启动之前调用。
+    /// Called after IS injection preparation completes, before any SSE header and generation start.
     ///
-    /// 判定输入必须是渲染后的 prompt token（模板 + tools + thinking 上下文
-    /// 全部生效），不是字节数估算或内容下界。冷轮按全量渲染计数，已有同键
-    /// 会话且前缀匹配时只计 delta（热桶）。门不参与 KV 复用决策，只在
-    /// 估算/观测表明预算内做不完时拒绝，避免把同一份输入反复预填。
+    /// The decision input must be the rendered prompt tokens (template + tools + thinking context fully applied),
+    /// not byte estimates or lower bounds. Cold turns count the full render; hot turns with same-key session
+    /// and prefix match only count delta (hot bucket). The gate does not participate in KV reuse decisions;
+    /// it only rejects when estimates/observations indicate the budget would be exceeded, preventing repeated pre-fill of the same input.
     public func requestBudgetVerdict(
         requestId: String,
         agentId: String?,
@@ -1540,9 +1554,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         let maxTokens = config.maxTokens > 0 ? config.maxTokens : baseConfig.maxTokens
         RequestBudgetController.shared.prepare()
 
-        // 研究态：前缀池命中会提供门无法建模的暖表示（池内 token 边界命中
-        // 时本轮根本不做全量预填）。产品默认关闭，开启即实验模式：门如实
-        // 声明未生效，不得把放行报作拦截。
+        // Research mode: prefix pool hits provide a warm representation that the gate cannot model (when a token-boundary
+        // hit in the pool means no full prefill this turn). Product default is off; enabling is experimental:
+        // the gate truthfully declares non-effectiveness and must not report a pass as a block.
         let restorePolicy = ExecutionPolicy.ConditionalRestoreConfiguration.current()
         if RuntimeTuning.prefixPoolEnabled {
             let verdict = Self.budgetInactiveVerdict(
@@ -1608,8 +1622,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             return verdict
         }
 
-        // 热/冷判定与生成路径同一判据（mapKey + KV 指纹 + 消息前缀），
-        // 差异只在用途：这里不做任何会话移动，只决定计数口径。
+        // Hot/cold determination uses the same criteria as the generation path (mapKey + KV fingerprint + message prefix);
+        // the only difference is purpose: here, no session migration occurs, only counting strategy is chosen.
         let mapKey = Self.sessionMapKey(
             storageKey: executionKey.storageKey,
             firstMessage: incoming.first.map { (role: $0.role.rawValue, content: $0.content) }
@@ -1653,11 +1667,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // Conditional Restore 只有真会接管本轮时才跳过全量预填，才轮到门
-        // 让位。它需要全部条件同时成立：checkpoint 落盘开启（U2 默认关）、
-        // 命中活会话、账本尾 assistant 带 tool_calls、delta 规模门放行。
-        // conditionalRestoreEnabled 默认是 true——只看这个 flag 会把默认
-        // 产品态的门永远判成不活跃，等于 W4 没有接通。
+        // Conditional Restore skips full prefill only when it genuinely takes over the turn, then the gate yields.
+        // It requires all conditions: checkpoint persistence enabled, a live session hit,
+        // the ledger's last assistant has tool_calls, and the delta size gate approves.
+        // `conditionalRestoreEnabled` is true by default, but that flag alone does not mean the
+        // gate is active: checkpoint persistence must also be enabled.
         if bucket == "hot", let existing,
             RuntimeTuning.branchCheckpointsEnabled,
             ExecutionPolicy.rollforwardRisk(lastJSON: existing.historyJSON.last),
@@ -1688,19 +1702,20 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             return verdict
         }
 
-        // #136/W4：冷重建轮先问内存池——只有走完采纳那道门（同命名空间、ES
-        // 身份逐字相等、链哈希对账、bind 权威）的边界才算数。命中多少就少
-        // 预填多少；探不到就是 0，按完整冷 prefill 估算。热桶不叠加：那段
-        // 前缀已由活会话付过，再扣一次等于双重抵扣。
+        // Cold reconstruction turns consult the memory pool first; only boundaries that pass the adoption
+        // gate (same namespace, ES identity word-for-word equality, chain hash reconciliation, bind authority)
+        // count. Matched tokens reduce prefill proportionally; none found means 0, estimating full cold prefill.
+        // Hot bucket does not stack: that prefix was already paid for by the live session; subtracting again
+        // would double-deduct.
         let memoryMatched = bucket == "hot" ? 0 : memoryPoolCreditTokens(
             promptTokens: fullTokens,
             kvFingerprint: kvFingerprint,
             thinkingDisabled: thinkingDisabled,
             executionIdentity: executionKey.storageKey,
             authorityESStateID: executionKey.logicalBranchId)
-        // 计数口径：冷＝全量渲染 token，热＝活会话没覆盖的 delta。内存池抵扣
-        // 由判定自己减（`decide` 里唯一的减法），这里只报基数，否则一处估算
-        // 用扣后的、另一处用扣前的。
+        // Counting: cold = full rendered tokens, hot = delta not covered by live session. Memory pool deduction
+        // is performed by the decision itself (the only subtraction in `decide`); here only the base is reported,
+        // preventing mismatches where one estimate uses post-deduction and another pre-deduction.
         let tokens = bucket == "hot"
             ? max(1, fullTokens.count - cachedPrefixTokens)
             : fullTokens.count
@@ -1717,7 +1732,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             budgetMs: budgetMs,
             maxTokens: maxTokens,
             memoryMatchedTokens: memoryMatched)
-        // 结构化留档：日志行供人看，判定本身留给进程内消费者（验收/校准）。
+        // Structured record: the log line is for humans; the decision is for in-process consumers (acceptance/calibration).
         controller.recordVerdict(
             requestID: requestId, verdict: verdict,
             fullTokens: fullTokens.count, deltaTokens: tokens)
@@ -1734,12 +1749,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return verdict
     }
 
-    /// #136/W4：内存前缀池的**只读**预探测。走的是采纳那一道门的同一个实现
-    /// （`PrefixMemoryPool.provenMatchTokenCount`）：命名空间、ES 身份逐字
-    /// 相等、链哈希对账、`bindVerdict` 权威全过才算数。不克隆、不刷新
-    /// `lastUsedAt`、不注销授权——权威用 `peekBindAuthority` 只读取，bind
-    /// 站点的 consume 时机与改动前逐字节一致。探不到返回 0，门按完整冷
-    /// prefill 估算，绝不因为「池里有个像的条目」就把注定超时的尝试放行。
+    /// Read-only pre-probe of the memory prefix pool, using the same adoption gate implementation
+    /// (`PrefixMemoryPool.provenMatchTokenCount`): namespace, ES identity word-for-word equality, chain hash
+    /// reconciliation, and `bindVerdict` authority must all pass. It does not clone, refresh `lastUsedAt`,
+    /// or deauthorise: it reads authority with `peekBindAuthority`, so the consume point at the
+    /// bind site is unchanged. Returns 0 if nothing found, and the gate estimates a full cold prefill
+    /// and must never allow an attempt doomed to timeout just because a similar entry exists in the pool.
     private func memoryPoolCreditTokens(
         promptTokens: [Int],
         kvFingerprint: String?,
@@ -1895,8 +1910,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             sessionId: sessionId,
             logicalBranchId: logicalBranchId
         )
-        // executionId 仍供 Lineage / 生命周期终态使用，但不再输出
-        // [EXEC] begin 埋点。
+        // executionId keys Lineage and lifecycle terminal state; it emits no
+        // [EXEC] begin tracepoint.
         let executionId = UUID().uuidString.lowercased()
         lineage.begin(ExecutionRecord(
             executionId: String(executionId), requestId: requestId,
@@ -1905,24 +1920,24 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             startedAt: Date()))
 
         do {
-        // P0-3 强化：全局生成串行化。gate key 常量化使所有生成跨 session 单飞，
-        // 规避 qwen3_5_moe 动态编译架构在并发首次编译时的 mlx 锁互堵
-        // （sessions 存储仍用真实 executionKey，仅互斥令牌常量化）。
+        // Global generation serialization: constant gate key makes all generations across sessions single-threaded,
+        // avoiding mlx lock contention during concurrent first compilation of qwen3_5_moe's dynamic compilation
+        // architecture (sessions storage still uses real executionKey, only the mutex token is constant).
         let gateExecutionKey = try self.generationGateKey(for: executionKey)
 
         let gate = gateHolder.withLock { $0 }
         let task = Task<GenerationResult, Error> { [weak self] in
             guard let self else { throw RuntError.notLoaded }
             return try await gate.withExclusive(gateExecutionKey) {
-                // P0-3：QUEUED→RUNNING 由推理层在真正拿到 generation gate 后置位，
-                // LC 状态与实际执行一致——排队中的请求保持 QUEUED。
+                // QUEUED→RUNNING is set by the inference layer only after acquiring the generation gate,
+                // keeping lifecycle status consistent with actual execution—requests in queue remain QUEUED.
                 do {
                     try await RuntimeLifecycleCoordinator.shared.transition(
                         requestID: requestId,
                         to: .running
                     )
                 } catch {
-                    // 排队期间已被取消：转换非法，按取消处理。
+                    // If cancelled during queuing, conversion is invalid; treat as cancellation.
                     throw CancellationError()
                 }
                 return try await MLXErrorBoundary.run {
@@ -2029,18 +2044,18 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         guard let container = state.withLock({ $0.modelContainer }) else {
             throw RuntError.notLoaded
         }
-        // S3：配置面一次性快照（外审七轮 P1 关注点——单请求单快照，
-        // 门判定与 checkpoint save 门全程只消费快照，防跨时刻拼凑）。
+        // Configuration snapshot taken once per request; gate determination
+        // and checkpoint save gate consume only the snapshot, preventing cross-timestamp mixing.
         let restorePolicy = ExecutionPolicy.ConditionalRestoreConfiguration.current()
-        // §II.3：本轮 ES 权威在函数作用域一次性只读取值。磁盘准入在 bind
-        // 站点注销它，内存采纳（引擎 prefill 期间发生）必须消费同一份快照，
-        // 否则第二次查询只会拿到 `.notGoverned`＝自己给自己放行。日常轮次
-        // 无登记＝`.notGoverned`，两池行为与本改动之前逐字节一致。
+        // The ES authority reads the value once within the function scope. Disk admission unbinds
+        // it at the station; memory adoption (during engine prefill) must consume the same snapshot,
+        // otherwise the second query gets `.notGoverned`—effectively self-admitting. Daily rounds without
+        // registration yield `.notGoverned`.
         let bindLookup = NativeMLXPrefixPool.shared.peekBindAuthority(
             esStateID: executionKey.logicalBranchId)
         let toolChoice = config.toolChoice ?? ToolChoiceSelection(mode: .auto)
 
-        // 入站转录归一化（2026-10-15）可能改写回传形态，自此后以 var 流转。
+        // Inbound transcript normalization may rewrite the return shape; after that, it flows as var.
         var messages = messages
         var incoming = Self.makeChatMessages(messages)
         guard !incoming.isEmpty else {
@@ -2062,20 +2077,21 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             presencePenalty: config.presencePenalty
         )
         params.kvCache = kvConfiguration
-        // 预填进度可见化：每 ≥16k token 一行 trace（引擎按 asyncEval 流水，
-        // 数值略超前于 GPU 完成）。
+        // Prefill progress visibility: a trace line every ≥16k tokens (engine pipeline via asyncEval,
+        // value slightly ahead of GPU completion).
         let prefillLogged = Locked(0)
-        // W4/A：取消轮的实际预填进度——同 payload 重试据此判断「这份输入
-        // 在本机已经跑不完一次」，而不是每次当全新请求再付一遍。
-        // startedAt 记录第一次进度回调的时刻：预填耗时不能把排队/加载时间
-        // 算进来，否则未完成轮的投影会把等队列的秒数当成预填速度。
+        // Actual prefill progress of a cancelled round: retry of the same payload uses this to judge that
+        // this input cannot complete a run on this machine, rather than paying the cost anew each time.
+        // startedAt records the time of the first progress callback: prefill duration must exclude
+        // queuing/loading time, otherwise the projection of an unfinished round would count queue seconds
+        // as prefill speed.
         let prefillProgress =
             Locked((processed: 0, total: 0, startedAt: Date?.none))
             params.prefill.progress = { processed, total in
                 let startedAt = prefillProgress.value.startedAt ?? Date()
                 prefillProgress.set((processed, total, startedAt))
-                // 4096（原 16384）：roll-forward delta ~12k 时中途零心跳被
-                // 误读为挂起（2026-09-18 真机），阈值须低于单轮 delta 量级。
+                // 4096: with roll-forward delta approximately 12k, a mid-sequence zero heartbeat
+                // can be misread as a hang; the threshold must be below the single-round delta magnitude.
                 if processed == total || processed - prefillLogged.value >= 4096 {
                 prefillLogged.set(processed)
                 if processed >= total {
@@ -2090,10 +2106,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         let currentToolSchemaFingerprint = Self.toolSchemaFingerprint(tools)
         let additionalContext: [String: any Sendable]? = thinkingDisabled ? ["enable_thinking": false] : nil
 
-        // CONTEXT SAFETY 门（2026-10-15 复线）：404f9d4 ChatSession 重构曾
-        // 把超限拒绝整段删除——超 ctx 的巨型 prompt（实测 235K vs 131072）
-        // 会进入注定失败的预填并随 KV 增长单调劣化至 45 tok/s。字节快门
-        // 放行常规请求；巨型 payload 才 tokenizer 精确复核，下界超限即拒。
+        // CONTEXT SAFETY gate: byte shutter admits normal requests;
+        // giant payloads are precisely checked via tokenizer—if lower bound exceeds context limit,
+        // they are rejected. Otherwise, an over-context prompt enters doomed prefill,
+        // leading to monotonic throughput degradation as KV grows.
         var contentTokenLowerBoundForSafety: Int? = nil
         if let budget = Self.contextSafetyBudget(
             config: config,
@@ -2109,8 +2125,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 )
                 contentTokenLowerBoundForSafety = demand
                 if demand > budget {
-                    // 首尾记录（2026-10-16）：风暴头笔保留完整 REJECT 行，
-                    // 成员笔抑制、由 burstSuppressed 聚合尾行收口。
+                    // Storm first record keeps a full REJECT line;
+                    // subsequent member records are suppressed, aggregated tail line from burstSuppressed closes out.
                     let burstMember = RejectBurstTracker.shared.noteReject(
                         key: executionKey.storageKey,
                         requestID: requestId,
@@ -2127,12 +2143,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // 过门即冲刷同键拒绝风暴的聚合尾行（若有）。
+        // Immediately upon gate pass, flush any aggregated tail line of the reject storm for the same key, if present.
         RejectBurstTracker.shared.noteAdmitted(
             key: executionKey.storageKey
         )
 
-        // #90 A：所有权转移在 adoptLiveSession 的临界区内完成，本键不随后改写。
+        // Ownership transfer completes inside adoptLiveSession's critical section; this key is not subsequently rewritten.
         let mapKey = Self.sessionMapKey(
             storageKey: executionKey.storageKey,
             firstMessage: incoming.first.map { (role: $0.role.rawValue, content: $0.content) }
@@ -2153,14 +2169,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
         var managed: ManagedSession
         var reusedSession = false
-        // Route B 前缀池命中轮：本会话的表示来自共享池快照（已对账），
-        // roll-forward 无需再对其做 conditional restore。
+        // Route B prefix pool hit round: this session's representation comes from the shared pool snapshot (already reconciled),
+        // so roll-forward does not need to perform conditional restore on it.
         var poolRestoredTurn = false
-        /// A 杠杆（exp-2）：本轮把 reuseMiss 的重写前缀 fork 到暖会话上，
-        /// 由引擎 token-LCP 政策 trim（可 trim）或内部 rebuild（GDN）。
+        /// For a reuse miss, this round forks the rewritten prefix onto the warm session;
+        /// the engine's token-LCP policy trims (if trimmable) or internally rebuilds (for GDN models).
         var trimForkedTurn = false
-        /// #90 A：本轮从另一个请求级身份键上接手了活分片（所有权转移，
-        /// 不是共享别名）。取消时按「本轮分片 + 同源别名」整体逐出。
+        /// Ownership transfer: this round took over a live shard from another request-level identity key (transfer, not shared alias).
+        /// On cancel, evict this round's shard together with same-origin aliases.
         var adoptedForeignShard = false
 
         let kvFingerprint = kvSettings.map { String(describing: $0) }
@@ -2176,11 +2192,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
             }
             reusedSession = true
-            // 入站转录工具回声归一化（2026-10-15 批准）：客户端回传的
-            // 工具轮形态（split 文本位+调用位 / 参数再序列化）对齐到
-            // 账本权威形态，delta 回到纯新增消息——引擎不再对已生成区
-            // 重渲染对账（16:55/16:58 两轮 12.3KB/4.9KB 参数触发
-            // fork-no-rewind 132s/218s 全量重渲的根因收口）。
+            // Inbound transcript tool echo normalization aligns the client-returned
+            // tool turn shape (split text position, call position, re-serialized
+            // parameters) to the ledger's authoritative shape, so the delta is purely
+            // new messages and the engine never re-renders generated regions for
+            // reconciliation.
             let echoNormalization = Self.normalizeToolEcho(
                 messages, against: existing.historyJSON)
             if echoNormalization.changed {
@@ -2192,9 +2208,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 incoming = Self.makeChatMessages(messages)
             }
         } else {
-            // 复用失败判据（2026-09-13 排查「重试全量冷预填死循环」加）：
-            // prefix=false 时上方 prefixMismatch 有细节；count/fp 失败此前完全静默，
-            // 而重试冷预填 ~600s 恰好卡死在客户端重连阈值上方，必须可见。
+            // Reuse failure criteria: when prefix=false, the prefixMismatch above provides details;
+            // count or fingerprint failures would otherwise be silent, but retry cold prefill timing (~600s)
+            // sits just above the client reconnect threshold and must be observable.
             if let existing {
                 let countOk = incoming.count > existing.history.count
                 let fpOk = existing.kvFingerprint == kvFingerprint
@@ -2227,9 +2243,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 )
                 observation.notePrefixMismatch()
             }
-            // Route B 前缀池（SIMIGO17）：冷重建前先查跨会话共享池。
-            // 命中即 cacheLoad 恢复同款形态（快照 KV + delta 契约），
-            // 只付自己的尾巴——47.6s 冷税变快照加载 + delta prefill。
+            // Route B prefix pool: before cold rebuild, first check the cross-session shared pool.
+            // A hit restores via cacheLoad the same shape (snapshot KV + delta contract),
+            // paying only for its own tail—47.6s cold tax becomes snapshot load + delta prefill.
             var poolRestored: ManagedSession?
             let engineIdentity = currentEngineIdentity()
             var poolAdmission = NativeMLXPrefixPool.shared.admit(
@@ -2239,10 +2255,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 engineIdentity: engineIdentity,
                 incoming: incoming.map { (role: $0.role.rawValue, content: $0.content) }
             )
-            // A-2 前置权威：这条边只在续跑准入发生时受门禁约束。
-            // 未受管（日常路径）逐字节保持 A-2 之前行为；被拒 = IS 没有为这个
-            // ES 结算过这条前缀边界，于是回退冷 prefill —— 盘上确实存在该
-            // 表示并不构成复用许可。
+            // Pre-authority: this edge is only gated when continuation admission occurs.
+            // The ungoverned (daily) path preserves byte-identical behavior before pre-authority;
+            // rejection means IS has not settled this prefix boundary for this ES, so fall back to cold prefill—
+            // the representation existing on disk does not grant reuse permission.
             if let candidate = poolAdmission {
                 let bindGate = NativeMLXPrefixPool.shared.checkBindAuthority(
                     esStateID: executionKey.logicalBranchId,
@@ -2296,10 +2312,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         thinkingDisabled: thinkingDisabled,
                         engineIdentity: engineIdentity)
                     else {
-                        // namespace 为 nil 即 engineIdentity 未指定——本不该到
-                        // 这里（admit 同一守卫先拒绝了）；兄弟路径都是
-                        // guard/return，这里也不能是炸弹：走与 poolBindFailed
-                        // 相同的失败记账。
+                        // namespace is nil means engineIdentity was not specified—should never reach here
+                        // (admit already rejected with the same guard). Sibling paths all use guard/return,
+                        // so here must not be an explosion either: take the same failure accounting
+                        // as poolBindFailed.
                         throw PoolNamespaceUnspecified()
                     }
                     let boundRef = NativeMLXPrefixPool.representationRef(
@@ -2322,8 +2338,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         messages: coveredMessages)
                     observation.notePoolBindHit()
                 } catch {
-                    // P-I1 响亮失败已在适配器内自愈（条目已删）；
-                    // 本轮回退冷路径，绝不静默续算在未对账表示上。
+                    // Loud failure already self-healed in the adapter (entry removed);
+                    // this round falls back to cold path, never silently continuing on an unreconciled representation.
                     NativeMLXPrefixPool.shared.note(
                         .bindFailed, session: executionKey.storageKey,
                         detail: error.localizedDescription)
@@ -2345,20 +2361,25 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         owner: executionKey,
                         ownerKey: mapKey,
                         requestId: requestId) {
-                // #90 A 跨请求活会话续接：客户端每轮携带新的请求级
-                // sessionId、转录逐条追加时，命中同进程内另一请求留下的
-                // 兼容分片——本轮只付 delta，不再逐轮冷 prefill。兼容判据
-                // 全部在 SessionAdoption（同 agent 作用域 + 严格前缀 + kv 指纹
-                // + thinking 配置 + 不在途 + 仅请求级分片），任一不成立即落到
-                // 下面的冷路径。放在池查询之后：默认关闭的池不参与产品结论，
-                // 开启态（研究对照）保持既有池优先语义不被本次改动遮蔽。
+                // Cross-request live session continuation: when the client carries a new
+                // request-level sessionId each round and the transcript appends
+                // incrementally, a compatible shard from another request within the same
+                // process can be adopted — this round pays only the delta instead of a
+                // repeated cold prefill. Compatibility criteria live entirely in
+                // SessionAdoption (same agent scope, strict prefix, kv fingerprint,
+                // thinking config, not in-flight, request-level shard only); any failure
+                // falls to the cold path below. Placed after the pool query: the pool is
+                // off by default and never decides product behaviour, and when it is
+                // enabled its precedence is preserved rather than shadowed here.
                 //
-                // 认领即所有权转移（adoptLiveSession 锁内完成）：分片已从
-                // 原请求键摘下、登记到本轮 mapKey 下，执行身份同时重绑到
-                // 本轮请求。此后成功写回、在途标记与取消逐出都只命中本键。
-                // 原请求若重放自己的旧转录（比手中历史更短），长度判据
-                // `historyCount < incomingCount` 不成立 ⇒ 不采纳、走冷路径，
-                // 于是本轮推进的分支不会反向写进原请求的映射。
+                // Claim completes the ownership transfer (inside adoptLiveSession's lock):
+                // the shard is detached from the original request key and registered under
+                // this round's mapKey; the execution identity is rebound to this round's
+                // request. Thereafter write-back, in-flight marking and cancel eviction all
+                // hit this key. An original request replaying a shorter transcript fails
+                // `historyCount < incomingCount`, so it is not adopted and falls to the
+                // cold path — the branch advanced here never writes back into the original
+                // request's mapping.
                 managed = adopted.session
                 reusedSession = true
                 adoptedForeignShard = true
@@ -2376,16 +2397,19 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             } else if RuntimeTuning.trimReuseEnabled,
                       let existing,
                       existing.kvFingerprint == kvFingerprint {
-                // A 杠杆（exp-2）：消息级前缀门失败（替换 retroactive 重写
-                // frontier / 触发式压实收缩转录）时，不再丢弃暖 KV 冷重建，
-                // 而是把暖会话 fork 到重写转录上。引擎内部 PromptCacheReusePolicy 按 token-LCP
-                // 裁定：可 trim 缓存（Qwen3-Coder 全注意力）→ trimToCommonPrefix
-                // 只预填分叉尾巴；GDN（maxTrimCount=0）→ 内部 rebuild。媒体/
-                // 无转录态由 fork 自身回退 .history 冷路径，行为等价旧冷重建。
-                // 模型族不在此硬编码：maxTrimCount 是引擎自己的门。
-                // 不要求 incoming.count > existing.history.count：压实把旧轮
-                // 换成 brief，消息数收缩（exp-2 活体 2026-11-23 turn9：16<17
-                // count=false 落冷重建）。fork+token-LCP 对增长/收缩同型成立。
+                // A message-level prefix gate failure (rewrite frontier replacement, or
+                // a compaction that shrinks the transcript) must not discard warm KV
+                // for a cold rebuild: the warm session is forked onto the rewritten
+                // transcript instead. The engine's PromptCacheReusePolicy uses token-LCP
+                // to decide — a cache that supports trimming (full attention) trims to
+                // the common prefix and prefills only the divergent tail, while GDN
+                // models (maxTrimCount=0) rebuild internally. For media or no-transcript
+                // states the fork falls back to the .history cold path. The model family
+                // is never hardcoded here: maxTrimCount is the engine's own gate. The
+                // gate also does not require incoming.count > existing.history.count,
+                // because compaction replaces old turns with a brief and shrinks the
+                // count; count=false falls to cold rebuild.
+                // fork+token-LCP holds for both growth and shrinkage.
                 managed = await forkWarmDonor(
                     existing.managed.session, incoming: incoming, messages: messages,
                     mapKey: mapKey, executionKey: executionKey, requestId: requestId,
@@ -2407,14 +2431,13 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         owner: executionKey,
                         ownerKey: mapKey,
                         requestId: requestId) {
-                // A 杠杆跨请求兜底（2026-11-24 owner 裁定，杠杆 A）：无历史
-                // 客户端（qoder 实测 msgs=2）每轮全量重写转录且携带新请求级
-                // key → 采纳恒 notShorter、同键 A 杠杆无 existing。取最近活跃
-                // 的元数据相容 + 首消息（客户端 system 分片）逐字相等的分片
-                // fork 到本轮转录；引擎 token-LCP 裁定 trim/rebuild，GDN
-                // （maxTrimCount=0）行为与冷重建一致。首消息门防不同客户端
-                // 互借表示。SIMIGO_TRIM_REUSE 门：关闭时本分支永不进入，
-                // 默认行为逐字不变。
+                // Cross-request fallback for history-less clients: such clients rewrite the full transcript
+                // each round and carry a new request-level key, so adoption always notShorter and same-key fallback
+                // has no existing session. Select the most recently active metadata-compatible shard whose first message
+                // (client system shard) is byte-identical; fork it to this round's transcript; the engine token-LCP
+                // decides trim or rebuild, and GDN (maxTrimCount=0) behaves identically to cold rebuild.
+                // The first-message gate prevents different clients from borrowing each other's representations.
+                // SIMIGO_TRIM_REUSE gate: when off, this branch is never entered; default behavior remains byte-identical.
                 let warmHistory = donor.session.history.count
                 managed = await forkWarmDonor(
                     donor.session.session, incoming: incoming, messages: messages,
@@ -2493,18 +2516,18 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // Phase B roll-forward（2026-09-18，探索文档 §5/§6）：账本尾部 assistant
-        // 含多键 tool_calls ⇒ 下一轮全模板重渲染可能键序分叉（TodoWrite 家族）
-        // → 同 key 恢复 checkpoint 进入 fragment-continuation（raw-cache 无账本
-        // → 无比较 → 无分歧）。误报代价 = loadSessionCache 0.01s（Phase A 实测），
-        // 漏报代价 = 分歧税 300-490s。恢复失败/不兼容 → 回退活会话继续。
-        // Conditional Restore（V1.5 主轨道）：触发前再过 delta 规模门——只吃
-        // 小 delta 轮（162 fork 样本实测：分歧全在尾段、rebuild 170-248 vs
-        // 恢复态 94-139 tok/s ⇒ delta<0.8×full 恒赢；大 delta 交回 extend）。
+        // Phase B roll-forward: when the ledger tail assistant contains multi-key tool_calls,
+        // the next round's full template re-render may cause key-order divergence (TodoWrite family),
+        // so same-key checkpoint restore enters fragment-continuation (raw-cache lacks a ledger,
+        // so no comparison, thus no divergence). False-positive cost = loadSessionCache 0.01s;
+        // false-negative cost = divergence tax 300-490s. Restore failure/incompatible falls back
+        // to live session continuation. Conditional Restore adds a delta-size gate before triggering:
+        // only small-delta rounds (based on fork sample: divergence always at tail, rebuild 170-248 vs
+        // restored state 94-139 tok/s, so delta < 0.8×full always wins; large delta falls back to extend).
         var rolledForward = false
-        // EXP-B：hedge-skip 判定（B_HEDGE_SKIP_EXPERIMENT_DESIGN §1）。
-        // 仅在 restore 本会触发的轮次（复用会话 + 工具尾）评估；env 关闭时
-        // 恒 false = 实验 A 行为，逐字节不变。
+        // Hedge‑skip is only evaluated on turns that would trigger a restore
+        // (reused session + tool tail). When the env flag is off, the check
+        // is constant false, preserving byte‑identical behavior.
         let restoreRiskFires = RuntimeTuning.branchCheckpointsEnabled
             && reusedSession && !poolRestoredTurn && !trimForkedTurn
             && ExecutionPolicy.rollforwardRisk(lastJSON: managed.historyJSON.last)
@@ -2538,8 +2561,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     directory: Self.defaultBranchCheckpointStore(), modelPath: modelPath)
                 restored.executionKey = executionKey
                 restored.inFlightRequestId = requestId
-                // KV 配置指纹对账：checkpoint 的 KV 状态属于保存时的配置；
-                // 指纹不一致 → 恢复态对当前配置是陈旧物，放弃滚前。
+                // KV configuration fingerprint verification: checkpointed KV
+                // state belongs to the configuration at save time. Fingerprint
+                // mismatch means the restored state is stale for the current
+                // configuration and must be discarded.
                 guard restored.kvFingerprint == kvFingerprint else {
                     traceLogger.trace(
                         "[MLX] action=rollforwardSkip key=\(executionKey.traceKey)"
@@ -2548,8 +2573,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
                 guard ExecutionPolicy.rollforwardCompatible(incoming: messages,
                                                  restoredHistory: meta.history) else {
-                    // 生产遥测只带首分歧摘要（字段归因）；全量 diff 行
-                    // （rollforwardDiffLine）留在研究 harness，不再逐轮进 trace。
+                    // Production telemetry carries only the first divergence summary
+                    // for field attribution; full diff lines (rollforwardDiffLine)
+                    // stay in the research harness to avoid per‑turn trace bloat.
                     traceLogger.trace(
                         "[MLX] action=rollforwardSkip key=\(executionKey.traceKey)"
                             + " reason=checkpointStale "
@@ -2557,10 +2583,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                                 incoming: messages, restoredHistory: meta.history))
                     break rollforward
                 }
-                // 原子替换 + 身份守卫：只有恢复态真正进入 sessions 池才允许
-                // 继续使用；守卫失败（池中已换成其他对象）必须放弃恢复态——
-                // 否则本轮生成运行在 detached session 上，收尾回写与 checkpoint
-                // 都会落到池外对象（外审 P1，2026-09-18）。
+                // Atomic replacement with identity guard: the restored session
+                // may proceed only if it was successfully placed into the pool;
+                // if the pool has replaced it with a different object, the
+                // restore must be discarded. Otherwise generation runs on a
+                // detached session, and writeback plus checkpoint would land
+                // on an out‑of‑pool object.
                 var replaced = false
                 state.withLock {
                     if let live = $0.sessions[mapKey],
@@ -2578,9 +2606,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
                 managed = restored
                 rolledForward = true
-                // 双估算入 trace(log-only,门校准数据):chars÷4 对 CJK
-                // 低估 ~4×(2026-09-18 生产 12k 级回填全过 8192 门),CJK
-                // 感知口径并行记录,攒够真实样本后一并重校准门与阈值。
+                // Trace records dual estimates (log‑only, for gate calibration):
+                // chars ÷ 4 underestimates CJK; a CJK‑aware metric is
+                // recorded in parallel. Once enough real samples accumulate,
+                // the gate and threshold are recalibrated together.
                 let estAscii = ExecutionPolicy.estimateDeltaTokens(
                     incoming: messages, ledgerCount: managed.historyJSON.count)
                 let estCJK = ExecutionPolicy.estimateDeltaTokensCJK(
@@ -2597,10 +2626,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // P1 会话 LRU + P2 Admission：数量/内存双维度驱逐，随后记录暖会话态势
-        // （warmTokenBudget 的校准观测行）。生产降噪（2026-09-29）：无驱逐
-        // 且未 rollforward 的轮次不发 admission 行——rf= 是 prefill_stats.py
-        // noMode 判别的载荷，rollforward/驱逐轮仍整行保留（格式不变）。
+        // Session LRU eviction on count and memory dimensions, followed by
+        // warm‑session snapshot recording (calibration observation for
+        // warmTokenBudget). Production noise reduction: admission rows are
+        // emitted only on eviction or rollforward turns—the `rf=` field is
+        // the payload for prefill_stats.py no‑mode detection; rollforward
+        // and eviction turns retain the full row unchanged.
         let admission = await evictSessionsIfNeeded(keeping: mapKey)
         if admission.evicted > 0 || rolledForward {
             traceLogger.trace(
@@ -2624,29 +2655,36 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             return GenerationResult(text: "", usage: nil, completion: .unconfirmed)
         }
 
-        // #90 A：采纳轮的身份已在 adoptLiveSession 的转移临界区内重绑；lineage
-        // 与 durable 落盘仍按每个 HTTP 请求各自的 executionId 记账，不合并身份。
+        // Identity of the adopted turn is rebound inside the transfer
+        // critical section of adoptLiveSession; lineage and durable writes
+        // continue to use per‑request executionId, keeping identities
+        // separate.
         state.withLock { state in
             if let current = state.sessions[mapKey], current === managed {
                 current.executionKey = executionKey
             }
         }
 
-        // P1-3 ③：function_call_output ingestion——只观测本轮新增的 tool 消息。
-        // 历史结果在各自轮次首次到达时已观测过，全量重放只会刷 unknown_tc 噪音
-        // （2026-09-13 实测 110k 会话每轮 52-60 条，淹没 trace）。新增 tool 消息
-        // 命中已派发 invocation → TOOL_RESULT（observed result，外部执行回传）；
-        // 未命中/重复/非法状态 → anomaly（不伪造成功）。
+        // function_call_output ingestion: only new tool messages from the
+        // current turn are observed. Historical results were already observed
+        // on first arrival; replaying them would flood the trace with
+        // unknown_tc noise. New messages matching a dispatched invocation
+        // become TOOL_RESULT (observed external execution result); misses,
+        // duplicates, or invalid states become anomaly (never fake success).
         let newMessageStart = reusedSession
             ? managed.historyJSON.count
             : max(messages.count - 1, 0)
 
         let cacheTokensBefore = await managed.session.cacheProgress()?.main
 
-        // 预填步长按本轮最终上下文规模选档（阶梯实测见 RuntimeTuning）。
-        // 顺序关键：GenerateParameters 是值类型，stepSize 必须在赋给
-        // managed.session 之前选定，否则选档永远不生效（9d2c521 回归）。
-        // 热会话的缓存前缀取引擎实测 token 数；冷会话按完整消息体估算。
+        // Prefill step size is selected based on the final context size of
+        // the turn (see RuntimeTuning for tier benchmarks).
+        // GenerateParameters is a value type; stepSize must be chosen
+        // before assignment to managed.session, otherwise the tier selection
+        // has no effect.
+        // For warm sessions, the cache prefix length uses the engine‑measured
+        // token count; for cold sessions, it is estimated from the full
+        // message body.
         let incomingDeltaMessages = Array(messages.dropFirst(newMessageStart))
         let usesMeasuredCachedPrefix =
             reusedSession
@@ -2687,8 +2725,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         params.prefill.stepSize = RuntimeTuning.prefillStepSize(
             contextTokens: contextEstimate
         )
-        // rebuild 可见性（外部审核 P0-2）：选档即宣告本轮预期——
-        // 配合轮末 cacheEff=0.00 即「渲染分叉 rebuild」完整证据链。
+        // rebuild visibility: selecting the tier declares the turn's
+        // expectation—when combined with a turn‑end cacheEff=0.00, this
+        // provides a complete evidence chain for a render‑fork rebuild.
         let estimateSource: String
         if tokenizedIncomingContentLowerBound == nil {
             estimateSource = "bytes4"
@@ -2739,11 +2778,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 previousMessages: sourceMessages,
                 fields: fields)
         }
-        // 探针可能在 suspend/resume 窗口跳过 remember（model_not_loaded 早退）：
-        // generate 侧补记，孤儿让位判定才有同题判据。仅在缺失时付一次渲染，
-        // 正常轮（探针已记）跳过。不补则暖机孤儿 digest 恒 nil，同题重试一入队
-        // 即被 fail-safe 杀掉（build28 00:55:55 实证）。口径与探针逐字相同：
-        // 同渲染函数 + 同模型身份 → 同题重试 digest 逐字相等。
+        // The probe may skip recording during suspend/resume windows
+        // (early return on model_not_loaded). The generate side backfills
+        // the recording so that orphan displacement has a comparison basis.
+        // Only recorded when missing; normal turns (probe already recorded)
+        // skip. Without this, warm‑orphan digest is always nil, and same‑
+        // question retries are killed immediately by the fail‑safe. The
+        // fingerprint matches the probe exactly: same render function +
+        // same model identity → identical retry digest.
         if RequestBudgetController.shared.promptDigest(requestID: requestId) == nil,
            let identity = budgetIdentity(thinkingDisabled: thinkingDisabled),
            let renderedTokens = await Self.budgetRenderedTokens(
@@ -2785,29 +2827,38 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         var promptSeconds: Double?
         var cachedPromptTokens: Int?
         var cacheEfficiency: Double?
-        // 引擎本轮实际走的物理复用路径（extend / extend-main / exact-n1 /
-        // rewind / fork-no-rewind / rebuild / cold），连续命中率语义由
-        // cacheHitTokens/promptTokens 分子分母 + mode 共同表达。
+        // The physical reuse path the engine actually executed this turn
+        // (extend / extend‑main / exact‑n1 / rewind / fork‑no‑rewind /
+        // rebuild / cold). Together with cacheHitTokens/promptTokens and
+        // mode, this expresses the continuous hit‑rate semantics.
         var cacheReuseMode: String?
-        // fork-no-rewind 时的分叉点：渲染 prompt 与账本的最长公共前缀 /
-        // 账本长度（引擎 token 空间），用于把 GDN 重建定位到具体位置。
+        // In fork‑no‑rewind, the fork point expressed as the longest common
+        // prefix between the rendered prompt and the ledger, divided by
+        // ledger length (in engine token space). It pinpoints the GDN
+        // rebuild location.
         var cacheForkCommon: Int?
         var cacheForkLedger: Int?
-        // 解码可见性诊断（2026-09-13）：流实际产出 vs filter 放行。
-        // rawB 大而 emitB=0 ⇒ 模型在长思考、输出被整段吞掉——客户端看到
-        // 的就是数百秒零事件静默（e155f1 实测 601s）。
+        // Decoding visibility diagnostics: raw stream output vs. filtered
+        // output. When rawB is large but emitB=0, the model is in long
+        // thinking mode and the output is swallowed entirely—clients
+        // experience hundreds of seconds of zero‑event silence.
         var rawEventCount = 0
         var rawChunkBytes = 0
         var emittedChunkBytes = 0
-        // T-1：引擎唯一的终止见证。vendor 只在信息事件里给出，缺事件即缺证据，
-        // 不得当作自然结束（否则预算触顶的半句答案会被宣称为完整回答）。
+        // T‑1 is the engine's only witness of termination. The vendor
+        // provides it only in info events; absence of the event means
+        // absence of evidence—must not assume natural end, otherwise a
+        // partial answer cut by budget would be declared complete.
         var stopReason: GenerateStopReason?
 
-        // #136 ES 续接授权上下文：本轮采纳内存前缀表示时的身份。钩子在
-        // 引擎的 `.prefillAll` 策略边界内读取它，条目只有 ES 身份逐字相等
-        // 才可采纳——不借内存池绕过权限检查。`bindLookup` 是本轮在函数入口
-        // 只读取到的同一份 IS 权威（磁盘 bind 站点会注销它，这里不能再查）：
-        // 受管续接下内存采纳与磁盘准入过同一个 digest 比较（§II.3）。
+        // ES continuation authorization context: identity of the memory
+        // prefix representation adopted this turn. The hook inside the
+        // engine's `.prefillAll` strategy reads it; the entry is adopted
+        // only when the ES identity matches exactly—no memory‑pool bypass
+        // of permission checks. `bindLookup` is the same IS authority read
+        // at function entry (the disk bind site may have retired it; it
+        // must not be re‑queried here). Under managed continuation, memory
+        // adoption and disk admission compare against the same digest.
         PrefixMemoryPool.shared.setAdoptionContext(
             executionKey.storageKey, authority: bindLookup)
 
@@ -2842,9 +2893,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 toolCalls.append(normalizedCall)
 
                 let callId = normalizedCall.id ?? ""
-                // encode-once：同一 arguments 只做一次 JSONEncoder（此前连续
-                // 两次）。字符串形态进治理账本，Data 形态解码出结构化形态；
-                // 编码确定性使两条派生路径与旧双编码行为逐字节一致。
+                // encode‑once: a single JSONEncoder call per arguments.
+                // The string form is used for the governance ledger; the
+                // Data form is used for structured decoding. Deterministic
+                // encoding ensures the two derivation paths produce
+                // byte‑identical output.
                 let argumentsData = try? JSONEncoder().encode(normalizedCall.function.arguments)
                 let argumentsRaw = argumentsData.flatMap { String(data: $0, encoding: .utf8) }
                 let decodedArguments = Self.decodeToolArguments(argumentsData)
@@ -2896,9 +2949,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
             case .rejectedToolCall(let rejection):
                 rawEventCount += 1
-                // P1-3 ②：backend observation（undeclared_tool）→ Runtime 映射
-                // → REJECTED(unknown_tool)。官方拒绝无 tool_call identity，
-                // tool_call_id 由 Runtime 生成（契约允许）。
+                // backend observation (undeclared_tool) → Runtime mapping
+                // → REJECTED(unknown_tool). The official rejection lacks
+                // a tool_call identity; tool_call_id is generated by the
+                // Runtime (allowed by contract).
                 let rejectedCallId = "rtc-rejected-\(UUID().uuidString.lowercased())"
                 let rejectedTool = rejection.toolName ?? "-"
                 toolGovernance.requested(
@@ -2924,14 +2978,20 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     "[MLX] rejectedToolCall reason=\(rejection.reason.rawValue) tool=\(rejection.toolName ?? "-")"
                 )
             case .reasoning:
-                // 上游 3.32.3 起把思考通道从 chunk 里拆出来单独投递（分隔符已剥）。
-                // 6f88129 及以前不投递该事件，SimiGo 的答案字节里从未包含思考
-                // 正文。本轮只计数不转发：转发会改变答案字节、进而改变 ES 结算
-                // 身份——reasoning 是否计入答案属于实验决定，不在依赖升级里顺手做。
+                // The upstream separates the thinking channel from chunks
+                // and delivers it as a distinct event. SimiGo's answer
+                // bytes never contained thinking content. This turn only
+                // counts the events but does not forward them: forwarding
+                // would alter answer bytes and thus change ES settlement
+                // identity—whether to include reasoning in the answer is
+                // an experimental decision, not a side‑effect of dependency
+                // upgrade.
                 rawEventCount += 1
             case .steering:
-                // SimiGo 未接线 steering 通道（SessionSteering 的宿主入口没有
-                // 调用方），上游事件按遥测丢弃：不参与任何结算判定。
+                // SimiGo has no wire‑up for the steering channel (the host
+                // entry of SessionSteering has no callers). Upstream events
+                // are discarded as telemetry; they do not participate in
+                // any settlement decision.
                 rawEventCount += 1
             case .info(let info):
                 tokensPerSecond = info.tokensPerSecond
@@ -2940,11 +3000,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 generationTokens = info.generationTokenCount
                 cachedPromptTokens = info.cachedPromptTokenCount
                 cacheEfficiency = info.cacheEfficiency
-                // 上游 3.32.3 不再上报复用模式字符串，也没有 fork 分歧点
-                // （cacheReuseMode/cacheForkCommonTokens 是 6f88129 私有遥测）。
-                // 这里从官方读数派生同一组类别：restore（快照恢复且真的复用）
-                // / cold / exact / prefix。fork-common 与 fork-ledger 上游无
-                // 对应量，两个字段保持 nil——这是本轮明确的观测缺口，不补造。
+                // The upstream reports neither reuse mode strings nor fork
+                // divergence points, so the same categories are derived from the
+                // official readings: restore (snapshot restore with actual reuse),
+                // cold, exact, prefix. fork-common and fork-ledger have no upstream
+                // equivalent; those two fields stay nil — an observation gap that is
+                // never fabricated.
                 if managed.isRestoredSnapshot, info.cachedPromptTokenCount > 0 {
                     cacheReuseMode = "restore"
                 } else if info.cachedPromptTokenCount <= 0 {
@@ -2952,10 +3013,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 } else if info.cachedPromptTokenCount >= info.totalPromptTokenCount {
                     cacheReuseMode = "exact"
                 } else if trimForkedTurn {
-                    // A 杠杆（exp-2）：fork 暖会话 + 引擎 token-LCP trim 真的
-                    // 复用了前缀（0<cached<total）。路由事实 trimForkedTurn +
-                    // 官方读数派生，非补造上游 mode 字符串。fork 回退 rebuild
-                    // 时 cached<=0，上面已归 "cold"。
+                    // fork warm session + engine token‑LCP trim that
+                    // actually reused a prefix (0 < cached < total). The
+                    // fact is captured as trimForkedTurn derived from
+                    // official readings, not a fabricated upstream mode
+                    // string. When fork falls back to rebuild (cached <= 0),
+                    // it is already classified as "cold" above.
                     cacheReuseMode = "rewind"
                 } else {
                     cacheReuseMode = "prefix"
@@ -2971,11 +3034,15 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             onChunk(chunk)
         }
 
-        // 铁律 10：取消不得产生有效提交。mlx-swift-lm 的流在所属 task 被取消时
-        // 正常结束而非抛 CancellationError（2026-09-13 01:18 实测）：若照常提交，
-        // incoming + 空 assistant 会写入 managed.history，此后同一会话的每个重试
-        // 请求 count=false → 复用失败 → 每次多付 ~625s 全量冷预填。
-        // 残余竞态窗口：流在 cancel 落地前瞬间自然结束——无法在会话层根除，已收窄。
+        // Invariant: cancellation must not produce a valid commit.
+        // When the mlx‑swift‑lm stream's task is cancelled, the stream
+        // ends normally instead of throwing CancellationError. If we
+        // commit, incoming + empty assistant is written to managed.history,
+        // causing every subsequent retry to count=false → reuse failure →
+        // paying the full cold prefill each time.
+        // Residual race: the stream may naturally end just before the
+        // cancel takes effect. This cannot be eliminated at the session
+        // layer; the window has been narrowed as much as possible.
         if Task.isCancelled {
             observation.noteCancelCommitSkip()
             traceLogger.trace(
@@ -2983,10 +3050,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 " history=\(managed.history.count)" +
                 " rawEv=\(rawEventCount) rawB=\(rawChunkBytes) emitB=\(emittedChunkBytes)"
             )
-            // W4/A：取消轮的预算观测——记下真实的预填进度与耗时，供同一
-            // payload 的下一次重试判定（本轮没有完成预填，不产出速度样本）。
-            // #138：加载后的第一笔预填同样不是稳态证据；预填完成过则消费
-            // 预热标记，未完成则保持待消费，让下一轮仍按预热豁免。
+            // Budget observation for cancelled turns: record the actual
+            // prefill progress and duration so the next retry of the same
+            // payload can use it (this turn did not complete prefill, so
+            // no speed sample is produced).
+            // The first prefill after model load is also not steady‑state
+            // evidence. When prefill completes, the warm‑up flag is consumed;
+            // if not, it stays pending so the next turn still gets warm‑up
+            // exemption.
             let prefill = prefillProgress.value
             let postLoadWarmupTurn = state.withLock { state -> Bool in
                 if prefill.total > 0, prefill.processed >= prefill.total {
@@ -3014,21 +3085,27 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     "[BUDGET] skip_record reason=model_warmup cancelled=1" +
                     " processed=\(prefill.processed)/\(prefill.total)")
             }
-            // 取消清理第二不变量（2026-09-17 毒 session 事故，lessons 同名文档）：
-            // 被打断的分片留在表里，后续 prefix 命中它的请求将零输出挂死
-            // （真机实证连续 10 次无自愈）。逐出后下一请求新建 session 走健康
-            // 路径。判据本身在 `CancelEviction`（纯函数，测试层可证伪）：
-            // 新建分片看「零事件 + 非复用」，#90 C 采纳来的分片不看事件数。
-            // #134：零事件这一支先取上游的保留证据（账本 vs 物理 cache），
-            // 只有证明一致的可用前缀才免逐出。显式 readiness 状态留待
-            // session 生命周期协议。
-            // #136：取消轮的内存前缀捕获——必须在驱逐（session.clear()）之前
-            // 做，且只接受引擎自己的证明（`interruptedPrefixBoundary()`：
-            // 边界取自各注意力层 offset 的一致值，逐项核验行数、token 前缀
-            // 与 GDN 递推状态）。证明不了就只留一行拒绝原因。
-            // 快照是与本会话独立的表示，因此下面的 `poisonedSessionEvict`
-            // 语义不变：毒分片照样逐出，可证明的前缀照样留在池里，重试
-            // 不再重复支付同一段 prefill。
+            // Cancel‑cleanup invariant: a poisoned fragment left in the
+            // table can cause subsequent prefix‑hit requests to hang with
+            // zero output. Eviction forces the next request to create a
+            // healthy session. The criteria live in `CancelEviction` (pure
+            // function, testable). New fragments are evicted if they show
+            // zero events and no reuse; fragments adopted from another
+            // session are not evaluated on event count.
+            // For zero‑event branches, upstream evidence (ledger vs physical
+            // cache) is consulted first; only a proven consistent usable
+            // prefix avoids eviction. Explicit readiness status is deferred
+            // to the session lifecycle protocol.
+            // Memory‑prefix capture for cancelled turns must happen before
+            // eviction (session.clear()) and accepts only the engine's own
+            // proof (`interruptedPrefixBoundary()`: consistent attention‑
+            // layer offsets, verified against line count, token prefix, and
+            // GDN recurrence state). If proof fails, only a rejection
+            // reason is logged.
+            // The snapshot is an independent representation of the session,
+            // so `poisonedSessionEvict` semantics are unchanged: the
+            // poisoned fragment is evicted, while provable prefix remains
+            // in the pool so retries do not repay the same prefill.
             let capturedPrefixTokens = await NativeMLXPrefixPool.shared.captureInterruptedPrefix(
                 managed.session,
                 modelID: modelName(from: modelPath),
@@ -3049,7 +3126,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             case .keepResident:
                 break
             case .retainProvenPrefix:
-                // 观测独立成行：保留不是驱逐，不复用驱逐那两个标记。
+                // Observation on its own line: keep is not eviction — must not reuse eviction markers for keep.
                 traceLogger.trace(
                     "[MLX] cancelPrefixRetain session=\(executionKey.traceKey)" +
                     " retainedTokens=\(retention.ledgerTokens)" +
@@ -3057,10 +3134,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     " rawEv=\(rawEventCount)"
                 )
             case .evictFreshShard:
-                // 拒绝理由单独成行：真机取证要能区分「账本为空」与「账本
-                // 非空但和物理 cache 不一致」，二者都是逐出但证据不同。
-                // `captured>`0` 时逐出仍然发生（毒分片不留存），但引擎证明
-                // 过的那段前缀已作为独立表示进内存池，重试不必重付。
+                // Refusal reason on its own line: production forensics must distinguish
+                // "ledger empty" from "ledger not empty but inconsistent with physical cache"
+                // — both are evictions with different evidence. When `captured > 0` eviction
+                // still occurs (poisoned shard not retained), but the engine-proven prefix enters the memory pool as independent representation; retry does not re-pay.
                 traceLogger.trace(
                     "[MLX] cancelPrefixUnproven session=\(executionKey.traceKey)" +
                     " ledgerTokens=\(retention.ledgerTokens)" +
@@ -3125,9 +3202,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             state.lastActivity = Date()
         }
 
-        // Route B 前缀池轮末导出：把本轮已处理消息流 + 新鲜 KV 注册为共享
-        // 边界（best-effort，await 内联——不与下一轮对该 session 的使用竞态；
-        // 序列化量级与上方 performSave 相当，0.15s@58k 实测口径）。
+        // Route B prefix pool end-of-turn export: register this turn's processed message stream +
+        // fresh KV as shared boundary (best-effort, await inline — no race with next turn's use
+        // of that session; serialization volume comparable to performSave above).
         if RuntimeTuning.prefixPoolEnabled {
             let poolHistory = completedHistory.map {
                 (role: $0.role.rawValue, content: $0.content)
@@ -3144,8 +3221,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             ) { url in
                 _ = try await poolSession.saveCache(to: url)
             }
-            // B-6 token 边界：仅基 kvSettings 会话导出（跨 plan 类误装
-            // 不可能进池——登记的 beta 边界）。
+            // B-6 token boundary: only exported from sessions based on kvSettings
+            // (cross-plan class mis-installation cannot enter the pool — registered beta boundary).
             if kvFingerprint == baseConfig.kvCache.map({ String(describing: $0) }) {
                 let tokenIds = await poolSession.cachedTokenIds()
                 if !tokenIds.isEmpty {
@@ -3160,13 +3237,13 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // Phase B：每成功轮落 checkpoint（roll-forward 的 last known good；
-        // Phase A 实测 0.15s@58k，计入轮延迟可忽略）。Conditional Restore
-        // 依赖 ledger-end 新鲜 checkpoint——陈旧 checkpoint 曾致 +10k 重渲
-        // （a210155 对照：checkpoint 覆盖 31k vs 活 41k），是旧 rf 负收益
-        // 的第一来源，故两 flag 任一开启都落盘。
-        // v2.1.1 留存作用域：请求级一次性会话（*-request:UUID）不参与
-        // 跨请求 KV reuse，durable receipt 永无复访者——跳过落盘。
+        // Phase B: save checkpoint after each successful turn (roll-forward last known good;
+        // Phase A cost ~0.15s @58k, negligible). Conditional Restore depends on fresh
+        // ledger-end checkpoint; a stale checkpoint would cause over-rendering,
+        // so always checkpoint when either flag is on.
+        // One-shot request-scoped sessions (suffix *-request:UUID) do not participate
+        // in cross-request KV reuse; durable receipt is never re-visited — skip
+        // checkpoint.
         if RuntimeTuning.branchCheckpointsEnabled,
             (restorePolicy.legacyRollforwardEnabled || restorePolicy.conditionalRestoreEnabled),
             !AgentExecutionKey.isRequestScopedSession(executionKey.storageKey) {
@@ -3196,15 +3273,15 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // P1 会话 LRU 扫描：生成收尾后驱动驱逐。
+        // P1 session LRU scan: drive eviction after completion to reclaim memory.
         await evictSessionsIfNeeded(keeping: mapKey)
 
-        // Restore 路径归因补全（2026-09-20）：checkpoint 恢复的会话在 vendor
-        // 侧无 conversation 账本，归因块整体跳过，info 恒为 cacheHit=0/无
-        // mode——而物理上是「N=cacheTokens 前缀全复用 + 仅预填 d=promptTokens」
-        // 的最优路径，0.00 与冷启/重建同形，歧义极大。N、d 均为实测计数
-        // （官方 cacheStatus + info 透传），cacheEff=N/(N+d) 是可证明值，
-        // 不写死 1（delta 确实预填了）。vendor 给出 mode 时以 vendor 为准。
+        // Restore path attribution fill-in: restored sessions lack vendor conversation ledger,
+        // so the attribution block is skipped and info always shows cacheHit=0 / no mode
+        // — but physically the optimal path reuses the N=cacheTokens prefix and only
+        // pre-fills d=promptTokens. N and d are measured counts (from vendor cacheStatus + info);
+        // cacheEff=N/(N+d) is provable, not hard-coded to 1 (delta is indeed pre-filled).
+        // When vendor provides mode, use vendor's.
         var reportedCacheHit = cachedPromptTokens
         var reportedCacheEff = cacheEfficiency
         var reportedMode = cacheReuseMode
@@ -3214,19 +3291,19 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             reportedCacheEff = Double(n) / Double(n + d)
             reportedMode = "restore"
         }
-        // 顺序很重要：结构化观测必须拿到**补全后的**值。此前先记后补，日志行
-        // 写 9748 而 `cache_hit_tokens_engine_reported` 记 0——同一轮两个说法，
-        // 验收读结构化值时把 restore 误判成冷启。
+        // Ordering critical: structured observation must see the completed value.
+        // Logging after fill-in avoids a mismatch where log shows 9748 and
+        // `cache_hit_tokens_engine_reported` shows 0, which would misclassify restore as cold start.
         observation.noteEngineTokens(prompt: promptTokens, cacheHit: reportedCacheHit,
                                      generation: generationTokens, mode: reportedMode,
                                      reused: reusedSession)
-        // EXP-B：记录上一轮 completion 形态（hedge-skip 判定输入）。
+        // Record the previous turn's completion shape as input for the hedge-skip decision.
         managed.lastCompletionMode = reportedMode
         managed.lastCompletionCacheEff = reportedCacheEff
 
-        // T-1：终止原因只由 vendor 的信息事件给出。没有信息事件就没有证据，
-        // 本轮按 `unconfirmed` 处理——协议层与结算门共用这一个判定，缺失信号
-        // 永远不等于自然结束。
+        // T-1: termination reason is only given by vendor's info event; without it
+        // there is no evidence. Treat as `unconfirmed`. Both protocol layer and
+        // settlement gate share this decision; missing signal must never equal natural end.
         let completion: GenerationCompletion
         switch stopReason {
         case .some(.stop): completion = .complete
@@ -3236,16 +3313,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // before a normal terminal reason. It is not a confirmed completion
         // and is not the same as an explicit cancellation; keep it fail-closed.
         case .some(.interrupted): completion = .unconfirmed
-        // 官方 .steered：生成被 steering 指令改道而非自然结束，按 fail-closed
-        // 归入 unconfirmed（与"缺信息事件"同档），不得宣称为完整回答。
+        // Official .steered: generation was redirected by steering, not ended naturally;
+        // classify as `unconfirmed` (fail-closed, same as missing info event). Must not be presented as complete answer.
         case .some(.steered): completion = .unconfirmed
         case .none: completion = .unconfirmed
         }
 
-        // 轮末完成行（build 4 恢复，211aa59 trim 曾删）：V1.7-0 矩阵
-        // 位置法捕获的唯一认证级来源——mode/reuse/cacheEff/ttft 逐轮
-        // 真值。纯遥测，零行为变更；逐轮一行，量级与 v1.5/v1.6 相同。
-        // 同一份真值另存进结构化观测：验收读观测量，不再从这行文本反解。
+        // End-of-turn completion line: per-turn true values for mode, reuse, cacheEff, ttft
+        // captured via positional matrix. Pure telemetry, no behavior change; one line per turn.
+        // Same values duplicated into structured observation — acceptance reads the observation,
+        // no longer parses this text line.
         observation.noteEngineTiming(
             ttftSeconds: ttft, promptSeconds: promptSeconds,
             deltaMessages: delta.count, reused: reusedSession,
@@ -3317,30 +3394,30 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         log += " toolSchemas=\(tools?.count ?? 0)"
         log += " toolCalls=\(toolCalls.count)"
         if adoptedForeignShard {
-            // #90 A：采纳即所有权转移。session= 始终是本轮自己的请求级
-            // 身份；adopt=1 声明本轮从另一请求键接手了这份活分片
-            // （own=transfer），不是与对方共享别名。
+            // Adoption means ownership transfer. `session=` is always this
+            // turn's own request-scoped identity; `adopt=1` declares this turn took over
+            // the live shard from another request key (ownership transfer), not a shared alias.
             log += " adopt=1"
         }
         log += " rawEv=\(rawEventCount) rawB=\(rawChunkBytes) emitB=\(emittedChunkBytes)"
-        // 行尾追加，不动既有位置法捕获（mode/reuse/cacheEff/ttft 在其之前）。
-        // genTokens/maxTokens 让「触顶」在读日志时可直接判定，不必反推 tps。
+        // Append at end without disturbing existing positional capture (mode/reuse/cacheEff/ttft
+        // before it). genTokens/maxTokens allow direct determination of hitting ceiling without reverse-calculating tps.
         log += " stop=\(completion.wireName)" +
             " genTokens=\(generationTokens.map(String.init) ?? "nil")" +
-            // `Optional(8)` 是 Swift 的调试插值，不是给人看的数字。
+            // `Optional(8)` is Swift debug interpolation, not a human-readable number.
             " maxTokens=\(params.maxTokens.map(String.init) ?? "-")"
 
-        // W4/A：真实预填样本（冷/热分桶）+ 同 payload 完成观测。
-        // 计数口径：info.promptTokenCount 是本轮实际预填的 delta（restore
-        // 归因里 N=cacheHitTokens 另计），promptTime 是引擎预填耗时；恢复
-        // 快照轮的账本由 restore 语义决定，不属于本轮渲染口径，不采样本。
+        // Real prefill samples (cold/warm bucketing) plus same-payload completion
+        // observations. info.promptTokenCount is the actual delta prefill for this turn
+        // (separate from restore attribution's N=cacheHitTokens), promptTime is engine prefill
+        // wall time. Restored snapshot turns have ledger determined by restore semantics; they are not part of this turn's rendering scope and are not sampled.
         //
-        // #138：加载后的第一笔完成轮承担 kernel 首次编译/权重驻留代价，其
-        // 计时不是稳态吞吐。它只消费预热标记：既不入 P10 速率窗口（否则
-        // 冷启动下限会长期压住所有估算），也不给同 payload 留「已完成」
-        // 观测（否则重试会被这笔被低估的速率直接拒绝）。
-        // 只有真正跑过预填的可记录轮才消费预热标记：restore/池恢复轮没付
-        // 编译与驻留代价，若让它消费，下一笔真正的冷预填仍会被当成稳态采样。
+        // The first completion turn after load pays kernel first-compile and weight
+        // residency cost; its timing is not steady-state throughput. It only consumes
+        // the warmup marker: not added to P10 rate window (otherwise cold-start floor
+        // would persistently low-ball estimates), and not create a "completed" observation
+        // for the same payload (otherwise retry would be rejected by this underestimated rate).
+        // Only turns that actually ran prefill may consume the warmup marker; restore/pool-recovery turns did not pay compile/residency cost—if they consume it, the next real cold prefill would be mistaken as steady-state.
         let prefillRecordable = !managed.isRestoredSnapshot && !poolRestoredTurn
             && (promptTokens ?? 0) > 0 && (promptSeconds ?? 0) > 0
         let postLoadWarmupTurn = prefillRecordable
@@ -3371,17 +3448,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
         traceLogger.trace(log)
 
-        // 轮末归还（2026-11-09）。两轮之间运行时一直攥着两样东西：MLX 回收
-        // 缓存里的空闲缓冲，和 malloc arena 里已释放但没还给系统的页。它们
-        // 只在下一轮分配时才有用，而在 20.6 GB 模型 + 32 GB 机器上，这正好
-        // 是把 macOS 顶在黄色、把下一轮复用预填变成缺页的那点余量。
-        // 实测：afterLoad cache=1621 MB、停机前 cache=860 MB；单次会话
-        // swapUsed 从 5.6 GB 爬到 25.5 GB；同样的复用预填平时 1-9 s，
-        // 2026-11-09 16:32 那次 1731 token 用了 28 s。
+        // Turn-end return: between turns the process holds unused MLX cache buffers and
+        // released malloc arenas; they are only useful for the next allocation, but
+        // on a 20.6 GB model with 32 GB RAM, this pushes macOS into memory pressure and
+        // makes the next reuse-prefill hit page faults. Observed: afterLoad cache=1621 MB,
+        // before-shutdown cache=860 MB; single session swapUsed climbed from 5.6 GB to
+        // 25.5 GB; a reuse-prefill of 1731 tokens inflated to 28 s.
         releaseIdleMemoryIfTight(trigger: "turn")
 
-        // usage 保持 vendor 原值透传（含 restore 路径的归因缺口）：P1-2 契约
-        // 是官方计数不做估算；restore 归因补全只属于上方 Runtime 遥测行。
+        // `usage` passes through vendor value as-is (including restore path attribution gaps):
+        // P1-2 contract is official counts, no estimation; restore attribution fill-in belongs only to the runtime telemetry line above.
         let usage: GenerationUsageReport? = (promptTokens != nil && generationTokens != nil)
             ? GenerationUsageReport(
                 promptTokens: promptTokens!,
@@ -3396,12 +3472,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             text: completedText, usage: usage, completion: completion)
     }
 
-    /// 机器紧的时候，把本进程攥着的空闲内存还回去；不紧就什么都不做，把
-    /// 缓冲区留给下一轮复用。判断依据是 footprint 而不是"看起来大不大"：
-    /// 模型本身就占 20 GB，只有越过物理内存 3/5 才说明是本进程把机器顶住了。
+    /// When memory is tight, return idle memory this process holds; when not, do nothing,
+    /// leaving buffers for next turn's reuse. Decision based on footprint, not "looks big":
+    /// the model itself occupies 20 GB; only when footprint exceeds 3/5 of physical memory does it indicate the process is squeezing the machine.
     private nonisolated func releaseIdleMemoryIfTight(trigger: String) {
-        // 归还与否的研究门：缺省不归还（吃 KV 复用），`1` 强制、
-        // `auto` 恢复旧的 footprint 判据。见 RuntimeTuning.turnEndReleaseMode。
+        // Release toggle: default is not to release (to keep KV reuse), `1` forces,
+        // `auto` restores old footprint criterion. See RuntimeTuning.turnEndReleaseMode.
         let mode = RuntimeTuning.turnEndReleaseMode()
         let tight = mode == "force"
             || (mode == "auto"
@@ -3410,22 +3486,26 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             Memory.clearCache()
             malloc_zone_pressure_relief(nil, 0)
         }
-        // 每轮一行：不紧时的读数同样有用，它证明"没越线"而不是"没测"。
+        // One line per turn: reading when not tight is also useful — it proves "did not cross the line", not "not measured".
         logMemory(tight ? "idle-release:\(trigger)" : "turn:\(trigger) mode=\(mode)")
     }
 
-    /// #90 A：跨请求采纳活会话分片。判据本身是纯函数（`SessionAdoption`，
-    /// 测试层可证伪）；本函数只做表快照、锁外前缀对账与锁内原子转移。
+    /// Cross-request adoption of a live session shard. The criterion is a pure
+    /// function (`SessionAdoption`, testably falsifiable); this function only takes a
+    /// table snapshot, reconciles the prefix out of lock, and transfers atomically
+    /// under lock.
     ///
-    /// 采纳即**所有权转移**，不是共享别名：认领的同一临界区内把分片从原
-    /// 请求键摘下、登记到 `ownerKey` 下并重绑执行身份。因此任一时刻只有
-    /// 本轮请求持有这份可变会话，后续推进只写本轮映射；原请求键不再指向
-    /// 它，其重放（历史更短）不满足长度判据，只会走冷路径。
+    /// Adoption means ownership transfer, not a shared alias: within one critical
+    /// section the shard is detached from the original request key, registered under
+    /// `ownerKey`, and its execution identity rebound. At any moment only this turn
+    /// holds the mutable session, and subsequent writes go only to this turn's
+    /// mapping. The original key stops pointing at it, so a replay there (shorter
+    /// history) misses the length criterion and goes cold.
     ///
-    /// 采纳域：同一 agent 作用域内的请求级（`*-request:`）身份之间。两类边界
-    /// 都不许越：①不同 agent 的请求不得互相借用（隔离裁定优先于复用收益）；
-    /// ②有稳定 sessionId 的真实会话不得互相借用——那属于 #92/W2′ 的跨会话
-    /// 共享语义，本窗口未获开启（owner 裁定 D）。
+    /// Adoption domain: one agent scope, request-scoped (`*-request:`) identities only.
+    /// Two boundaries must not be crossed: requests from different agents must not
+    /// borrow (isolation outranks the reuse benefit); real sessions with a stable
+    /// sessionId must not borrow — that is cross-session sharing, which stays off.
     private func adoptLiveSession(
         incoming: [Chat.Message],
         kvFingerprint: String?,
@@ -3464,9 +3544,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
         guard !table.isEmpty else { return nil }
-        // 前缀对账在锁外执行（与 evictSessionsIfNeeded 同一口径：锁内不跑
-        // O(历史) 比较）；认领时在锁内做对象身份 + 在途 + 长度复核。
-        // serializeGeneration = true 时本轮不存在并发写者，复核是防御性收口。
+        // Prefix reconciliation runs outside the lock to avoid keeping the lock during O(history) comparisons.
+        // During adoption, identity, in-flight state, and length are rechecked under the lock.
+        // When serializeGeneration is true, no concurrent writer exists; the recheck is a defensive backstop.
         let request = SessionAdoption.Request(
             incomingCount: incoming.count,
             kvFingerprint: kvFingerprint,
@@ -3502,7 +3582,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 lastActivity: item.lastActivity
             )
         }
-        // 诊断用短名：候选拒绝理由要能对上 trace 里的 session= 标签。
+        // Diagnostic short names: candidate rejection reasons must match the session= label in the trace.
         let candidateLabels = Dictionary(
             uniqueKeysWithValues: table.map {
                 ($0.key,
@@ -3511,8 +3591,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         guard let chosen = SessionAdoption.choose(candidates, for: request),
               let record = table.first(where: { $0.key == chosen.key })
         else {
-            // 验收要能区分「没看」与「看了但没有合格候选」：候选数与逐条
-            // 拒绝理由都写出来（只写短标签与理由码，不写内容）。
+            // The verification must distinguish “not inspected” from “inspected but no qualified candidate”:
+            // output candidate count and per-candidate rejection reasons (short tag and reason code only, no content).
             let eligible = SessionAdoption.eligibleCandidates(candidates, for: request).count
             let reasons = candidates.map { candidate in
                 "\(candidateLabels[candidate.key] ?? "?"):"
@@ -3530,12 +3610,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                   entry === record.entry,
                   entry.inFlightRequestId == nil,
                   entry.history.count < incoming.count,
-                  // 属主键必须空闲：本轮走的是「该键无活会话」分支，
-                  // 这里是锁内复核（表快照之后可能有别的写者先占了同键）。
+                  // The owner key must be idle: this branch is taken when the key has no live session.
+                  // This is a recheck under the lock after the table snapshot may have been altered by another writer that claimed the same key.
                   state.sessions[ownerKey] == nil else { return nil }
-            // #90 A 所有权转移：摘下原键 → 重绑执行身份 → 登记本键，
-            // 三步同一临界区。之后本轮是这份可变会话唯一的属主与写者，
-            // 且它在本轮的键下接受在途标记与取消逐出。
+            // Ownership transfer: detach the original key, rebind the execution identity, register under the current key,
+            // all within a single critical section. After this, the round is the sole owner and writer of the mutable session,
+            // and it accepts in-flight marking and eviction cancellation under the round’s key.
             state.sessions.removeValue(forKey: chosen.key)
             entry.inFlightRequestId = requestId
             entry.executionKey = owner
@@ -3553,9 +3633,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return (claimed, chosen.key)
     }
 
-    /// A 杠杆共享 fork 步：把 donor 的暖表示 fork 到本轮重写转录上，child
-    /// 登记到 mapKey。trim/rebuild 由引擎 token-LCP（maxTrimCount）裁定，
-    /// 本层不硬编码模型族。同键 A 杠杆与跨请求 donor 共用此步。
+    /// A-leverage shared fork step: fork the donor’s warm representation onto the current rewrite transcription,
+    /// and register the child under mapKey. Trim/rebuild decisions are made by the engine token-LCP (maxTrimCount);
+    /// this layer does not hard-code model families. This step is shared by same-key A-leverage and cross-request donors.
     private func forkWarmDonor(
         _ donor: ChatSession,
         incoming: [Chat.Message],
@@ -3581,12 +3661,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return managed
     }
 
-    /// A 杠杆跨请求 donor（SIMIGO_TRIM_REUSE 门）：采纳 miss 后取最近活跃
-    /// 的元数据相容 + 首消息逐字相等的请求级分片，摘下原键（所有权转移，
-    /// 与 adoptLiveSession 同型临界区）。不登记到 ownerKey：调用方 fork 后
-    /// 登记 child，donor 表示由 fork 消费，原键立即释放，避免 swap 压力下
-    /// 两份暖 KV 并存。前缀占位 false 刻意只借 SessionAdoption 的元数据
-    /// 裁定：notShorter/notStrictPrefix = 长度/前缀之前全部通过。
+    /// A-leverage cross-request donor (SIMIGO_TRIM_REUSE gate): after a miss, pick the most recently active request-level shard
+    /// with compatible metadata and verbatim-equal first message; detach the original key (ownership transfer,
+    /// same critical-section shape as adoptLiveSession). Do not register under ownerKey: the caller forks and registers
+    /// the child; the donor representation is consumed by the fork, and the original key is released immediately
+    /// to avoid two warm KV entries under swap pressure. Prefix placeholder false intentionally borrows only
+    /// the metadata judgment of SessionAdoption: notShorter/notStrictPrefix = all length/prefix checks pass before adoption.
     private func takeTrimForkDonor(
         incoming: [Chat.Message],
         kvFingerprint: String?,
@@ -3650,7 +3730,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             guard let entry = state.sessions[chosen.key],
                   entry === chosen.entry,
                   entry.inFlightRequestId == nil,
-                  // 属主键必须空闲：与 adoptLiveSession 同型锁内复核。
+                  // The owner key must be idle: same lock-held recheck as in adoptLiveSession.
                   state.sessions[ownerKey] == nil else { return nil }
             state.sessions.removeValue(forKey: chosen.key)
             return entry
@@ -3659,16 +3739,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return (claimed, chosen.key)
     }
 
-    /// #134 取消轮的前缀保留证据探针——只读取，不做任何推断。
+    /// Cancel-round prefix evidence probe: read-only, no inference.
     ///
-    /// `cachedTokenIds()` 是会话账本：上游 `ChatSession.record()` 只有在
-    /// 「取消 + 物理 cache 进度可证 + 该 cache 逐层可 trim + trim 后计数恰为
-    /// retainedTokenCount」全部成立时，才把它重基为这一段前缀；任一条件不满足
-    /// 它就为空。`cacheStatus().processedTokenCount` 是物理 cache 的真实进度。
-    /// 两者非空且相等 ⇒ 这份表示是上游已经证明过的，本层无权再用 `clear()`
-    /// 把它抹掉。读失败记 -1（不可能与账本相等）⇒ 无证据，走既有驱逐。
-    /// 生产模型（30× GDN 递归层）上 `isTrimmable` 为 false，账本已被上游清空
-    /// ⇒ 这里返回 0，行为与本次改动前逐字相同。
+    /// `cachedTokenIds()` is the session ledger: upstream `ChatSession.record()` re-bases it to this prefix segment only
+    /// when all conditions hold — cancelled + physical cache progress proven + that cache can be trimmed layer by layer
+    /// + post-trim count equals retainedTokenCount; otherwise it is empty. `cacheStatus().processedTokenCount`
+    /// is the physical cache’s real progress. When both are non-empty and equal, this representation has already
+    /// been proven by upstream, and this layer must not erase it with `clear()`. A read failure records -1
+    /// (which can never equal the ledger) ⇒ no evidence, proceed with existing eviction. On production models
+    /// (30× GDN recursive layers), `isTrimmable` is false and the ledger has been cleared by upstream ⇒ returns 0,
+    /// word-for-word identical to pre-change behavior.
     private func cancelledPrefixRetention(
         _ session: ChatSession
     ) async -> (ledgerTokens: Int, processedTokens: Int) {
@@ -3677,9 +3757,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return (ledgerTokens, processedTokens)
     }
 
-    /// #90 B/C：逐出一个被打断的活执行——移除池中指向同一 ManagedSession
-    /// 或同一 ChatSession 的全部条目（别名），再用官方 `clear()` 释放 KV。
-    /// 移除在锁内做身份确认，只有真正摘掉的才进入 clear 阶段。
+    /// Evict an interrupted live execution: remove every entry pointing to the same ManagedSession
+    /// or ChatSession from the pool (aliases), then release KV with the canonical `clear()`. Removals perform
+    /// identity confirmation under the lock; only successfully removed entries proceed to the clear phase.
     private func evictInterruptedExecution(
         managed: ManagedSession,
         marker: String,
@@ -3702,20 +3782,21 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         )
     }
 
-    /// P1 会话 LRU（数量维度）+ P2 Admission（内存维度，2026-09-18）：
-    /// 数量超限或 swap 压力下，最久未用会话先经官方 clear() 释放 KV
-    /// （锁外执行），再回收缓冲。内存维度把暖会话 KV token 总和压回
-    /// warmTokenBudget——并行多会话把预填顶进 swap 爬速区是「重建×超时」
-    /// 循环的直接乘数（09-17 深夜实证，lessons 同名文档深夜段）。
-    /// swap 读不到（nil=未知）不触发内存维度：未知不冒充压力。
+    /// P1 session LRU (count dimension) + P2 Admission (memory dimension): when count is over limit or under swap
+    /// pressure, the least recently used sessions first have their KV released by the canonical `clear()`
+    /// (outside the lock), then their buffers are reclaimed. The memory dimension pushes the sum of warm session
+    /// KV tokens back under warmTokenBudget — parallel sessions pushing prefill into the swap ramp is a direct
+    /// multiplier for the “rebuild × timeout” loop. A swap read of nil (unknown) does not trigger the memory dimension:
+    /// unknown must not masquerade as pressure.
     @discardableResult
     private func evictSessionsIfNeeded(keeping currentKey: String) async -> SessionEvictionReport {
-        // 锁内只做快照；token 统计锁外执行。快照与移除之间字典可能被
-        // deleteSessionBranch（不走 gate）/loadSessionCache 变更，故最终
-        // 移除在锁内做身份确认（见下方原子移除段）。
+        // Only snapshots are taken inside the lock; token counting runs outside the lock. Between the snapshot
+        // and removal, the dictionary may be mutated by deleteSessionBranch (which does not go through the gate)
+        // or loadSessionCache, so final removals perform identity confirmation under the lock
+        // (see the atomic removal section below).
         let snapshot: [(key: String, session: ChatSession, inFlight: Bool, protected: Bool)] = state.withLock { state in
-            // 活跃保护见 SessionEvictionSelection.activeProtectedKey：超限
-            // 先驱其余空闲会话，驱无可驱软容忍，不自残。
+            // Active protection: see SessionEvictionSelection.activeProtectedKey. When over limit, first evict other
+            // idle sessions; soft-tolerate when there is nothing else to evict, never self-evict.
             let activeKey = SessionEvictionSelection.activeProtectedKey(
                 state.sessions.map { (key: $0.key, lastActivity: $0.value.lastActivity) },
                 keeping: currentKey)
@@ -3746,7 +3827,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         var warmTokens = currentTokens + lru.reduce(0) { $0 + $1.tokens }
 
         var victims: [(key: String, session: ChatSession, tokens: Int)] = []
-        // 数量维度（P1 原语义）：总数超 sessionLimit 的溢出部分。
+        // Count dimension (P1 original semantics): the overflow beyond sessionLimit.
         var overflow = max(0, totalCount - RuntimeTuning.sessionLimit)
         while overflow > 0,
               let candidate = SessionEvictionSelection.takeNextUnprotected(
@@ -3755,7 +3836,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             warmTokens -= candidate.tokens
             victims.append((candidate.key, candidate.session, candidate.tokens))
         }
-        // 内存维度（P2 新增）：swap 压力下把暖 token 总和压回预算。
+        // Memory dimension (P2): under swap pressure, push the sum of warm tokens back under the budget.
         if swapPressure {
             while warmTokens > RuntimeTuning.warmTokenBudget,
                   let candidate = SessionEvictionSelection.takeNextUnprotected(
@@ -3763,8 +3844,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 warmTokens -= candidate.tokens
                 victims.append((candidate.key, candidate.session, candidate.tokens))
             }
-            // 软容忍留痕：保护会话在池、预算仍超——这是设计行为（首算
-            // 不驱逐），不是驱逐失败。容量杠杆归 KV 量化（P3），不调预算。
+            // Soft-tolerance trace: protected session remains in pool while budget is still exceeded — this is by design
+            // (first-pass calculation does not evict), not an eviction failure. Capacity leverage belongs to KV quantization
+            // (P3); do not adjust the budget.
             if warmTokens > RuntimeTuning.warmTokenBudget,
                let active = lru.first(where: { $0.protected }) {
                 traceLogger.trace(
@@ -3775,12 +3857,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 )
             }
         }
-        // #90 B 驻留字节维度（不受 swap 门控）：跨请求采纳把活会话复用变成
-        // 常态后，暖会话必须有物理上界。上限 = 模型几何 × 既有两条预算
-        // （sessionLimit 份固定状态 + warmTokenBudget token），不引入新常数。
-        // 选择在途隔离 + LRU 由 ResidencyGovernor 判定（测试层已证伪）；
-        // 本轮分片由 keeping 保护，不在 residents 输入里。
-        // residency 为 nil（读不到几何）时整个维度不启用：未知不冒充压力。
+        // Residency byte dimension, not gated by swap: when cross-request adoption makes live session reuse
+        // the norm, warm sessions must have a physical upper bound. Bound = model geometry × the two existing budgets
+        // (sessionLimit copies of fixed state + warmTokenBudget tokens), introducing no new constant. Selection of
+        // in-flight isolation + LRU is determined by ResidencyGovernor (proven in tests); the current shard is protected
+        // by keeping and not included in the residents input. When residency is nil (geometry unavailable),
+        // the entire dimension is disabled: unknown must not masquerade as pressure.
         var warmBytes = 0
         var ceilingBytes = 0
         var residencyFired = false
@@ -3835,10 +3917,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         report.warmTokens = warmTokens
         report.warmBytes = warmBytes
         report.byteBudget = ceilingBytes
-        // #90 B 驻留曲线：逐轮一行纯遥测（零行为）。账本口径 = 几何估算字节，
-        // 物理足迹不在这里（[MEM] 行与测试侧 footprint 采样）——预算估算精确
-        // 不等于 RSS/MLX 实际内存被同等字节数硬限。几何不可解析时记 -1
-        // （NOT_INSTRUMENTED），不拿 0 冒充计量。
+        // Residency curve: one line of pure telemetry per round, with no behaviour change. The metric is
+        // geometry-estimated bytes; physical footprint lives elsewhere ([MEM] line and test-side footprint sampling) —
+        // budget estimation precision does not imply an RSS/MLX hard limit at the same byte count. When geometry
+        // cannot be parsed, record -1 (NOT_INSTRUMENTED); do not pass 0 as a fake metric.
         traceLogger.traceVerbose(
             "[MLX] residencyLedger sessions=\(report.warmSessions)"
                 + " warmTokens=\(report.warmTokens)"
@@ -3854,11 +3936,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             return report
         }
 
-        // 原子移除：锁内逐个身份确认（?.session === victim.session）后从池中
-        // 移除，只有成功移除的才允许进入 clear() 阶段。快照到移除之间字典可能
-        // 被 deleteSessionBranch/loadSessionCache 变更——只 clear 不移除会让
-        // 已清空 KV 的 session 留池被复用，且数量维度每请求重复选中同一批
-        // victim 形成清除抖动（21f04de 回归，2026-09-18 修正）。
+        // Atomic removal: under the lock, confirm identity for each entry (?.session === victim.session) before
+        // removing from the pool; only successfully removed entries are allowed to proceed to the clear() phase.
+        // Between the snapshot and removal, the dictionary may be mutated by deleteSessionBranch or loadSessionCache —
+        // clearing without removal would leave a session with emptied KV in the pool for reuse, and the count dimension
+        // would repeatedly select the same victims on every request, causing clear-thrashing.
         var removed: [(key: String, session: ChatSession, tokens: Int)] = []
         var skippedReplaced = 0
         var skippedInFlight = 0
@@ -3924,14 +4006,15 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         report.evicted = removed.count
         report.evictedTokens = freedTokens
         report.warmSessions = state.withLock { $0.sessions.count }
-        // token 总和为治理估算：身份确认失败（已被替换）的会话不再计入，
-        // 其替身的 token 未进快照，严格上限语义不成立（审核边界 三.2）。
+        // Token sum is a governance estimate, not a bound: sessions that fail
+        // identity confirmation (already replaced) are not counted, and their
+        // replacements' tokens were not in the snapshot.
         // warmTokens already subtracts every planned victim. Add back only same-object
         // victims retained because a request claimed them after the snapshot; do not
         // subtract actually freed tokens a second time.
         report.warmTokens = warmTokens + skippedInFlightTokens
         if let residency {
-            // 身份确认失败的 victim 仍在池中，其字节要加回驻留总和。
+            // Victims that failed identity confirmation remain in the pool; their bytes must be added back to the residency total.
             let removedKeys = Set(removed.map { $0.key })
             let stillResident = victims
                 .filter { !removedKeys.contains($0.key) }
@@ -3967,14 +4050,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return report
     }
 
-    /// 会话官方账本 token 数；无会话或读取失败记 0——预算是治理估算，
-    /// 不因单次读失败放弃整轮驱逐。
+    /// Canonical session ledger token count; when there is no session or the read fails, record 0 — the budget
+    /// is a governance estimate; do not abandon an entire eviction round due to a single read failure.
     private func sessionTokens(_ session: ChatSession?) async -> Int {
         guard let session else { return 0 }
         return await session.cacheProgress()?.main ?? 0
     }
 
-    /// P1 Unified Memory 遥测：MLX 计数器 + footprint + swap。
+    /// P1 Unified Memory telemetry: MLX counters + footprint + swap.
     private nonisolated func logMemory(_ phase: String) {
         let active = max(0, Memory.activeMemory)
         let cache = max(0, Memory.cacheMemory)
@@ -3993,16 +4076,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     }
 
 
-    // MARK: - 入站转录工具回声归一化（2026-10-15）
+    // MARK: - Inbound Transcription Tool Echo Normalization
 
-    /// 入站转录工具回声归一化结果：只计数，内容不进 trace。
+    /// Inbound transcript tool echo normalization result: count only; content is not logged in trace.
     struct ToolEchoNormalization: Sendable {
-        /// 输出转录（未变化时与原数组同引用）。
+        /// Output transcript; shares reference with the original array when unchanged.
         let messages: [JSONValue]
-        /// split 形态（文本位 + 连续调用位）被账本权威形态吸收的对数。
+        /// Count of split-form (text position + consecutive call positions) absorbed into ledger canonical form.
         let mergedPairs: Int
-        /// 同位 tool_calls 被账本权威形态替换的条数
-        /// （参数再序列化 / 字符串↔对象差异）。
+        /// Count of same-position tool_calls replaced by ledger canonical form
+        /// (parameter reserialization, string↔object differences).
         let replacedCalls: Int
 
         var changed: Bool {
@@ -4010,21 +4093,20 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    /// 把入站转录的 assistant 工具轮回传对齐到账本权威形态。
+    /// Align inbound transcript assistant tool-turn echo to the ledger canonical form.
     ///
-    /// 实证根因（2026-10-15 16:44/16:55/16:58 三轮 fork-no-rewind 全量
-    /// 重渲）：上一轮生成的工具调用以 merged 形态（文本+调用同消息）入
-    /// 账本，客户端回传是 split 形态（文本位+调用位）或参数再序列化
-    /// 形态——形态差使 dropFirst 的 delta 边界错位，客户端形态的调用
-    /// 消息混入 delta，引擎被迫对整个 arguments 区重渲染对账（实测
-    /// 12.3KB→3132 tok / 4.9KB→1312 tok 分叉，132s/218s 全量重渲，
-    /// cacheHitTokens=0）。归一化把回传位改写为账本消息，delta 回到
-    /// 纯新增消息，已生成区零重渲染。
+    /// The ledger stores tool calls in merged form (text + calls in one message).
+    /// Inbound echoes may arrive in split form (text position + call positions) or with
+    /// reserialized parameters, causing delta boundary misalignment under dropFirst.
+    /// Misaligned deltas force full re-render of the arguments region, yielding zero
+    /// cache hits. Normalization rewrites echo positions to ledger messages, so the
+    /// delta contains only new messages and the cached region needs no re-render.
     ///
-    /// 守门：角色/内容/id 集合任一不一致即停，保留已归一化前缀、
-    /// 其余原样返回（内容不同是真分叉，照旧走全量渲染语义）；文本
-    /// 内容零变化，只对齐 tool_calls 形态。账本是会话实际喂入/生成
-    /// 内容的镜像（commit 不变式），改写不引入外来内容。
+    /// Gate: stop on any mismatch in role/content/id set; keep the normalized prefix,
+    /// return the rest as-is. A content difference is a true fork, using full-render
+    /// semantics. Text content never changes; only tool_calls form is aligned.
+    /// The ledger mirrors the actual session content (commit invariant); rewriting
+    /// introduces no external content.
     static nonisolated func normalizeToolEcho(
         _ messages: [JSONValue],
         against ledger: [JSONValue]
@@ -4056,8 +4138,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     ledgerContent == incomingContent,
                     incomingCalls.isEmpty
                 else { break }
-                // tool 位还须 call id 一致：并行工具可产生同内容不同 id
-                // 的结果，只比内容会让游标错位到错误对应关系上。
+                // Tool position also requires matching call id: parallel tools can produce
+                // identical content with different ids; comparing content alone would misalign
+                // the cursor to the wrong correspondence.
                 if ledgerMessage["role"]?.string?.lowercased() == "tool" {
                     guard
                         ledgerMessage["tool_call_id"]?.string
@@ -4071,8 +4154,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
             let ledgerIDs = toolCallIDs(ledgerCalls)
 
-            // 同位形态：同文本、同 id 集 → 整消息替换为账本权威形态
-            // （覆盖参数再序列化、转义、字符串↔对象表示差）。
+            // Same-position form: same text and id set → replace the entire message with
+            // ledger canonical form (covers parameter reserialization, escaping, and
+            // string↔object representation differences).
             if !incomingCalls.isEmpty {
                 guard
                     ledgerContent == incomingContent,
@@ -4087,8 +4171,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 continue
             }
 
-            // split 形态：本位为文本（可为空），其后跟随连续调用位。
-            // 吸收位的 id 并集须与账本精确一致；缺失/多余/未知 id 都停。
+            // Split form: current position is text (may be empty), followed by consecutive
+            // call positions. The union of absorbed position ids must exactly match the
+            // ledger; missing, extra, or unknown ids cause a stop.
             guard ledgerContent == incomingContent else { break }
             var absorbed = 0
             var absorbedIDs: [String] = []
@@ -4205,11 +4290,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return true
     }
 
-    /// 助手消息的工具字段回传缺失：runtime 存储侧带工具调用，客户端回传
-    /// 同文本但剥离了 tool_calls（2026-09-14 实测某 LC 客户端每工具轮必现，
-    /// 旧逻辑因此每轮全量冷预填）。被复用 session 的内部会话保存着权威的
-    /// 工具调用记录——客户端对历史消息的回传从不进入渲染——续接该会话
-    /// 才是正确语义。内容不同仍是真分叉，不容错。
+    /// Assistant messages echoed by the client may lack tool_calls even though the
+    /// runtime stored them. The internal session being resumed holds the authoritative
+    /// tool call record – the client's historical echo is never used for rendering.
+    /// Aligning to the session's record preserves correct semantics.
+    /// Content differences remain true forks; no tolerance.
     private static nonisolated func isAssistantToolEchoLoss(
         _ stored: Chat.Message,
         _ incoming: Chat.Message
@@ -4228,7 +4313,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// This is diagnostics only, so it must apply exactly the tolerance the gate
     /// applies: a tool-echo loss is skipped here too. Reporting it as the
     /// mismatch made `prefixDiff` blame a shape that never caused a miss
-    /// (measured 2026-10-26: 15 tolerated echo losses alongside real misses).
+    /// Echo losses are tolerated within this bound.
     private static nonisolated func firstPrefixMismatch(
         _ prefix: [Chat.Message],
         of full: [Chat.Message]
@@ -4289,22 +4374,22 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return KVCacheConfiguration(
             capacity: capacity,
             strategy: strategy,
-            // 混合注意力模型（如 qwen3_5_moe 的 Mamba 层）不支持量化策略，
-            // allowPartial 让受支持的注意力层生效、其余层保持原样，模型仍可用。
+            // Mixed-attention models (e.g., qwen3_5_moe Mamba layers) do not support
+            // quantization strategies; allowPartial lets supported attention layers apply
+            // the strategy while others stay unchanged, keeping the model usable.
             compatibility: .allowPartial)
     }
 
-    /// 把 assistant 回复转成客户端回显形态的 JSON 消息（与 makeChatMessages 互逆），
-    /// 用于 transcript sidecar 的持久化与恢复。
+    /// Convert an assistant reply to the client echo form JSON message (inverse of
+    /// makeChatMessages), for transcript sidecar persistence and restoration.
     static nonisolated func assistantToJSON(
         content: String,
         toolCalls: [ToolCall]
     ) -> JSONValue {
-        // 实验 A（null-equivalence，BETA4-PROD-FINDINGS-1）：空 content 写
-        // .null 而非 .string("")——客户端回显形态是 content:null，渲染对账
-        // 两侧必须同形，否则条件恢复在每个工具轮必然 checkpointStale
-        // （beta.4 生产日志实证，历史固有自 757082c）。渲染路径零变化：
-        // makeChatMessages 的 messageText 对 .null 读出 ""。
+        // Empty content is written as .null, not .string(""), to match the client echo
+        // form. Rendering comparison requires identical forms; otherwise conditional
+        // recovery will always trigger checkpoint staleness on every tool turn.
+        // The rendering path (makeChatMessages) reads .null as empty string, zero impact.
         var object: [String: JSONValue] = [
             "role": .string("assistant"),
             "content": content.isEmpty ? .null : .string(content)
@@ -4332,7 +4417,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return .object(object)
     }
 
-    /// storageKey 含 `/`，作为文件名前先扁平化。
+    /// storageKey may contain `/`; flatten before using as a filename.
     static nonisolated func cacheFileName(for storageKey: String) -> String {
         storageKey.replacingOccurrences(of: "/", with: "_")
     }
@@ -4357,10 +4442,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             && ((lhs.tool != nil) == (rhs.tool != nil))
     }
 
-    /// prefixMismatch 的内容级 diff（纯诊断，2026-09-17 index=13/46 家族）：
-    /// 回答「同一语义不同表示 vs 真历史分叉」——两侧 role/toolFlag、内容长度、
-    /// 字符级公共前缀长度、首个分叉点两侧摘录、内容指纹。只写 trace，
-    /// 不参与任何行为判定；token 级 LCP 待接入 tokenizer 后作为后续档位。
+    /// prefixMismatch content-level diff (diagnostic only): answers "same semantic,
+    /// different representation vs. true fork" by comparing role/toolFlag, content
+    /// length, common prefix length, first divergence excerpts, and content fingerprint.
+    /// Writes trace only; does not affect any behavior decision.
+    /// Token-level LCP is a future tier after tokenizer integration.
     private static nonisolated func prefixDiffLine(
         index: Int,
         stored: Chat.Message,
@@ -4382,18 +4468,20 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     }
 }
 
-/// KV cache 快照的 transcript sidecar 元数据。
-/// cache 文件本身由官方 `saveCache` 定义；本结构只记录 SimiGo 恢复 delta 契约
-/// 所需的会话连续性元数据（消息级 transcript），不是 token ledger。
+/// Transcript sidecar metadata for a KV cache snapshot.
+/// The cache file itself is defined by the official `saveCache`; this structure records
+/// only the session continuity metadata (message-level transcript) required by SimiGo's
+/// restore delta contract, not a token ledger.
 nonisolated public struct SessionCacheMetadata: Codable, Sendable {
     public var storageKey: String
     public var modelId: String
     public var savedAt: Date
     public var history: [JSONValue]
-    /// 保存时会话的 KV 配置指纹（2026-09-18 Phase B 补齐）：恢复会话必须
-    /// 携带指纹，否则下一轮复用检查 nil ≠ 当前指纹 → reuseMiss → 全量重建，
-    /// roll-forward 连续收益被清零。可选 + decodeIfPresent：旧格式文件
-    /// （无此键）解码为 nil，向后兼容。
+    /// KV config fingerprint of the session at save time. Restoring a session must
+    /// carry the fingerprint; without it, the reuse check sees nil ≠ current fingerprint
+    /// → reuseMiss → full rebuild, wiping out roll-forward gains.
+    /// Optional + decodeIfPresent: old-format files missing this key decode to nil,
+    /// maintaining backward compatibility.
     public var kvFingerprint: String?
     /// Checkpoint generation identity. It is generated for each successful
     /// save and copied with the checkpoint during fork.
@@ -4444,7 +4532,7 @@ nonisolated public struct BranchForkPoint: Codable, Sendable, Equatable {
 /// MLX reports errors through a process-wide handler whose default body is
 /// `fatalError`. Every path that evaluates MLX work runs inside this scope, so
 /// a device or kernel fault surfaces as a Swift error the turn can fail on
-/// instead of terminating the app (measured 2026-11-09: a Metal library that
+/// instead of terminating the app: a Metal library that
 /// failed to build killed the process mid-prefill and the client saw no error
 /// at all).
 ///

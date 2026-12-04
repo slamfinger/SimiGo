@@ -9,14 +9,12 @@ import Synchronization
 /// therefore passes the same ES/IS, answer-reuse and admission path as an
 /// in-process MLX turn instead of reaching the engine directly.
 final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
-    /// MONITOR ONLY (Issue #15 R2-B, owner ruling 2026-11-08): classifies
-    /// /slots samples into structured progress states — progressing /
-    /// observing_no_progress / candidate_stall / baseline_reset / unobservable
-    /// / phase_transition_or_unknown. It never restarts, never terminates a
-    /// task and never touches the busy-protection policy; a candidate stall
-    /// is labelled evidence only, and the window is a label threshold
-    /// (default 30s, deliberately wider than R1's observed normal maximum of
-    /// 4.04s), not a production restart threshold.
+    /// MONITOR ONLY: classifies /slots samples into structured progress states —
+    /// progressing / observing_no_progress / candidate_stall / baseline_reset /
+    /// unobservable / phase_transition_or_unknown. It never restarts, never
+    /// terminates a task and never touches the busy-protection policy; a
+    /// candidate stall is labelled evidence only, and the window is a label
+    /// threshold (default 30s), not a production restart threshold.
     let progressMonitor = SlotProgressMonitor.productionDefault()
 
     private struct State: @unchecked Sendable {
@@ -113,15 +111,14 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     bindHost: node.bindHost,
                     bonjourEnabled: node.bonjourEnabled,
                     generateHandler: { requestId, _, _, _, messages, tools, requestConfig, onChunk, onToolCall, onReasoning in
-                        // P0-3 对齐（2026-11-06）：GGUF 此前从不置 RUNNING，
-                        // 于是每个跑满引擎的成功请求都以 `finish(from: QUEUED)`
-                        // 收尾（2026-10-30 实测 FORCE_RELEASED 32 次），
-                        // 在途标记缺失、真实占用与 LC 状态不一致。
-                        // MLX 在拿到 generation gate 后置位；GGUF 在这里拿到的是
-                        // 已 admission 的同一窗口，语义相同。转换失败不影响生成：
-                        // 已被取消的请求由 client.cancel 收口，重复调用则忽略。
-                        // 同 NativeMLX：本地只有一个槽，客户端写死的本地名
-                        // 不决定装哪个权重——那是 SimiGo 的选择。
+                        // GGUF must mark RUNNING here, or a saturating request ends
+                        // with `finish(from: QUEUED)`: no in-flight marker, and real
+                        // occupancy disagrees with LC state. MLX sets it after the
+                        // generation gate; GGUF holds the same admitted window, so
+                        // the semantics match. A failed conversion does not block
+                        // generation: client.cancel closes a cancelled request, and
+                        // repeat calls are ignored. NativeMLX: one local slot; a
+                        // hard-coded local name does not pick weights — SimiGo does.
                         if let requestedModelID = requestConfig.requestedModelID,
                            cloudRoutes.contains(modelID: requestedModelID) {
                             return try await cloudRoutes.generate(
@@ -200,9 +197,10 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     // runtime's model snapshot and drives the product's single
                     // native consumption transaction. It never touches a KV
                     // artifact, so exporting no prefix representation does not
-                    // disable it. Leaving this nil used to answer a legitimate
-                    // opt-in with `.consumptionAuthorityUnavailable` — a wiring
-                    // gap that read from the outside like a backend property.
+                    // disable it. It must not be left nil: nil answers a
+                    // legitimate opt-in with `.consumptionAuthorityUnavailable`,
+                    // a wiring gap that reads from the outside like a backend
+                    // property.
                     settlementConsumption: makeSettlementConsumptionHandler(
                         modelPath: info.path),
                     // llama-server keeps the prefix cells internally and this

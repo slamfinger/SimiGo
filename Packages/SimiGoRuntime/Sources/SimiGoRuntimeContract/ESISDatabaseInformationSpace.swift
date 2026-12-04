@@ -7,7 +7,7 @@ import SQLite3
 /// ESISDatabase.swift to keep the carrier file navigable. Pure file move;
 /// no logic changes.
 extension ESISDatabase: ISRenderingSnapshotStore {
-    // MARK: - 对话落库（Information Space：会话即信息）
+    // MARK: - Conversation Persistence (Information Space: a conversation is information)
 
     /// Semantic standing of a chat turn. `ordinary` is the user's conversation;
     /// `internalOperation` is client bookkeeping (rollout analysis, title
@@ -18,13 +18,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         case ordinary
         case internalOperation = "internal"
 
-        /// 记账类请求问的是「这段文本说了什么」，不是「空间里有什么」，所以
-        /// 不装配上下文（不检索、不注入、不结算、不记轮次），直接按它带来的
-        /// 文本作答。
+        /// Bookkeeping requests ask what this text says, not what the space holds, so
+        /// context is not assembled (no retrieval, injection, settlement, or turn
+        /// recording); the supplied text is answered directly.
         ///
-        /// 只有 HTTP 会话路径看这个属性。同名的 standing 出现在导入路径上时
-        /// （`ExternalTurnSink`、`MultiFormatCollection`）只表示审计存档，那些
-        /// 行是直写库的，本来就不经过上下文装配——两处不要互相推断。
+        /// Only the HTTP chat path reads this property. Import paths
+        /// (`ExternalTurnSink`, `MultiFormatCollection`) use same-named standing only
+        /// for audit archive and write straight to the DB, bypassing context assembly.
         public var skipsContextAssembly: Bool { self == .internalOperation }
     }
 
@@ -284,9 +284,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// "this request is still in flight" for the rest of the database's life.
     /// Ordinary retries always create their own row and cannot adopt this one.
     /// Every row written before this process started therefore belongs to a
-    /// request that has already ended; the
-    /// outcome is unknown, so it is not promoted (never `committed`) and not
-    /// attributed to a cause it did not have (`failed`/`cancelled`/`detached`).
+    /// request that has already ended; the outcome is unknown, so it is not
+    /// promoted (never `committed`) and not attributed to a cause it did not have
+    /// (`failed`/`cancelled`/`detached`).
     ///
     /// Bounded to rows strictly older than `launchedAt`, so calling this from a
     /// launch path cannot touch a turn this process is serving. Idempotent.
@@ -357,10 +357,10 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return rowID
     }
 
-    // MARK: - Turn digests（每轮问了什么、答出什么，供以后直接读）
+    // MARK: - Turn Digests (what each turn asked and answered, readable later)
 
-    /// 一轮会话的精编结果。正文不在这里：问题与回答在 `is_objects` 里，
-    /// 经 `chat_messages.content_object_id` 取回。
+    /// Distilled result of one conversation turn. The body is not here: question and
+    /// answer live in `is_objects`, fetched via `chat_messages.content_object_id`.
     public struct TurnDigestRecord: Equatable, Sendable {
         public let sessionID: String
         public let turnIndex: Int
@@ -369,17 +369,17 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public let digest: String
         public let keywords: [String]
         public let model: String?
-        /// `model`（模型档）或 `mechanical`（机械档）。旧行为 NULL。
+        /// `model` (model tier) or `mechanical` (mechanical tier); NULL when unset.
         public let lane: String?
-        /// 这一轮回答的模型 id（云端是模型名，本地是 `org/name`）。旧行为 NULL。
+        /// Model id that answered (cloud model name, `org/name` local); NULL when unset
         public let sourceRoute: String?
         public let createdAt: String
     }
 
-    /// 写一轮摘要，同时把关键字拆进 `keywords` / `turn_keywords`。
+    /// Writes a turn digest and splits its keywords into `keywords` / `turn_keywords`.
     ///
-    /// 同一轮重复写是覆盖，不是新增：摘要是派生内容（模型再跑一次结果不同），
-    /// 只留一行最新那次，才核得上 `chat_turn_ledger` 的轮号账。
+    /// Rewriting the same turn overwrites rather than inserts: a digest is derived and
+    /// rerunning the model can differ, so one latest row matches `chat_turn_ledger`.
     /// Persist source fingerprints for newly-written turn digests. This
     /// idempotent DDL is independent of numbered migrations so this PR remains
     /// migration-order independent from the concurrent MCP identity change.
@@ -427,8 +427,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
 
         try ensureTurnDigestSourceSchema()
 
-        // 建表放在事务外：DDL 回滚了却记着「已建好」，这个连接后面每次
-        // 查房间表都会撞「no such table」。已在连接上建过时这一步是空的。
+        // Table creation runs outside the transaction: a rolled-back DDL that is still
+        // remembered as "created" makes every later room-table query on this connection
+        // hit "no such table". This step is a no-op once the connection has created it.
         if requestSpaceAssignment { try ensureRoomSchema() }
 
         let stored: TurnDigestRecord = try transactionResult {
@@ -493,21 +494,22 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 }
             }
             if requestSpaceAssignment {
-                // 待判归属与摘要同生共死（#187）：摘要落了、归属没落是常态
-                // （撞锁），但「摘要落了、连待办都没有」不该存在——那条路
-                // 上没人会再来判这一轮。
+                // Pending disposition and digest must coexist: a digest without a
+                // disposition is normal under lock contention, but a digest with no
+                // pending item must not exist; no later path will judge that turn.
                 try markSpaceAssignmentPending(
                     sessionID: sessionID, turnIndex: turnIndex, now: createdAt)
             }
-            // 返回落盘的那一行，而不是入参：覆盖写之后调用方看到的应当
-            // 就是库里现在的内容。
+            // Return persisted row, not the input: after an overwrite the caller must
+            // see what the database now holds.
             guard let stored = try turnDigest(sessionID: sessionID, turnIndex: turnIndex)
             else { throw DatabaseError.sql("recordTurnDigest: row missing after write") }
             return stored
         }
-        // 轮摘要落库就是「有消息」这件事的节流点：动态交接跟着刷新一次，
-        // 但自带时间闸（默认五分钟一版），不会一轮刷两遍。刷新失败不许影响
-        // 摘要本身——那是派生物，派生失败是小事，丢一轮摘要是大事。
+        // Persisting a turn digest is the throttle point for "a message exists": the
+        // dynamic handoff refreshes once behind its own time gate (default one version
+        // per five minutes); it does not refresh twice per turn. Refresh failure must
+        // not affect the digest itself; it is derived, and losing a digest is worse.
         if let scope = Self.clientScope(ofSession: sessionID) {
             // Local Agent sessions converge on owner; MCP sessions remain
             // isolated by the digest of their persisted bearer capability.
@@ -592,13 +594,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 一轮的词表落盘：先摘旧关联，再把词写进 `keywords` 并挂回这一轮。
-    /// 词只增不删——`turn_keywords` 对 `keywords` 是级联删除，删词会牵连别的轮。
+    /// Persist turn keywords: detach old links, write `keywords`, and link them back.
+    /// Words are add-only; a delete cascades to `turn_keywords` and affects other turns
     private func storeKeywordTerms(
         _ terms: [String], sessionID: String, turnIndex: Int, now: String
     ) throws {
-        // 这一轮的词换过一次，旧关联就得摘掉：否则改过摘要之后，旧词
-        // 还能把这一轮捞出来。
+        // If a turn's words changed, old associations must be removed: otherwise an
+        // edited digest can still be retrieved by its previous words.
         try execBinding("""
         DELETE FROM turn_keywords WHERE session_id=? AND turn_index=?;
         """) { stmt in
@@ -633,10 +635,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 只换关键词：`digest`、`model`、`created_at` 一个字都不动。
+    /// Replaces keywords only: `digest`, `model`, and `created_at` stay untouched.
     ///
-    /// 为什么不复用 `recordTurnDigest`：那是整轮覆盖，换一套词会把「谁写的、
-    /// 什么时候写的」一并抹掉，事后分不清这批词是原摘要作者给的还是后来补的。
+    /// Does not reuse `recordTurnDigest`: that overwrites the whole turn and would
+    /// also erase who wrote the digest and when, leaving no way to tell whether the
+    /// words came from the original author or a later revision.
     @discardableResult
     public func replaceTurnKeywords(
         sessionID: String, turnIndex: Int, keywords: [String],
@@ -667,7 +670,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 已经有摘要、但词不够的轮次，只带「修词」要的东西。
+    /// Turns that already have a digest but too few words; carries only what the
+    /// word-repair action needs.
     public struct DigestTurnText: Sendable {
         public let sessionID: String
         public let turnIndex: Int
@@ -676,11 +680,14 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public let answer: String
     }
 
-    /// 词不够的轮次。`minimum` 是「一行少于几个词就该补」，与缺摘要那本账
-    /// 无关——缺摘要由 `undigestedTurns()` 报。
+    /// Turns with too few words. `minimum` is the threshold below which a line needs
+    /// repair; it is independent of the missing-digest ledger, which
+    /// `undigestedTurns()` reports.
     ///
-    /// 计数版给状态刷新用。判定必须与挑选版同一口径（含「正文为空就不算」），
-    /// 否则按钮上的数字会和真正要修的轮数对不上——所以直接复用挑选版。
+    /// Counting variant for status refresh. Its criteria must match the selection
+    /// variant exactly, including ignoring empty bodies, or the button count will
+    /// disagree with the number of turns actually needing repair; it therefore
+    /// reuses the selection variant.
     public func turnsWithThinKeywordsCount(minimum: Int = 5) throws -> Int {
         try turnsWithThinKeywords(minimum: minimum).count
     }
@@ -756,13 +763,14 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return turnDigestRecord(stmt)
     }
 
-    /// 这一轮回答的模型 id。会话行的 `model` 存的就是请求选中的模型 id，归属
-    /// 照抄它，不再合成 `cloud:` / `local:` 前缀（owner 2026-12-02）：云端就是
-    /// 大模型名，本地就是 HF 的 `org/name`，带不带 `/` 本身已经说明走的哪条路由
-    /// （判据见 `ModelRouteID`）。合成前缀的旧写法已在错误归属——库里躺着
-    /// `local:gpt-6-luna`、`local:local` 这类行，路由标签反而比模型 id 更不可信。
-    /// 旧行残留的 `cloud:` 前缀在这里剥掉，让新旧行落在同一种写法上可比对。
-    /// 旧库或外部轮次没记模型就返回 nil：补不出来的事不冒充。
+    /// Model id that answered this turn. The session row's `model` holds the
+    /// request's selected model id; ownership copies it verbatim and never
+    /// synthesizes a `cloud:` / `local:` prefix: cloud is the model name and local
+    /// is HF's `org/name`, so the presence of `/` already identifies the route
+    /// (see `ModelRouteID`). A synthesized prefix would misattribute rows, since
+    /// the route tag is less trustworthy than the model id. A residual `cloud:`
+    /// prefix is stripped here so every row compares in one form. Returns nil when
+    /// no model is recorded: an absent fact is not invented.
     public func turnDigestSourceRoute(
         sessionID: String, turnIndex: Int
     ) throws -> String? {
@@ -820,8 +828,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return filled
     }
 
-    /// 最近的摘要，`sessionID` 传 nil 就是全库。按写入时间倒序：检索要的是
-    /// 最新那一版说法。
+    /// Most recent digest; a nil `sessionID` means the whole database. Ordered by
+    /// write time descending: retrieval wants the latest version of the account.
     public func recentTurnDigests(sessionID: String? = nil, limit: Int = 50)
         throws -> [TurnDigestRecord]
     {
@@ -840,9 +848,10 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return rows
     }
 
-    /// 轮号有、摘要没有的轮次。和菜单栏的轮号缺口是同一份账：一处漏写，
-    /// 另一处就能看见。
-    /// 补一轮摘要要的全部东西：轮号、那两行消息的 id、问题与回答的正文。
+    /// Turns that have a turn number but no digest. Same ledger as the menu bar's
+    /// turn-number gap: a missing write shows up in both places. Carries everything
+    /// needed to backfill one digest: the turn number, the ids of the two message
+    /// rows, and the question and answer bodies.
     public struct UndigestedTurn: Sendable {
         public let sessionID: String
         public let turnIndex: Int
@@ -891,8 +900,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                AND m.role='assistant')
         """
 
-    /// 全库口径的「来源完整、轮号有、摘要没有」。补摘要按这个跑。
-    /// `carrierReport().turnsWithoutDigest` 是否归零。
+    /// Database-wide scope for source complete, turn number present, digest absent.
+    /// Digest backfill runs against this. Confirms
+    /// `carrierReport().turnsWithoutDigest` reaches zero.
     public func undigestedTurns() throws -> [UndigestedTurn] {
         let stmt = try prepare("""
         SELECT l.session_id, l.turn_index,
@@ -956,12 +966,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return rows
     }
 
-    /// 身份锚定门的问句哈希账：轮号 → 问题正文 SHA-256。正文取 settle 时
-    /// 落库的同一份 canonical 文本（chat_messages ⋈ is_objects，用户行唯一
-    /// 且对象可读——与补摘要同一判据），哈希与 TurnDigestScheduler 的
-    /// sourceSHA256 同口径。来源不完整的轮不出现在账上：锚不到就不替换，
-    /// fail-closed。渲染门用它把 ledger 轮锚到真实用户消息，客户端噪声
-    /// 注入不再按位置虚增轮数（2026-11-23 复核：21 轮零放行的根因）。
+    /// Question-hash ledger for the identity-anchor gate: turn number → SHA-256
+    /// of the question body. The body is the canonical text settled into storage
+    /// (chat_messages ⋈ is_objects, unique user row and readable object — the
+    /// same criteria as digest backfill), hashed like TurnDigestScheduler's
+    /// sourceSHA256. Turns with incomplete sources stay off the ledger: an
+    /// unanchored turn is never replaced (fail-closed). The render gate anchors
+    /// ledger turns to real user messages so client noise cannot inflate counts.
     /// Per-turn question AND answer content hashes for the substitution gate's
     /// identity anchoring. The answer hash lets the gate fold consecutive
     /// ledger turns that are provably the SAME round (identical question and
@@ -1008,22 +1019,25 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return hashes
     }
 
-    /// 「缺什么」的五个数。它是**动作的入口**，不是报表：每个数都对应一次补录，
-    /// 补完归零；没有对应动作的数（对象数、未寻址、损坏数）不放这里——那些要
-    /// 看就去问代理，摆在按钮旁边只会让人以为按钮干完了这件事。
+    /// The five 'what is missing' counts. This is an **action entry point**, not a
+    /// report: each count maps to one backfill and returns to zero once it completes.
+    /// Counts with no matching action (object count, unaddressed, corrupt) do not
+    /// belong here; query the agent for those, since placing them beside the button
+    /// implies the button handles them.
     public struct TurnGapCounts: Equatable, Sendable {
-        /// 采集桥导进来了，但一行轮次账都没有的会话数。
+        /// Sessions imported through the capture bridge that have no turn-ledger rows.
         public let ledgerSessions: Int
-        /// 来源完整（问题与回答均唯一且对象可读）、账上有而摘要没有的轮数。
+        /// Turns with complete sources (unique question and answer, both objects
+        /// readable) that are on the ledger but have no digest.
         public let digests: Int
-        /// 有摘要、词不够的轮数。
+        /// Turns that have a digest but too few words.
         public let keywords: Int
-        /// 账上有、来源时间为空的轮数。
+        /// Turns on the ledger with an empty source timestamp.
         public let times: Int
-        /// 有摘要、但没有任何房间归属的轮数。归属完整性是独立缺口：增量
-        /// `assignTurnSpace` 撞锁失败时摘要已经落库，四项都看不到这次失败
-        /// （#188）。口径排除「既无摘要也无归属」的轮次——那种轮次该由
-        /// `digests` 说话。
+        /// Turns with a digest but no room attribution. Attribution completeness is a
+        /// separate gap: an incremental `assignTurnSpace` lock failure leaves the
+        /// digest stored, and the four metrics cannot see it. Turns with neither
+        /// digest nor attribution are out of scope; `digests` counts those.
         public let rooms: Int
 
         public var total: Int { ledgerSessions + digests + keywords + times + rooms }
@@ -1058,7 +1072,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                  WHERE \(Self.legacyTurnPredicate) AND l.source_time IS NULL;
                 """)
             } else {
-                // 列都没有，就是一条都没回填过——这本身就是要补的那一格。
+                // No column means nothing was ever backfilled; that is the gap.
                 times = try scalarCount("""
                 SELECT COUNT(*) FROM chat_turn_ledger l
                  WHERE \(Self.legacyTurnPredicate);
@@ -1071,13 +1085,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             rooms: try digestsWithoutRoomCount())
     }
 
-    /// 有摘要、但没有任何房间归属的轮数（#188 的第五项）。
-    /// 口径与人工对照 SQL 一致：既无摘要也无归属的轮次不进这个数。
+    /// Count of turns with a digest but no room attribution.
+    /// SQL excludes turns with neither digest nor attribution, matching manual check.
     private func digestsWithoutRoomCount() throws -> Int {
-        // 摘要表都没有，就没有「有摘要无归属」这回事。
+        // Without the digest table, no turn can have a digest without attribution.
         guard try tableExists("turn_digests") else { return 0 }
-        // 房间表是惰性建的。它还没建出来，不等于「归属都齐了」——恰恰相反：
-        // 每条带摘要的轮都还没有归属。这里数全部摘要轮，不数 0（#188）。
+        // The room table is created lazily. Its absence does not mean attribution
+        // is complete; every digest turn lacks it. Count all digest turns, never 0.
         guard try tableExists("space_turns") else {
             return try scalarCount("""
             SELECT COUNT(*) FROM turn_digests d
@@ -1116,9 +1130,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             if let existing = try externalRowEntry(
                 sessionID: sessionID, requestID: requestID, role: "user")
             {
-                // 同一个幂等键只说明「这是同一次提交」，不说明「这一格可以换成
-                // 任何正文」。digest 相同才是重试；不同就是另一份内容——拒绝，
-                // 不能静默把后来的文本丢掉。
+                // The same idempotency key means the same submission, not that this
+                // slot accepts any body. Equal digests mean a retry; different digests
+                // mean other content: reject; never drop the later text silently.
                 guard existing.digest == digest else {
                     throw ExternalTurnConflict(
                         sessionID: sessionID, requestID: requestID, role: "user",
@@ -1263,8 +1277,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 同一 (session, request, role) 上已经记过一行时，把它连同正文 digest
-    /// 一起取回：只有 digest 才能回答「这是同一次提交的重试，还是另一份内容」。
+    /// When a row already exists for the same (session, request, role), fetch it
+    /// with its body digest: only that digest separates a retry from other content.
     private func externalRowEntries(
         sessionID: String, requestID: String, role: String
     ) throws -> [(id: Int64, digest: String, provider: String?, model: String?, turnState: String)] {
@@ -1394,12 +1408,12 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 同一幂等键上提交了不同正文。
+    /// A different body is submitted under the same idempotency key.
     ///
-    /// 幂等键标识的是「这一次提交」，不是「这一格可以随便改」。已有行按 digest
-    /// 比对：相同才算重试；不同就是另一份内容——拒绝，既不覆盖旧行，也不假装
-    /// 后来的文本记进过库。正确内容只能走 `correctChatMessage`，那条路会留下
-    /// 更正记录，原行与原对象都还在。
+    /// The idempotency key identifies this submission, not a mutable slot. Existing
+    /// rows are compared by digest: equal means a retry; different means other
+    /// content—reject, never overwrite the existing row or pretend later text was
+    /// stored. `correctChatMessage` records the change; row and object stay intact.
     public struct ExternalTurnConflict: Error, Equatable, CustomStringConvertible {
         public let sessionID: String
         public let requestID: String
@@ -1417,7 +1431,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 一条更正记录：哪一行、从什么正文改成了什么正文、为什么、谁改的。
+    /// A correction record: which row, from what body to what body, why, and by whom.
     public struct ChatCorrectionRecord: Equatable, Sendable {
         public let correctionID: String
         public let messageID: Int64
@@ -1426,7 +1440,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public let reason: String
         public let actor: String
         public let correctedAt: String
-        /// 这次更正让哪一轮的摘要失效（该轮摘要已删，等重算）；没有轮账映射时为 nil。
+        /// Digest this correction invalidates is deleted for recompute; nil if unmapped.
         public let invalidatedTurnIndex: Int?
     }
 
@@ -1447,18 +1461,19 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 显式更正已记录的一行正文。
+    /// Explicitly corrects the body of a recorded row.
     ///
-    /// 拒绝冲突解决了「不许静默覆盖」，但错误内容需要一个合法入口，否则它只能
-    /// 被掩盖、不能被纠正。这条路做三件事，且都不抹历史：
+    /// Rejecting conflicts prevents silent overwrite; wrong content needs a legal entry
+    /// point; else hidden, not corrected. This path does three things, erasing nothing:
     ///
-    /// 1. 原行不删；`is_objects` 不可变，原对象仍在库里，并记进更正行的
-    ///    `previous_object_id` / `previous_sha256`（原文可原样读回）。
-    /// 2. 更正事件本身留痕：新 digest、原因、执行者、时间。
-    /// 3. 行内指针移到新对象，于是读取与检索看到的是更正后的正文。
+    /// 1. The original row is not deleted; `is_objects` is immutable, so the original
+    ///    object remains stored and is recorded in the correction row's
+    ///    `previous_object_id` / `previous_sha256` (original text reads back as-is).
+    /// 2. The correction event is recorded: new digest, reason, actor, and time.
+    /// 3. Row pointer moves to the new object; reads and retrieval see corrected text.
     ///
-    /// 事件身份 = sha256(message_id | 新 digest | 原因)：同一次更正重试幂等；
-    /// 正文或原因不同就是另一次更正，不会伪装成同一条。
+    /// Event identity = sha256(message_id | new digest | reason): retrying the same
+    /// correction is idempotent; different body or reason is a distinct correction.
     @discardableResult
     public func correctChatMessage(
         sessionID: String, requestID: String, role: String,
@@ -1515,11 +1530,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                     correctedAt: existing.correctedAt,
                     invalidatedTurnIndex: existing.invalidatedTurnIndex)
             }
-            // 已经是这份正文：不制造一次「把 A 改成 A」的事件。
+            // Already this body text: don't emit an A-to-A change event.
             if digest == row.digest {
-                // 但这行若是更正来的，它的摘要就可能仍由更正前的正文派生（实测
-                // t54：正文已更正 8,878 B，turn 摘要还是占位符时代的结论）。
-                // 没更正过的行进这里不动任何派生行。
+                // A corrected row's summary may still derive from the pre-correction body,
+                // so it no longer represents this turn.
+                // Rows never corrected pass through here untouched: no derived row is modified.
                 let wasCorrected = try messageHasCorrection(row.id)
                 return ChatCorrectionRecord(
                     correctionID: correctionID, messageID: row.id,
@@ -1558,13 +1573,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 try bind(s, 2, objectID)
                 try bind(s, 3, row.id)
             }
-            // 索引是追加的：旧条目仍指向原对象，新条目指向更正后的正文。
+            // Append-only index: old entries keep the original object, new ones the corrected body.
             _ = try appendIndexEntryInTransaction(
                 identity: "chat:\(sessionID)/\(row.id)", objectID: objectID)
-            // 摘要是从正文派生出来的：正文换了，旧摘要就不再代表这一轮。留着它，
-            // 发现路径会继续端出一份「看起来还有效」的旧表示（实测 t54：正文
-            // 8,878 B 已更正，turn 摘要仍是 604 B 占位符时代的结论）。派生行不是
-            // 历史——正文与更正记录才是——所以这里删掉它，由调用方补算。
+            // The summary derives from the body: once the body changes, the old summary no
+            // longer represents this turn. Kept in place, discovery paths would serve a stale
+            // representation that still looks valid. Derived rows are not history — the body
+            // and its correction records are — so delete it here and let the caller recompute.
             let invalidatedTurn = try invalidateTurnDigest(
                 sessionID: sessionID, requestID: requestID)
             return ChatCorrectionRecord(
@@ -1575,8 +1590,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 删掉这一轮的派生摘要、关键词及失效的房间归属/重试意图，返回轮号。
-    /// 没有轮账映射时返回 nil。
+    /// Deletes this turn's derived summary, keywords, and stale room/retry intent;
+    /// returns the turn number, or nil when no turn-ledger mapping exists.
     private func invalidateTurnDigest(
         sessionID: String, requestID: String
     ) throws -> Int? {
@@ -1691,7 +1706,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 某一行的当前正文（更正后读到的就是更正后的）。给更正后的摘要补算用。
+    /// Current body of a row; corrected rows read back corrected. For summary recompute.
     public func chatMessageText(
         sessionID: String, requestID: String, role: String
     ) throws -> String? {
@@ -1710,7 +1725,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    /// 这一行改过几次、都改了什么。原记录与更正记录一起读，历史不会只有一半。
+    /// How often this row changed, and what: original and corrections read together.
     public func chatCorrections(
         sessionID: String, requestID: String, role: String
     ) throws -> [ChatCorrectionRecord] {
@@ -1734,7 +1749,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             func text(_ index: Int32) -> String {
                 sqlite3_column_text(stmt, index).map { String(cString: $0) } ?? ""
             }
-            // 轮号不随更正行存（v37 表已冻结）：它由轮账决定，读时现查同一答案。
+            // Turn number is not on correction rows (frozen table); ledger gives it at read time.
             rows.append(ChatCorrectionRecord(
                 correctionID: text(0), messageID: sqlite3_column_int64(stmt, 1),
                 previousSHA256: text(2), correctedSHA256: text(3),
@@ -1780,7 +1795,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 ? nil : Int(sqlite3_column_int64(stmt, 7)))
     }
 
-    /// 这一行是不是被更正过（决定它的派生摘要还能不能代表现在的正文）。
+    /// Whether this row was corrected: does its derived summary still match the body?
     private func messageHasCorrection(_ messageID: Int64) throws -> Bool {
         let stmt = try prepare(
             "SELECT 1 FROM chat_message_corrections WHERE message_id=? LIMIT 1;")
@@ -2048,11 +2063,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             defer { sqlite3_finalize(candidate) }
             try bind(candidate, 1, sessionID)
             try bind(candidate, 2, questionHash)
-            // 零调用复用没有"新旧"可言：这一轮没有生成，谁也没做新工作。
-            // 时间窗只对真生成的重试有意义（15 秒内同问答当成一次）。复用
-            // 若也按窗判，重放隔了 18 秒就变成新的一轮（实测 2026-12-01
-            // 会话 fe81aa：t2 距 t1 18.0s，落在窗外，于是落下第二条「你好」）。
-            // 所以复用走全表匹配：问句与回答都已在账上，就是重放。
+            // Zero-call reuse has no old/new distinction: nothing was generated this turn,
+            // so nobody did new work. The time window applies only to retries of real
+            // generation (same question and answer within 15 s count as one). Judging
+            // reuse by that window would turn a replay outside it into a new turn, so
+            // reuse matches the whole table: question and answer already on record is a replay.
             try bind(candidate, 3, Self.stamp(
                 reuseOnly ? Date(timeIntervalSinceReferenceDate: 0)
                     : at.addingTimeInterval(-window)))
@@ -2183,8 +2198,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 return try turnLedger(sessionID: sessionID, turnIndex: turnIndex)
                     .withConflict(owner)
             }
-            // source_time 是回填工具加的列（不是迁移建的），新库里可能还没有。
-            // 有就顺手写上，没有就退回四列——迁移版本不因为一行时间而改。
+            // source_time is a backfill-tool column, not a migration one, so a new database
+            // may lack it: write it when present, else fall back to four columns.
             if try columnExists("chat_turn_ledger", "source_time") {
                 try execBinding("""
                 INSERT OR IGNORE INTO chat_turn_ledger(
@@ -2195,16 +2210,16 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                     try bind(stmt, 2, Int64(turnIndex))
                     try bind(stmt, 3, requestID)
                     try bind(stmt, 4, Self.stamp(at))
-                    // 记这一轮的人就是知道它什么时候发生的人：时间随写入一起
-                    // 落，不必等事后从源文件里捞。口径与回填工具一致（UTC ISO）：
-                    // seen_at 是给图重建的位精确编码，source_time 是给人看的时刻，
-                    // 一列两种写法的话，下一次回填就会把实时行改写成另一种。
+                    // Whoever records a turn knows when it happened: the timestamp lands with the write,
+                    // no later recovery from source files. Format matches the backfill tool: UTC ISO,
+                    // seen_at bit-exact for graph rebuilds, source_time human-readable. Two formats
+                    // in one column would make the next backfill rewrite live rows.
                     try bind(stmt, 5, Self.isoUTC(at))
                 }
-                // 历史归一不在这里做。写一轮就写自己那一行：每写入都全表扫一
-                // 遍，是拿正常路径的代价去还历史的账，而且越积越贵。历史那笔
-                // 账归 `backfillSourceTimes`（启动一次 / 人手点一次），那里已经
-                // 按每行自己的 seen_at 重写实时行。
+                // History normalization does not happen here. A write writes only its own row:
+                // scanning the whole table on every write pays history's debt on the normal path,
+                // and that cost grows with history. That debt belongs to `backfillSourceTimes`
+                // (once at startup or on demand), which already rewrites live rows per their seen_at.
             } else {
                 try execBinding("""
                 INSERT OR IGNORE INTO chat_turn_ledger(
@@ -2256,29 +2271,29 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             highest: highest, missing: missing, conflict: nil)
     }
 
-    /// 导入的会话补轮次账的结果。
+    /// Result of backfilling the turn ledger for an imported session.
     public struct ImportedLedgerReport: Sendable, Equatable {
-        /// 这次补进去的会话数（有候选、补之前一行账都没有的）。
+        /// Number of sessions backfilled this run (had candidates, no ledger rows before).
         public let sessionsFilled: Int
-        /// 这次补进去的轮数。
+        /// Turns written by this backfill run, not the cumulative total.
         public let turnsInserted: Int
-        /// 已经有轮号、整会话跳过的外部会话数。
+        /// External sessions skipped entirely because they already have turn numbers.
         public let sessionsKept: Int
-        /// 没有 request_id、这次补不了的会话数与消息数。
+        /// Sessions and messages this run cannot backfill because they lack request_id.
         public let sessionsUnkeyed: Int
         public let messagesUnkeyed: Int
-        /// 补完之后导入轮的总数（不只这次）。
+        /// Total imported turns after backfill, including turns from earlier runs.
         public let importedTurnsTotal: Int
     }
 
-    /// 采集桥导入的历史会话，按到达序补一本轮次账。
+    /// Backfill a turn ledger for bridge-imported historical sessions in arrival order.
     ///
-    /// 只补「一行账都没有」的外部会话。已经有轮号的会话整会话跳过：MCP 的
-    /// 轮号是调用方自己选的，导入的轮号是排出来的，两种编号混在一个 session
-    /// 里，缺号就不再表示漏写。这条规矩靠 origin 列写进数据，不靠前缀去猜。
+    /// Backfill only external sessions with no ledger rows; skip sessions that already
+    /// have turn numbers. MCP numbers are caller-chosen, imported numbers are derived;
+    /// mixing both makes gaps no longer mean missing writes. Use origin, not prefix.
     ///
-    /// 轮号 = 同一 request_id 的首条消息按 (时间, id) 排出的序。写在事务里，
-    /// 重复调用是空操作。
+    /// Turn number is each request_id's first message rank ordered by (time, id).
+    /// Write in one transaction; repeated calls are no-ops.
     @discardableResult
     public func backfillImportedTurnLedger() throws -> ImportedLedgerReport {
         try transactionResult {
@@ -2336,8 +2351,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 某轮在账上记的 request id。导入的轮和 MCP 的轮都从这里读，
-    /// 调用方不需要知道它是怎么排出来的。
+    /// Request id recorded for a turn in the ledger. Both imported and MCP turns read
+    /// it here, so callers need not know how it is derived.
     public func turnLedgerRequestID(sessionID: String, turnIndex: Int) throws -> String? {
         let stmt = try prepare("""
         SELECT request_id FROM chat_turn_ledger
@@ -2529,8 +2544,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return notes
     }
 
-    /// 按 note_id 前缀取判断（`isq --open` 的读口）。前缀匹配是为了让人只记得
-    /// 前 8 位时也能打开原文；返回按时间倒序，最新的那条在最前。
+    /// Read judgements by note_id prefix (the `isq --open` path). Prefix matching lets
+    /// a caller open the original with only the first 8 chars; newest first.
     public func projectNotesMatching(
         prefix: String, limit: Int = 5
     ) throws -> [ProjectNote] {
@@ -2558,11 +2573,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return Int(sqlite3_column_int64(stmt, 0))
     }
 
-    /// 按关键词取判断，一个 kind 只给最新的一条。
+    /// Read judgements by keyword; return only the newest row per kind.
     ///
-    /// 判断不进对象投影的排序：一次 brief 改写会留几代全文，投影里每条都占
-    /// 一格，多词查询时会把现行判断整体挤出结果（2026-12-01 实测：查询多加
-    /// 一个高频词，判断从 10 条掉到 0 条）。历史不删，但默认视图只报现行。
+    /// Judgements are excluded from object-projection ranking: one brief rewrite leaves
+    /// several full-text generations, each taking a slot; a multi-word query can push
+    /// every current judgement out of results. History stays; default is current-only.
     public func projectNotesMatchingAny(
         terms: [String], limit: Int = 6
     ) throws -> [ProjectNote] {
@@ -2600,8 +2615,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return notes
     }
 
-    /// 以 `prefix` 开头的那些 kind 的现行条目（`brief`、`brief@codex`…）。
-    /// 只给「明确要看全部」的调用方用：默认视图按客户端取，跨端是显式动作。
+    /// Current entries for kinds starting with `prefix` (`brief`, `brief@codex`, …).
+    /// Only all-kinds callers use this; default is per client; cross-client explicit.
     public func currentProjectNotes(kindPrefix: String) throws -> [ProjectNote] {
         let stmt = try prepare("""
         SELECT note_id, kind, claim, supersedes, object_id, recorded_at
@@ -2618,20 +2633,20 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return notes
     }
 
-    /// 判断写完之后又落库的材料，最旧的在前。
+    /// Material recorded after the judgement was written, oldest first.
     ///
-    /// This is the material a judgement has not accounted for yet. 不限 kind：
-    /// 交接要回答的是「这条判断还没算进什么」，裁定（decision）、状态（status）、
-    /// 窗口留档（window）都算材料——只带 window 的那版让裁定绕过了交接，读者于
-    /// 是拿着已失效的清单继续走。滚动摘要（`digest*`）除外：它每五分钟自动刷一
-    /// 版，是过程噪声，混进来会把「有新裁定」淹掉。
+    /// Material a judgement has not accounted for yet. Any kind counts: handoff must
+    /// answer what this judgement has not included, so decision, status, and window are
+    /// all material. Excluding window would let decisions bypass handoff and leave
+    /// readers on a stale list. Exclude rolling digests (`digest*`): they refresh each
+    /// five minutes, are process noise, and would drown out new decisions.
     ///
     /// It is returned as a list and never merged into the judgement: the reader
     /// still has to decide what, if anything, the new material changes.
     /// `recorded_at` is Core Data seconds, so both sides are compared as REAL
     /// rather than as text — through `ProjectNoteEpoch.recordedAtSQL()`, because
     /// rows written out-of-band in Unix seconds would otherwise outrank every
-    /// well-formed row forever and pin `stale` to true (defect FDC884A7).
+    /// well-formed row forever and pin `stale` to true.
     public func projectNotesNewerThan(
         than recordedAt: String, scope: String
     ) throws -> [ProjectNote] {
@@ -2666,14 +2681,14 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return notes
     }
 
-    /// 动态交接：最近若干轮的摘要拼成一张会滚动的摘录。
+    /// Dynamic handoff: summaries of the most recent turns form a rolling excerpt.
     ///
-    /// 它不是判断，也不替代 brief。brief 说「现在是什么状态」，这张单子只说
-    /// 「最近发生过什么」，每条带时刻，旧的自动滚出。素材是 IS 自己的
-    /// `turn_digests`（已经压过一遍），所以不需要解析任何客户端的转写文件。
+    /// Not a judgment and no substitute for the brief: the brief states current
+    /// state, this list states what happened recently, each entry timestamped,
+    /// old ones rolling off. Source is IS's own `turn_digests`, already condensed.
     ///
-    /// 时间闸是节流不是精度：一轮里 user/assistant 各落一次摘要，不设闸会把
-    /// 同一件事刷两遍。内容没变就不写，免得 supersede 链上多一条空记录。
+    /// The time gate throttles, it does not sharpen: one round writes one digest per
+    /// role; unchanged content is skipped so the supersede chain gains no empty row.
     @discardableResult
     public func refreshRollingDigest(
         scope: String? = nil, limit: Int = 10,
@@ -2971,8 +2986,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public let createdAt: String
     }
 
-    /// 对话检索：聊天信息一经落库即属信息空间，可按关键词作为 demand 的
-    /// 一项输入被检索、结算与复用。只读已落库消息，不回放模型。
+    /// Conversation retrieval: chat messages belong to the information space once
+    /// persisted; keyword hits feed a demand's inputs, and only stored rows are read.
     public func searchChatMessages(
         query: String, sessionID: String? = nil, limit: Int = 200
     ) throws -> [ChatHit] {
@@ -3047,28 +3062,27 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// mention any term, so every row kept here still has to survive the
     /// per-line `citationSnippet` byte scan. SQLite's default LIKE folds
     /// exactly the ASCII bytes `foldedASCII` folds and leaves every other byte
-    /// alone, so the dropped set is provably empty of citations. It exists
-    /// because materializing the space's 39.9 MB (5,720 rows over 806k lines)
-    /// into Swift strings to find a few hundred hits costs 0.85 s, and the same
-    /// predicate in C costs 0.02 s — measured 2026-11-09, 6 keywords,
-    /// set-equal to the byte scan on the live space.
+    /// alone, so the dropped set is provably empty of citations. It stays in
+    /// SQL because materializing the whole space into Swift strings to find a
+    /// few hundred hits costs far more than evaluating the same predicate in C.
     ///
-    /// 3 字以上的词走 `is_objects_fts`（trigram）索引；1–2 字的词 trigram 建不出
-    /// 片段，回落原来的 LIKE 全扫。两条路的命中集合相同：索引只覆盖挂在
-    /// is_objects 上的行，没有对象的行仍走 LIKE，两者的并集就是原来的 LIKE 结果。
-    /// trigram 索引吃得下的关键词：至少 3 个字符（trigram 按 3 字片段建索引，
-    /// 「合同」两个字的片段根本不存在）。按 Character 计，一个汉字算一个字符。
+    /// Words of 3+ characters use the `is_objects_fts` trigram index; 1–2
+    /// character words build no trigram fragment and fall back to the LIKE full
+    /// scan. Both paths yield the same hit set: the index covers only rows
+    /// attached to is_objects, objectless rows still take LIKE, and their union
+    /// is the complete hit set. The 3-character floor comes from trigrams,
+    /// counted in Characters.
     static func isFTSEligible(_ term: String) -> Bool {
         term.count >= 3
     }
 
-    /// FTS5 的字符串字面量：整串加双引号 = 短语，内部双引号翻倍。
-    /// 加了引号，`%`、`_`、括号、冒号都只是普通字符，不会被当成查询语法。
+    /// FTS5 string literal: double-quoting the whole string makes it a phrase, and
+    /// inner double quotes are doubled. Quoted, `%`, `_`, parens and colons are plain.
     static func ftsPhrase(_ term: String) -> String {
         "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
-    /// LIKE 的转义（配合 `ESCAPE '\'`）。通配符在这里只是字面量。
+    /// LIKE escaping, paired with `ESCAPE '\'`: wildcards are literal here.
     static func likeEscaped(_ term: String) -> String {
         term
             .replacingOccurrences(of: "\\", with: "\\\\")
@@ -3076,9 +3090,10 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             .replacingOccurrences(of: "_", with: "\\_")
     }
 
-    /// 一轮摘要的检索行。摘要是索引、不是原文：命中之后用来定位的是
-    /// `sessionID + turnIndex`，引用的字节仍是那一轮的原文对象
-    /// （`answerObjectID`），给人看的那一行是摘要本身。
+    /// Retrieval row for one round's digest. The digest is an index, not the source
+    /// text: a hit locates the round by `sessionID + turnIndex`, the bytes cited stay
+    /// that round's source object (`answerObjectID`), and the line shown to a human
+    /// is the digest itself.
     struct TurnDigestIndexRow: Sendable {
         let sessionID: String
         let turnIndex: Int
@@ -3087,8 +3102,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         let answerObjectID: String?
     }
 
-    /// 摘要与关键词都参与匹配。行数是个人的轮次量级（今天 382 行），
-    /// 所以走 LIKE，不另建索引——真上到十万轮再谈。
+    /// Both the digest text and the keywords participate in matching. Row count is
+    /// one person's turn volume (382 rows), so this uses LIKE with no extra index.
     func turnDigestRows(matchingAny: [String]?) throws -> [TurnDigestIndexRow] {
         var rows: [TurnDigestIndexRow] = []
         try forEachTurnDigestRow(matchingAny: matchingAny) { rows.append($0) }
@@ -3144,8 +3159,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 已提交的对话行（只读）。App 侧的回归要断言「结算失败之后没有留下 assistant
-    /// 行」，用的就是这条读口；它返回的类型已经是 public，方法本身也一并公开。
+    /// Committed chat rows, read-only. The App-side check that a failed
+    /// settlement leaves no assistant row reads through this port; its return type
+    /// is already public, so the method is public as well.
     public func chatIndexRows(
         sessionIDs: [String]?, matchingAny: [String]? = nil
     ) throws -> [ChatIndexRow] {
@@ -3222,17 +3238,16 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     public struct SearchableObjectRow: Equatable, Sendable {
         public let objectID: String
         public let content: String
-        /// 非空表示这段正文是某条项目判断（brief / contract / status …）。
-        /// 判断不是普通事实对象：它可以被引用，但读者必须看得出它是判断，
-        /// 以及它是不是已经被后来的判断取代。
+        /// Non-empty marks this body as a project judgment (brief / contract / status …):
+        /// citable, but the reader must see it is a judgment and whether it is superseded.
         public let noteID: String?
         public let noteKind: String?
         public let noteSuperseded: Bool
     }
 
-    /// 已登记进检索投影的事实对象。每条查询词是一个短语，短语之间 OR 合并，
-    /// 因此「007 segment」不是要求连续子串，而是任一短语命中即可进入候选；
-    /// 真正的逐行引用仍由 InformationLoop 的字节扫描决定。
+    /// Fact objects registered in the retrieval projection. Each query term is one
+    /// phrase and phrases OR together, so "007 segment" need not be contiguous: any
+    /// phrase hit is a candidate; per-line citation stays InformationLoop's byte scan.
     func forEachSearchableObjectRow(
         matchingAny terms: [String], _ body: (SearchableObjectRow) throws -> Void
     ) throws {
@@ -3293,9 +3308,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
-    /// 本轮提问已落成 chat 时，它在 turn ledger 里的 question_sha256 与本轮
-    /// 相同。返回这些用户消息的 rowid，供注入候选剔除回声。没有 ledger 关联
-    /// 的旧行由调用方再用内容哈希兜底。
+    /// When this round's question is already persisted as chat, its question_sha256
+    /// in the turn ledger matches this round's. Returns those user message rowids so
+    /// injection can drop the echo; rows without a ledger link fall back to a hash.
     func chatEchoMessageIDs(questionSHA256: String) throws -> Set<Int64> {
         let stmt = try prepare("""
         SELECT m.id
@@ -3313,15 +3328,15 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return ids
     }
 
-    /// 已落库消息的正文对象（跨会话）。它们也登记在检索投影里，但在注入
-    /// 排除范围（`answerReuseExclusions`）内必须和 chat 行一样被剔除，
-    /// 否则同一段回答会以 `object:` 身份重新进场。
+    /// Body objects of persisted messages, across sessions. They are registered in
+    /// the retrieval projection too, but must be excluded like chat rows inside
+    /// `answerReuseExclusions`, or the same answer re-enters under an `object:` id.
     ///
-    /// 这里**故意不按会话过滤**：对象是内容寻址的，同一段正文在多个会话里
-    /// 共享同一个 id。若只排本会话，那么「别的会话早已写下这段正文」的对象
-    /// 在第一次解析时是候选、等本会话也写下同一段正文后又被排除，同一个
-    /// demand id 的候选集就会随本会话历史增长而收缩（`cachedResolution` 的
-    /// 逐项相等校验会直接 503）。排除必须是内容本身的属性，不随谁在问而变。
+    /// Deliberately **not filtered by session**: objects are content-addressed, so
+    /// one body shares one id across sessions. A session-only filter would make a body
+    /// already written elsewhere a candidate at first resolution, then exclude it once
+    /// this session writes it, so one demand id's candidate set shrinks with history
+    /// (`cachedResolution`'s per-item check 503s). Exclusion is a content property.
     func chatContentObjectIDs() throws -> Set<String> {
         let stmt = try prepare("""
         SELECT DISTINCT content_object_id FROM chat_messages
@@ -3337,9 +3352,10 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return ids
     }
 
-    /// 结算载荷是 `{"content": ...}` 的 JSON 包装；同一份事实正文按内容寻址
-    /// 另有自己的 is_objects 行。把它登记进检索投影，事实本体才可被直接检索
-    /// （migration v58 的触发器与回填都走这一条规则）。
+    /// The settlement payload is a JSON wrapper `{"content": ...}`; the same fact body
+    /// is content-addressed and has its own is_objects row. Registering it in the
+    /// retrieval projection is what makes the fact itself directly searchable; the v58
+    /// migration's trigger and backfill both follow this rule.
     @discardableResult
     public func registerSettlementFactBody(payloadObjectID: String) throws -> Bool {
         guard let payload = try objectRow(payloadObjectID),
@@ -3359,8 +3375,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return true
     }
 
-    /// 一次性把既有结算载荷所携带的事实正文补进检索投影。返回登记的条数；
-    /// 只登记确实存在同字节对象的那些，不制造新对象。
+    /// Backfills settlement payload fact bodies into the retrieval projection.
+    /// Returns the count; registers only existing identical-byte objects, creates none.
     @discardableResult
     public func backfillSettlementFactBodies() throws -> Int {
         let stmt = try prepare("""
@@ -3433,7 +3449,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return String(cString: c)
     }
 
-    // MARK: - 渲染快照持久化（ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122）
+    // MARK: - Rendering snapshot persistence
 
     /// FIFO row budget for durable rendering snapshots. Eviction only sends an
     /// occurrence back to a cold rebuild; it never renders wrong content.

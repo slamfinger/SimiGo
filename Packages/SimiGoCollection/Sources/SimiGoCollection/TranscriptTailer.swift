@@ -458,10 +458,10 @@ public struct TranscriptFile: Sendable, Equatable {
 
 /// Outcome of one walk over the transcript tree.
 ///
-/// An unreadable directory and an empty one both yield no files, but only a
-/// walk that listed every directory proves a previously seen file was deleted
-/// rather than merely inaccessible. Retiring cursors from a partial view would
-/// erase read positions whose transcripts were never fully delivered.
+/// An unreadable directory and an empty one both yield no files, so a missing
+/// file proves deletion only when the walk listed every directory. Retiring
+/// cursors from a partial view would erase read positions whose transcripts
+/// were never fully delivered.
 public enum TranscriptScanResult: Sendable, Equatable {
     /// The whole tree was listed successfully.
     case complete([TranscriptFile])
@@ -951,7 +951,7 @@ public struct TranscriptScanner {
 public struct PollReport: Sendable, Equatable {
     public var scannedFiles = 0
     public var baselinedFiles = 0
-    /// 既有文件按回填策略从头读的个数（`existingFileFromStart`）。
+    /// Counts existing files read from the start under the backfill policy (`existingFileFromStart`).
     public var backfilledFiles = 0
     public var newFilesFromStart = 0
     public var resetFiles = 0
@@ -981,12 +981,12 @@ public struct PollReport: Sendable, Equatable {
     public init() {}
 }
 
-/// 首次见到一个文件时怎么处理。
+/// Controls how a file is handled the first time it is seen, before a cursor exists.
 ///
-/// `skipExisting` 是历史默认：启用前就存在的文件基线与 EOF，永不回溯——
-/// 宁可漏采也不把用户既有对话偷偷读进来。
-/// `readExisting` 是「采集桥」的语义：选了目录就把该目录已有的会话采进来。
-/// 两者都只影响**没有游标**的文件；有游标的文件照旧增量 tail。
+/// `skipExisting` baselines files that already exist at EOF and never backtracks:
+/// losing data is preferred over silently reading the user's existing conversations.
+/// `readExisting` ingests the sessions already present in a selected directory.
+/// Both apply only to files **without a cursor**; files with a cursor still tail.
 public enum BaselinePolicy: String, Sendable, Equatable, Codable {
     case skipExisting = "skip_existing"
     case readExisting = "read_existing"
@@ -1111,7 +1111,7 @@ public final class TranscriptTailer {
 
         // A cursor is only meaningful under the policy that produced it: after
         // `skip_existing` parks a file at EOF, `read_existing` must not inherit
-        // that position, or "选目录即采集既有会话" would silently collect nothing.
+        // that position, or a fresh directory pick would silently collect nothing.
         if state.policy != baselinePolicy.rawValue {
             state.cursors.removeAll()
             accumulators.removeAll()
@@ -1341,8 +1341,8 @@ public final class TranscriptTailer {
         case .newFileFromStart:
             report.newFilesFromStart += 1
         case .existingFileFromStart:
-            // 回填路径在 first-seen 分支自己发事件并计数（offset=0）；这里只
-            // 为 switch 完整，正常不会走到。
+            // The backfill path emits its event and count in the first-seen
+            // branch (offset=0); this arm satisfies the switch; normally unreachable.
             report.backfilledFiles += 1
         case .truncatedReset, .identityReset, .fingerprintReset:
             report.resetFiles += 1

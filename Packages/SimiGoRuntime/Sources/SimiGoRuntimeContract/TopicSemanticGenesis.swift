@@ -1,7 +1,7 @@
 import Foundation
 
-/// 话题范围的追加澄清。话题身份本身在 `topic_chains`（genesis 段落内容寻址），
-/// 这里只记"这个范围后来被澄清成什么"——追加，不重写定义。
+/// Append-only clarification of a topic scope. Identity lives in `topic_chains`,
+/// content-addressed by genesis paragraph; this records the clarified scope, no rewrite.
 public struct TopicScopeClarificationRecord: Codable, Sendable, Equatable {
     public let clarificationID: String
     public let topicID: String
@@ -34,9 +34,9 @@ public struct TopicScopeClarificationRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// 一轮的中筛标签。**不是归属**：归属只由主线的 `topic_assignments` 记录
-/// （owner 2026-12-03）。`suggestedTopicID` 只是 brief 的分段键——连续落在
-/// 同一话题的轮次合成一个子项，而不是每个 digest 行各建一条。
+/// Mid-filter tag for a turn. **Not ownership**: ownership is recorded only by
+/// mainline `topic_assignments`. `suggestedTopicID` is just the brief's grouping key —
+/// consecutive turns on one topic merge into one sub-item, not one per digest row.
 public struct TurnSemanticObservation: Codable, Sendable, Equatable {
     public let turnRef: String
     public let approximateSemantics: String
@@ -63,7 +63,7 @@ public struct TurnSemanticObservation: Codable, Sendable, Equatable {
     }
 }
 
-/// 路由结论的词汇表。名字里不再有 "assignment"：判定结果不写归属表。
+/// Routing verdict vocabulary. "Assignment" is absent: a verdict writes no ownership table.
 public enum TopicRouteStatus: String, Codable, Sendable, CaseIterable {
     case assigned
     case newTopic = "new-topic"
@@ -71,7 +71,7 @@ public enum TopicRouteStatus: String, Codable, Sendable, CaseIterable {
     case ambiguous
 }
 
-/// 有效定义 = genesis 段落 + 后续澄清的确定性折叠（ADR 2026-11-28 第 54–59 行）。
+/// Effective definition = deterministic fold of genesis paragraph + clarifications.
 public struct EffectiveTopicDefinition: Codable, Sendable, Equatable {
     public let topicID: String
     public let title: String
@@ -91,8 +91,8 @@ public struct EffectiveTopicDefinition: Codable, Sendable, Equatable {
     }
 }
 
-/// 一次发布只写三样：本轮的中筛标签、可选的追加澄清、本轮落点的话题 ID。
-/// 话题本身已由主线 `beginTopic` 建成；归属不在这里发生。
+/// A publication writes three things: mid-filter tag, optional appended clarification,
+/// and the landed topic ID. `beginTopic` already created the topic; no ownership here.
 public struct TopicSemanticPublication: Sendable, Equatable {
     public let topicID: String?
     public let clarification: TopicScopeClarificationRecord?

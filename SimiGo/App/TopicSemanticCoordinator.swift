@@ -1,9 +1,9 @@
 import Foundation
 import SimiGoRuntimeContract
 
-/// 摘要落库后跑一次：给这一轮打一个中筛标签，必要时为新的 genesis 段落开一条
-/// 话题链。**不写归属**——归属仍只走主线的 `topic_assignments`（owner
-/// 2026-12-03：话题链收到 genesis，归属仍只走主线那套）。
+/// Runs once after the summary is persisted: tags this turn for mid-filter and opens a
+/// topic chain for a new genesis segment when needed. **Writes no attribution** —
+/// attribution only flows through the mainline `topic_assignments`.
 enum TopicSemanticCoordinator {
     static var interpreter: TopicSemanticInterpreter = LocalModelTopicSemanticInterpreter()
     static var generate: @Sendable (String) async throws -> String = { prompt in
@@ -78,8 +78,8 @@ enum TopicSemanticCoordinator {
         return true
     }
 
-    /// 同一段定义只开一条话题链：genesisKey 取段落的内容哈希，命中即复用。
-    /// 这样"同一话题在不同会话里再次出现"不会长出第二个 genesis。
+    /// One chain per segment: genesisKey is the segment content hash; a hit reuses it.
+    /// So the same topic reappearing in another session never grows a second genesis.
     private static func beginOrReuseTopic(
         _ definition: TopicSemanticNewTopic,
         question: String,

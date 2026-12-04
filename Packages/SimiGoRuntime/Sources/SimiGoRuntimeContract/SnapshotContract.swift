@@ -29,7 +29,7 @@ public enum SnapshotContract {
     // MARK: - Errors
 
     /// Internal diagnostics only. `code` must never be projected verbatim into
-    /// an HTTP response (ruling O1); callers map it onto the entry's own class.
+    /// an HTTP response; callers map it onto the entry's own class.
     public struct SnapshotError: Error, Sendable, Equatable, LocalizedError {
         public let code: String
         public let phase: String
@@ -112,7 +112,8 @@ public enum SnapshotContract {
 
     // MARK: - Identity
 
-    /// `(kind, 标识)` is the only join key allowed between `declared` and `used`.
+    /// `(kind, identifier)` is the only join key allowed between `declared` and
+    /// `used`.
     /// A file is identified by its root plus its normalized relative path, never
     /// by path alone — two roots may expose the same relative path.
     public struct SourceIdentity: Hashable, Sendable, CustomStringConvertible {
@@ -144,7 +145,7 @@ public enum SnapshotContract {
 
     /// Where a declared entry's exact bytes are stored, and therefore whether the
     /// item can be rebuilt later. Callers cannot pass a boolean; the flag is
-    /// derived from this evidence (ruling O2: overall value computed, not filled).
+    /// derived from this evidence, never filled in by hand.
     public enum ByteSource: Sendable, Equatable {
         /// An immutable object store entry already verified by `readObject` to
         /// hash to the recorded digest. Only valid after that verification.
@@ -543,7 +544,8 @@ public enum SnapshotContract {
         }
 
         /// Idempotency fingerprint projection: canonical version, digest
-        /// algorithm, root set, contract, and per-source `(kind, 标识, sha256)`.
+        /// Binds algorithm, root set, contract, and per-source `(kind, identifier,
+        /// sha256)`.
         /// Forensic fields (`captured_at`, `idempotency_key`, `recompute_policy`,
         /// execution ids) are deliberately excluded so a replayed attempt keeps
         /// the same fingerprint.
@@ -740,7 +742,7 @@ public enum SnapshotContract {
     }
 
     /// Compares per item, never by an aggregate digest: membership must match on
-    /// `(kind, 标识)` and the recorded version must equal the declared sha256.
+    /// `(kind, identifier)` and the recorded version must match the declared sha256.
     public static func subsetViolations(declared: Declared, used: [UsedItem]) -> [SubsetViolation] {
         let declaredByIdentity = Dictionary(declared.entries.map { ($0.identity, $0) },
                                             uniquingKeysWith: { first, _ in first })
@@ -766,9 +768,9 @@ public enum SnapshotContract {
         public let verifiedAsOf: Date
         public let used: [UsedItem]
         public let recheck: [String: String]
-        /// Computed by `make` from per-item evidence (ruling O2). No caller can
-        /// pass it; `decode` re-checks it against the used items and `verify`
-        /// re-checks it against the declared object.
+        /// Computed by `make` from per-item evidence. No caller can pass it;
+        /// `decode` re-checks it against the used items and `verify` re-checks it
+        /// against the declared object.
         public let replayable: Bool
 
         private init(

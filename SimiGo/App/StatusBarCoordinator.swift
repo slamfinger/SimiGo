@@ -6,9 +6,9 @@ import SimiGoRuntimeContract
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 活库 700 MB：整库 integrity_check 单次 1.9 s，而服务端每个请求都
-        // 自己开连接。产品进程选记忆化——同一载体每 5 分钟全量验一次，
-        // 其余开库只做第 1 页探测。契约测试保持默认的逐次全量检查。
+        // A live 700 MB DB costs 1.9 s per full integrity_check; the server opens a
+        // connection per request. The product process memoizes: full-check a carrier
+        // every 5 minutes, other opens probe page 1. Contract tests keep full checks.
         ESISDatabase.openIntegrityPolicy = .memoized(ttl: 300)
         // G1/G3 controlled headless gate (env-gated). Default GUI path unchanged:
         // only engages when SIMIGO_HEADLESS_ROLE is present, and fail-closes on an
@@ -82,18 +82,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let processLaunchStartedAt = Date()
         StatusBarCoordinator.shared.start()
         if FirstRunWizard.isNeeded() {
-            // First-run install wizard (owner acceptance 2026-10-26): work
-            // roots, external binaries into bin/, full bootstrap, then the
-            // /Applications relocation. The wizard drives the bootstrap
-            // itself; the background path below runs on every later start.
+            // First-run install wizard: work roots, external binaries into
+            // bin/, full bootstrap, then the /Applications relocation. The
+            // wizard drives the bootstrap itself; the background path below
+            // runs on every later start.
             StatusBarCoordinator.shared.showWizardIfMissingMarker()
         }
         StatusBarCoordinator.shared.startInformationSpaceHostIfIdle()
         // Autonomous, idempotent bootstrap off the main thread: the graph/
         // schema layer first, then the FULL generation environment (managed
-        // tree, llama.cpp, hf, blank-database guarantee, LOCALB state) —
-        // every step is idempotent, an installed binary short-circuits, an
-        // existing database is never reset (owner ruling 2026-10-26).
+        // tree, llama.cpp, hf, blank-database guarantee, LOCALB state).
+        // Every step is idempotent, an installed binary short-circuits, and
+        // an existing database is never reset.
         Task.detached(priority: .utility) {
             _ = BootstrapRunner.launchIfNeeded(launchedAt: processLaunchStartedAt)
             _ = await EnvManager.shared.bootstrapGenerationEnvironment(workRoot: nil)
@@ -105,9 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// AppKit 直管菜单栏：NSStatusItem + NSPopover + NSWindow。
-/// 取代 MenuBarExtra(.window)——后者在系统睡眠唤醒后点击静默失效
-/// （2026-10-15 实证：performClick 受理、按钮高亮，面板零创建）。
+/// AppKit owns the menu bar directly: NSStatusItem + NSPopover + NSWindow.
+/// MenuBarExtra(.window) silently drops clicks after system sleep/wake:
+/// performClick is accepted and the button highlights, but no panel is created.
 @MainActor
 final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate {
     static let shared = StatusBarCoordinator()
@@ -139,18 +139,18 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         )
         popover.delegate = self
 
-        // objectWillChange 在属性变更前同步发出；经 MainActor Task
-        // 跳到变更完成后再刷新图标。
+        // objectWillChange emits synchronously before the property change; a MainActor
+        // Task hops to after the change completes before refreshing the icon.
         svc.objectWillChange
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in self?.refreshIcon() }
             }
             .store(in: &cancellables)
 
-        // The installer deletes the first-run marker and re-opens the app. If an
-        // older instance was still running, `open` only activated it — that
-        // process had already passed the launch check, so the work-directory
-        // step never appeared (owner 2026-10-26). Re-check on every activation.
+        // The installer deletes the first-run marker and re-opens the app. When
+        // `open` only activates an already-running instance, that process has
+        // already passed the launch check and would skip the work-directory
+        // step; re-checking on every activation closes that gap.
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -171,17 +171,17 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         openWizardWindow()
     }
 
-    /// 常规启动即拉起无模型的信息空间宿主；首次运行向导期间不启动，
-    /// 向导完成（或安装器重开 App）后的激活事件会补上。
+    /// Normal launch starts the model-less Information Space host; it stays down during
+    /// the first-run wizard; activation on completion or installer relaunch starts it.
     func startInformationSpaceHostIfIdle() {
         guard !FirstRunWizard.isNeeded(), !svc.isRunning else { return }
-        // App 作为 XCTest 宿主时不占用产品端口。
+        // An XCTest host app must not occupy the product port.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               NSClassFromString("XCTestCase") == nil
         else { return }
         Task { @MainActor [weak self] in
             guard let self, !self.svc.isRunning else { return }
-            // 研究实验：无人值守基准需要启动即拉起模型后端（默认关）。
+            // Unattended benchmarks need the model backend at launch; off by default.
             if ProcessInfo.processInfo.environment["SIMIGO_EXP_AUTOSTART_BACKEND"] == "1",
                 self.svc.hasStartTarget
             {
@@ -189,9 +189,9 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
                 if self.svc.isRunning { return }
             }
             await self.svc.startInformationSpaceService()
-            // 启动只拉起网关（/mcp、IS 路由、云端转发），不装任何权重。
-            // 装哪个模型由人在面板/菜单上点——启动即冷 prefill 一次十几 GB，
-            // 那不是一次"打开 App"该顺手做的事。
+            // Launch starts only the gateway (/mcp, IS routes, cloud forwarding), loads
+            // no weights. A human picks the model in the panel/menu: a cold prefill at
+            // launch costs tens of GB and does not belong to opening the app.
         }
     }
 
@@ -207,14 +207,14 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
             name = "exclamationmark.triangle.fill"
             color = .systemYellow
         } else if svc.isRunning, svc.hostMode == .model {
-            // 本地模型在跑：实心绿。内存压力降级（橙/红）曾计划接 UI，
-            // 早已放弃——2026-11-09 删掉那套只写不读的 memoryPressure。
+            // Local model running: solid green. Memory pressure is not surfaced as
+            // orange/red; no UI reads memoryPressure, so the code does not write it.
             name = "bolt.fill"
             color = .systemGreen
         } else {
-            // 信息空间宿主（IS 默认开、MCP 回落）：空心。这里用模板图而不是
-            // 固定白色——菜单栏在浅色外观下白描边不可见；模板图会随外观
-            // 渲染成深色或白色，语义仍是「空心=监控，实心=本地模型」。
+            // Information Space host (IS default on, MCP fallback): hollow. A template
+            // image, not fixed white, stays visible in light appearance; renders dark
+            // or white per appearance. Hollow is monitoring; solid is local model.
             button.image = NSImage(
                 systemSymbolName: "bolt", accessibilityDescription: "SimiGo")
             button.image?.isTemplate = true
@@ -232,7 +232,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         if popover.isShown {
             popover.performClose(sender)
         } else if Date().timeIntervalSince(popoverClosedAt) > 0.25 {
-            // .transient 在点击图标瞬间先合上面板；冷却窗口防 action 再掀开
+            // .transient closes the panel on icon click; cooldown blocks action reopen.
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
@@ -244,8 +244,8 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
 
     func openWizardWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        // 每次都是全新向导：缓存窗口会残留上一次的 step @State，
-        // 表现为"重跑直接跳到完成页"（owner 实测 2026-10-26）。
+        // Always create a fresh wizard: a cached window retains stale step @State and
+        // rerunning it opens directly on the completion page.
         if let controller = wizardWindowController {
             controller.window?.contentViewController = NSHostingController(
                 rootView: FirstRunWizardView())
@@ -269,7 +269,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// 菜单入口：追加外部工作目录（立即注册进权威数据库）。
+    /// Menu entry: append an external working directory into the authoritative DB.
     func addWorkRootFromMenu() {
         guard let url = FirstRunWizard.pickDirectory() else { return }
         let r = EnvManager.shared.registerWorkRoot(url.path)
@@ -279,7 +279,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
             ok ? "\(url.path) → \(r["root_id"] ?? "")" : (r["detail"] as? String ?? "未知错误"))
     }
 
-    /// 菜单入口：按 URL 自动安装外部二进制（下载 → bin → 清缓存）。
+    /// Menu entry: install an external binary from URL (download → bin → clear cache).
     func installBinaryFromMenu() {
         let alert = NSAlert()
         alert.messageText = "安装外部二进制"
@@ -300,7 +300,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         }
     }
 
-    /// 菜单入口：更新已装二进制（llama.cpp 锁定重建 + hf brew 升级）。
+    /// Menu entry: update binaries (locked llama.cpp rebuild + hf brew upgrade).
     func updateBinariesFromMenu() async {
         let report = await EnvManager.shared.updateInstalledBinaries()
         let lines = report.map { key, value -> String in
@@ -332,7 +332,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
             rootView: Settings().environmentObject(svc)
         ))
         window.title = "设置"
-        window.styleMask.remove(.resizable) // 对齐原场景 .windowResizability(.contentSize)
+        window.styleMask.remove(.resizable) // matches .windowResizability(.contentSize)
         window.setContentSize(NSSize(width: 420, height: 700))
         window.center()
         window.delegate = self
@@ -347,7 +347,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         popoverClosedAt = Date()
     }
 
-    // 关窗即释放控制器，下次开窗重建视图（对齐原 WindowGroup 语义）
+    // Closing the window releases the controller so the view is rebuilt on reopen, matching WindowGroup semantics
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
 

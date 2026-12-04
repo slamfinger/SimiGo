@@ -1,4 +1,4 @@
-// Read-only observability for the G1/G3 native headless experiments (task §5).
+// Read-only observability for native headless runs.
 //
 // This recorder ONLY OBSERVES. It never participates in cache-hit decisions,
 // KV lifecycle, or the inference loop; every hook is a single increment placed
@@ -25,9 +25,9 @@ public final class NativeMLXObservation: @unchecked Sendable {
     private var _generationTokens: Int? = nil           // engine-reported decode tokens
     private var _cacheReuseMode: String? = nil          // engine-reported reuse mode (cold/restore/…)
     private var _reusedSession = false
-    // Per-pass timing from the same turn (2026-11-06): the completion trace
-    // line is the human-readable copy; these are the machine-readable ones so
-    // acceptance reads a value instead of re-parsing the text.
+    // Per-pass timing from the same turn: the completion trace line is the
+    // human-readable copy; these are the machine-readable ones so acceptance
+    // reads a value instead of re-parsing the text.
     private var _ttftSeconds: Double? = nil
     private var _promptSeconds: Double? = nil
     private var _deltaMessages: Int? = nil
@@ -49,9 +49,9 @@ public final class NativeMLXObservation: @unchecked Sendable {
     private var lifecycleResume = 0
     private var lifecycleSuspend = 0
     private var generatePasses = 0
-    /// 取消轮的「不提交」收口次数（对应 `[MLX] cancelCommitSkip` 那一行）：
-    /// 流在 cancel 落地时正常结束、本轮拒绝写入 history。结构化计数替代
-    /// 从日志文本反解。
+    /// Count of cancel rounds closed with no commit (`[MLX] cancelCommitSkip`):
+    /// Stream ends normally on cancel; this round refuses to write history.
+    /// A structured counter replaces reverse-parsing the log text.
     private var cancelCommitSkip = 0
     // Memory-reclaim lifecycle observables (LOGICAL level, not physical pages).
     private var referenceRelease = 0
@@ -89,8 +89,8 @@ public final class NativeMLXObservation: @unchecked Sendable {
         }
     }
 
-    /// 同一轮的耗时真值（引擎报的 promptTime、首 token 时延、本轮 delta）。
-    /// 与 `noteEngineTokens` 成对调用；缺哪项就留空，不推断。
+    /// Per-round timing truth: engine promptTime, first-token latency, round delta.
+    /// Paired with `noteEngineTokens`; a missing field stays empty, never inferred.
     nonisolated func noteEngineTiming(
         ttftSeconds: Double?, promptSeconds: Double?,
         deltaMessages: Int?, reused: Bool,
@@ -120,14 +120,14 @@ public final class NativeMLXObservation: @unchecked Sendable {
     nonisolated func noteCacheSave()      { lock.withLock { cacheSave += 1; appendEventLocked("cache_save") } }
     nonisolated func noteCheckpointFailed(){ lock.withLock { checkpointFailed += 1; appendEventLocked("checkpoint_failed") } }
     nonisolated func noteColdRebuild()    { lock.withLock { coldRebuild += 1; appendEventLocked("cold_rebuild") } }
-    /// #90 A: this turn adopted an in-process live session shard left behind by a
+    /// This turn adopted an in-process live session shard left behind by a
     /// DIFFERENT request-scoped identity (strict-prefix transcript, compatible
     /// execution config, not in flight). Counts adoptions, not decisions to refuse.
     nonisolated func noteSessionAdopt()   { lock.withLock { sessionAdopt += 1; appendEventLocked("session_adopt") } }
     nonisolated func noteTrimFork()       { lock.withLock { trimFork += 1; appendEventLocked("trim_fork") } }
-    /// #90 B: sessions released because the byte ceiling on live-session
-    /// residency was exceeded. Records the LOGICAL release count only — actual
-    /// page return is not observable here (see resource_reclaim).
+    /// Sessions released because the byte ceiling on live-session residency was
+    /// exceeded. Records the LOGICAL release count only — actual page return is
+    /// not observable here (see resource_reclaim).
     nonisolated func noteResidencyEviction(_ count: Int) {
         lock.withLock {
             residencyEvicted += count

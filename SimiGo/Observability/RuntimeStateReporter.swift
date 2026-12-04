@@ -1,16 +1,16 @@
 import Foundation
 import SimiGoRuntimeContract
 
-/// 运行期状态的结构化外发面（2026-11-06）。
+/// Structured machine-readable surface for runtime state.
 ///
-/// 为什么需要它：`native_mlx_trace.log` 是给人看、给事后审计用的**证据流**。
-/// 一旦有代码去解析它做判断（例如 bench 开跑前的“有没有在途生成”），就等于
-/// 把副作用当状态机——日志格式一变、行被降噪、日志被轮转，判定就悄悄失效。
-/// 跨进程消费者（`tools/*.py`、验收脚本）需要的是一份可判定的结构化快照，
-/// 因此这里以原子写维护 `state/runtime.json`；进程内消费者直接读
-/// `RuntimeLifecycleCoordinator.snapshot()`，连文件都不用碰。
+/// `native_mlx_trace.log` is a human-readable evidence stream for post-hoc audit.
+/// Parsing it to make decisions (for example, whether a generation is in flight
+/// before a bench run) treats a side effect as a state machine: a format change,
+/// a filtered line, or log rotation silently invalidates the decision.
+/// Cross-process consumers need a structured snapshot; `state/runtime.json` holds it
+/// with atomic writes; in-process readers use `RuntimeLifecycleCoordinator.snapshot()`.
 ///
-/// 写策略：合并写（150 ms 去抖），永远写“最新一份”，不做追加——它是状态，不是流水。
+/// Write policy: coalesced (150 ms debounce), latest only; state, not a stream.
 nonisolated final class RuntimeStateReporter: @unchecked Sendable {
     static let shared = RuntimeStateReporter()
 
@@ -35,14 +35,14 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
     private let fileURL: URL
 
     private init() {
-        // 与 trace 日志同在受管根下（`SIMIGO_HOME` 覆盖时一并重定向），
-        // 但目录独立：logs/ 是人类可读流，state/ 是机器可读快照。
+        // Shares the managed root with the trace log (redirected with `SIMIGO_HOME`),
+        // but uses a separate directory: logs/ is for humans, state/ is for machines.
         self.fileURL = ManagedPaths.managedRoot()
             .appendingPathComponent("state", isDirectory: true)
             .appendingPathComponent("runtime.json")
     }
 
-    /// 生命周期快照变化（注册/迁移/收口）——由协调器推送。
+    /// Lifecycle snapshot change (register/migrate/close)—pushed by the coordinator.
     func report(_ snapshot: LifecycleSnapshot) {
         queue.async { [self] in
             latest.lifecycle = snapshot
@@ -50,10 +50,10 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
         }
     }
 
-    /// 准入窗口（并发槽位）变化——由协议层推送。
+    /// Admission window (concurrency slots) change—pushed by the protocol layer.
     func setAdmission(active: Int, waiting: Int) {
-        // 进程内留一份可直接读的：补摘要靠它判断引擎空不空。走文件要等
-        // debounce，后台任务等不起那 150 ms 的粒度。
+        // In-process copy for direct reads: digest backfill checks engine idleness here.
+        // File reads wait for the debounce; background tasks cannot afford 150 ms.
         liveLock.lock()
         admissionLive = (active, waiting)
         liveLock.unlock()
@@ -64,14 +64,14 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
         }
     }
 
-    /// 进程内的准入读数。只给同进程的后台生成看：不许当外部接口用。
+    /// In-process admission reading; same-process use only, not an external API.
     func admissionLiveness() -> (active: Int, waiting: Int) {
         liveLock.lock()
         defer { liveLock.unlock() }
         return admissionLive
     }
 
-    /// 后端身份。引擎内部端口只在这里出现，不从日志里反推。
+    /// Backend identity. Engine-internal ports appear only here, not in logs.
     func setContext(backend: String?, model: String?, enginePort: Int?) {
         liveLock.lock()
         liveBackendContext = backend
@@ -114,7 +114,7 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
         return backend != "cloud api" && backend != "information space"
     }
 
-    /// 停止后清空身份，保留“无在途”的事实，避免外部工具读到上一轮的端口。
+    /// Clear identity on stop but keep the no-in-flight fact, so no stale port leaks.
     func clearContext() {
         liveLock.lock()
         liveBackendContext = nil
@@ -122,7 +122,7 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
         setContext(backend: nil, model: nil, enginePort: nil)
     }
 
-    /// 立即落盘（测试/退出路径用），绕过去抖。
+    /// Flush immediately (test/exit paths) and bypass the debounce.
     func flush() {
         queue.sync {
             writeLocked()
@@ -164,7 +164,7 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
         guard let data = try? JSONSerialization.data(
             withJSONObject: document, options: [.sortedKeys, .withoutEscapingSlashes])
         else { return }
-        // 原子写：读者永远看到完整的一份，不会读到半个 JSON。
+        // Atomic write: readers always see a complete copy, never half a JSON document.
         try? data.write(to: fileURL, options: .atomic)
     }
 

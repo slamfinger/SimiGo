@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// Ingress 形状超出 canonical IR 最小集时的显式拒绝。fail-closed：
-/// 每个分支都可由样例复现，不允许「能读就读、读不出就丢」的静默降级。
+/// Explicit rejection of ingress shapes outside the canonical IR minimal set.
+/// Fail-closed: every branch is fixture-reproducible, with no silent degradation.
 nonisolated public enum IngressAdapterError: Error, Equatable, Sendable, CustomStringConvertible {
     case unsupportedRole(String)
     case unsupportedContentPart(String)
@@ -21,13 +21,12 @@ nonisolated public enum IngressAdapterError: Error, Equatable, Sendable, CustomS
     }
 }
 
-/// 非 function 的工具照原样收，不拒绝。
+/// Tools that are not functions are accepted verbatim, not rejected.
 ///
-/// IR 是观测面，不是准入面：它只回答「这个请求声明了什么」。让一个观测面
-/// 因为「没见过这个类型」而整面返回 ok=false，等于自己把眼睛蒙上——生产
-/// 日志里为此瞎过 12 059 次（namespace 10 812 + custom 1 130 + web_search
-/// 1 117）。认不出的类型按结构原样入 digest：名字取 `name`→`function.name`
-/// →类型名，正文取剥掉 type/name/description 之后剩下的全部。
+/// IR is an observation surface, not an admission gate: it reports only what a
+/// request declares. Failing the whole face on an unrecognized type blinds it.
+/// Unrecognized types enter the digest structurally: name from `name` →
+/// `function.name` → type name; body = remainder after type/name/description.
 private func opaqueToolSpec(
     _ object: [String: JSONValue], type: String
 ) -> IRToolSpec {
@@ -57,7 +56,7 @@ private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
     return flag
 }
 
-/// OpenAI Chat Completions ingress → IR。qoder／zcode／owner 脚本走本线。
+/// OpenAI Chat Completions ingress → IR; qoder, zcode, and owner scripts use this line.
 nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
     public init() {}
 
@@ -143,7 +142,7 @@ nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
                 throw IngressAdapterError.malformedMessage("tools entry is not an object")
             }
             let type = object["type"]?.string ?? "function"
-            // 非 function 的 chat 工具同样照原样收（见 opaqueToolSpec）。
+            // Non-function chat tools are likewise accepted verbatim (see opaqueToolSpec).
             guard type == "function" else { return opaqueToolSpec(object, type: type) }
             guard let function = object["function"]?.object else {
                 throw IngressAdapterError.missingField("tools.function")
@@ -159,7 +158,7 @@ nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
         }
     }
 
-    /// JSONValue → canonical JSON 文本（sortedKeys、紧凑）。nil → nil。
+    /// JSONValue → canonical JSON text (sortedKeys, compact). nil → nil.
     static func canonicalJSON(_ value: JSONValue?) -> String? {
         guard let value, value != .null else { return nil }
         let encoder = JSONEncoder()
@@ -169,8 +168,8 @@ nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
     }
 }
 
-/// Responses ingress → IR。codex 走本线：`instructions` 归 system，
-/// input items 归消息／function_call／function_call_output 三类，其余显式拒绝。
+/// Responses ingress → IR; codex uses this line. `instructions` maps to system,
+/// input items to message/function_call/function_call_output; the rest is rejected explicitly.
 nonisolated public struct ResponsesIngressAdapter: Sendable {
     public init() {}
 
@@ -247,7 +246,7 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                 guard let object = part.object, let type = object["type"]?.string else {
                     throw IngressAdapterError.malformedMessage("content part is not an object")
                 }
-                // Responses 的文本 part 三形态：input_text／output_text／text。
+                // Text parts in Responses take three forms: input_text, output_text, text.
                 guard type == "input_text" || type == "output_text" || type == "text" else {
                     throw IngressAdapterError.unsupportedContentPart(type)
                 }
@@ -279,9 +278,9 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                         object["parameters"]),
                     strict: try strictFlag(object["strict"], field: "tools.strict"))
             case "custom":
-                // codex 的 apply_patch 是 custom tool：有 name/description 和一段
-                // 语法格式（format），没有 JSON schema。形状照实收：format 的
-                // canonical JSON 放进 parametersJSON，不假装它是 schema。
+                // codex apply_patch is a custom tool: name/description plus a
+                // format grammar, no JSON schema. Recorded as-is: the format's
+                // canonical JSON goes into parametersJSON, not posing as a schema.
                 guard let name = object["name"]?.string else {
                     throw IngressAdapterError.missingField("tools.name")
                 }
@@ -291,31 +290,31 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                     parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
                         object["format"]))
             case "web_search":
-                // 宿主内置工具，没有 schema；名字本身就是要收的形状。
+                // Host built-in tool with no schema; the name itself is the shape to record.
                 return IRToolSpec(
                     name: object["name"]?.string ?? "web_search",
                     description: object["description"]?.string,
                     parametersJSON: nil)
             case "namespace":
-                // codex 把 MCP 工具按组声明：type=namespace + 组名 + 说明 + 组内
-                // 工具清单（生产日志实测一次请求 10 组，全库 10 812 次）。
-                // 组内清单的字段名没有在真实 payload 上验到——codex 二进制里只有
-                // tool_namespace / namespace_description / tool_name 三个名字，
-                // 不知道数组叫 tools 还是别的。所以不猜：去掉 type/name/
-                // description 之后剩下的东西按 canonical JSON 原样收进
-                // parametersJSON，结构是什么就记什么，全空则记 nil。
+                // codex declares MCP tools in groups: type=namespace, group name,
+                // description, and a list of tools in the group. The list's field
+                // names are unverified on real payloads — the codex binary exposes
+                // only tool_namespace / namespace_description / tool_name, not the
+                // array's key. So no guessing: everything left after removing
+                // type/name/description goes into parametersJSON as canonical JSON,
+                // structure as found; nil when nothing remains.
                 return opaqueToolSpec(object, type: type)
             default:
-                // 没见过的类型不拒绝，照原样收。见 opaqueToolSpec 的注释。
+                // Unrecognized types are accepted verbatim, not rejected; see opaqueToolSpec.
                 return opaqueToolSpec(object, type: type)
             }
         }
     }
 }
 
-/// MCP ingress → IR。MCP 不是会话型 ingress：一次 tools/call 是
-/// (name, arguments) → text 块结果 的工具交互片段。isError 是投递面
-/// 元数据，不入消息层（结算／错误记账另有路径）。
+/// MCP ingress → IR. MCP is not a session ingress: one tools/call is a tool
+/// interaction fragment of (name, arguments) → text block. isError is
+/// delivery-surface metadata, not message-layer data; error accounting has its own path.
 nonisolated public struct MCPIngressAdapter: Sendable {
     public init() {}
 
@@ -335,14 +334,14 @@ nonisolated public struct MCPIngressAdapter: Sendable {
     }
 }
 
-/// L41 三面接线的共享观测面：chat／responses／mcp 三个 ingress 在请求入口
-/// 把 IR 收敛结果记进 trace——同一内部表达由此可观测（face、ok、
-/// sha256(canonicalBytes) 前 16 位、消息/工具计数），为 digest 链与 fork 点
-/// 的后续消费者提供 substrate。观测 fail-open：adapter 解析失败只记事件，
-/// 不改变请求行为；fail-closed 语义保留给显式调用 adapter 的路径。
+/// Shared observation surface over the chat, responses, and mcp ingresses:
+/// request entry records IR convergence into trace (face, ok, first 16 hex of
+/// sha256(canonicalBytes), message/tool counts) for the digest chain and
+/// fork-point consumers. Observation is fail-open: a parse failure only records
+/// an event, leaving the request unchanged; fail-closed is for explicit adapter calls.
 nonisolated public enum IngressIRTrace {
     #if DEBUG
-    /// 测试缝隙：注入后 emit 不落文件，改投 sink（与 MessageSignatureDiagnostics.sink 同型）。
+    /// Test seam: injected emit writes to the sink, not a file (MessageSignatureDiagnostics.sink shape).
     nonisolated(unsafe) public static var sink: ((String) -> Void)?
     #endif
 

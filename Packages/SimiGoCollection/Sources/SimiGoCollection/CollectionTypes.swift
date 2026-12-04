@@ -158,8 +158,8 @@ public struct BaselineEvent: Sendable, Equatable, Codable {
     public enum Reason: String, Sendable, Equatable, Codable {
         case existingFileAtEnd = "existing_file_at_end"
         case newFileFromStart = "new_file_from_start"
-        /// 启用前就存在的文件，按「回填」策略从头读：采集的正是它已有的
-        /// 会话内容，不是一个从 EOF 开始的空基线。
+        /// Files predating enablement are read from the start under backfill:
+        /// it yields the session they already hold, not an empty baseline from EOF.
         case existingFileFromStart = "existing_file_from_start"
         case truncatedReset = "truncated_reset"
         case identityReset = "identity_reset"

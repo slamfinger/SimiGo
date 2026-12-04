@@ -6,15 +6,15 @@ import SimiGoRuntimeContract
 struct Settings: View {
     @State private var envMessage = ""
     @State private var cloudAPIProfileID = UUID().uuidString.lowercased()
-    /// 表单正在编辑哪一条已保存的声明（nil = 正在填一条新的）。
+    /// The saved declaration the form is editing; nil when filling in a new one.
     @State private var cloudAPIEditingID: String?
     @State private var cloudAPIName = "Cloud API"
     @State private var cloudAPIBaseURL = "https://api.openai.com/v1"
     @State private var cloudAPIModel = ""
-    /// 引擎参数只在「刚选完本地模型」时展开，保存后收起（owner 2026-12-03）。
+    /// Engine parameters expand only after a local model is selected; collapse on save.
     @State private var showEngineParams = false
-    /// 面板里选模型只改这份草稿：看参数、改参数、存参数，都不装载。
-    /// 装载只由一级列表（菜单「启动 / 切换」）那一下决定。
+    /// Panel model selection edits only this draft; view/edit/save do not load it.
+    /// Loading is decided only by the primary list (menu “Start / Switch”).
     @State private var draftConfig = ModelConfig()
     @State private var draftModelPath = ""
     @State private var cloudAPIKey = ""
@@ -24,54 +24,54 @@ struct Settings: View {
     @StateObject private var envMgr = EnvManager.shared
     @State private var collectionReport = ""
     @State private var collectionBusy = false
-    /// 采集回执的收尾凭据：每写一次换号重计时，旧的定时器就不再清屏。
+    /// Receipt finalization token; each write bumps it so stale timers cannot clear.
     @State private var collectionToken = 0
     @State private var workRoots: [EnvManager.WorkRootEntry] = []
     @State private var workRootPendingRemoval: EnvManager.WorkRootEntry?
     @State private var informationSpaceStatus = ""
     @State private var informationSpaceBusy = false
     @State private var digestProgress = ""
-    /// 一次性文本的收尾凭据。每开一轮加一，旧定时器看见号变了就不再清屏，
-    /// 否则上一轮 10 秒到点会把这一轮的进度擦掉。
+    /// Finalization token for one-shot text. Each round increments it; a stale timer
+    /// that sees the new number does not clear this round’s progress after 10 seconds.
     @State private var transientToken = 0
-    /// 缺口：轮账 / 时间 / 摘要 / 关键词各缺多少。界面拿它当入口。
+    /// Missing counts for turn ledger / time / summary / keywords; the UI entry point.
     @State private var gaps: ESISDatabase.TurnGapCounts?
-    /// IS 消费契约：全局 owner 规则存于 contract@owner。只读——正文只有一个来源，
-    /// 设置页能改的只有下面那格「自定义追加」。
+    /// IS consumption contract: global owner rules live in contract@owner. Read-only:
+    /// the body has one source; settings can edit only the “Custom append” field below.
     @State private var contractNote: ESISDatabase.ProjectNote?
     @State private var contractLoaded = false
-    /// 读失败与「确实不存在」分开；失败时保留上一次成功读取的正文。
+    /// Read failure differs from “does not exist”; on failure, keep the last good body.
     @State private var contractReadError: String?
     @AppStorage(AppKey.isContractAddendum.rawValue) private var contractAddendum = ""
     @AppStorage(AppKey.traceDiagnostics.rawValue)
     private var traceDiagnostics = RuntimeTraceLogger.diagnosticsDefault
-    /// 归属恢复状态：待办队列、已放弃记录与房间缺口共同决定恢复入口。
+    /// Attribution recovery: pending queue, abandoned records, room gaps select entry.
     @State private var spaceRetry: ESISDatabase.SpaceAssignmentRetryStatus?
-    /// 缺口那一行默认不露脸：点过「状态刷新」才出现，出现后右边才长出开始/停止。
+    /// Gap stays hidden until “Refresh Status”; Start/Stop then appears to its right.
     @State private var gapsRevealed = false
-    /// 长任务（补摘要）的停止开关。人已经证明会直接杀进程，那就给一个按钮。
-    /// 状态与轮询都在 `TurnDigestScheduler.DigestStop` 里（锁保护，且能打断
-    /// 正在跑的生成），界面只负责按一下。
+    /// Stop switch for long digest task. Users kill the process, so provide a button.
+    /// provide a button. State and polling live in `TurnDigestScheduler.DigestStop`
+    /// (lock-protected; can interrupt a running generation); the UI only presses it.
     @State private var repairStop = TurnDigestScheduler.DigestStop()
-    /// 库内房间。目录房间在上面的工作目录行里已经露过脸，这里只列没有目录的
-    /// 内部房间（SimiGo / 信息空间 / 本地推理 / 其他），并把每个目录挂在哪个
-    /// 房间记在 `rootRoomTitles` 里贴回目录行。
+    /// Library rooms. Directory rooms appear in the working-directory row above, so
+    /// list only internal rooms without directories (SimiGo / Information Space / local
+    /// inference / other); store each directory’s room in `rootRoomTitles` for its row.
     @State private var rooms: [RoomSummary] = []
     @State private var rootRoomTitles: [String: String] = [:]
     @State private var roomMessage = ""
     @State private var newRoomTitle = ""
     @State private var showingNewRoom = false
-    /// 多选合并用的勾选集合；房间只是名字，勾几个就并几个。
+    /// Multi-select merge checkboxes; rooms are names, so each check is one merge.
     @State private var selectedRooms: Set<String> = []
-    /// 删名字：有接管房间 → `pendingDeletion`；库里只剩它一个 → `roomWithoutHome`。
+    /// Delete name: takeover room → `pendingDeletion`; sole room → `roomWithoutHome`.
     @State private var pendingDeletion: DeletionRequest?
     @State private var roomWithoutHome: RoomSummary?
-    /// 合并前先确认「保留哪个名字」，确认框里把它写出来。
+    /// Before merge, confirm which name to keep and show it in the confirmation dialog.
     @State private var pendingMergeTitle: String?
     @State private var pendingMergeID: String?
-    /// 改名保留（删名时没有房间可接管的那条退路）。
+    /// Rename-and-keep is the fallback when no room can take over a deleted name.
     @State private var renameTarget: RoomSummary?
-    /// 建新房间是为了接管某个要被删掉的名字。
+    /// A new room provides the takeover target for a name being deleted.
     @State private var pendingHandover: RoomSummary?
 
     private struct RoomSummary: Identifiable, Equatable, Sendable {
@@ -89,8 +89,8 @@ struct Settings: View {
         let target: RoomSummary
     }
 
-    /// 版本脚注从 bundle 实读（CFBundleShortVersionString + CFBundleVersion），
-    /// 随发版自动更新——硬编码 "SimiGo v1.3" 曾滞留四个大版本（2026-09-30）。
+    /// The version footer reads CFBundleShortVersionString + CFBundleVersion from
+    /// the bundle so it tracks each release; a hardcoded version drifts from the app.
     static let versionFooter: String = {
         let info = Bundle.main.infoDictionary
         let marketing = info?["CFBundleShortVersionString"] as? String ?? "?"
@@ -127,11 +127,11 @@ struct Settings: View {
         let r = EnvManager.shared.removeWorkRoot(rootID: root.rootID)
         envMessage = "\(root.path): \(r["status"] ?? "?")"
         refreshWorkRoots()
-        // 目录增删会改「哪个房间挂着谁」，状态与房间账一起跟上。
+        // Directory changes alter room ownership; state and room ledger stay in sync.
         refreshRooms()
     }
 
-    /// 读房间账。只读，和「刷新状态」同一轮动作的两半：一个报载体，一个报归属。
+    /// Reads the room ledger. Read-only; status refresh reports carriers, this ownership.
     private func refreshRooms() {
         let roots = workRoots
         Task.detached(priority: .utility) {
@@ -198,8 +198,8 @@ struct Settings: View {
         }
     }
 
-    /// 点「删除」先问库里：谁接管这个名称的归属。没有接管者就别删——
-    /// 名称是标签，标签没了归属不能悬空，所以退路是新建或改名保留。
+    /// Delete first asks the library who takes over this name's ownership. No taker means
+    /// no delete: names are labels, ownership cannot dangle, so fall back to create or rename.
     private func deleteRoomName(_ room: RoomSummary) {
         Task.detached(priority: .utility) {
             var target: RoomSummary?
@@ -228,7 +228,7 @@ struct Settings: View {
         }
     }
 
-    /// 真正的删名：归属整体搬给接管房间，然后只删掉这个名字那一行。
+    /// Delete moves ownership to the takeover room, then removes only the name row.
     private func handOver(_ request: DeletionRequest) {
         Task.detached(priority: .utility) {
             let message: String
@@ -252,9 +252,9 @@ struct Settings: View {
         }
     }
 
-    /// 多选合并。保留哪个名字不让人再选一次：选成员最多的那个（并列取列表里
-    /// 靠前的），确认框把结果写出来。合并搬的是归属行（目录/轮次/会话），
-    /// 轮次和对象本身不动。
+    /// Multi-select merge. The kept name is chosen automatically: the one with most
+    /// members (ties take the earlier list entry), and confirmation states it. Merge
+    /// moves ownership rows (directory/turn/session); turns and objects themselves stay.
     private func mergeSelectedRooms() {
         let chosen = rooms.filter { selectedRooms.contains($0.id) }
         guard chosen.count >= 2 else { return }
@@ -319,16 +319,16 @@ struct Settings: View {
         }
     }
 
-    /// 信息采集＝「选哪个目录就是哪个目录」，一个按钮管两件事：
-    ///   1 把目录里的会话递归扫一遍，按结构识别格式（Markdown 会话导出 / Codex 日志 /
-    ///     ChatGPT 导出 / AI Studio / DeepSeek / flat 导出）搬进 Information Space；
-    ///   2 把同一个目录记成时间回填的来源（AI Studio 会话文件 / 深寻 conversations.json）。
-    /// 两件事本来就吃同一份数据，分开选目录只会让人选两次、还可能选成两个。
-    /// 一次性导入、可重复触发（幂等），不是监听器。取消面板不改动任何状态。
+    /// Information intake: one directory feeds both jobs, which read the same data.
+    ///   1 scan its sessions recursively, detect format by structure (Markdown session
+    ///     export / Codex log / ChatGPT export / AI Studio / DeepSeek / flat export),
+    ///     import into Information Space; 2 record it for time backfill (AI Studio
+    ///     session files / DeepSeek conversations.json). Two pickers would diverge.
+    /// One-shot, idempotent, not a watcher; cancel changes no state.
     ///
-    /// 回执自己收（成功 10 秒、失败留着）：它说的是「刚才发生了什么」，
-    /// 不是当前状态——当前状态是缺口、房间那几行。写一次就换号重计时，
-    /// 因为房间判定那行是后追加的，不能被前一段的定时器提前擦掉。
+    /// Receipts own their dismissal (success 10s, failure stays): they report what just
+    /// happened, not current state—current state is the gap and room rows. Each write
+    /// resets the timer; the appended room verdict must not be erased early.
     @MainActor
     private func showCollection(_ text: String, appending: Bool = false, keep: Bool = false) {
         collectionReport = appending ? collectionReport + "\n" + text : text
@@ -361,8 +361,8 @@ struct Settings: View {
                 switch outcome {
                 case .success(let report):
                     showCollection("采集完成（来源 \(url.path)）：\n" + report.summary)
-                    // 采集只把素材搬进来。新轮次必须当场进房间——不归属的轮次
-                    // 等于人进来了没人认识，下一次检索找不到它。这条不等按钮。
+                    // Intake moves material; new turns join a room now, not on click.
+                    // Unowned turns are unrecognized; the next retrieval misses them.
                     refreshRooms()
                     refreshGapCounts()
                     assignRoomsAfterCollection()
@@ -373,8 +373,8 @@ struct Settings: View {
         }
     }
 
-    /// 采集完就归房间。跟「补录」收尾那一步同一套判据，只是不等人按。
-    /// 结果追加在采集回执下面，免得人以为采集完就完事了。
+    /// Intake assigns rooms at once, with the same criteria as backfill completion.
+    /// Its result appends under the intake receipt so intake alone is not final.
     private func assignRoomsAfterCollection() {
         Task.detached(priority: .utility) {
             let message: String
@@ -396,8 +396,8 @@ struct Settings: View {
         }
     }
 
-    /// 与首启向导同一张 `roots` 表：这里的 +/− 增减的就是安装时设定的
-    /// 外部工作目录，磁盘文件一律不动。
+    /// Same `roots` table as the first-run wizard: +/− edits the external working
+    /// directories set at install; files on disk are never touched.
     private var workRootsPanel: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -460,8 +460,8 @@ struct Settings: View {
         }
     }
 
-    /// 库内房间：目录房间已经由上面的工作目录行代表，这里只列没有目录的房间。
-    /// 房间只是名字：列表只显示名称，多选后合并，或删掉一个名字把归属交给别处。
+    /// Library rooms: working-directory rows cover directory rooms; this lists only
+    /// non-directory rooms. A room is a name: show name, merge, or delete with handoff.
     @ViewBuilder
     private var roomsSection: some View {
         let internalRooms = rooms.filter { $0.roots == 0 }
@@ -599,14 +599,14 @@ struct Settings: View {
         }
     }
 
-    /// 三页：本地模型那套 / 数据库里那些东西 / 版本。原来挤在一页里，前半页说库、
-    /// 后半页说模型，翻起来像两件事被钉在同一张纸上。
+    /// Three pages: local models / database / version. These are separate concerns;
+    /// mixing database and model state on one page makes both harder to scan.
     private enum Tab { case settings, informationSpace, version }
     @State private var tab: Tab = .settings
 
     var body: some View {
         VStack(spacing: 0) {
-            // 标签做成顶上一排：窗口 420 宽、不可缩放，侧边栏塞不下也不好看。
+            // Top tab row: window is 420 wide, non-resizable — a sidebar won't fit.
             Picker("", selection: $tab) {
                 Text("设置").tag(Tab.settings)
                 Text("信息空间").tag(Tab.informationSpace)
@@ -639,11 +639,11 @@ struct Settings: View {
         }
     }
 
-    /// 第一页：本地模型那一套——后端、参数、命令行、保存/重启/重置。
+    /// First page: local model — backend, params, command line, save/restart/reset.
     @ViewBuilder
     private var settingsSection: some View {
-        // 云端上游与本地模型是同一件事的两半：都只是「/v1/models 里的一个
-        // id」。所以一个框，两段。标题下不再堆说明。
+        // Cloud upstreams and local models are two halves of one thing: each is just
+        // an id in `/v1/models`. One box, two sections. No explanation under the title.
         sectionBox("模型") {
             VStack(alignment: .leading, spacing: 8) {
                 if svc.cloudAPIProfiles.isEmpty {
@@ -731,15 +731,15 @@ struct Settings: View {
             modelCatalogSection
         }
 
-        // MARK: - 统一命令控制台
+        // MARK: - Unified command console
         sectionBox("统一命令控制台") {
             VStack(alignment: .leading, spacing: 12) {
                 TextField("输入命令，例如 hf download ... / llama-server ...", text: $envMgr.commandInput, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
-                    // 下载期间禁用：防中途改命令；同时释放字段焦点——
-                    // 否则聚焦的 NSTextField 字段编辑器会吞掉完成后
-                    // 的程序化复位（commandInput 复位代码在 EnvManager，
-                    // 绑定值变了但焦点框视觉不变）。
+                    // Disabled during download: no mid-flight edits, focus released —
+                    // otherwise the focused NSTextField field editor swallows the
+                    // post-completion programmatic reset (commandInput reset lives in
+                    // EnvManager: the bound value changes but the ring does not).
                     .disabled(envMgr.isDownloading)
                     .onSubmit {
                         executeCommand()
@@ -756,8 +756,8 @@ struct Settings: View {
 
                     Button("升级") {
                         Task {
-                            // 显式升级：先切到 llama.cpp 再按锁定版本重建，
-                            // 已安装的构建不构成跳过理由。
+                            // Explicit upgrade: switch to llama.cpp, then rebuild at
+                            // the pinned version; an installed build is no excuse.
                             await envMgr.upgradeLlamaCpp()
                         }
                     }
@@ -791,16 +791,14 @@ struct Settings: View {
             }
         }
 
-        // MARK: - 诊断日志
-        // 一行开关，不给说明段（owner 2026-12-03：设置里别堆说明）。
-        // 拨完立刻生效：RuntimeTraceLogger 每行现读，不缓存。
+        // MARK: - Diagnostics log
         sectionBox("日志") {
             Toggle("诊断日志（协议、digest 管线、提示形状、工具治理）",
                    isOn: $traceDiagnostics)
                 .toggleStyle(.switch)
         }
 
-        // MARK: - 操作
+        // MARK: - Actions
         HStack(spacing: 12) {
             Button("保存默认") {
                 svc.saveCurrentConfigAsModelDefault()
@@ -824,7 +822,7 @@ struct Settings: View {
         .padding(.horizontal)
     }
 
-    /// 第二页：数据库里那些东西——外部工作目录、缺口与补录、库内房间、采集回执。
+    /// Second page: database — external dirs, gaps/backfill, rooms, receipts.
     @ViewBuilder
     private var informationSpaceSection: some View {
         // MARK: - Information Space
@@ -844,12 +842,12 @@ struct Settings: View {
                     Text(envMessage).font(.caption).foregroundStyle(.secondary)
                 }
                 Divider()
-                // 两个入口两种活，别混：
-                //   信息采集 = 入口，人指定一个目录，把里面的会话**搬进来**，
-                //     同时把这个目录记成时间回填的源（同一份数据，不选两次）；
-                //   状态刷新 = 收口，只数缺口；数完才露缺口那一行，缺的人
-                //     才按得动「开始」——这就是「看到缺，点一下补」。
-                // 没有对应动作的数字不放这里（对象数、未寻址、损坏数去问代理）。
+                // Two entry points, two jobs — keep them separate:
+                //   Ingestion = entry: person picks a directory, imports sessions,
+                //     and records it as the backfill source — one dataset, one pick.
+                //   Status refresh = close-out: counts gaps, then reveals the gap row
+                //     so 'Start' can act — see the gap, click to fill. Numbers with
+                //     no matching action stay out — ask the agent for those counts.
                 HStack(spacing: 10) {
                     Button("状态刷新") {
                         gapsRevealed = true
@@ -864,8 +862,8 @@ struct Settings: View {
                     }
                     Spacer()
                 }
-                // 缺口在按钮下面出现，右边接着长开始/停止——顺序是
-                // 先看见缺多少，再决定动不动手；补完自己收回去。
+                // Gaps appear below the button, Start/Stop grows to its right —
+                // see the size of the gap first, then decide to act; it retracts
                 if gapsRevealed {
                     gapLine
                     spaceRetryLine
@@ -891,16 +889,16 @@ struct Settings: View {
         }
     }
 
-    /// 契约那一格：正文只读（唯一来源是库里 kind=contract 的 note），下面一格
-    /// 是给人补的「自定义追加」。追加跟着契约一起交付（MCP 读契约时附在末尾），
-    /// 但不写回 note——正文一旦可编辑，就不再是同一份约定了。默认部分不可调整，
-    /// 这也是它只显示不开放编辑的原因。
+    /// Contract cell: the body is read-only (sole source: the kind=contract
+    /// note). Below it is the human-written custom appendix: it ships with
+    /// the contract (MCP appends it) but never writes back — an editable body
+    /// is no longer the same agreement; fixed defaults stay display-only.
     @ViewBuilder
     private var contractBox: some View {
         sectionBox("IS 消费契约") {
             VStack(alignment: .leading, spacing: 8) {
-                // 正文已经由 SimiGo 自己合成并随 MCP 握手交付，面板不再复述
-                // 一遍全文——这里只报「有没有、哪一版」，外加人能追加的一段。
+                // SimiGo composes the body and delivers it in the MCP handshake, so
+                // the panel reports only presence and version, plus a human appendix.
                 if let note = contractNote {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.seal.fill")
@@ -943,7 +941,7 @@ struct Settings: View {
         }
     }
 
-    /// 记于：note 里存的是重建用的位精确时间串，这里换算成人看的那一个。
+    /// Recorded at: the note keeps a bit-exact time string; this shows it for humans.
     private static func stampLabel(_ raw: String) -> String {
         guard let seconds = Double(raw) else { return raw }
         let formatter = DateFormatter()
@@ -957,8 +955,8 @@ struct Settings: View {
         Task.detached(priority: .utility) {
             let outcome: Result<ESISDatabase.ProjectNote?, Error>
             do {
-                // contract 是全局 Agent 规则；v49 后唯一正本是 contract@owner。
-                // 读取面不得创建空库，否则路径/权限故障会伪装成「契约不存在」。
+                // contract is the global agent rule; contract@owner is the sole copy.
+                // Read paths must not create an empty DB, or faults fake 'no contract'.
                 let db = try ESISDatabase(
                     url: ManagedPaths.databaseURL, createIfNeeded: false)
                 defer { db.close() }
@@ -975,7 +973,7 @@ struct Settings: View {
                     contractNote = note
                     contractReadError = nil
                 case .failure(let error):
-                    // 不把 I/O/权限错误转成 nil，避免抹掉已显示的契约正文。
+                    // Do not map I/O or permission errors to nil; that would erase contract text already displayed.
                     contractReadError = String(describing: error)
                 }
                 contractLoaded = true
@@ -983,26 +981,26 @@ struct Settings: View {
         }
     }
 
-    /// 仓库地址。发版页只给身份与去处，不抄一份会过期的说明。
+    /// Repository URL. The release page gives identity and destination only; a copied blurb would go stale.
     static let repoURL = URL(string: "https://github.com/slamfinger/SimiGo")!
 
-    /// 第三页：版本。版本号从 bundle 实读（见 versionFooter），不写死；
-    /// 变更记录与许可不内嵌，链到仓库——抄进应用里的说明一定会落后于仓库。
+    /// Page three: version. The version string is read from the bundle (see versionFooter), not hard-coded;
+    /// changelog and license are not embedded but linked to the repository — text copied into the app lags behind the repository.
     @ViewBuilder
     private var versionSection: some View {
         SettingsVersionSection()
     }
 
-    /// 缺口就一行：轮账几个会话、时间几轮、摘要几轮、关键词几轮；右边是开始/停止。
-    /// 开始只在「还有缺口」时露面，停止只在「正跑着」时露面——补完了两个一起消失，
-    /// 不用人盯着看哪一步该点了。
+    /// Gaps fit on one line: sessions to ledger, rounds to time, summaries, keywords; start/stop on the right.
+    /// Start appears only while gaps remain; stop appears only while running — when backfill finishes both
+    /// disappear, so no one has to watch which step to click.
     private var gapLine: some View {
         SettingsGapLine(
             gaps: gaps, busy: informationSpaceBusy,
             onStart: { runRepair() }, onStop: { repairStop.cancel() })
     }
 
-    /// 数缺口。四个 COUNT，不碰对象字节——快，所以能在每次补录后重数。
+    /// Count gaps. Four COUNTs, no object bytes touched — fast enough to recount after every backfill.
     private func refreshGapCounts() {
         Task.detached(priority: .utility) {
             var counts: ESISDatabase.TurnGapCounts?
@@ -1023,25 +1021,25 @@ struct Settings: View {
         }
     }
 
-    /// 归属重试队列那一行（#187 审核 2026-11-13）：待办、已放弃、最近一次为什么
-    /// 失败。只报状态，不给按钮——重放已经并进「开始」的收尾（也并进启动重放），
-    /// 两处都是自动发生的，人不需要知道有两件事该点。
+    /// Attribution retry queue row: pending, abandoned, and the last failure reason.
+    /// Status only, no buttons — replay is part of the Start finalization and of startup replay;
+    /// both run automatically, so there is no second action to click.
     private var spaceRetryLine: some View {
         SettingsSpaceRetryLine(spaceRetry: spaceRetry, gaps: gaps)
     }
 
-    /// 补录一次跑完，四步加一个收尾，不让人点下一步：
+    /// Backfill runs to completion in four steps plus a finalization, with no next-step clicks:
     ///
-    /// 1 轮账（补采）→ 2 时间 → 3 摘要 → 4 关键词 → 收尾：房间归属。
-    /// 前三步是后一步的输入（没账就没轮、没摘要就没词、没词就没房间）。
-    /// 全部由本机大模型与本地库按序跑完；人只做两件事：开始、停止。
+    /// 1 ledger (backfill) → 2 time → 3 summary → 4 keywords → finalization: room attribution.
+    /// Each step feeds the next (no ledger means no rounds, no summary means no keywords, no keywords means no rooms).
+    /// Local model and DB run the steps in order; humans only start and stop.
     ///
-    /// 房间放最后而不是算第五步：它不吃缺口（是重算），而且采集完成时也要
-    /// 单独跑一次——新进来的轮次必须当场认识路。
+    /// Rooms go last rather than counting as a fifth step: they consume no gap (they recompute), and they also
+    /// run separately when collection completes — new rounds must be routed on arrival.
     private func runRepair() {
         guard !informationSpaceBusy else { return }
         informationSpaceBusy = true
-        // 上一轮的报告还挂着就先收掉：这一轮从哪开始，面板上就该只有这一轮的进度。
+        // Clear any report still shown from the previous run: once this run starts, the panel shows only its progress.
         transientToken += 1
         informationSpaceStatus = ""
         repairStop.reset()
@@ -1063,7 +1061,7 @@ struct Settings: View {
                 }
             }
 
-            // 1 轮账。若任务启动后立刻按停止，不再开启数据库工作。
+            // 1 ledger. If stop is pressed right after start, no further database work begins.
             if !stop.isCancelled {
                 act { db in
                     let r = try db.backfillImportedTurnLedger()
@@ -1072,7 +1070,7 @@ struct Settings: View {
                 }
             }
 
-            // 2 时间
+            // 2 time
             if !stop.isCancelled {
                 await MainActor.run { digestProgress = "2/4：补时间" }
                 act { db in
@@ -1094,7 +1092,7 @@ struct Settings: View {
                 }
             }
 
-            // 3 摘要
+            // 3 summary
             if !stop.isCancelled {
                 await MainActor.run { digestProgress = "3/4：补摘要" }
                 let result = await TurnDigestScheduler.fillMissing(
@@ -1105,7 +1103,7 @@ struct Settings: View {
                 lines.append(receiptLine(title: "摘要", result: result))
             }
 
-            // 4 关键词
+            // 4 keywords
             if !stop.isCancelled {
                 await MainActor.run { digestProgress = "4/4：补关键词" }
                 let result = await TurnDigestScheduler.repairKeywords(
@@ -1116,9 +1114,9 @@ struct Settings: View {
                 lines.append(receiptLine(title: "关键词", result: result))
             }
 
-            // 收尾：房间归属。词补完了才判得准。原来这里之外还有一个「重放」
-            // 按钮，做的是同一件事的另一半（先补入队、再重新武装放弃的轮）——
-            // 并进来，人只按一个「开始」。
+            // Finalization: room attribution. Routing is accurate only after keywords are backfilled.
+            // Replay is folded in — enqueue first, then re-arm abandoned rounds — so one Start
+            // press covers it; there is no separate replay button.
             if !stop.isCancelled {
                 await MainActor.run { digestProgress = "收尾：补房间" }
                 act { db in
@@ -1135,9 +1133,9 @@ struct Settings: View {
         }
     }
 
-    /// 补录回执的一行（#189）：成败数字之后跟失败明细——每轮失败都有名字
-    /// （格式不合 / HTTP / 写库），让位与停止不是失败、单独说。明细截前 8 条，
-    /// 全量留在缺口账上，回执是给人看的，不是给人翻的。
+    /// Backfill receipt line: counts, then failure detail — every failed round is named
+    /// (malformed / HTTP / DB write); yielding and stopping are not failures and are
+    /// reported separately. Detail caps at 8; the full set stays in the gap ledger.
     private func receiptLine(title: String, result: DigestRepairReceipt) -> String {
         var text = "\(title)：成 \(result.done) 轮，败 \(result.failed) 轮"
         if result.yielded > 0 { text += "，让位 \(result.yielded) 次" }
@@ -1152,12 +1150,12 @@ struct Settings: View {
         return lines.joined(separator: "\n")
     }
 
-    /// 一次补录的出口。停止与走完共用：留下的账一样，差别只在开头那句。
-    /// 出口处重数缺口——补了多少是过程，还剩多少才是判断。
+    /// Exit of one backfill; stopping and completing share it and differ only in the
+    /// opening line. The exit recounts gaps: backfilled is process, remaining judgment.
     ///
-    /// 这两行说的是「刚才发生了什么」，不是当前状态——当前状态是缺口、房间、
-    /// 服务那几行。所以它们自己会收：进度行 3 秒，报告留 10 秒给人看一眼。
-    /// 不自动收的话，它就一直挂到关窗重开。
+    /// These two lines report what just happened, not current state — current state is
+    /// the gap, room and service lines. So they retract themselves: progress after 3
+    /// seconds, report after 10 for a glance; otherwise they hang until window reopen.
     @MainActor
     private func finish(_ lines: [String], stop: Bool) {
         informationSpaceStatus = (stop ? "已停止。这一段留下的是：\n" : "补录完成：\n")
@@ -1197,7 +1195,7 @@ struct Settings: View {
             credentialID: profile.credentialID)) != nil
     }
 
-    /// 表单清空成一条新声明。ID 现在就定下来，Key 也按它存。
+    /// Reset the form to a new declaration; ID is fixed now and Key is stored under it.
     private func resetCloudAPIForm() {
         cloudAPIEditingID = nil
         cloudAPIProfileID = UUID().uuidString.lowercased()
@@ -1251,8 +1249,8 @@ struct Settings: View {
         }
     }
 
-    /// 列表行第二行：这条声明实际可选的模型——探测到的清单（一条 Key 后面
-    /// 可能是一整个供应商目录），或者探测不可用时的那一个手工兜底。
+    /// List row second line: the models actually selectable — the probed list (one Key
+    /// may front a whole vendor catalog), or one manual fallback when probing is off.
     private func cloudAPIDiscoveredLine(for profile: CloudAPIProfile) -> String {
         let models = svc.cloudAPIDiscoveredModels[profile.id] ?? []
         let list: String
@@ -1264,8 +1262,8 @@ struct Settings: View {
         return "\(list) · \(profile.baseURL)"
     }
 
-    /// 删一条声明：路由、设置、Keychain 里那把 Key 一起走。列表空了就回到
-    /// 空白表单，不留下一个"看起来还在"的旧配置。
+    /// Delete a declaration: route, settings, Keychain Key go together; empty list
+    /// returns to a blank form, never leaving an old config that looks still there.
     private func deleteCloudAPIProfile(_ profile: CloudAPIProfile) {
         var list = AppConfig.cloudAPIProfiles
         list.removeAll { $0.id == profile.id }
@@ -1295,12 +1293,12 @@ struct Settings: View {
         }
     }
 
-    /// 模型：一个列表装两边（云端是模型名，本地是 org/name），另有一条
-    /// 代称 `local` 指向此刻在服务的本地模型。
+    /// Models: one list holds both (cloud is a model name, local is org/name), plus
+    /// an alias `local` pointing at the local model serving right now.
     ///
-    /// 这里选中的 id 只决定「参数区编辑谁」：不装载、不启动。点哪个启动哪个
-    /// 是一级列表（菜单「启动 / 切换」）的事——启动一次是十几 GB 的冷
-    /// prefill，不能让人翻看参数就付这笔账。
+    /// The id selected here only decides whose parameters the editor edits: no load, no
+    /// start. Which model starts belongs to the top-level list (menu Start / Switch) —
+    /// one start is a 10+ GB cold prefill; nobody should pay it just to browse params.
     private var modelCatalogSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -1356,7 +1354,7 @@ struct Settings: View {
         }
     }
 
-    /// 当前选中项的引擎；云端/代称返回 nil（没有引擎参数可调）。
+    /// Engine of the selection; cloud or alias returns nil (no engine parameters).
     private var selectedLocalEngine: String? {
         guard let choice = svc.modelChoices.first(where: { $0.id == svc.selectedModelChoiceID }),
               !choice.engine.isEmpty
@@ -1364,8 +1362,8 @@ struct Settings: View {
         return choice.engine
     }
 
-    /// 选中项的参数草稿：读这个模型自己的已存配置，读不到就按权重目录的
-    /// 推荐值。全程不碰正在服务的引擎。
+    /// Parameter draft for the selection: this model's saved config, else the weight
+    /// directory's recommended values. The serving engine is never touched.
     private func loadDraftConfig(_ id: String) {
         guard !id.isEmpty,
               let plan = ModelHubCatalog.plan(for: id)
@@ -1379,8 +1377,8 @@ struct Settings: View {
         showEngineParams = true
     }
 
-    /// 参数只在刚选完模型时出现，保存后收起：引擎跟着权重走，参数也就只在
-    /// 「换到它」这一刻需要人看一眼。
+    /// Parameters appear only after selection and collapse on save: the engine follows
+    /// the weights, so they need a human look only at the moment of switching to it.
     @ViewBuilder
     private func engineParams(for engine: String) -> some View {
         Divider().padding(.vertical, 2)
@@ -1477,7 +1475,7 @@ struct Settings: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    // MARK: - 极简复用组件
+    // MARK: - Minimal reusable components
     @ViewBuilder
     private func sectionBox<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {

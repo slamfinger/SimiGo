@@ -1,8 +1,8 @@
 import Foundation
 
-/// BETA-STORAGE-1: a paired checkpoint is the durable receipt for one logical
-/// execution. Retention is ownership-aware and byte-bounded: active keys are
-/// never collected, malformed pairs are orphans, and oldest valid receipts are
+/// A paired checkpoint is the durable receipt for one logical execution.
+/// Retention is ownership-aware and byte-bounded: active keys are never
+/// collected, malformed pairs are orphans, and oldest valid receipts are
 /// collected only after the physical-byte budget is exceeded.
 nonisolated enum BranchCheckpointRetention {
     struct Result: Equatable {
@@ -63,14 +63,14 @@ nonisolated enum BranchCheckpointRetention {
             var bytes: Int64
         }
 
-        // 预算前置门（2026-09-29 效率审查 #1，窄实施）：配对后的字节总量
-        // 用 fileSizeKey 统计即可，未超预算时 eviction 循环在数学上不可能
-        // 触发（唯一触发条件是 retainedBytes > byteBudget），因此整段
-        // sidecar 解码——每个 .meta.json 内嵌全量 transcript，MB 级——完全
-        // 跳过。代价：配对完好但解码失败的畸形 receipt 在未超预算期间暂
-        // 不清理，推迟到首次超预算清扫；load 路径对坏 sidecar 本就响亮
-        // 失败并回退 extend，无静默续算风险。gate 位置 / eviction 排序 /
-        // schema / 遥测格式均不变。
+        // Budget pre-gate: paired total bytes from fileSizeKey suffice. Under
+        // budget the eviction loop cannot trigger; its only condition is
+        // retainedBytes > byteBudget. Skip the whole sidecar decode: each
+        // .meta.json embeds a full MB-scale transcript. Cost: a receipt that
+        // pairs but fails to decode stays until the first over-budget sweep.
+        // The load path fails loudly on a bad sidecar and falls back to
+        // extend, so no silent continuation risk. Gate position, eviction
+        // order, schema, and telemetry format are unchanged.
         var pairedBytes: Int64 = 0
         var pairedCount = 0
         for (base, cacheURL) in cacheURLsByBase {

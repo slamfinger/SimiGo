@@ -18,17 +18,17 @@ extension HTTPServer {
                     409, "information_demand_conflict",
                     "information_demand_conflict: the information space changed while this turn was prepared; retry with a new request id")
             default:
-                // owner 2026-12-03：IS 读不出来不拒绝这一轮。「门」已删除——
-                // 生成前的 IS 读取全部走 prepareInformationTurnDegrading 和
-                // 复用查询降级（读不到就没有可复用答案，照常生成），这里只剩
-                // 生成后的落账失败，按 server_error 报即可，不再回 503 让 agent
-                // 反复重连。
+                // An unreadable IS does not reject the turn: the pre-generation read
+                // goes through prepareInformationTurnDegrading and the reuse-query
+                // fallback, so no readable answer means no reusable answer and
+                // generation proceeds. Only post-generation bookkeeping failure remains;
+                // report it as server_error, not 503, so the agent does not reconnect.
                 break
             }
         }
-        // These two families carry deliberate, user-facing text ("模型未加载"
-        // is the measurable P1 signature). Keep the message, drop only the
-        // module/type envelope that the default bridged description adds.
+        // These two families carry deliberate, user-facing text (the "model not
+        // loaded" wording is a measurable P1 signature). Keep the message, drop
+        // only the module/type envelope that the default bridged description adds.
         if let runt = error as? RuntError {
             return (500, "server_error", runt.localizedDescription)
         }
@@ -39,10 +39,10 @@ extension HTTPServer {
            case .invalidArguments(let message) = tool {
             return (400, "invalid_request_error", message)
         }
-        // 启动窗口：:8000 先由信息空间宿主占位（Service.swift:871，
-        // [READY] host=informationSpace→模型就绪后再切换），此窗口内的推理
-        // 请求拿到的 backendNotAvailable 是"稍后重试即可"，按 503 回给 agent
-        // 而不是 500 硬错（2026-11-27 19:28 实测 qoder 因此失败 1 次）。
+        // Startup window: :8000 is first held by the information-space host
+        // Service.swift:871; [READY] host=informationSpace switches once the model
+        // is ready. Requests during this window get backendNotAvailable, which means
+        // retry later: return 503 to the agent, not a hard 500.
         if let service = error as? ServiceError,
             case .backendNotAvailable(let message) = service {
             return (503, "backend_unavailable", message)
@@ -53,21 +53,20 @@ extension HTTPServer {
     }
 }
 
-/// SimiGo 本机 / 局域网共享 OpenAI-compatible HTTP Server
+/// SimiGo local / LAN-shared OpenAI-compatible HTTP server
 ///
-/// 设计边界：
-/// - 负责 HTTP/TCP、OpenAI JSON、SSE、连接生命周期、Responses 状态链与请求取消。
-/// - 不负责 generation queue / KV cache / prefix cache / tool execution。
-/// - NativeMLX.generate(...) 是唯一推理入口。
-/// - 同一 Session 的并发一致性由 NativeMLX.SessionGenerationGate 负责。
+/// Owns HTTP/TCP, OpenAI JSON, SSE, connection lifetime, the Responses state chain,
+/// and request cancellation. Does not own generation queue / KV cache / prefix cache /
+/// tool execution. NativeMLX.generate(...) is the only inference entry point.
+/// Concurrent consistency in one Session is owned by NativeMLX.SessionGenerationGate.
 ///
-/// Session / KV 分层原则：
+/// Session / KV layering principles:
 ///
-/// 1. HTTPServer 只负责确定“这个请求属于哪个逻辑 Session”。
-/// 2. HTTPServer 不根据 messages 猜测 Session。
-/// 3. HTTPServer 不为了 KV reuse 主动压缩不同请求的 SessionId。
-/// 4. Physical KV 是否复用，由 NativeMLX / KV Runtime 根据真实 token prefix、
-///    tool fingerprint、runtime lineage 等条件决定。
+/// 1. HTTPServer only determines which logical Session a request belongs to.
+/// 2. HTTPServer does not infer a Session from messages.
+/// 3. HTTPServer does not merge SessionIds across requests for KV reuse.
+/// 4. Physical KV reuse is decided by NativeMLX / KV Runtime from the actual token
+///    prefix, tool fingerprint, runtime lineage, and similar conditions.
 ///
 /// OpenAI Chat / Completions：
 ///
@@ -79,13 +78,13 @@ extension HTTPServer {
 ///             ↓
 ///     request-scoped session
 ///
-/// 不再存在：
+/// Not part of the design:
 ///
 ///     messages
 ///        ↓
 ///     deriveStableSessionId()
 ///        ↓
-///     强行合并 Session
+///     forced Session merging
 ///
 /// Responses：
 ///
@@ -101,9 +100,9 @@ extension HTTPServer {
 ///         ↓
 /// StoredResponse(newResponseId)
 ///
-/// StoredResponse 只保存协议层逻辑历史，不保存 Physical KV。
-/// Physical KV 是否复用由 NativeMLX 自己依据真实 token prefix /
-/// tool fingerprint / runtime lineage 决定。
+/// StoredResponse holds only protocol-level logical history, not Physical KV.
+/// Whether Physical KV is reused is decided by NativeMLX from the actual token prefix /
+/// tool fingerprint / runtime lineage.
 
 extension HTTPServer {
 
@@ -388,10 +387,10 @@ extension HTTPServer {
         }
     }
 
-    /// Env-gated provenance capture used to find a real client's per-request
-    /// declaration channel. Default off. Header names are safe to record;
-    /// values are limited to a non-sensitive allowlist and never include
-    /// credentials, cookies, or arbitrary client metadata.
+    /// Env-gated provenance capture for a client's per-request declaration
+    /// channel. Default off. Header names are safe to record; values are
+    /// limited to a non-sensitive allowlist and never include credentials,
+    /// cookies, or arbitrary client metadata.
     static func traceClientProvenance(headers: [String: String]) {
         guard ProcessInfo.processInfo.environment["SIMIGO_TRACE_CLIENT_HEADERS"] == "1"
         else { return }
@@ -452,8 +451,8 @@ extension HTTPServer {
         })
     }
 
-    /// 工具续跑判定：优先用 ingress 归一化后的语义面（三面共用同一实现），
-    /// 仅当该请求的形状不在 IR 最小集内（`ingress == nil`）时回落到 wire 判定。
+    /// Tool continuation check prefers ingress-normalized semantic surface (shared by
+    /// all three); falls back to wire only when outside the IR (`ingress == nil`).
     static func toolContinuation(
         _ messages: [JSONValue], ingress: IngressNormalization?
     ) -> Bool {
@@ -465,15 +464,15 @@ extension HTTPServer {
     /// Information-Space context block. A stable information scope is used when
     /// the client supplies no session: it groups stored chat only and never
     /// changes the protocol execution session feeding the model runtime.
-    /// 生成前读 IS 失败不再拒绝这一轮（owner 2026-12-03：受门控制就出错，门要拆）。
+    /// A failed pre-generation IS read does not reject the turn.
     ///
-    /// 读不出来就没有可注入的块——退回客户端原始数组继续生成，这正是
-    /// 「不满足条件时恢复完整上下文」的意思。只吞载体/需求两类错误：
-    /// 参数错误（root_ids 不合法等）仍然照抛，那是客户端该修的东西。
+    /// Nothing readable means nothing to inject: fall back to the client's array
+    /// and generate with full context. Swallow only carrier/requirement errors; invalid
+    /// root_ids and other argument errors still throw because the client must fix them.
     ///
-    /// detail 用 `String(describing:)`，不是 `localizedDescription`：后者把
-    /// `.sql("FOREIGN KEY constraint failed")` 压成一句 `DatabaseError error 2`，
-    /// 于是 503 现场只剩一个序号，查不出是哪条语句。
+    /// detail uses `String(describing:)`, not `localizedDescription`: it compresses
+    /// `.sql("FOREIGN KEY constraint failed")` into `DatabaseError error 2`, leaving only
+    /// an error number at the 503 site with no way to identify the failing statement.
     nonisolated static func prepareInformationTurnDegrading(
         _ fallback: [JSONValue],
         _ prepare: () throws -> (messages: [JSONValue], turn: InformationTurn?)
@@ -552,10 +551,10 @@ extension HTTPServer {
                 ])
         }
         guard !rawQuery.isEmpty else { return (messages, nil) }
-        // Retrieval, the demand row and the reuse key all see the question, not
-        // the client's per-turn envelope. Measured 2026-10-29: the envelope owned
-        // every extracted term, so 30 hits were greetings and LUA sources and the
-        // answer never used the information space it had just searched.
+        // Retrieval, the demand row and the reuse key are keyed on the question,
+        // not the client's per-turn envelope: envelope terms pollute the
+        // extracted terms with greetings and code, so the answer ignores the
+        // information space it just searched.
         let embeddedQuestion = Self.embeddedPrimaryQuestion(rawQuery)
         let query = InformationLoop.retrievalQuery(from: embeddedQuestion ?? rawQuery)
         let auxDeclared = try Self.auxiliaryDeclared(json: json, headers: headers)
@@ -588,19 +587,20 @@ extension HTTPServer {
                     "query_bytes": query.utf8.count,
                 ])
         }
-        // 内部动作不检索、也不落成会话。
+        // Internal actions do not retrieve and do not become sessions.
         //
-        // 轮次摘要、标题、记忆抽取问的不是「空间里有什么」，而是「这段文本
-        // 说了什么」。实测每次照样注入 7,550 B 上下文（≈2,500 tokens，约 7 s
-        // 冷预填）加 2 s 检索，全部与摘要无关；落成会话还会给每条摘要留一对
-        // 假问答（实测 394 行 info-* 会话就是这么来的）。
+        // Turn summaries, titles, and memory extraction ask not "what is in the space"
+        // but "what does this text say". Injecting 7,550 B of context (~2,500 tokens,
+        // about 7 s cold prefill) plus 2 s retrieval adds nothing to a summary;
+        // recording it as a session would also leave a fake Q&A pair per summary
+        // (394 lines of info-* sessions).
         //
-        // 判定在 `ChatTurnEligibility.skipsContextAssembly` 上，不在这一行
-        // 里猜——同一个 standing 在导入路径上只有审计含义。
+        // The decision lives in `ChatTurnEligibility.skipsContextAssembly`; do not
+        // infer it here. On the import path, standing is audit-only.
         if eligibility.skipsContextAssembly { return (messages, nil) }
         let declaration = Self.settlementDeclaration(from: json, headers: headers)
         Self.traceClientProvenance(headers: headers)
-        // 秒表：一条 `[IS_PHASE]` 行说清这一轮的 resolve 花在哪个来源上。
+        // Timing: one `[IS_PHASE]` line attributes the turn's resolve time to a source.
         let phaseMarks = ISPhaseMarks()
         let loop = InformationLoop(database: db) { phase, ms in
             phaseMarks.items.append("\(phase)=\(ms)ms")
@@ -734,8 +734,8 @@ extension HTTPServer {
             ? "none" : snapshot.resolution.demandID
         let demandOrigin = Self.contextFreezingEnabled
             ? "rendered_snapshot" : "current_candidate"
-        // 6 字符压缩（2026-11-05）：scope 与 demand 全是 32/64 位十六进制，
-        // 全量只把行拉长，不增加可分辨性；两者相等时只留一份。
+        // Six-character compression: scope and demand are 32/64-bit hex, so the
+        // full form only lengthens the line; when equal, keep one copy.
         let shortRenderedDemand = RuntimeTraceLogger.short(renderedDemandID)
         let shortCandidateDemand = RuntimeTraceLogger.short(candidateDemandID)
         var traceFields = [
@@ -781,11 +781,10 @@ extension HTTPServer {
             position = 0
         }
 
-        // Every turn gets its own row: appendChatMessage is request-scoped.
-        // The continuation adoption lookup was removed as unreachable dead code
-        // (pending rows never outlive their request); see the ADR addendum.
-        // Spike A: a live turn that may later be digested needs its user and
-        // assistant rows joined by the ledger's request_id — the scheduler's
+        // Every turn gets its own row: appendChatMessage is request-scoped, and a
+        // pending row never outlives its request, so no continuation adoption
+        // lookup is needed. A live turn that may later be digested needs its user
+        // and assistant rows joined by the ledger's request_id — the scheduler's
         // source verification refuses unpaired rows. Only ordinary turns can
         // reach the ledger, so internal bookkeeping keeps request_id NULL.
         let liveRequestID: String? =
@@ -830,17 +829,17 @@ extension HTTPServer {
             guard !block.isEmpty, var object = augmented[index].object,
                 let content = object["content"]
             else { return }
-            // 写回规范 .string 形态：注入点两侧（IS 冻结键 / 引擎前缀对账）
-            // 必须看到同一表示，multipart 原形在此收敛。
+            // Write back canonical .string: both sides of the injection point must
+            // agree on one form (IS frozen key / engine prefix); multipart converges.
             object["content"] = .string(content.messageText + "\n\n" + block)
             augmented[index] = .object(object)
         }
         // The block must not be re-retrieved per turn into a committed message:
-        // the engine reuses its prefix only while every previously rendered
-        // message stays byte-identical, and a fresh block here cost a full cold
-        // prefill every turn (measured 2026-10-26/27: mode=cold, cacheHitTokens=0).
-        // Older user turns already carry their frozen block in the engine's
-        // ledger, so replay exactly what was committed for them.
+        // the engine reuses its prefix only while every rendered message stays
+        // byte-identical, and a fresh block forces a full cold prefill
+        // (mode=cold, cacheHitTokens=0). Older user turns already carry their
+        // frozen block in the engine's ledger, so replay exactly what was
+        // committed for them.
         if Self.contextFreezingEnabled {
             let ledger = ISContextLedger.shared
             for index in augmented.indices {
@@ -877,9 +876,9 @@ extension HTTPServer {
                         candidateResolution.demandID) ?? "none",
                 ])
         }
-        // Spike A: the digest chain replaces the settled history only after the
-        // ordinary rendering is complete, so every existing attachment (frozen
-        // replay, current context block) is either kept in the frontier slice or
+        // The digest chain replaces the settled history only after the ordinary
+        // rendering is complete, so every existing attachment (frozen replay,
+        // current context block) is either kept in the frontier slice or
         // deliberately discarded with the history it belonged to.
         let diagnosticsEnabled = MessageSignatureDiagnostics.enabled
             && diagnosticRequestID != nil
@@ -941,17 +940,15 @@ extension HTTPServer {
         return (augmented, turn)
     }
 
-    /// Fix 1 (build19 acceptance, owner 2026-11-23): the rendering gate runs
-    /// BEFORE admission, so it freezes about one warm-write early — the previous
-    /// turn's digest lands while this request waits for the permit, leaving a
-    /// one-turn raw tail (covered = anchored-1). That raw→digest flip one turn
-    /// late rewires the committed prefix and cost a cold rebuild every turn
-    /// (real session 174f54: prefixDiff index 32, raw 3813B → digest 258B,
-    /// cacheEff 0.00, 37–40k tok / 45–76s and climbing). Re-run the SAME gate
-    /// once the permit is held — by then the previous warm write has landed —
-    /// reading fresh coverage from ISContextLedger memory. Fail-open: any gate
-    /// failure keeps the frozen render. No re-render: the pre-substitution
-    /// snapshot (IS blocks already attached) rides on the turn.
+    /// The rendering gate runs BEFORE admission, so it freezes roughly one
+    /// warm write early: the previous turn's digest lands while this request
+    /// waits for the permit, leaving a one-turn raw tail (covered = anchored-1).
+    /// That raw→digest flip one turn late rewires the committed prefix and
+    /// forces a cold rebuild, so re-run the SAME gate once the permit is held,
+    /// when the previous warm write has landed, reading fresh coverage from
+    /// ISContextLedger memory. Fail-open: any gate failure keeps the frozen
+    /// render. No re-render: the pre-substitution snapshot (IS blocks already
+    /// attached) rides on the turn.
     func refreshedDigestMessages(
         _ turn: InformationTurn, fallback: [JSONValue]
     ) -> [JSONValue] {
@@ -963,8 +960,8 @@ extension HTTPServer {
             needIndex: presub.needIndex,
             declaredDefaultKeep: turn.modelID == modelId
                 ? digestCompactionDefaultKeep : 2,
-            // 准入后的重算不是一次新请求：客户端数组与刚才那次逐字节相同，
-            // 探针只记一次（记两次会让「请求数」翻倍，读数按请求数说话）。
+            // Post-admission recompute is not a new request: the client array is
+            // byte-identical; the probe records once, or request counts would double.
             recordShape: false, model: turn.modelID,
             windowTokens: ModelContextWindow.tokens(for: turn.modelID)) else { return fallback }
         RuntimeTraceLogger.shared.trace(
@@ -1001,14 +998,12 @@ extension HTTPServer {
     ) -> [JSONValue] {
         guard messages.indices.contains(needIndex) else { return messages }
 
-        // Count-preserving. This path used to emit
-        // `preamble + indexMessages + currentTail`, so it renumbered the
-        // client's own array whenever it dropped history or added an index
-        // message (measured on real qoder traffic 2026-12-01:
-        // `messages=4->5`, and `kept` would have been the renderer's count, not
-        // the client's). The array now keeps its shape: the index rides on the
-        // current question, and history this path cannot anchor is folded to a
-        // one-line pointer in place instead of being deleted.
+        // Count-preserving. Emitting `preamble + indexMessages + currentTail`
+        // renumbers the client's own array whenever history is dropped or an
+        // index message is added (`messages=4->5`), and `kept` would be the
+        // renderer's count, not the client's. The array keeps its shape: the
+        // index rides on the current question, and history this path cannot
+        // anchor is folded to a one-line pointer in place instead of deleted.
         func foldedInPlace(_ indexText: String) -> [JSONValue] {
             var out = messages
             if !indexText.isEmpty, var need = out[needIndex].object,
@@ -1046,9 +1041,9 @@ extension HTTPServer {
 
             var covered = 0
             for index in 1...ledger.highest {
-                // A no-reply round's digest is empty on purpose (owner
-                // 2026-12-01) and still covers its turn; only a missing digest
-                // row ends the contiguous prefix.
+                // A no-reply round's digest is empty on purpose and still
+                // covers its turn; only a missing digest row ends the
+                // contiguous prefix.
                 guard sourceHashes[index] != nil, digestByIndex[index] != nil
                 else { break }
                 covered = index
@@ -1063,7 +1058,7 @@ extension HTTPServer {
             // Keep a small dense window of turns; everything older is represented
             // by the bounded sparse Brief. The window is its own knob now — the
             // checkpoint interval follows the model's context, not this display
-            // choice (owner 2026-12-03: 拆掉 8 轮/6000 字符的门).
+            // Choice: no 8-turn or 6000-character gate applies here.
             let denseKeep = min(
                 covered, max(1, RuntimeTuning.digestCompactionDenseRecent))
             let briefCount = max(0, covered - denseKeep)
@@ -1100,11 +1095,10 @@ extension HTTPServer {
                     scope: sessionID, turnIndex: item.turnIndex, digest: item.digest)
             }
 
-            // 折了多少条是**实測**，不是声明：这个函数过去的日志无条件写
-            // `history_folded=1`，而 Qoder 那种「一条 user 在 1 号位、后面全是
-            // 工具腿」的数组，可折区间只有 system，实际折 0 条——日志却说折了
-            // 1（2026-12-03 23:18 实测 session 0e124ca9：substituted=1 而
-            // prompt_shapes.replaced=0）。读数要能当证据，就得数出来。
+            // Count the folds instead of asserting one: a transcript of a single
+            // user turn followed by tool legs has only system in its foldable
+            // range, so the real count is zero. A reading is only evidence if it
+            // is measured.
             let foldableCount = (0..<needIndex).filter { index in
                 guard let role = messages[index].object?["role"]?.string else {
                     return false
@@ -1123,15 +1117,14 @@ extension HTTPServer {
             let indexText = indexMessages
                 .compactMap { $0.object?["content"]?.string }
                 .joined(separator: "\n\n")
-            // 空摘要不获得覆盖资格 (owner 2026-12-01): a round with no reply
-            // carries the empty digest on purpose, so a ledger made only of
-            // such rounds yields no index text at all. Folding the client's
-            // history to a bare pointer then deletes the only thing left —
-            // measured on session 01a230 2026-12-01 13:51: ledger=1 covered=1
-            // with digest='' and every message became "[History folded into
-            // the IS index]", so the next round answered from nothing. With no
-            // index to substitute there is nothing to substitute *with*: hand
-            // the array back untouched (fail-open, never delete).
+            // Empty summaries cannot overwrite: a round with no reply has no
+            // summary and carries the empty digest on purpose, so a ledger made
+            // only of such rounds yields no index text at all. Folding the
+            // client's history to a bare pointer then deletes the only thing
+            // left — every message becomes "[History folded into the IS
+            // index]" and the next round answers from nothing. With no index to
+            // substitute there is nothing to substitute *with*: hand the array
+            // back untouched (fail-open, never delete).
             guard !indexText.isEmpty else {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
@@ -1149,8 +1142,8 @@ extension HTTPServer {
         }
     }
 
-    /// 只换文本，不动结构：`string` 直接换；纯文本 parts 合并成一段（元素数、
-    /// role、tool_calls、位置都不变，渲染仍确定）；含非文本 part 的元素不换。
+    /// Text-only: `string` is replaced directly; pure-text parts merge into one.
+    /// Counts, role, tool_calls, positions fixed; rendering stable; non-text parts stay
     static func substitutingElementText(
         _ message: JSONValue, with digest: String
     ) -> JSONValue? {
@@ -1178,21 +1171,21 @@ extension HTTPServer {
         }
     }
 
-    /// 元素键替换（owner 2026-12-02）。一个 assistant/tool 元素一条机械摘要，
-    /// 键是 `sha256(role + 0x1e + sha256(text))`：客户端重发同一元素字节不变，
-    /// 键与摘要都不变，所以替换本身就是前缀稳定的一部分，而不是它的例外。
+    /// Element-key replacement: one mechanical summary per assistant/tool element,
+    /// keyed by `sha256(role + 0x1e + sha256(text))`: a byte-identical resend leaves
+    /// key and summary unchanged, so replacement is prefix stability, not an exception.
     ///
-    /// 问句与 system 永不改写（它们是锚点和稳定前缀）。当前问句之后的腿按
-    /// 「见过才换」处理（owner 2026-12-03）：一条结果第一次进来必须是生字节
-    /// ——模型要读它才知道下一步做什么；它第二次随数组进来时上一轮已经算过
-    /// 摘要，才换成摘要。于是每条腿恰好被读一次生的、之后一直被读摘要。
-    /// 短元素原样返回（恒等摘要），因此「元素数 == 摘要数」按构造成立。
+    /// The question and system are never rewritten: they anchor the stable prefix.
+    /// Legs after it use seen-before replacement: a result first arrives as raw bytes
+    /// so the model can read it and choose the next step; on its second arrival the
+    /// prior round has summarized it, so it is replaced. Each leg is read raw once,
+    /// then summarized; short elements are identity, so element count == summary count.
     static func elementKey(role: String, textSHA256: String) -> String {
         TurnDigestText.sourceSHA256(role + "\u{1e}" + textSHA256)
     }
 
-    /// 本请求里真有摘要资格的元素键：assistant/tool、文本非空。与渲染路径
-    /// 用同一套键，两边不可能算出两套。
+    /// Element keys that are actually summary-eligible in this request: assistant/tool,
+    /// non-empty text. Rendering uses the same keys, so the two cannot diverge.
     static func elementKeys(in messages: [JSONValue]) -> Set<String> {
         var keys: Set<String> = []
         for message in messages {
@@ -1206,7 +1199,7 @@ extension HTTPServer {
         return keys
     }
 
-    /// 探针用的角色计数：只数形状，不碰内容。
+    /// Role counts for the probe: shape only, never content.
     static func roleCounts(in messages: [JSONValue]) -> [String: Int] {
         Dictionary(
             grouping: messages.compactMap { $0.object?["role"]?.string },
@@ -1214,12 +1207,12 @@ extension HTTPServer {
         ).mapValues(\.count)
     }
 
-    /// 这一请求里所有的「腿」：带正文的 assistant/tool 元素，以及 chat wire 上
-    /// 挂在 assistant 消息里的 tool_calls。
+    /// Every leg in this request: assistant/tool elements with body text, plus
+    /// tool_calls attached to assistant messages on the chat wire.
     ///
-    /// 与折叠无关——腿进没进来、属于哪次调用，是请求本身的事实（owner
-    /// 2026-12-03）。不折叠也登记，于是易失表能回答「这一腿带了什么、结果
-    /// 正文的实物是哪个 sha」，而不是只记得曾经折过的东西。
+    /// Independent of folding: whether a leg arrived and which call it belongs to are
+    /// facts of the request. Register even when not folded, so the volatile table can
+    /// answer what the leg carried and which sha is the result body, not only folds.
     static func elementLegs(in messages: [JSONValue]) -> [ESISDatabase.ElementLeg] {
         var legs: [ESISDatabase.ElementLeg] = []
         for message in messages {
@@ -1270,25 +1263,24 @@ extension HTTPServer {
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
-        // 元素摘要的生命周期跟着客户端数组走（owner 2026-12-03）：agent 给出
-        // 结论时往往不再重发中间工具轮，留在表里的行再没有渲染会引用。这里按
-        // 「本请求里真有的键」清一遍，并把消失量作为实测读数写进 trace——
-        // 这就是「多轮工具调用结束时 prompt 是否突变」的探针，不是判据。
+        // Element-summary lifetime follows the client array: a concluding agent often
+        // stops resending intermediate tool turns, leaving rows no renderer references.
+        // Clear by keys present in this request and write the disappearance count to
+        // trace: a probe for prompt mutation at tool-call end, not a criterion.
         let liveKeys = Self.elementKeys(in: original)
-        // 摘要表在「登记本请求的腿」之前读一次（owner 2026-12-03）。
+        // Read the digest table once before registering this request's legs.
         //
-        // 登记会顺带把这批腿的机械摘要写进去，所以登记之后再读，就分不出
-        // 「这条腿上一请求就在」和「这条腿这一请求才来」——那是「见过才换」
-        // 的唯一依据。快照必须先取：快照里有的，说明上一请求已经把生字节
-        // 送过一遍，可以换；快照里没有的，这一请求原样发出去，只登记。
+        // Registration also writes this batch's mechanical digests; reading after
+        // registration cannot distinguish "already in the previous request" from
+        // "first seen now", the sole basis for replace-only-seen. Snapshot first:
+        // present = raw bytes already sent, replace; absent = send as-is, register.
         let knownAtEntry = try db.elementDigests(sessionID: sessionID)
-        // 腿先登记（不折叠也登记）：这一请求里有哪些工具调用与结果、各自属于
-        // 哪次调用、结果正文的 sha 是什么。登记不改变发出去的字节。
+        // Register legs first, folded or not: which tool calls and results this
+        // request carries, their call ownership, and result sha. Bytes are unchanged.
         let legs = Self.elementLegs(in: original)
         if !legs.isEmpty {
-            // 登记失败不能是静默的（实测 2026-12-03：qoder 会话一张腿都没落进来，
-            // `try?` 把原因吞了，读日志的人只看到「没登记」）。读数不是判据，
-            // 只把失败说出来。
+            // Registration failure must not be silent: `try?` would swallow the
+            // cause, and the reading is not a gate — only the failure is reported.
             do {
                 try db.storeElementLegs(sessionID: sessionID, legs: legs)
             } catch {
@@ -1335,8 +1327,8 @@ extension HTTPServer {
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " messages=\(original.count) live_elements=\(liveKeys.count)"
                 + " dropped=\(dropped)")
-        // 离窗口还有多远：按 digest 替换后的字符数算（owner 2026-12-03，
-        // 云端 1M）。这里只报读数，压缩动作仍跟着 agent 自己的边界走。
+        // Distance to the window: chars after digest replacement (cloud 1M).
+        // This only reports a reading; compaction still follows the agent's boundary.
         if let windowTokens {
             let chars = original.reduce(0) {
                 $0 + ($1.object?["content"]?.messageText.count ?? 0)
@@ -1353,12 +1345,12 @@ extension HTTPServer {
                     + " agent_compacted=\(agentCompacted ? 1 : 0)"
                     + " elem_dropped=\(vanished)")
         }
-        // 历史段没有可折的元素时（单问句会话：区间里只有 system），不早退。
-        // 折叠与「问句之后的腿」是两件事：历史段为空，本请求照样有可换的腿。
-        // 实测 2026-12-03 qoder：一条腿都没换，就是这个早退把尾部循环关掉了。
-        // 折叠区间内的元素不受「见过才换」限制：它们在自己的那一轮已经以生
-        // 字节送达过，所以这里能算就直接换。表里的摘要优先（它才是上一请求
-        // 真正发出去的那串字节），本次新算的摘要只用于本请求里首次出现的元素。
+        // Do not early-return when the history segment has no foldable elements
+        // (single-question session: only system in the interval): folding and the
+        // legs after the question are separate, so replaceable legs remain.
+        // Fold-interval elements are exempt from replace-only-seen — they were
+        // already sent as raw bytes in their own round. Prefer the table digest,
+        // the bytes actually sent last request; new digests cover first-seen ones.
         var known = knownAtEntry
         knownCount = known.count
         var fresh: [(key: String, role: String, textSHA256: String,
@@ -1372,7 +1364,7 @@ extension HTTPServer {
         var legsReplaced = 0
         var legsBytesIn = 0
         var legsBytesOut = 0
-        // max(start, end)：区间空时不崩；start 恒 <= end，这一层只是兜底。
+        // max(start, end): empty-interval safety only; start <= end always.
         for index in start..<max(start, end) {
             guard let role = original[index].object?["role"]?.string,
                   role == "assistant" || role == "tool" else { continue }
@@ -1389,12 +1381,11 @@ extension HTTPServer {
                 known[key] = digest
                 fresh.append((key, role, textSHA, digest, text.count, digest.count))
             }
-            // 渲染数组与客户端数组在这一段必须同字节，否则键对不上实物：不换。
+            // Byte-identical arrays here, or keys miss objects: do not replace.
             //
-            // 判据只留结构性两条（owner 2026-12-03 拆门）：同字节、摘要非空且与
-            // 原文有差异。摘要算多长、省不省得值，不归替换循环判——机械摘要确
-            // 定性、毫秒级、零模型调用，哪怕只少一个字节也是白得的。「必须真缩
-            // 短」（`digest.count < 折叠后字数`）是自设的门，已拆。
+            // The replace loop keeps two structural criteria: byte-identical, and a
+            // non-empty digest differing from the original. It does not require a
+            // shorter digest: deterministic, zero model calls, one byte saved is free.
             guard (out[index].object?["content"]?.messageText ?? "") == text,
                   !digest.isEmpty, digest != text,
                   let rewritten = Self.substitutingElementText(out[index], with: digest)
@@ -1407,12 +1398,12 @@ extension HTTPServer {
         if !fresh.isEmpty {
             try? db.storeElementDigests(sessionID: sessionID, rows: fresh)
         }
-        // 当前问句之后的腿（owner 2026-12-03：这是大头的生字节）。
+        // Legs after the current question: this is where most raw bytes sit.
         //
-        // 与折叠区间同一套键、同一张易失表，只多一条时序判据：上一请求已经
-        // 有这条摘要才换。没见过的这一轮原样进数组，并把它的摘要算好存下，
-        // 下一请求它就在 `knownAtEntry` 里了。于是前缀里除了新生的那几条腿，
-        // 其余每个字节都与上一请求相同。
+        // Same keys and same volatile table as the fold interval, plus one timing
+        // criterion: replace only when the previous request already has this digest.
+        // An unseen leg enters the array as-is this round and its digest is stored,
+        // so the next request finds it in `knownAtEntry`; other prefix bytes match.
         var tailFresh: [(key: String, role: String, textSHA256: String,
                          digest: String, bytesIn: Int, bytesOut: Int)] = []
         for index in end..<original.count {
@@ -1447,9 +1438,9 @@ extension HTTPServer {
             try? db.storeElementDigests(sessionID: sessionID, rows: tailFresh)
         }
         guard replaced > 0 else {
-            // 一个都没换也要说出来（本文件既有的口径：no more silent nil）。
-            // 否则读日志的人只看到 gate 落到下一条路径，分不清「没有可折的元素」
-            // 和「元素都对不上实物」。
+            // Report even when nothing is replaced (the file's no-more-silent-nil
+            // rule); otherwise the log only shows the gate falling through and cannot
+            // distinguish "no foldable elements" from "elements miss their objects".
             emitShape(replaced: 0)
             RuntimeTraceLogger.shared.trace(
                 "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
@@ -1463,8 +1454,8 @@ extension HTTPServer {
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)")
-        // 腿单独一行：这是「本轮工具轮的结论进了 prompt、原文没进」的实测读数，
-        // 与历史段的替换分开记，读的人不必自己相减。
+        // Legs on their own line: shows a tool-round conclusion entering the prompt
+        // without raw text; kept separate from history replacement, no subtraction.
         if legElements > 0 {
             RuntimeTraceLogger.shared.trace(
                 "[LEG_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
@@ -1472,10 +1463,11 @@ extension HTTPServer {
                     + " fresh=\(tailFresh.count)"
                     + " bytes_in=\(legsBytesIn) bytes_out=\(legsBytesOut)")
         }
-        // 前缀稳定性的读数不能因为换了替换口径就消失：这里给出与
-        // `DIGEST_SPAN` 同一含义的两个哈希。prefix 段是客户端字节原样，
-        // 连续请求必须同 sha；body 段是本请求改写后的结果，元素摘要确定，
-        // 所以同一份历史也必须同 sha——它变了就说明替换不稳定。
+        // Prefix-stability readings must not disappear: two hashes with the same
+        // meaning as `DIGEST_SPAN`. The prefix segment is client bytes as-is, so
+        // consecutive requests must share its sha. The body segment is this
+        // request's rewritten result; element digests are deterministic, so the
+        // same history must share its sha — a change means replacement is unstable.
         let prefixTexts = out[..<start].compactMap { $0.object?["content"]?.messageText }
         let bodyTexts = out[start..<end].compactMap { $0.object?["content"]?.messageText }
         RuntimeTraceLogger.shared.trace(
@@ -1491,55 +1483,52 @@ extension HTTPServer {
         return out
     }
 
-    /// Spike A design B: render the history segment (between the leading trunk
-    /// and the current genuine question) as the session's settled digest chain,
-    /// one user message per turn in turn_index order. Storage rows are never
-    /// touched — this only rebuilds the rendered array the engine prefills.
+    /// Render the history segment (between the leading trunk and the current
+    /// genuine question) as the session's settled digest chain, one user message
+    /// per turn in turn_index order. Storage rows are never touched — this only
+    /// rebuilds the rendered array the engine prefills.
     ///
-    /// Identity-anchored gate (owner 2026-11-23, real-client recheck 002e68):
-    /// each settled ledger turn is anchored to its real user message by the
-    /// question-text SHA-256 — the same canonical text settle stored
-    /// (retrievalQuery == envelopeStripped for a genuine question) and the
-    /// scheduler hashes. Position counting let client noise user messages
-    /// inflate the genuine count and silently wedged the gate shut for 21
-    /// straight turns with a complete ledger and 21/21 digests. Anchored turns
-    /// must form exactly t1..tk in array order; unmatched messages (client
-    /// noise, an unsettled head turn, a settle still in flight) are not counted.
-    /// They ride along inside their turn segment when it is substituted (whole
-    /// turn substitution, owner Q2 ruling: tools are not conclusions) or stay
-    /// raw in the kept tail / head. Substitution starts at the first ANCHORED
-    /// turn, so an unsettled head (e.g. a task briefing that never settles)
-    /// keeps its original text. Every gate decision traces its reason — no
-    /// more silent nil.
+    /// Identity-anchored gate: each settled ledger turn is anchored to its real
+    /// user message by the question-text SHA-256 — the same canonical text settle
+    /// stored (retrievalQuery == envelopeStripped for a genuine question) and the
+    /// scheduler hashes. Position counting lets client noise user messages inflate
+    /// the genuine count and wedges the gate shut even with a complete ledger and
+    /// a digest for every turn. Anchored turns must form exactly t1..tk in array
+    /// order; unmatched messages (client noise, an unsettled head turn, a settle
+    /// still in flight) are not counted. They ride along inside their turn
+    /// segment when it is substituted (whole turn substitution: tools are not
+    /// conclusions) or stay raw in the kept tail / head. Substitution starts at
+    /// the first ANCHORED turn, so an unsettled head (e.g. a task briefing that
+    /// never settles) keeps its original text. Every gate decision traces its
+    /// reason — no silent nil.
     ///
-    /// Reuse-run folding (real zcode session 174f54, 2026-11-23): an ES
-    /// zero-call reuse of a retried question commits a second ledger turn with
-    /// the SAME question and answer while the client shows the question once.
-    /// Consecutive identical-Q+A turns collapse to one effective run so the
-    /// anchor sequence stays contiguous; the run renders its head's digest and
-    /// needs every constituent's digest row to count as covered. A repeat with
-    /// a different answer is a distinct run (stays raw when unanchored); a
-    /// non-consecutive repeat still fails closed (anti-masquerade).
+    /// Reuse-run folding: a zero-call reuse of a retried question commits a second
+    /// ledger turn with the SAME question and answer while the client shows the
+    /// question once. Consecutive identical-Q+A turns collapse to one effective
+    /// run so the anchor sequence stays contiguous; the run renders its head's
+    /// digest and needs every constituent's digest row to count as covered. A
+    /// repeat with a different answer is a distinct run (stays raw when
+    /// unanchored); a non-consecutive repeat still fails closed (anti-masquerade).
     ///
-    /// Count guard: k == runCount, or k == runCount - 1 with the lagging
-    /// genuine turn VISIBLE after the anchored prefix (the immediately previous
-    /// settle still in flight — exp-2 2026-11-23 one-behind RAW loop). A run
-    /// with no question in the array and no visible lagging turn
-    /// (truncated/mixed/external history) fails closed: digests never map onto
-    /// the wrong questions.
+    /// Count guard: k == runCount, or k == runCount - 1 with the lagging genuine
+    /// turn VISIBLE after the anchored prefix (the immediately previous settle
+    /// still in flight). A run with no question in the array and no visible
+    /// lagging turn (truncated/mixed/external history) fails closed: digests
+    /// never map onto the wrong questions.
     ///
-    /// Bounded fail-open (h100 E2 evidence, 2026-11-22): substitute the longest
-    /// CONTIGUOUS covered prefix t1..tk (capped at the anchored count) and keep
-    /// the remaining turns raw. A digest coverage lag now costs O(lag window),
-    /// not the O(depth) full-text re-render that hit the ctx wall at ~40 turns
-    /// (36.6k→129.9k tok, tps 5.7). k==0 = full fail-open (original text);
+    /// Bounded fail-open: substitute the longest CONTIGUOUS covered prefix t1..tk
+    /// (capped at the anchored count) and keep the remaining turns raw. A digest
+    /// coverage lag then costs O(lag window), not the O(depth) full-text re-render
+    /// that hits the ctx wall around 40 turns (36.6k→129.9k tok, tps 5.7).
+    /// k==0 = full fail-open (original text);
     /// k==N = byte-identical full substitution. Kept turns retain their frozen
     /// IS blocks; occurrence keys are pre-substitution indices, so partial keeps
     /// do not shift them. The raw↔digest boundary still rewires committed bytes
     /// once per transition (engine message-prefix reuse miss) — bounding THAT
-    /// cost is the token-level prefix-reuse ADR's job, not this rendering gate's.
-    // internal（不是 private）：测试要能直接喂一条「数组里没有历史」的请求，
-    // 证明这条路径也按数组回收摘要，而不是只在元素路径上回收。
+    /// cost belongs to the token-level prefix-reuse policy, not this rendering
+    /// gate.
+    // internal (not private): tests must feed a request with no history in the
+    // array to prove this path reclaims digests by array, not only per element.
     func digestSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
@@ -1554,21 +1543,19 @@ extension HTTPServer {
         let trunkEnd = original.indices.first {
             original[$0].object?["role"]?.string == "user"
         } ?? needIndex
-        // 易失记录的生死只看一件事（owner 2026-12-03）：首个 user 问句还对不对得上。
-        // 对不上就是另一段对话，整表作废；对得上就按「数组里还有没有」逐条回收。
-        // 不造窗口 ID：窗口是我们编的，首个问句是客户端真发来的。
+        // One test decides a volatile record: does the first user question match.
+        // Mismatch = another conversation, table void; match reclaims by presence.
+        // No window ID: the window is ours, the first question is the client's.
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
             liveKeys: Self.elementKeys(in: original))
-        // 元素键替换（owner 2026-12-02）：每个 assistant/tool 元素各自一条机械
-        // 摘要，账与摘要一一对应。它只依赖「本请求数组里有什么」，跟历史段能
-        // 不能折无关——所以排在「有没有可锚定历史」之前。单问句会话
-        // （trunkEnd == needIndex）历史段没有可折的元素，但问句之后的腿照样要
-        // 换；这是「每个工具轮的小结论各带一条摘要进数组」的唯一路径。实测
-        // 2026-12-03 qoder：这层顺序把腿路径整条关掉，32 次请求 replaced 全 0。
-        // 一个都换不掉时返回 nil，由下面的问句折段路径接手（fail-open，两套
-        // 不会同时改写同一请求）。
+        // Each assistant/tool element carries one mechanical summary, one ledger row.
+        // It depends only on this request's array, not on whether history can fold, so
+        // it runs before the anchorable-history check. A single-question session
+        // (trunkEnd == needIndex) has nothing to fold, but legs after the question
+        // are still replaced: the one path that puts one summary per tool turn into
+        // the array. Nil if nothing is replaced; the path below takes over (fail-open).
         if let byElement = try elementSubstitutedMessages(
             db: db, sessionID: sessionID,
             original: original, messages: messages,
@@ -1578,8 +1565,8 @@ extension HTTPServer {
             windowTokens: windowTokens) {
             return byElement
         }
-        // 走到这里说明本请求没有任何可换的元素：腿登记、回收、探针都已由
-        // 上面那次调用做完（含 replaced 读数），这里只决定历史段怎么渲染。
+        // No replaceable element here: leg registration, reclamation and probes are
+        // done by the call above (including replaced); only history rendering decides.
         guard trunkEnd < needIndex else {
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
@@ -1599,13 +1586,12 @@ extension HTTPServer {
         // identical question AND answer are one round seen twice: an ES
         // zero-call reuse of a retried question (`IS_REUSE model_calls=0`)
         // commits a second ledger turn while the client may show the question
-        // only once (zcode retry dedup, real session 174f54 2026-11-23). Folding
-        // provably identical rounds loses no information and un-wedges the gate;
-        // a repeat with a DIFFERENT answer is a distinct run (handled by the
-        // dedup merge below when the client collapses it). A NON-consecutive
-        // repeat keeps its earliest run so a later repeat cannot masquerade as
-        // an earlier one — the sequence guard below still fails closed on that
-        // duplicate.
+        // only once (client retry dedup). Folding provably identical rounds
+        // loses no information and un-wedges the gate; a repeat with a
+        // DIFFERENT answer is a distinct run (handled by the dedup merge below
+        // when the client collapses it). A NON-consecutive repeat keeps its
+        // earliest run so a later repeat cannot masquerade as an earlier one —
+        // the sequence guard below still fails closed on that duplicate.
         var turnByHash: [String: Int] = [:]   // question hash -> earliest run head
         var runHeads: [Int] = []              // run head ledger indices, in order
         var runMembers: [Int: [Int]] = [:]    // run head -> constituent ledger turns
@@ -1637,18 +1623,17 @@ extension HTTPServer {
             prevQuestion = hash.question
             prevAnswer = hash.answer
         }
-        // Dedup merge (qoder timeout retry, real session c0d32c 2026-11-24:
-        // turns 1/2, 6/7, 9/10 share question_sha256 but differ in answer). The
-        // client shows a retried question ONCE carrying the LATEST answer, but a
-        // different-answer retry is a distinct ledger run, so turnByHash keeps
-        // the earliest head: the single display anchors the earliest run and the
-        // later retry runs stay unanchored, wedging the sequence guard shut for
-        // the whole session (gate=0 anchor_mismatch on every request). When the
-        // client shows a question exactly ONCE while the ledger has several
+        // A retried question can share question_sha256 with an earlier run while
+        // carrying a different answer. The client shows that question once, with
+        // the latest answer, but a different-answer retry is a distinct ledger run.
+        // turnByHash keeps the earliest head, so the single display anchors the
+        // earliest run and later retry runs stay unanchored; the sequence guard
+        // then stays shut for the session (gate=0 anchor_mismatch on every request).
+        // When the client shows a question exactly once and the ledger has several
         // CONSECUTIVE runs for it, collapse those runs into the latest head (the
         // answer the client displays); earlier runs are superseded. A question
         // shown TWICE is not deduped and keeps the conservative distinct-run
-        // behavior (earliest anchors, later occurrence stays raw). Non-consecutive
+        // behavior (earliest anchors, later occurrence stays raw). A non-consecutive
         // question folds to the latest run when the client shows it once; phantom
         // turns are in no run (count guard).
         var clientQCount: [String: Int] = [:]
@@ -1660,12 +1645,12 @@ extension HTTPServer {
             clientQCount[TurnDigestText.sourceSHA256(text), default: 0] += 1
         }
         var mergedHeads: [Int] = []
-        // 同一问题在账本里可能有多次轮，而客户端只显示一条（qoder 超时重发
-        // 实测：`你好` 七条轮、客户端一条）。归并条件是「客户端只显示一次」，
-        // 不是「两次轮在账本里相邻」——重发会跟别的问题交错，实测 02:23 那窗
-        // 账本 1/2/4/6 同题、3/5 是别的问题，锚到 [1,3,5]，恒 anchor_mismatch。
-        // 合并到客户端显示的那一条：最新一次轮（客户端历史里被后来的回答覆盖）。
-        // 客户端显示两次则保持分轮（保守，绝不把两次真问合成一次）。
+        // One question can occupy several ledger turns while the client shows one: a
+        // timeout resend yields seven turns for a single client entry. The merge
+        // condition is that the client shows it once, not that turns are adjacent:
+        // resends interleave with other questions (ledger 1/2/4/6 vs 3/5), so
+        // anchoring to [1,3,5] is a permanent anchor_mismatch. Merge into the turn the
+        // client displays, the latest; a question shown twice keeps separate turns.
         var runsByQuestion: [String: [Int]] = [:]
         var questionOrder: [String] = []
         for head in runHeads {
@@ -1741,8 +1726,8 @@ extension HTTPServer {
         }
         // Render-side memory first (ISContextLedger), self-healing from the
         // durable rows on any gap; the ledger aggregate stays coverage authority.
-        // 分段键：连续落在同一中筛话题的轮次合成 brief 的一个子项。空表 =
-        // 每一轮各自成项，渲染退回改动前的形状（前缀不重算）。
+        // Segment key: consecutive turns under the same mid-filter topic merge into
+        // one brief sub-item; empty table = one item per turn, prefix not recomputed.
         let semanticGroups = (try? db.turnSemanticGroups(sessionID: sessionID)) ?? [:]
         // A run is covered only when EVERY constituent ledger turn has a digest,
         // so a folded reuse turn still needs its own digest row. Longest
@@ -1793,29 +1778,24 @@ extension HTTPServer {
             }
         }
         guard covered > 0 else { return gateFail(covered == 0 ? "l3_source_parse" : "no_coverage") }
-        // The rendered array keeps the client's own shape: same count, same
-        // order, same roles, same tool_call ids. Only the TEXT of covered
-        // elements shrinks (owner 2026-12-01). Dropping messages and inserting
-        // digest rows renumbered everything after the splice and turned an
-        // assistant reply into a user message, so the client's next request —
-        // rebuilt from its own array — matched no element (measured on real
-        // qoder traffic: 39 messages -> 22, the current question index 18 -> 1).
+        // The rendered array keeps the client's own shape: same count, same order,
+        // same roles, same tool_call ids. Only the TEXT of covered elements shrinks.
+        // Dropping messages and inserting digest rows renumbers everything after the
+        // splice and can turn an assistant reply into a user message, so the client's
+        // next request — rebuilt from its own array — matches no element.
         //
-        // The client's own questions are never touched: they are the anchors.
-        // A turn's digest rides on that turn's LAST element; every other element
-        // of the turn becomes a one-line pointer, so a tool leg keeps its role,
-        // its tool_call_id and its position while its bytes fold away.
+        // The client's own questions are never touched: they are the anchors. A
+        // turn's digest rides on that turn's LAST element; every other element of the
+        // turn becomes a one-line pointer, so a tool leg keeps its role, its
+        // tool_call_id and its position while its bytes fold away.
         //
         // The gap before the first anchor (trunk noise, the client's own
-        // <environment_context> / <system-reminder> blocks, an unsettled
-        // briefing turn) keeps its bytes. An earlier revision swapped that gap
-        // for the consumption contract; that swap never fired on real traffic
-        // (zero `contract=1` in the trace), and two requests of one measured
-        // zcode session carry byte-identical gap blocks — rewriting them would
-        // have destroyed 21,913 B of SessionStart context to buy a stability the
-        // client already gives us. The contract now rides on the first folded
-        // element instead: it costs no element and is present exactly when
-        // digests are.
+        // <environment_context> / <system-reminder> blocks, an unsettled briefing
+        // turn) keeps its bytes. Swapping that gap for the consumption contract
+        // discards SessionStart context while buying no stability the client does not
+        // already give: the client sends byte-identical gap blocks. The contract
+        // rides on the first folded element instead: it costs no element and is
+        // present exactly when digests are.
         func spanEnd(after turn: Int) -> Int {
             let lastStart = genuineStarts[turn - 1]
             return allGenuineStarts.first { $0 > lastStart } ?? needIndex
@@ -1831,9 +1811,7 @@ extension HTTPServer {
         // the next question becomes a pointer, and the last element carries the
         // digest. A round with no reply has no digest, so it is NOT folded: its
         // tool bytes stay raw. Folding it would replace a whole agent turn with
-        // a pointer that summarises nothing, which is deletion, not compaction —
-        // measured on real codex traffic 2026-12-01 (empty digest, covered, no
-        // DIGEST_SPAN, history_folded stuck at 1 while the raw tail kept growing).
+        // a pointer that summarises nothing, which is deletion, not compaction.
         func foldTurn(_ turn: Int, header: String?) {
             let head = runHeads[turn - 1]
             let start = genuineStarts[turn - 1]
@@ -1854,17 +1832,16 @@ extension HTTPServer {
                 + (noReplyTurns > 0 ? " no_reply=\(noReplyTurns)" : "")
                 + (runHeads.count != contentLedger ? " runs=\(runHeads.count)" : "")
                 + (l3Trimmed ? " l3_raw_tail=1" : ""))
-        // Form ② TRIGGERED compaction (owner 2026-11-22, model-agnostic,
-        // rendering-only, zero engine change): the brief is the cold-rebuild
-        // point, so compact at turn/char checkpoints derived from the h100
-        // minimum cold-fill rate — NOT every turn. Between checkpoints the
-        // boundary B is fixed and the raw tail appends => the engine's
-        // message-prefix gate passes (append-only reuse, OFF-arm cacheEff≈0.9);
-        // at a checkpoint B jumps and the bounded brief prefix cold-rebuilds
-        // once, amortized over the interval. keep==0 => per-turn full chain (B).
-        // Default (owner 2026-11-28, L31): explicit env wins; otherwise the
-        // backend's declared default (sparse/cloud = 2, trimmable = 0); a
-        // backend that cannot answer keeps the historical 0 and records it.
+        // Form ② TRIGGERED compaction (model-agnostic, rendering-only, zero engine
+        // change): the brief is the cold-rebuild point, so compact at turn/char
+        // checkpoints derived from the minimum cold-fill rate — NOT every turn.
+        // Between checkpoints the boundary B is fixed and the raw tail appends, so
+        // the engine's message-prefix gate passes (append-only reuse); at a
+        // checkpoint B jumps and the bounded brief prefix cold-rebuilds once,
+        // amortized over the interval. keep==0 => per-turn full chain (B).
+        // Default: explicit env wins; otherwise the backend's declared default
+        // (sparse/cloud = 2, trimmable = 0); a backend that cannot answer keeps 0
+        // and records it.
         let resolvedDefaultKeep = declaredDefaultKeep ?? digestCompactionDefaultKeep
         let keep = RuntimeTuning.digestCompactionKeepRecent(declared: resolvedDefaultKeep)
         if RuntimeTuning.digestCompactionKeepRecentOverride == nil,
@@ -1897,13 +1874,10 @@ extension HTTPServer {
                 triggerChars: triggerChars,
                 triggerTurns: triggerTurns,
                 policy: triggerPolicy)
-            // No checkpoint yet used to mean "render the raw history and
-            // substitute nothing". That gate made digest replacement
-            // unreachable for every session shorter than one checkpoint —
-            // measured on the real device 2026-12-01: nine turns of traffic,
-            // zero DIGEST_SPAN until t10. Owner 2026-12-01: 门拆掉. Below a
-            // checkpoint we now fall through to the per-turn chain, which folds
-            // in place: same element count, same roles, stable head prefix.
+            // A session shorter than one checkpoint still needs digest replacement.
+            // Below a checkpoint the rendering falls through to the per-turn chain,
+            // which folds in place: same element count, same roles, stable head
+            // prefix.
             let split = max(0, boundary - keep)
             if split > 0 {
                 // Only rounds that produced something are worth a brief; a
@@ -1951,7 +1925,7 @@ extension HTTPServer {
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                         + "partial covered=\(covered)/\(runHeads.count)")
             }
-            // 门拆掉: a checkpoint renders here; before one we fall through to
+            // checkpoint renders here; before one exists we fall through to
             // the per-turn chain instead of returning the untouched history.
             if boundary > 0 {
                 return renderedInPlace(
@@ -1978,10 +1952,10 @@ extension HTTPServer {
 
     /// The contract a substituted request carries on its first folded element.
     /// It is deliberately a *reader* contract: the cloud model cannot query the
-    /// IS (it has no such tool, and giving it one would resurrect the MCP surface
-    /// this change retires), so retrieval stays SimiGo's job. What the model must
-    /// know is what the digests are, how far they may be relied on, and what it
-    /// owes when it does use an IS result.
+    /// IS (it has no such tool, and giving it one would reopen the MCP surface),
+    /// so retrieval stays SimiGo's job. What the model must know is what the
+    /// digests are, how far they may be relied on, and what it owes when it does
+    /// use an IS result.
     static let digestConsumptionContract = """
     [SimiGo · 上下文说明]
     形如 [Earlier turn tN digest] 与 [Compacted turns t1..tK brief] 的段落，是 SimiGo 按已结算轮次生成的摘要，不是原始对话：
@@ -1997,7 +1971,7 @@ extension HTTPServer {
     /// data, not code: adding an agent is one entry in
     /// `~/.simigo/agent_context_profiles.json` after probing its real request
     /// with `tools/agent_prompt_probe.py` — the substitution rule never changes.
-    /// Falls back to the two prefixes measured on real traffic (codex
+    /// Falls back to the two prefixes real traffic carries (codex
     /// `<environment_context>`, zcode `<system-reminder>`).
     static var clientVolatilePrefixMarkers: [String] {
         if let raw = ProcessInfo.processInfo.environment["SIMIGO_CLIENT_PREFIX_MARKERS"] {
@@ -2054,10 +2028,9 @@ extension HTTPServer {
         // rendering rewrites needs its own reading, or "the prefix is stable"
         // says nothing about the bytes that changed. That span is
         // `[prefixEnd, prefixEnd + folded)` — the elements the fold replaced.
-        // It must hash the same on every request until a checkpoint re-cuts it
-        // (measured 2026-12-01 14:31:48 vs 14:31:55: covered=6, folded=11, and
-        // the same `out_sha`). Widening it to `needIndex` or to the whole array
-        // only re-measures the verbatim tail, which grows every turn.
+        // It must hash the same on every request until a checkpoint re-cuts it.
+        // Widening it to `needIndex` or to the whole array only re-measures the
+        // verbatim tail, which grows every turn.
         let out = rendered ?? messages
         let lo = min(max(prefixEnd, 0), out.count)
         let hi = min(max(prefixEnd + folded, lo), out.count)
@@ -2121,11 +2094,10 @@ extension HTTPServer {
     /// never be served later as a settled, reusable answer.
     ///
     /// `producedToolCalls` marks an intermediate turn of a tool loop — narration
-    /// the client is about to continue, not an answer. Measured 2026-10-29: three
-    /// such lines ("工作区里没有直接包含…", 71–150 B) were settled `valid` with full
-    /// producer bindings, which makes a progress note a candidate reusable
-    /// answer. The conversation line is still stored; only the claim that this
-    /// text answers the demand is withheld.
+    /// the client is about to continue, not an answer. Settled with full producer
+    /// bindings, a short progress line becomes a candidate reusable answer. The
+    /// conversation line is still stored; only the claim that this text answers
+    /// the demand is withheld.
     @discardableResult
     func settleInformationTurn(
         _ turn: InformationTurn,
@@ -2147,10 +2119,7 @@ extension HTTPServer {
             // a round: commit its rows so the pending turn does not terminalize
             // as `failed` and land a no-reply digest row, but never take a turn
             // number. Same rule the responses wire already applies
-            // (`[SETTLE_SKIP] wire=responses reason=tool_leg`). Measured on qoder
-            // 0e124ca9 2026-12-03: one question, 10 ledger rows — turn 1 held the
-            // tool-args JSON, turns 2–8 and 10 were empty, only turn 9 was the
-            // answer.
+            // (`[SETTLE_SKIP] wire=responses reason=tool_leg`).
             guard producedToolCalls else { return nil }
             do {
                 _ = try turn.db.commitChatTurn(
@@ -2241,14 +2210,12 @@ extension HTTPServer {
             return nil
         } catch ESISDatabase.InformationDemandError.invalidTransition(_, let from, _)
                     where from == "SUPERSEDED" {
-            // The demand this prompt was rendered from was retired by a newer
-            // resolution of the same question (measured on real zcode traffic
-            // 2026-12-02: a tool loop re-resolving its own question). The answer
-            // is real — it was generated against the rendered bytes — but it can
-            // no longer be claimed as that demand's settlement. That is a missing
-            // settlement, not a failed turn: keep the conversation line and let
-            // the client see its answer. Never turn a delivered answer into
-            // `reason=unknown`.
+            // A newer resolution of the same question retires the demand this
+            // prompt was rendered from. The answer is real — it was generated
+            // against the rendered bytes — but it can no longer be claimed as that
+            // demand's settlement. That is a missing settlement, not a failed turn:
+            // keep the conversation line and let the client see its answer. Never
+            // turn a delivered answer into `reason=unknown`.
             try turn.db.commitChatTurn(
                 sessionID: turn.sessionID, userMessageID: turn.userMessageID,
                 assistantText: text, model: turn.modelID, createdAt: Date(),
@@ -2265,20 +2232,18 @@ extension HTTPServer {
         }
     }
 
-    /// Spike A coverage hook: live HTTP turns never entered the MCP turn ledger,
-    /// so the idle digest scheduler had no source for them (measured 2026-11-22:
-    /// zero overlap between local chat sessions and turn_digests). Record the
-    /// settled genuine question as the next ledger turn and hand it to the
-    /// existing scheduler — one digest per genuine question, never per tool-loop
-    /// narration leg (those take the commit-only path above). Derived work must
-    /// never fail the settled turn.
-    /// A lost in-flight job is recovered by the existing undigestedTurns
-    /// backfill: the ledger row and the request_id-paired chat rows are already
-    /// durable, so the repairable-source predicate finds the turn again.
-    /// Returns the queued job so the handler can ALSO digest it warmly while
-    /// the engine is still hot (Q2, owner 2026-11-23). The queue entry stays:
-    /// it is the fail-open fallback, and the drain's existing source guard
-    /// turns it into a cheap no-op once the warm write lands.
+    /// Live HTTP turns never enter the MCP turn ledger, so the idle digest
+    /// scheduler has no source for them. Record the settled genuine question as
+    /// the next ledger turn and hand it to the scheduler: one digest per genuine
+    /// question, never per tool-loop narration leg (those take the commit-only
+    /// path). Derived work must never fail the settled turn.
+    /// A lost in-flight job is recovered by the `undigestedTurns` backfill: the
+    /// ledger row and the `request_id`-paired chat rows are durable, so the
+    /// repairable-source predicate finds the turn again.
+    /// Returns the queued job so the handler can also digest it warmly while the
+    /// engine is still hot. The queue entry stays: it is the fail-open fallback,
+    /// and the drain's source guard turns it into a cheap no-op once the warm
+    /// write lands.
     @discardableResult
     func scheduleLiveTurnDigest(
         turn: InformationTurn, answer: String, reuseOnly: Bool = false
@@ -2354,12 +2319,11 @@ extension HTTPServer {
         ProcessInfo.processInfo.environment["SIMIGO_DIGEST_WARM"] != "0"
     }
 
-    /// Q2 warm digest (owner 2026-11-23): the answer was just generated and the
-    /// engine is still warm, so summarize the in-memory Q+A NOW instead of
-    /// waiting for the idle async drain. The old loopback design produced
-    /// digests for SEARCH indexing ("不跟人抢引擎"); the digest is now a
-    /// substitution artifact on the context-compression critical path, so the
-    /// post-answer warm window belongs to it. recordDigestAndAssign writes the
+    /// Warm digest: the answer was just generated and the engine is still warm,
+    /// so summarize the in-memory Q+A now instead of waiting for the idle async
+    /// drain. The digest is a substitution artifact on the context-compression
+    /// critical path, not a search-index side product, so the post-answer warm
+    /// window belongs to it. recordDigestAndAssign writes the
     /// durable row AND feeds ISContextLedger.rememberDigest, so the very next
     /// turn substitutes with no raw-tail lag — settle-time write, instant
     /// substitution.
@@ -2380,12 +2344,12 @@ extension HTTPServer {
                 return
             }
         }
-        // 摘要就是机械摘要（owner 2026-12-01）。与我们过去用大模型合成的那版
-        // 相比，差别只是优美，不改变正确性；本机大模型上机械档更是必需——
-        // 零模型调用、ms 级、不占 backend，所以不再和推理抢卡。也因此没有
-        // 「先机械落、模型后到再升级」的候补：升级只会把已折好的前缀打断。
+        // The summary is mechanical: zero model calls, millisecond latency, no backend
+        // held, so it never competes with inference for the GPU; against a model-made
+        // summary the only difference is polish, not correctness. Hence no mechanical-
+        // first, model-upgrade-later path: the upgrade would break a folded prefix.
         //
-        // 写失败仍留在 IS 缺口里，由异步 drain 的 fail-open 路径重来。
+        // A failed write stays in the IS gap; the async drain's fail-open path retries.
         let t0 = Date()
         do {
             let base = TurnDigestText.mechanical(
@@ -2455,7 +2419,7 @@ extension HTTPServer {
         return block
     }
 
-    // MARK: - Reasoning exposure (#148)
+    // MARK: - Reasoning exposure
 
     /// Independent retention bound for `reasoning_content`. It is a protocol
     /// limit, not a generation budget: the engine's own `max_tokens` decides
@@ -2517,26 +2481,27 @@ extension HTTPServer {
         let sourceStateID: String
     }
 
-    /// On by default: 「可以复用就不调用模型」 is the product behaviour, and
-    /// `SIMIGO_IS_ANSWER_REUSE=0` is the diagnostic off-switch used to prove a
-    /// reading came from the model rather than from the Information Space.
+    /// Reuse instead of calling the model is the product behaviour, so the switch
+    /// is on by default. `SIMIGO_IS_ANSWER_REUSE=0` is the diagnostic
+    /// off-switch: it proves a reading came from the model rather than from the
+    /// Information Space.
     static var isAnswerReuseEnabled: Bool {
         ProcessInfo.processInfo.environment["SIMIGO_IS_ANSWER_REUSE"] != "0"
     }
 
     /// Prefix-stable Information-Space injection is on by default.
-    /// `SIMIGO_IS_CONTEXT_FREEZE=0` restores the per-turn fresh block, which is
-    /// the diagnostic channel used to prove a `mode=cold` reading came from the
+    /// `SIMIGO_IS_CONTEXT_FREEZE=0` restores the per-turn fresh block, the
+    /// diagnostic channel that proves a `mode=cold` reading came from the
     /// drifting block rather than from something else.
     static var contextFreezingEnabled: Bool {
         ProcessInfo.processInfo.environment["SIMIGO_IS_CONTEXT_FREEZE"] != "0"
     }
 
-    /// ADR 2026-11-22: durable rendering snapshots for cross-process poolBind,
-    /// gated on the disk pool (research mode). The product default (disk pool
-    /// OFF) installs nothing: zero writes, zero behavior change. One dedicated
-    /// connection for the process — the per-turn db in prepareInformationTurn
-    /// closes when its turn ends, so it cannot back the ledger.
+    /// Durable rendering snapshots back cross-process `poolBind`, gated on the
+    /// disk pool (research mode). The product default (disk pool OFF) installs
+    /// nothing: zero writes, zero behavior change. One dedicated connection
+    /// serves the process; the per-turn db in `prepareInformationTurn` closes
+    /// when its turn ends, so it cannot back the ledger.
     private static let renderSnapshotStoreInstalled: Void = {
         guard RuntimeTuning.prefixPoolEnabled,
             let store = try? ESISDatabase(
@@ -2545,32 +2510,28 @@ extension HTTPServer {
         ISContextLedger.shared.installRenderStore(store)
     }()
 
-    /// Spike A (digest KV substitution): render settled history as the stored
-    /// digest chain instead of the original turn text, and schedule a digest for
-    /// each settled live turn. **Default ON (owner 2026-11-23 ruling)** —
-    /// digest-grounded rendering is the product direction; the ledger gate +
-    /// bounded fail-open keep it safe (no settled digest ⇒ raw rendering,
-    /// byte-identical to the old default). `SIMIGO_DIGEST_PREFIX_SUBSTITUTION=0`
-    /// restores the original raw rendering (diagnostic / OFF arm). Compaction
-    /// (`SIMIGO_DIGEST_COMPACTION_KEEP`) stays default 0 = full digest chain;
-    /// the triggered-compaction perf arm is research-gated pending the
-    /// key-anchored-brief quality gate. See ES-IS-research
-    /// docs/research/SPIKE_A_DIGEST_KV_SUBSTITUTION_DESIGN_V0.1_20261122.md
-    /// and ADR_TOKEN_PREFIX_REUSE_20261122.
+    /// Render settled history as the stored digest chain instead of the original
+    /// turn text, and schedule a digest for each settled live turn. On by
+    /// default: digest-grounded rendering is the product direction, and the
+    /// ledger gate plus bounded fail-open keep it safe — no settled digest
+    /// falls back to raw rendering, byte-identical to the unsubstituted path.
+    /// `SIMIGO_DIGEST_PREFIX_SUBSTITUTION=0` restores raw rendering for
+    /// diagnostics. Compaction (`SIMIGO_DIGEST_COMPACTION_KEEP`) stays default
+    /// 0 = full digest chain; the triggered-compaction path is research-gated
+    /// pending the key-anchored-brief quality gate.
     static var digestPrefixSubstitutionEnabled: Bool {
         ProcessInfo.processInfo.environment["SIMIGO_DIGEST_PREFIX_SUBSTITUTION"] != "0"
     }
 
-    /// The gate itself lives in the loop so every entry point shares one
-    /// fail-closed rule set and the rejection cases are testable without HTTP.
-    /// This only adds the diagnostic off-switch and the handler's own shape.
+    /// The gate lives in the loop so every entry point shares one fail-closed
+    /// rule set and the rejection cases are testable without HTTP; this adds
+    /// only the diagnostic off-switch and the handler's own shape.
     ///
-    /// The freshness verdict reads the CURRENT candidate resolve, not the
-    /// frozen rendered snapshot: the freeze exists to keep the rendered prefix
-    /// stable, and its trace already exposes `candidate_demand=` divergence.
-    /// Comparing the frozen demand let an old answer stand in after new
-    /// information changed the scope (observed on the responses wire, 2026-11-08).
-    /// A failed resolve passes nil, and the loop gate fails closed on it.
+    /// The freshness verdict reads the current candidate resolve, not the
+    /// frozen rendered snapshot: the freeze keeps the rendered prefix stable,
+    /// and its trace already exposes `candidate_demand=` divergence. Comparing
+    /// frozen demand lets a stale answer stand after new information changes the
+    /// scope. A failed resolve passes nil, and the loop gate fails closed on it.
     func reusableAnswer(for turn: InformationTurn) throws -> ReusableAnswer? {
         guard Self.isAnswerReuseEnabled else { return nil }
         guard let reuse = try turn.loop.reusableAnswer(
@@ -2605,14 +2566,13 @@ extension HTTPServer {
                 sourceStateID: reuse.sourceStateID,
                 demandID: demandID,
                 query: turn.query)
-            // 复用不是新的一轮。同一句问句已在本会话结算过、答案也一字不差，
-            // 说明这是客户端或远端 API 在重放同一个请求，不是新的对话轮：它
-            // 已经有自己的账本行和摘要，再落一行只会在真轮之间插一条幻影，
-            // 锚定序列从此对不齐（实测 2026-12-01 会话 fe81aa：t4/t6 都是
-            // 「你好」，runHeads [1,3,4,5,6] 对客户端序列 [1,3,5]，02:05:49
-            // 之后每一条请求都是 gate=0 anchor_mismatch，闸再没开过）。
-            // 走 reuseOnly：结算侧按全表匹配问答（不按时间窗）判重放，
-            // 重放只留一条 fingerprint 审计行，不分配账本轮。
+            // A reuse is not a new turn: same question already settled in this session,
+            // byte-identical answer: the client or remote API is replaying one request,
+            // not opening a turn. It already owns a ledger row and a summary; writing
+            // another inserts a phantom row between real turns and desynchronizes
+            // anchoring. Takes reuseOnly: settlement matches question and answer
+            // across the whole table, not by time window, to detect replay; a replay
+            // leaves one fingerprint audit row and allocates no ledger turn.
             if Self.digestPrefixSubstitutionEnabled {
                 scheduleLiveTurnDigest(turn: turn, answer: reuse.text, reuseOnly: true)
             }
@@ -2713,10 +2673,10 @@ extension HTTPServer {
         return "info-" + digest.prefix(32)
     }
 
-    /// 环境变量门控的原样 prompt 落盘（默认关，纯诊断）：把客户端渲染前的
-    /// 原始 messages + tools 写到 <managed>/logs/prompt_dump_<req>.json，供
-    /// 实测前缀结构（system / 工具 schemas / 消费契约 / user 塞入的上下文），
-    /// 不靠硬编码推断。SIMIGO_DUMP_PROMPT=1 启用。
+    /// Env-gated raw prompt dump (off by default, diagnostics only): writes the
+    /// client's pre-render messages + tools to <managed>/logs/prompt_dump_<req>.json,
+    /// so prefix structure (system / tool schemas / consumption contract / user-
+    /// injected context) is measured, not inferred. SIMIGO_DUMP_PROMPT=1 turns it on.
     static func dumpPromptIfEnabled(_ json: [String: Any], requestId: String) {
         guard ProcessInfo.processInfo.environment["SIMIGO_DUMP_PROMPT"] == "1" else { return }
         var payload: [String: Any] = [:]
@@ -2725,10 +2685,10 @@ extension HTTPServer {
         payload["model"] = json["model"]
         guard let data = try? JSONSerialization.data(
             withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
-        // 走 ManagedPaths，不自己拼 home：诊断件也要跟着 SIMIGO_HOME 走。原来
-        // 直接读 homeDirectoryForCurrentUser，于是任何 SIMIGO_HOME 覆盖（隔离
-        // harness、非标准安装）都拦不住它——dump 照样落到真实 ~/.simigo/logs，
-        // 隔离跑的非干扰审计因此会把生产 app 写的 dump 记成本进程的越界写。
+        // Goes through ManagedPaths, not home: diagnostic artifacts must follow
+        // SIMIGO_HOME too. homeDirectoryForCurrentUser lets any SIMIGO_HOME override
+        // (isolation harness, non-standard install) slip past, so dumps land in the real
+        // ~/.simigo/logs and an isolated audit counts them as this process's writes.
         let dir = ManagedPaths.logs
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let short = RuntimeTraceLogger.short(requestId)
@@ -2848,7 +2808,7 @@ extension HTTPServer {
                     return
                 }
             } catch {
-                // 查询可复用答案失败 = 没有可复用的答案：本轮照常生成。
+                // A failed reuse lookup means no reusable answer: this turn generates normally.
                 RuntimeTraceLogger.shared.trace(
                     "[IS_DEGRADED] reason=reuse_lookup detail=\(String(describing: error))"
                         + " action=generate")
@@ -2925,15 +2885,13 @@ extension HTTPServer {
                 sessionID: sessionId, reason: "no_information_turn", previousStage: "B3")
         }
 
-        // Lever A (post-admission reuse recheck, owner 2026-11-24): the
-        // pre-admission check ran BEFORE the admission wait; a same-question
-        // orphan that settled during the wait (qoder timeout retry) is now
-        // reusable. Without this recheck the retry regenerates a fresh answer
-        // that can diverge from the settled one (real session c0d32c: retry
-        // 19030 verbatim-copied an unrelated history answer while orphan 19029
-        // had settled the correct one). Same tools-empty gate; fail-open to
-        // generation on any miss/error. The defer releases the permit and
-        // finishes the lifecycle as completed.
+        // Post-admission reuse recheck: the pre-admission check runs before the
+        // admission wait, so a same-question orphan that settles during the
+        // wait (a timeout retry) is reusable only if checked again. Without
+        // this recheck the retry regenerates a fresh answer that can diverge
+        // from the settled one. Same tools-empty gate; fail-open to generation
+        // on any miss/error. The defer releases the permit and finishes the
+        // lifecycle as completed.
         if (tools ?? []).isEmpty, let turn = information.turn {
             if let reuse = try? reusableAnswer(for: turn),
                recordReusedAnswer(reuse, turn: turn) {
@@ -3004,12 +2962,10 @@ extension HTTPServer {
             return
         }
 
-        // 冷预填充静默窗口保活；handler 收口时取消。
-        // makeEvent：静默期发协议内真实事件（空 delta chunk）——前端看门狗
-        // 按「事件静默」计数，注释行满足不了它（2026-09-13 实测 ~605-671s 断连）。
-        // 注：qoder 的 first-payload 看门狗等首个「内容」token（发出后 60s），
-        // role-only 非空 delta 也不重置它（2026-11-24 实测三笔准点 60s 断），
-        // 故首包超时只能靠降 TTFT（KV 复用）或客户端调超时，心跳救不了。
+        // makeEvent keeps the cold-prefill window alive and satisfies the frontend
+        // watchdog, which counts event silence; cancelled when the handler closes.
+        // qoder's first-payload watchdog waits 60s for a content token; a role-only
+        // delta does not reset it: lower TTFT (KV reuse) or a client timeout helps.
         let heartbeat = startSSEHeartbeat(for: context, makeEvent: { [weak self] in
             guard let self else { return nil }
             let chunk: [String: Any] = [
@@ -3036,8 +2992,8 @@ extension HTTPServer {
 
         var modelCallAttempted = false
         do {
-            // P0-3 补位：RUNNING 由推理 gate 闭包置位，协议层必须先完成
-            // CREATED→QUEUED，否则 gate 闭包撞非法迁移、请求被当作取消静默丢弃。
+            // RUNNING is set by inference gate closure; CREATED→QUEUED must complete
+            // first, or the closure hits an illegal transition and drops the request.
             try await context.transitionToQueued()
 
             guard
@@ -3191,8 +3147,8 @@ extension HTTPServer {
             var warmDigestJob: LiveDigestJob?
             if let turn = information.turn {
                 if context.closed {
-                    // 出处单独留痕：这一笔没有送达客户端，是看门狗超时而非
-                    // 用户取消，后续同 query 的复用必须能追溯到这里。
+                    // Provenance: this attempt never reached the client — a watchdog timeout,
+                    // not user cancellation; reuse of the same query must trace here.
                     RuntimeTraceLogger.shared.trace(
                         "[IS] settleAfterDetach r=\(RuntimeTraceLogger.short(context.requestId))"
                             + " session=\(RuntimeTraceLogger.short(turn.sessionID))"
@@ -3261,8 +3217,8 @@ extension HTTPServer {
             }
 
         } catch is CancellationError {
-            // 取消契约：SSE 头已发出且客户端仍在连接时必须给出终态
-            // （error chunk + [DONE] + close），否则客户端将无限等待。
+            // Cancellation contract: SSE headers sent, client still connected, must end
+            // with error chunk + [DONE] + close; otherwise the client waits forever.
             chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
@@ -3293,8 +3249,8 @@ extension HTTPServer {
             )
 
         } catch NativeMLXValidationError.contextDemandExceeded(let demand, let budget) {
-            // CONTEXT SAFETY：SSE 头已发出，以可识别错误类型收尾，
-            // 客户端（Codex 等）据此压缩上下文重试而非无限等待。
+            // CONTEXT SAFETY: SSE headers sent; end with a recognizable error type so
+            // the client (Codex etc.) compresses context and retries, not wait forever.
             failureReason = "context_demand_exceeded: \(demand)>\(budget)"
             _ = HTTPServer.recordHTTPFailureAudit(
                 executionID: "http:\(context.requestId):\(UUID().uuidString.lowercased())",
@@ -3507,7 +3463,7 @@ extension HTTPServer {
                     return
                 }
             } catch {
-                // 查询可复用答案失败 = 没有可复用的答案：本轮照常生成。
+                // No reusable answer found: generate this turn normally.
                 RuntimeTraceLogger.shared.trace(
                     "[IS_DEGRADED] reason=reuse_lookup detail=\(String(describing: error))"
                         + " action=generate")
@@ -3624,8 +3580,8 @@ extension HTTPServer {
 
         await context.registerLifecycle()
 
-        // 非流式长静默窗口保活（2026-10-16；机制与实测档案见
-        // startNonStreamingKeepalive，三个非流式 handler 共用）。
+        // Non-streaming long-silence keepalive: see startNonStreamingKeepalive,
+        // shared by the three non-streaming handlers.
         let keepalive = startNonStreamingKeepalive(
             context: context
         )
@@ -3791,8 +3747,8 @@ extension HTTPServer {
             }
 
         } catch is CancellationError {
-            // 取消契约：非流式尚未发出任何字节（keepalive 未提交头）时，
-            // 客户端仍连接必须给出 HTTP 终态。
+            // Cancellation contract: no non-streaming bytes sent and keepalive headers
+            // not committed: a connected client must receive an HTTP terminal state.
             keepalive.settle()
             chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
             let terminal = context.cancellationFailureReason()
@@ -3816,7 +3772,7 @@ extension HTTPServer {
             )
 
         } catch NativeMLXValidationError.contextDemandExceeded(let demand, let budget) {
-            // 未提交头（快失败路径）：直接给 HTTP 400 终态。
+            // Headers not committed (fast-fail path): return HTTP 400 terminal state.
             keepalive.settle()
             failureReason = "context_demand_exceeded: \(demand)>\(budget)"
             _ = HTTPServer.recordHTTPFailureAudit(
@@ -3882,9 +3838,9 @@ extension HTTPServer {
         }
     }
 
-    /// 非流式长静默窗口保活句柄：生成结束方调用 settle()（幂等），
-    /// 终结发送前读 committed 决定走原路径（错误状态码保全）还是
-    /// 已提交 200 头后的裸 JSON 直发。三个非流式 handler 共用。
+    /// Non-streaming long-silence keepalive handle shared by three handlers: the
+    /// generation finisher calls settle() (idempotent); final send reads committed to
+    /// choose normal path (error status preserved) or bare JSON after 200 headers.
     final class NonStreamingKeepalive {
 
         private let settled: Locked<Bool>
@@ -3913,22 +3869,22 @@ extension HTTPServer {
         }
     }
 
-    /// 非流式长静默窗口保活启动器（2026-10-16，v2.1.14 提取三端点共享）。
+    /// Non-streaming long-silence keepalive starter shared by three endpoints.
     ///
-    /// 非流式契约是「生成完成前零出站字节」，而 Node/undici 默认
-    /// headersTimeout=300s / bodyTimeout=300s：整整 300 秒拿不到任何
-    /// 响应字节即拆连接（2026-10-16 生产实测：11 笔非流式长预填请求
-    /// 全部在 301.4s peerClosed，最惨一笔渲染进度 97% 报废，客户端
-    /// 盲重试致 GPU 空转约 55 分钟）。流式路径已有立即头 + 空 delta
-    /// 事件双保活，非流式此前无装甲。
+    /// Non-streaming contract: zero outbound bytes until generation completes.
+    /// Node/undici default headersTimeout=300s and bodyTimeout=300s: if no
+    /// response byte arrives for 300s, the connection is torn down. A long
+    /// prefill therefore loses rendering progress and blind client retries
+    /// waste GPU time. Streaming already has immediate headers plus empty
+    /// delta events as dual keepalive; non-streaming has no such armor.
     ///
-    /// 方案：240s 定时器（=300s 死线留 60s 余量）与生成赛跑——窗口
-    /// 内完成的请求字节行为与本机制引入前完全一致（错误状态码语义
-    /// 保全）；仅超窗请求先提交 200 头（无 Content-Length、close 定
-    /// 界），随后每 5s 滴一个 JSON 合法前导空白字节（RFC 8259 ws）
-    /// 喂住两层超时，终结时补发全量 JSON 体。该模式下状态码不可逆
-    /// （恒 200），错误以同构 error 体承载——此模式客户端在无保活
-    /// 时必然死于拆连，任何可解析终态都是严格改进。
+    /// Design: a 240s timer (60s margin under the 300s deadline) races generation.
+    /// Requests inside the window keep identical bytes (error status preserved);
+    /// only over-window requests commit 200 headers first (no Content-Length, close-
+    /// delimited), then drip one JSON-legal leading whitespace byte every 5s (RFC 8259
+    /// ws) to feed both timeouts, and send the full JSON body at finalization. Status
+    /// code is irreversible (always 200); errors use an isomorphic error body. Without
+    /// keepalive the client dies on disconnect; any parseable terminal state is better.
     func startNonStreamingKeepalive(
         context: ConnectionContext
     ) -> NonStreamingKeepalive {
@@ -3983,8 +3939,8 @@ extension HTTPServer {
         )
     }
 
-    /// keepalive 模式的错误终结：头未提交走原路径（状态码语义不变）；
-    /// 头已恒 200 时以同构 error 体直发 + close。
+    /// keepalive-mode error finalization: headers not committed use the normal
+    /// path (status semantics unchanged); 200 headers mean same-shape error + close.
     func sendNonStreamingError(
         _ message: String,
         status: Int,
@@ -4008,8 +3964,8 @@ extension HTTPServer {
         )
     }
 
-    /// keepalive 头提交（镜像 sendImmediateStreamingHeaders 的裸写法）：
-    /// 200 + JSON 头，无 Content-Length（close 定界体），Connection: close。
+    /// keepalive header commit (mirrors raw write in sendImmediateStreamingHeaders):
+    /// 200 + JSON headers, no Content-Length (close-delimited body), Connection: close.
     func sendDeferredJSONHead(
         context: ConnectionContext
     ) {
@@ -4050,9 +4006,9 @@ extension HTTPServer {
         )
     }
 
-    /// keepalive 模式的终结发送：头已提交，全量 JSON 体直发 + close
-    /// （enqueueSend 自带 error→terminate / close→finish 收口语义）。
-    /// 体前可能已有前导空白滴（RFC 8259 合法 ws），客户端解析不受影响。
+    /// keepalive-mode final send: headers committed, full JSON body sent directly
+    /// + close (enqueueSend owns error→terminate / close→finish close semantics).
+    /// Leading whitespace (RFC 8259 ws) may precede the body; parsing is unaffected.
     func sendDeferredJSONTerminal(
         _ body: [String: Any],
         context: ConnectionContext
@@ -4075,9 +4031,9 @@ extension HTTPServer {
     }
 
     /// Fields SimiGo actually reads or maps — not an admission list. Anything
-    /// outside it is traced and ignored, never refused: the same door that
-    /// killed a codex Responses turn over `text` (2026-12-02 17:24:51) sat here
-    /// for the chat wire, where ZCode/Qoder would hit it next.
+    /// outside it is traced and ignored, never refused: an unknown field such as
+    /// `text` must not reject a request, including provider-specific extras on
+    /// the chat wire.
     private static let supportedChatFields: Set<String> = [
         "model", "messages", "tools", "tool_choice", "stream", "stream_options",
         "agent_id", "agent", "session_id", "conversation_id", "thread_id", "threadId",
@@ -4117,13 +4073,12 @@ extension HTTPServer {
             }
             return true
         }
-        // The local managed engine has one on/off thinking switch and no
-        // effort tier, so a tier is COERCED at dispatch, never refused here.
-        // The value gate was a gate in admission, not a guardrail: measured
-        // 2026-12-02, `reasoning_effort:"max"` earned a 400 before generation
-        // although nothing downstream reads the tier. Responses already
-        // coerced (`disableThinking = true`, disposition=coerced); chat now
-        // matches it. Only shapes that cannot be read at all are refused.
+        // The local managed engine has one on/off thinking switch and no effort
+        // tier, so any tier is coerced at dispatch (`disableThinking = true`,
+        // disposition=coerced), never refused: nothing downstream reads the tier,
+        // and refusing a value such as `reasoning_effort:"max"` would fail the
+        // request before generation. Responses and chat share this behavior;
+        // only shapes that cannot be read at all are refused.
         for field in ["enable_thinking", "disable_thinking"] {
             if let flag = json[field], !(flag is Bool) {
                 return false
@@ -4138,9 +4093,9 @@ extension HTTPServer {
         if let thinking = json["thinking"], !(thinking is [String: Any]) {
             return false
         }
-        // One pair is not a value judgement but a contradiction: "no effort"
+        // One pair is a contradiction rather than a value judgement: "no effort"
         // and "think anyway" at the same time. Refuse it instead of silently
-        // picking a winner downstream (external review 2026-12-02, D28975C5).
+        // picking a winner downstream.
         let effortTier = (json["reasoning_effort"] as? String)
             ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
         if effortTier == "none", json["enable_thinking"] as? Bool == true {
@@ -4177,7 +4132,7 @@ extension HTTPServer {
         let providerRoute = ModelRouteID.isCloud(requestedModelID(from: json) ?? modelId)
         guard Self.chatAdvisoryFieldsSupported(
             in: json, providerRoute: providerRoute) else { return nil }
-        // 护栏，不是门：不认的字段说出来再忽略（Responses 侧同一条）。
+        // Guardrail, not a gate: report unknown fields, then ignore (as Responses).
         let extraChatFields = Self.unsupportedChatFields(in: json)
         if !extraChatFields.isEmpty {
             RuntimeTraceLogger.shared.trace(
@@ -4191,11 +4146,11 @@ extension HTTPServer {
                   options["include_usage"] is Bool else { return nil }
         }
         guard requestedModelID(from: json) != nil else { return nil }
-        // 与 Responses 的 input 同款零序列化转换（TypesBridge.JSONValue.any）：
-        // 请求体已完整解析过一次，messages 子树不再走 data → JSONDecoder
-        // 的全量重复往返。逐元素 any 转换与旧解码路径对所有 JSON 类型
-        // （string/bool/number/null/object/array、非 object 元素、空数组、
-        // 非 array messages）行为一致。
+        // Zero-serialization conversion matching the Responses input:
+        // TypesBridge.JSONValue.any. The request body is fully parsed, so the messages
+        // subtree skips a full data → JSONDecoder round-trip. Per-element any
+        // conversion covers every JSON type (string/bool/number/null/object/array,
+        // non-object elements, empty arrays, non-array messages) consistently.
         guard
             let rawMessages = json["messages"] as? [Any],
             !rawMessages.isEmpty
@@ -4227,7 +4182,7 @@ extension HTTPServer {
                     )
         }
 
-        // L41：chat 面 IR 收敛观测——三面同一内部表达（fail-open 只记账）。
+        // Chat IR: three surfaces, one internal representation (fail-open; ledger only).
         IngressIRTrace.emit("chat", Result {
             try ChatCompletionsIngressAdapter().adapt(messages: messages, tools: tools)
         })
@@ -4247,10 +4202,10 @@ extension HTTPServer {
         config.toolChoice = toolChoice
 
         // A cloud route owns its own effort knob; the local managed engine has
-        // none. Responses already draws this line (HTTPServerResponses); chat
-        // rejected the whole request instead — measured 2026-12-02: ZCode sends
-        // `reasoning_effort: "max"` + `thinking` on every turn and got a 400
-        // "Unsupported chat advisory field values" before any generation.
+        // none, so chat must not reject the whole request over that difference.
+        // Responses draws this line (HTTPServerResponses). ZCode sends
+        // `reasoning_effort: "max"` + `thinking` on every turn, and refusing
+        // them would return a 400 before any generation.
         let effort = (json["reasoning_effort"] as? String)
             ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
         config.reasoningEffort = nil
@@ -4263,8 +4218,8 @@ extension HTTPServer {
                     disposition: .applied,
                     route: config.requestedModelID ?? "-")
             } else if config.requestedModelID != nil {
-                // Say it and do it: the trace used to claim
-                // `applied=disableThinking=true` without touching the config.
+                // Say it and do it: the trace reports `applied=disableThinking=true`
+                // only after the config is actually changed.
                 config.disableThinking = true
                 Self.traceResponsesReasoning(
                     requested: effort,
@@ -4284,11 +4239,10 @@ extension HTTPServer {
 
         // `thinking` is a provider-shaped hint (`{"type":"enabled"}`). A cloud
         // route forwards `reasoning_effort`, never `thinking`, so an arriving
-        // hint is not honoured — say that out loud instead of dropping it in
-        // silence (external review 2026-12-02, note 17A7470E asks exactly
-        // this). Deliberately NOT a rejection: ZCode sends it every turn and
-        // the local managed engine has its own two-state switch; refusing it
-        // in admission is the gate that produced the 12-02 400.
+        // hint is not honoured and must be traced rather than dropped in
+        // silence. This is deliberately NOT a rejection: ZCode sends it every
+        // turn and the local managed engine has its own two-state switch, so
+        // refusing it in admission would fail the request before generation.
         if json["thinking"] != nil,
            ModelRouteID.isCloud(config.requestedModelID ?? "") {
             Self.traceResponsesReasoning(
@@ -4305,7 +4259,7 @@ extension HTTPServer {
             messages,
             tools,
             config,
-            // L41：三面同一内部表达。形状在最小集外时为 nil（不改判请求是否接受）。
+            // Same IR on 3 surfaces; shape nil outside minimal set (acceptance unaffected).
             IngressNormalization.chat(messages: messages, tools: tools)
         )
     }

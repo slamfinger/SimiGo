@@ -2,14 +2,14 @@ import Combine
 import Foundation
 import SimiGoCollection
 
-/// 采集桥：**一次性**把用户选定目录里已有的 Qoder 会话导入 Information Space。
+/// Ingest bridge: **one-shot** import of a chosen directory's existing Qoder sessions.
 ///
-/// 它不是常驻监控。选目录后扫到不再读出字节就结束，释放 state lease；
-/// 之后的新会话由 agent 自己走 MCP（`simigo_es_begin` / `es_settle`）进 IS，
-/// 不靠这里持续 tail。
+/// Not a resident watcher: it stops at a no-byte pass and releases the state lease.
+/// Later sessions enter IS via the agent's MCP calls (`simigo_es_begin` / `es_settle`),
+/// not by continuous tailing here.
 ///
-/// 落库走 `ExternalTurnSink`（IS 外部轮次合同）。交付是 at-least-once，
-/// 幂等键是候选的源身份，所以重跑同一次导入不会追加行。
+/// Persistence uses `ExternalTurnSink` (IS external-turn contract); delivery is
+/// at-least-once. Idempotency key is candidate's source identity: re-runs add no rows.
 @MainActor
 final class CollectionLifecycle: ObservableObject {
     static let shared = CollectionLifecycle()
@@ -21,12 +21,12 @@ final class CollectionLifecycle: ObservableObject {
         case failed(String)
     }
 
-    /// 单次导入的 poll 上限。每次 poll 最多读 `maxBytesPerPoll`（4 MiB），
-    /// 所以这个上限只用来兜住「文件在扫描期间持续增长」时的空转。
+    /// Poll ceiling for one import. Each poll reads at most `maxBytesPerPoll` (4 MiB),
+    /// so this ceiling only bounds spinning when a file keeps growing during the scan.
     private static let maxPolls = 1000
 
     @Published private(set) var phase: Phase = .idle
-    /// 有导入记录（用户选过目录并跑过一次）。菜单与设置行据此显示。
+    /// Import record exists (directory picked, one run); menu and settings rows key off it.
     @Published private(set) var isEnabled: Bool
 
     var isRunning: Bool { phase == .importing }
@@ -50,7 +50,7 @@ final class CollectionLifecycle: ObservableObject {
         }
     }
 
-    /// Qoder 自己的默认 transcript 根。用户没选过目录时用它。
+    /// Qoder's own default transcript root, used when the user has not picked a directory.
     static let defaultScanRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".qoder-cn/projects", isDirectory: true)
 
@@ -61,8 +61,8 @@ final class CollectionLifecycle: ObservableObject {
         isEnabled = AppConfig.qoderCollectionEnabled
     }
 
-    /// 选目录：只记下来。真正导入由 `setEnabled(true)` 触发，这样面板取消时
-    /// 不改动任何状态。传 nil 回到 Qoder 默认根。
+    /// Directory selection only records the path; `setEnabled(true)` runs the import, so
+    /// a panel cancel mutates no state; nil restores the Qoder default root.
     func setScanRoot(_ url: URL?) {
         guard let url else {
             AppConfig.qoderScanRootPath = nil
@@ -76,8 +76,8 @@ final class CollectionLifecycle: ObservableObject {
         AppConfig.qoderScanRootPath = url.standardizedFileURL.path
     }
 
-    /// `true` 触发一次导入，`false` 取消正在进行的导入。语义是「跑一次」，
-    /// 不是「开启监控」——导入完成后 `isEnabled` 仍为真，只表示跑过。
+    /// `true` triggers one import, `false` cancels one in flight. Semantics are "run once",
+    /// not "start watching": `isEnabled` stays true after a run, meaning only that it ran.
     func setEnabled(_ enabled: Bool) {
         if enabled {
             beginImport()
@@ -86,7 +86,7 @@ final class CollectionLifecycle: ObservableObject {
         }
     }
 
-    /// 进程退出时释放 lease。导入是幂等的，中断后重跑从持久游标继续。
+    /// Releases the lease on exit; imports are idempotent and resume from the saved cursor.
     func stop() {
         cancellation.cancel()
         runner?.stop()
@@ -129,7 +129,7 @@ final class CollectionLifecycle: ObservableObject {
                     failure = first
                     break
                 }
-                // 这一遍没有读出任何字节：目录里已有的内容已经读完。
+                // No bytes this pass: existing content is fully consumed.
                 if report.readBytes == 0 { break }
             }
             let undelivered = collector.statusSnapshot.pendingCount ?? 0
@@ -144,17 +144,17 @@ final class CollectionLifecycle: ObservableObject {
 
     private func finish(turns: Int, files: Int, undelivered: Int, failure: String?) {
         runner = nil
-        // 用户在这次导入结束前点了「停止」：不把取消覆盖成完成。
+        // Stop before finish: do not overwrite the cancellation with completion.
         guard phase == .importing else { return }
         phase = failure.map { .failed($0) }
             ?? .finished(turns: turns, files: files, undelivered: undelivered, at: Date())
     }
 
-    /// 标准配置（环境变量校验语义原样保留），只把扫描根换成用户选定的目录。
+    /// Standard config with env-var validation; only the scan root is user-chosen.
     private static func configuration() -> CollectionConfiguration {
         let base = CollectionConfiguration.standard()
-        // 采集桥的语义：开了就把这个目录**已有的**会话读进来，不只是之后的
-        // 新增。目录由用户在目录面板里选，选谁采谁。
+        // Enabling reads the directory's **existing** sessions, not only later
+        // additions; the directory panel selects which directory is ingested.
         let policy: BaselinePolicy = .readExisting
         guard let override = AppConfig.qoderScanRootPath else {
             return CollectionConfiguration(
@@ -173,7 +173,7 @@ final class CollectionLifecycle: ObservableObject {
     }
 }
 
-/// 导入循环跑在全局队列上，取消由主线程置位：只保护一个 Bool。
+/// Import loop runs on a global queue; main thread sets cancellation, guarding one Bool.
 private final class ImportCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var flag = false

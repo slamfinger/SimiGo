@@ -1,8 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
 
-/// 回执里每轮要一个 `sessionID#turnIndex`。类型在契约包里不知道回执存在，
-/// 键的拼法只有调度器用，放这里。
+/// Each turn in a receipt needs a `sessionID#turnIndex`. The contract-package type does
+/// not know receipts exist, and only the scheduler builds the key, so it lives here.
 private extension ESISDatabase.UndigestedTurn {
     var key: String { "\(sessionID)#\(turnIndex)" }
 }
@@ -14,7 +14,7 @@ private extension ESISDatabase.DigestTurnText {
 /// FIFO async admission shared by incremental digest, backfill, and keyword repair.
 /// Waiters suspend; this does not dedicate or block an OS thread. The current MLX
 /// runtime intentionally serializes generation because concurrent dynamic-kernel
-/// compilation previously deadlocked. Only relax this limit after real-model proof.
+/// compilation deadlocks. Relax this limit only after real-model proof.
 private actor DigestGenerationGate {
     private let limit: Int
     private var active = 0
@@ -44,20 +44,20 @@ private actor DigestGenerationGate {
     }
 }
 
-/// 一轮写进空间之后，顺手把它的摘要补上。
+/// After a turn is written to the space, fill in its digest in the same pass.
 ///
-/// 为什么走回环 HTTP：本地模型已在本机配置的端口上按 OpenAI 兼容接口
-/// 提供服务，admission、常驻缓存、日志都在那条路上。再在 App 里接一层模型
-/// 客户端，等于把同一件事做两遍，还会绕过那些门槛。
+/// Why loopback HTTP: the local model already serves an OpenAI-compatible API on the
+/// configured port, with admission, resident cache, and logging on that path. A model
+/// client inside the App would duplicate that work and bypass those gates.
 ///
-/// 三件不做的事：不阻塞回复（调用方写完就走，活排在后面）；失败不写行（缺口
-/// 留在「缺摘要」的账上，不假装有摘要）；不重试到成功（一轮失败就是一轮失败）。
+/// Never blocks the reply (the caller enqueues and leaves); never writes a row on
+/// failure (the gap stays on the missing-digest ledger); never retries to success.
 ///
-/// 一条硬规矩：**不跟人的推理抢引擎**。引擎同一时刻只跑一段生成，所以「异步」
-/// 只解决调用方不等待，解决不了车型排队。这里做两层：
-///   1 没人用、且空了 1.5 秒才开工；
-///   2 跑着的时候只要有人排队（waiting>0），立刻取消这次请求让位——服务端看到
-///     客户端断开就会停掉这一轮。让出去的活留在队里，等下一个空窗重来。
+/// One hard rule: **never take the engine from a human's inference**. The engine runs
+/// one generation at a time, so "async" only spares the caller from waiting, not
+/// engine queueing. Two layers: start only when idle and unused for 1.5 s; while
+/// running, if anyone is queued (waiting>0), cancel this request at once to yield —
+/// server stops the turn on disconnect; yielded work waits for the next idle gap.
 enum TurnDigestScheduler {
     static var endpoint: URL {
         resolveEndpoint(
@@ -84,8 +84,8 @@ enum TurnDigestScheduler {
 
     static var model = "local"
 
-    /// 测试注入口：修词回归要拦下 HTTP 层（URLProtocol stub）。产品路径
-    /// 恒为 shared，与 `model` 同一条规矩：只有测试会写它。
+    /// Tests that check wording must intercept the HTTP layer with a URLProtocol stub.
+    /// The product path is always `shared`; only tests write it, as with `model`.
     static var completeSession: URLSession = .shared
 
     private struct Job: Equatable, Sendable {
@@ -110,11 +110,11 @@ enum TurnDigestScheduler {
         case writeFailed(String)
     }
 
-    /// 错误类型进了契约包（失败分类要在包测试里断言），这里留个别名，
-    /// 各 catch 点的写法保持不变。
+    /// The error type lives in the contract package (failure classification must be
+    /// asserted in package tests); this alias keeps every catch site unchanged.
     private typealias Digestion = DigestRepairReceipt.DigestionError
 
-    /// 让位计数。补录循环是顺序 await，一个带锁的小盒子就够。
+    /// Yield count: the backfill loop awaits sequentially, so a locked box suffices.
     private final class YieldCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
@@ -127,9 +127,9 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 停止开关。写在主线程、读在后台，所以状态必须过锁——`@unchecked Sendable`
-    /// 只豁免编译检查，不提供同步。所有生成路径共用同一个判据：等空窗时轮询它，
-    /// 生成时每 300 ms 轮询它，看见就取消这次 HTTP 请求（服务端断连即停生成）。
+    /// Stop switch. Written on the main thread, read on background threads, so state
+    /// must pass through a lock: `@unchecked Sendable` does not synchronize.
+    /// Every generation path polls it every 300 ms and cancels the request on sight.
     final class DigestStop: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
@@ -158,8 +158,8 @@ enum TurnDigestScheduler {
     private static var activeKey: String?
     private static var working = false
     private static var pendingBytes = 0
-    /// 每一轮试过几次。**只作诊断**：不设上限、不到点丢弃——暂时性失败
-    /// （模型还没起来）如果被当成这一轮做完，缺口就永远等不到自动补。
+    /// Attempts per turn. **Diagnostic only**: no cap, no deadline discard — treating a
+    /// transient failure (model not up yet) as done would strand the gap from backfill.
     private static var attempts: [String: Int] = [:]
     /// Terminal failures are deferred for this process lifetime; the durable IS gap
     /// remains available for a later launch or explicit repair.
@@ -173,15 +173,15 @@ enum TurnDigestScheduler {
     private static func admissionLiveness() -> (active: Int, waiting: Int) {
         admissionLivenessForTesting?() ?? RuntimeStateReporter.shared.admissionLiveness()
     }
-    /// 最近一次暂时失败。队列里躺着的活没有别的可见面（日志在 Console），
-    /// 出问题时要能回答「是哪一轮、为什么、试了几次」。
+    /// Last transient failure. Queued work has no other visible surface (logs go to
+    /// Console), so on failure it must answer: which turn, why, how many tries.
     private static var transientFailure: (key: String, reason: String, tries: Int)?
 
-    /// 队里还剩几轮（诊断与测试用）。
+    /// How many turns remain queued (for diagnostics and tests).
     static var pendingDepth: Int { state.sync { pending.count } }
 
-    /// 最近一次暂时失败（诊断与测试用）。成功或永久失败不清空它——它记的是
-    /// 「上一次为什么没成」，不是「现在还有没有活」。
+    /// Last transient failure (for diagnostics and tests). Success or permanent failure
+    /// does not clear it — it records why the last attempt failed, not if work remains.
     static var lastTransientFailure: (key: String, reason: String, tries: Int)? {
         state.sync { transientFailure }
     }
@@ -202,8 +202,8 @@ enum TurnDigestScheduler {
         return state.sync { !working && activeKey == nil }
     }
 
-    /// 清空内存队列。队里没做完的活没有落库，重启语义下本来就由缺口重建
-    /// (`replayPendingDigestsAtLaunch`)。只有测试会写它；worker 活跃时不清状态。
+    /// Clears the in-memory queue; tests only, and a no-op while the worker is running.
+    /// Queued work is not persisted; `replayPendingDigestsAtLaunch` rebuilds it.
     @discardableResult
     static func resetQueueForTesting() -> Bool {
         state.sync {
@@ -214,18 +214,18 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 退避到点要有人叫醒：只靠启动和下一次摘要写入，一条到期的欠账在空闲的
-    /// 进程里可以躺到天亮。监视器每 `interval` 秒看一眼队列，判断「到没到时间」
-    /// 仍然由 `retryPendingSpaceAssignments` 按 `next_attempt_at` 自己做。
+    /// A due backoff needs a wake-up: launch and the next digest write alone leave an
+    /// expired debt idle until morning. The monitor ticks every `interval`;
+    /// `retryPendingSpaceAssignments` still decides timing from `next_attempt_at`.
     ///
-    /// 它只是 SimiGo 的运行时协助，不是让 IS 自己跑起来：结算归 ES，IS 接收并
-    /// 保存（`put`），`ESISDatabase` 是被调用、被读写的存储实现。谁欠一次归属
-    /// 由 SimiGo 记账，什么时候重判也由 SimiGo 的进程决定。
+    /// SimiGo runtime assistance only: IS does not run itself; settlement is ES's.
+    /// IS receives and stores via `put`; `ESISDatabase` is the called, read/written
+    /// storage implementation. SimiGo accounts attribution and re-adjudication timing.
     private final class RoomAssignmentRetryTimer: @unchecked Sendable {
         private let lock = NSLock()
         private var source: DispatchSourceTimer?
-        /// 每一次「请继续盯着」都推进这个代数——包括定时器已经在走的时候。
-        /// 心跳收尾要停表时拿它比对：中途有人叫过醒，就不许停。
+        /// Every 'keep watching' request advances this generation, including while the
+        /// timer runs. Teardown checks it before stopping: any later wake forbids stopping.
         private var wakeGeneration: UInt64 = 0
 
         func start(interval: TimeInterval, handler: @escaping @Sendable () -> Void) {
@@ -254,9 +254,9 @@ enum TurnDigestScheduler {
             return wakeGeneration
         }
 
-        /// 空闲心跳只有在「它开始之后没人再叫过醒」时才允许停表——这一条
-        /// 堵的是「入队/起表」与「停表」交错：新欠账落了库、也叫了醒，心跳却
-        /// 拿着一秒前的空队列把它关掉，那一行就要等到下一次写入才动。
+        /// Idle heartbeat stops the timer only if no wake request arrives after it starts.
+        /// This prevents enqueue/start-timer from interleaving with stop-timer: new debt is
+        /// persisted and wakes; a stale empty-queue snapshot stops the timer and defers it.
         func stop(ifGeneration expected: UInt64) {
             lock.lock()
             defer { lock.unlock() }
@@ -283,50 +283,49 @@ enum TurnDigestScheduler {
 
     private static let roomAssignmentRetryTimer = RoomAssignmentRetryTimer()
 
-    /// 监视间隔。测试把它压到 0.2 秒，跑完还原；产品路径一直是 30 秒。
+    /// Monitoring interval: 30 s in production; tests use 0.2 s and restore it.
     static var retryMonitorInterval: TimeInterval = 30
 
-    /// 竞态注入口（只测试写）：在心跳拿到空队列快照之后、真正尝试停表之前调用。
-    /// 往这里塞一次「写欠账 + 叫醒」，就能确定性地复现上面那个交错。
+    /// Race injection point (test writes only): after the heartbeat's empty-queue
+    /// snapshot and before it stops the timer; inject 'write debt + wake' to force it.
     static var retryMonitorIdleStopHookForTesting: (@Sendable () -> Void)?
 
-    /// 起一次监视（幂等：已经在走不另起第二张表，但会登记一次新的唤醒请求）。
+    /// Starts monitoring; idempotent: no second timer, but records a new wake request.
     static func startRoomAssignmentRetryMonitor() {
         roomAssignmentRetryTimer.start(interval: retryMonitorInterval) {
             runScheduledRoomAssignmentRetry()
         }
     }
 
-    /// 停掉监视。产品里不调用（跟随进程）；测试用完要停，否则它会带着
-    /// 出厂节奏接着打真实库。
+    /// Stops monitoring. Product code does not call it (process lifetime); tests must
+    /// stop it after use, or it keeps hitting the real database at the default cadence.
     static func stopRoomAssignmentRetryMonitor() {
         roomAssignmentRetryTimer.stop()
     }
 
-    /// 监视器在不在走（诊断与测试用）。
+    /// Whether the monitor is running (for diagnostics and tests).
     static var isRoomAssignmentRetryMonitorRunning: Bool {
         roomAssignmentRetryTimer.isRunning
     }
 
-    /// 队列上限。内存只保留有限批次；满了不丢 IS 账，drain 排空一批后会从
-    /// 持久化缺口中取下一批，避免启动时超过上限的轮次永久等到下一次重放。
+    /// Queue cap: memory holds limited batches; full never drops IS debt. After drain
+    /// empties one, the persisted gap supplies the next; startup over-cap rounds run.
     private static let maxPending = 64
     private static let maxPendingBytes = 1 << 20
-    /// badFormat 有界重试上限（owner 2026-11-23 裁定 ②+①）：本机随机退化模型
-    /// （coder 模型做中文摘要）同一段正文再喂一遍可能换个格式就过（实测复现
-    /// 3/3 过），故格式不合不再一律永久出队，而是重试至多本数仍不合才留缺口。
-    /// 与无上限的暂时性失败（引擎没起/连接拒）区分：格式错是这一轮自己的错，
-    /// 必须有界，避免退化模型无限自旋。
+    /// badFormat bounded retry cap: a degraded local model (coder model, Chinese
+    /// summaries) can pass the body on retry in another format, so a mismatch is not
+    /// always dequeued; retry to this cap, then leave a gap. Transient failures (engine
+    /// down, connection refused) are unbounded; a format error is bounded against spin.
     private static let maxFormatAttempts = 3
 
-    /// 记下这一轮要补的东西就走。调用方在这条路上不等模型。
+    /// Records what this round must fill, then returns; no model wait on this path.
     static func schedule(
         sessionID: String, turnIndex: Int, question: String, answer: String
     ) {
         let job = Job(sessionID: sessionID, turnIndex: turnIndex,
                       question: question, answer: answer)
         let start: Bool = state.sync {
-            // A fresh committed write re-arms a previously deferred turn.
+            // A fresh committed write re-arms a deferred turn.
             deferredKeys.remove(job.key)
             if queued.contains(job.key) {
                 // The drain owns its local in-flight value. The queue entry is
@@ -392,19 +391,19 @@ enum TurnDigestScheduler {
             }
             guard let job else { continue }
 
-            // 过程要能事后还原：库里只证明结果，日志证明这一次是怎么走到结果的。
-            // 第几次由失败计数得出——暂时失败的轮还躺在队里，下一次被调度捞起来
-            // 就是第 n+1 次。
+            // The process must be reconstructable: the DB proves the result, logs prove
+            // how this run reached it. The attempt number comes from the failure count; a
+            // transient-failed round stays queued, so its next scheduling is attempt n+1.
             let (tries, depth): (Int, Int) = state.sync {
                 ((attempts[job.key] ?? 0) + 1, pending.count)
             }
             Service.log("[digest] 尝试开始 \(job.key)，第 \(tries) 次，队里 \(depth) 轮")
 
             do {
-                // 摘要就是机械摘要（owner 2026-12-01）。与大模型合成那版的
-                // 差别只是优美，不改变正确性；机械档零模型调用、ms 级、不占
-                // backend，所以不和推理抢卡，也没有「先机械、后到再升级」的
-                // 候补——升级会把已折好的前缀打断一次。
+                // The summary is mechanical. It differs from LLM synthesis only in elegance,
+                // not correctness. The mechanical tier makes zero model calls, runs in ms, and
+                // uses no backend, so it does not contend with inference for the GPU; there is
+                // no later-upgrade candidate because an upgrade would break the folded prefix.
                 let t0 = Date()
                 let base = TurnDigestText.mechanical(
                     question: job.question, answer: job.answer)
@@ -449,16 +448,16 @@ enum TurnDigestScheduler {
                 let reason = DigestRepairReceipt.FailureReason.describe(error)
                 let priorTries = state.sync { attempts[job.key] ?? 0 }
                 guard isRetryable(error, attempts: priorTries) else {
-                    // 不可恢复的错（格式不合且已超有界重试上限）：出队、留缺口，
-                    // 原因单独报，不跟「模型还没起来」混成一句。
+                    // Unrecoverable (format mismatch past the bounded retry cap): dequeue,
+                    // leave a gap, and report the reason separately from 'model not up'.
                     Service.log("[digest] 永久失败 \(job.key)（\(reason)），出队留缺口：\(error)",
                                 level: .warning)
                     finish(job, permanentlyDefer: true)
                     continue
                 }
-                // 暂时性失败（引擎没起、连接被拒、非 200、撞锁）：这一轮**不出队**，
-                // 挪到队尾，这一轮到此为止，等下一次独立触发再试（下一次
-                // `schedule` 落新轮，或启动时的重建）。不在这里自旋重试、不设上限。
+                // Transient failure (engine not up, connection refused, non-200, lock
+                // contention): **not dequeued**; moves to tail, ends here, no retry cap.
+                // waits for the next trigger (`schedule`/startup rebuild); no spin.
                 let (tries, depth): (Int, Int) = state.sync {
                     let n = (attempts[job.key] ?? 0) + 1
                     attempts[job.key] = n
@@ -560,13 +559,13 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 重试有没有意义。引擎没起、连接被拒、非 200、撞锁都是外面的状态，过
-    /// 一会儿就会变，无上限重试。「模型输出格式不合」对确定性差法重试无益，
-    /// 但本机随机退化模型同一段正文再喂一遍可能换个格式就过（实测复现 3/3
-    /// 过）——故 badFormat 改为**有界**重试（owner 2026-11-23 裁定 ②+①）：
-    /// attempts < maxFormatAttempts 时仍可重试，超过才永久出队留缺口。
-    /// 回填路径（repairLoop）不传计数，默认 .max 保持原语义：格式不合照样
-    /// 记缺口延迟——缺口下次 fillMissing 会从库里重读，跨重启天然再试。
+    /// External state (engine down, connection refused, non-200, lock contention)
+    /// changes soon, so retry is unbounded. Bad model output format does not improve
+    /// under deterministic retry, but a local randomized degraded model can pass when
+    /// fed the same body again; badFormat retries only while attempts <
+    /// maxFormatAttempts, then permanently dequeues and leaves a gap. repairLoop
+    /// passes no count, defaulting to .max: bad format still records a gap delay;
+    /// fillMissing rereads the gap from the store, so it retries across restarts.
     private static func isRetryable(_ error: Error, attempts: Int = .max) -> Bool {
         if error is TurnDigestText.SourceRecordError { return false }
         if let digestion = error as? Digestion, digestion == .badFormat {
@@ -575,9 +574,9 @@ enum TurnDigestScheduler {
         return true
     }
 
-    /// 归属判定这一步本身。测试注入口：用例换成必失败，验证「失败 → 待办已在
-    /// 库 → 重放补上」这条链；产品路径恒为 `db.assignTurnSpace`，与
-    /// `model` / `completeSession` 同一条规矩——只有测试会写它。
+    /// Ownership decision step. Test injection point: a test swaps in forced failure
+    /// to verify failure -> pending in store -> replay fills it. Product path is always
+    /// `db.assignTurnSpace`, as with `model` / `completeSession`; only tests write it.
     static var assignRoom: @Sendable (ESISDatabase, String, Int) throws -> Void = { db, session, turn in
         _ = try db.assignTurnSpace(sessionID: session, turnIndex: turn)
     }
@@ -586,12 +585,12 @@ enum TurnDigestScheduler {
         try await TopicSemanticCoordinator.processNext(sessionID: sessionID)
     }
 
-    /// 一轮摘要落库，随后判归属。抽出来是为了让测试走同一段代码。
+    /// Persist one round's summary, then decide ownership; tests share this code.
     ///
-    /// 摘要与「还欠一次归属判断」写在**同一个事务**里（#187）：撞锁时必须先
-    /// 有据可查。上一版是先判再补记录，那次补记录自己也可能撞锁，`try?` 一
-    /// 吞，摘要落了、归属没了、连待办都没留。现在顺序反过来——先记欠账，再
-    /// 判；判失败只剩「补原因与退避」这件事，它失败也不影响那一轮还会被重放。
+    /// Write the summary and "ownership still owed" in the same transaction: under
+    /// lock contention a durable record must exist first. Record the debt, then
+    /// decide; a failed decision leaves only reason and backoff to update, and that
+    /// update failing does not prevent the round from being replayed.
     @discardableResult
     static func recordDigestAndAssign(
         sessionID: String, turnIndex: Int, digest: String, keywords: [String],
@@ -602,8 +601,8 @@ enum TurnDigestScheduler {
     ) throws -> ESISDatabase.TurnDigestRecord {
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
-        // 归属是诊断信息，读不到就留 NULL（旧口径会填 `local:local`，那是把
-        // 「本机生成的摘要」冒充成「本机模型答的轮」）；绝不因为记不准而丢摘要。
+        // Ownership is diagnostic; if unreadable leave NULL, not `local:local`,
+        // which would fake a local-model answer; never drop a summary over attribution.
         let route = sourceRoute
             ?? (try? db.turnDigestSourceRoute(sessionID: sessionID, turnIndex: turnIndex))
         let record = try db.recordTurnDigest(
@@ -636,7 +635,7 @@ enum TurnDigestScheduler {
         }
         do {
             try assignRoom(db, sessionID, turnIndex)
-            // 判上了，欠账销掉；销不掉也只是下次再判一遍（重放幂等）。
+            // Decided: clear debt; failed clear just retries on replay (idempotent).
             try? db.clearSpaceAssignmentPending(
                 sessionID: sessionID, turnIndex: turnIndex)
         } catch {
@@ -645,7 +644,7 @@ enum TurnDigestScheduler {
                     sessionID: sessionID, turnIndex: turnIndex, error: error)
                 Service.log("[spaces] \(sessionID)#\(turnIndex) 进房间失败，已在重试队列：\(error)", level: .error)
             } catch {
-                // 待办本身早在摘要事务里落的，这里丢的只是「为什么失败」。
+                // Pending sits in the summary transaction; only failure reason is lost.
                 Service.log("[spaces] \(sessionID)#\(turnIndex) 进房间失败，"
                       + "失败原因也没写进库：\(error)", level: .error)
             }
@@ -656,9 +655,9 @@ enum TurnDigestScheduler {
     private static func write(
         _ job: Job, _ parsed: (digest: String, keywords: [String]), lane: String
     ) throws {
-        // 恰好一份，先写的赢：摘要已是机械档、ms 级，settle 时的 warm 路径
-        // 多半先一步写完，drain 再来一遍只会覆盖同一段文字。交给库的
-        // `insertIfAbsent` 判，避免「查一次再写」中间那段窗口。
+        // Exactly one copy, first writer wins: the summary is mechanical and
+        // millisecond-scale; a later drain would only rewrite the same text. Let the
+        // store's `insertIfAbsent` decide, avoiding the check-then-write window.
         do {
             try recordDigestAndAssign(
                 sessionID: job.sessionID, turnIndex: job.turnIndex,
@@ -673,8 +672,8 @@ enum TurnDigestScheduler {
             }
             throw error
         }
-        // 无论本轮归属成没成，都重放一遍队列：多半为空（一条 SELECT），
-        // 有积压时这就是不靠人点的恢复路径。
+        // Replay the queue after every round regardless of ownership: usually empty
+        // (one SELECT); with a backlog this is the recovery path without a human.
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
         replayPendingAssignments(db, label: "摘要写入后")
@@ -696,13 +695,13 @@ enum TurnDigestScheduler {
         return "note \(note.noteID.prefix(8)) · 记录 \(note.recordedAt)\n\(claim)"
     }
 
-    /// 重放一次待办，并把结果写进日志。**放弃的也要报**：`abandoned` 的行不会
-    /// 再自己动，只在 `retried > 0` 时才打日志等于把它们藏起来（审核 2026-11-13）。
+    /// Replay pending once and log the result. Report abandoned too: `abandoned` rows
+    /// never move on their own, so logging only when `retried > 0` hides them.
     private static func replayPendingAssignments(
         _ db: ESISDatabase, label: String, startMonitor: Bool = true
     ) {
-        // 普通入口负责确保监视器存在；监视器自己的心跳不能把自己的
-        // generation 递增，否则它永远无法在真正空闲时停下来。
+        // Ordinary entry ensures the monitor exists; the monitor's own heartbeat must
+        // not increment its generation, or it can never stop when truly idle.
         if startMonitor { startRoomAssignmentRetryMonitor() }
         do {
             let report = try db.retryPendingSpaceAssignments()
@@ -721,9 +720,9 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 监视器的一次心跳：还有没放弃的欠账就去重放一次；**重放完没有可再试的
-    /// 欠账就停表**——队列清空（或只剩已放弃的行）之后，没有理由留一个每 30
-    /// 秒空转的表。下一次有欠账会由启动、摘要写入或设置页「重放」重新把它起来。
+    /// One heartbeat: replay while non-abandoned debt remains; after replay stop the
+    /// timer if no retryable debt remains—an empty queue (or only abandoned rows)
+    /// needs no 30-second spin; startup, summary writes, or settings Replay restart it.
     private static func stopRetryMonitorIfStillIdle(generation: UInt64) {
         retryMonitorIdleStopHookForTesting?()
         roomAssignmentRetryTimer.stop(ifGeneration: generation)
@@ -750,9 +749,9 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 等一个干净的空窗：没人跑、没人等，并且安静满 1.5 秒。
-    /// 不设上限——排队本身是常态，等到就是等到；进程退出时随 Task 一起走。
-    /// 返回 false 只有两种：任务被取消，或者人按了停止。
+    /// Wait for a clean window: nobody running, nobody waiting, and 1.5 seconds of
+    /// quiet. No upper bound—queueing is normal, and the wait lasts until it ends; the
+    /// wait exits with the Task. Return false only on cancellation or a user stop.
     private static func waitForIdle(_ stop: DigestStop?) async -> Bool {
         var quietSince: Date?
         let quietPeriod = max(0, idleQuietPeriodForTesting ?? 1.5)
@@ -775,13 +774,13 @@ enum TurnDigestScheduler {
         return false
     }
 
-    /// 发一次补录请求；跑着的时候有人排队就让位。
+    /// Send one backfill request; when someone queues while it runs, yield.
     ///
-    /// 让位靠取消这次 HTTP 请求：服务端在生成中监听客户端断连，断开即停这一轮
-    /// 生成。留半截没有意义（摘要要么整轮有一句，要么留在缺口里）。
+    /// Yield by cancelling the HTTP request: the server stops the round on client drop.
+    /// Half output is useless—the summary covers the whole round or stays in the gap.
     ///
-    /// 判据是「active>1 或 waiting>0」。自己占一格，所以超过一格就是别人；
-    /// 只看 waiting 会漏掉并发槽位大于一时直接放行的请求。
+    /// Test is `active > 1 || waiting > 0`: this request owns one slot, so
+    /// extra active slots are others; `waiting` alone misses direct admits at slots > 1.
     private static func completeYielding(_ prompt: String,
                                          stop: DigestStop?) async throws -> String {
         try await withThrowingTaskGroup(of: String?.self) { group in
@@ -789,10 +788,10 @@ enum TurnDigestScheduler {
             group.addTask {
                 while true {
                     try await Task.sleep(nanoseconds: 300_000_000)
-                    // 停止优先于让位：被取消的请求不再重排。
+                    // Stop before yield: a cancelled request is not requeued.
                     if stop?.isCancelled == true { return nil }
                     let live = admissionLiveness()
-                    // 占着的那一格是我们自己，所以 active>1 或有人排队，都是别人要用。
+                    // This slot is ours; `active > 1` or a queue means others need it.
                     if live.active > 1 || live.waiting > 0 { return nil }
                 }
             }
@@ -807,10 +806,10 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 三条生成路径唯一的入口：等空窗 → 生成 → 有人要用引擎就让位重来。
-    /// 让位不是失败，这一轮留在原地等下一个空窗；停止才是终止。
-    /// `onYield` 每让位一次记一笔——回执要能说清「让位 N 次」（#189），
-    /// 让位本身不进失败数。
+    /// Single entry point for all three generation paths: wait for idle → generate →
+    /// yield and retry when another request needs the engine. Yield is not failure:
+    /// the round stays put for the next idle window; only stop terminates.
+    /// `onYield` records each yield for the receipt count; yields are not failures.
     /// All generation entry points share one FIFO async admission point. In the old
     /// design drain and fillMissing could both observe idle, submit at once, see
     /// active > 1, and cancel themselves in sync. The gate removes background
@@ -880,31 +879,31 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 把「轮号有、摘要没有」的全部补齐。一次一轮、串行——本地模型本来
-    /// 也是串行处理的，并发只会把预填挤在一起。
+    /// Backfill every round that has a round number but no summary. One at a time,
+    /// serially: the local model is serial, and concurrency only crowds prefills.
     ///
-    /// 每补完一轮就回报一次，调用方据此更新进度；补不上的留在缺口里，并且
-    /// 每一轮的失败原因都进回执（#189）：格式、HTTP、写库各有各的名字，
-    /// 让位与停止不计入失败、单独报数。
-    /// 一次修复步骤的账目结论。生成/解析/写库与各自的 outcome 枚举留在调用方
-    /// 闭包里；循环骨架（计数、deferredKeys、重排、停止、进度、回执）在这里。
+    /// Report after each round so the caller can update progress; unfilled rounds stay
+    /// in the gap, and each round's failure reason enters the receipt: format, HTTP,
+    /// and write have distinct names; yields and stops are counted separately and
+    /// are not failures. Generation, parsing, writing, outcome enums stay in the
+    /// closure; counts, `deferredKeys`, requeue, stop, progress, receipt live here.
     private enum RepairStep {
-        /// 这轮补上了（written / alreadySettled）。
+        /// This round is filled (`written` / `alreadySettled`).
         case done
-        /// 失败，只记账。
+        /// Failure; record it only.
         case failed(reason: String)
-        /// 失败且不再重试：出队留缺口（deferredKeys）。
+        /// Failure with no retry: dequeue and leave a gap (`deferredKeys`).
         case failedFinal(reason: String)
-        /// 失败且当前版本重新排队（staleSource：正文已更正）。
+        /// Failure and requeue the current version (`staleSource`: body corrected).
         case failedRequeue(
             reason: String, requeue: (sessionID: String, turnIndex: Int))
     }
 
-    /// 两个修复循环共用的骨架：逐项——停止检查、一次共享准入区间内的
-    /// generate（解析与写库由调用方闭包完成）、账目结论落账、停止异常、
-    /// 普通失败（可按需 deferredKeys）、进度回报——以及同一份回执装配。
-    /// 差异全部在 `step`：pending 是什么、prompt 是什么、outcome 枚举是
-    /// 什么，都不在这里复制第二份。
+    /// Shared skeleton for both repair loops: per item, check stop, run `generate`
+    /// inside one shared admission interval (parsing and writing are in the caller
+    /// closure), record the accounting outcome, propagate stop, handle ordinary
+    /// failure (optionally `deferredKeys`), report progress, and assemble the same
+    /// receipt. Differences live only in `step`: pending, prompt, outcome enum.
     private static func repairLoop<Item>(
         _ items: [Item],
         key: (Item) -> String,
@@ -983,7 +982,7 @@ enum TurnDigestScheduler {
             pending, key: { $0.key }, stop: stop, deferOnNonRetryable: true,
             logLabel: { "\($0.sessionID)#\($0.turnIndex) " }, progress: progress
         ) { turn, _ in
-            // 摘要就是机械摘要（owner 2026-12-01）：补缺口也不调模型。
+            // Summary is mechanical: gap filling does not call the model.
             do {
                 let db = try ESISDatabase(
                     url: ManagedPaths.databaseURL, createIfNeeded: true)
@@ -1020,12 +1019,12 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 只修词，不动摘要。
+    /// Repair terms only; leave the summary unchanged.
     ///
-    /// 已有的词留着——它们是这一轮被捞出来的入口，删掉就是把口子堵上
-    /// （2026-11-12 实测：按「原文里搜不到」删词，别名查询的召回从 177/177
-    /// 掉到 54/177）。补进来的词也不再按「原文里有没有」筛：原文里没有、
-    /// 讲的却是这件事的说法，正是词表比摘要多出来的入口。
+    /// Keep existing terms: they are the entry points retrieved for this round, and
+    /// deleting them closes those entry points. New terms are not filtered by whether
+    /// they appear in the source: a phrase absent from the source but about the matter
+    /// is exactly an extra entry point the term list provides beyond the summary.
     static func repairKeywords(
         limit: Int? = nil,
         stop: DigestStop? = nil,
@@ -1044,7 +1043,7 @@ enum TurnDigestScheduler {
             pending, key: { $0.key }, stop: stop, deferOnNonRetryable: false,
             logLabel: { "修词 \($0.sessionID)#\($0.turnIndex) " }, progress: progress
         ) { turn, yieldBox in
-            // 解析、合并与写词也在同一准入区间完成，避免修词入口彼此重叠。
+            // Parsing, merging, and term writes share the admission interval; no overlap.
             let outcome: KeywordRepairOutcome = try await generate(
                 TurnDigestText.keywordPrompt(
                     question: turn.question, answer: turn.answer),
@@ -1085,9 +1084,9 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 启动时重放一次待重试的归属（#187）：重试行跨进程持久，恢复不依赖
-    /// 人点补录。归属判断只吃关键词与判据词，不碰引擎——宿主与模型模式
-    /// 都能跑。
+    /// Replays pending ownership retries at startup: retry rows persist across
+    /// processes, so recovery needs no manual trigger. Ownership checks read only
+    /// keywords and criterion words, never the engine, so host and model modes work.
     static func replayPendingRoomAssignmentsAtLaunch() {
         Task.detached(priority: .utility) {
             do {
@@ -1101,12 +1100,12 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 启动时把「轮号有、摘要没有」的轮次重新排进队列。
+    /// Re-queues at startup every turn that has a turn number but no digest.
     ///
-    /// `pending` 只在内存里：进程退出，队里没做完的那几轮就没了。但缺口是库里
-    /// 的账（`undigestedTurns()` 读的就是它），所以重启照账重建待办，不靠人点
-    /// 「开始」。模型这时可能还没起——这一轮会暂时失败、留在队里，等下一次
-    /// 写入触发，这正是 R11 要的行为。
+    /// `pending` is memory-only: on process exit the unfinished queued turns are gone.
+    /// But the gap is a database account (`undigestedTurns()` reads it), so restart
+    /// rebuilds the todo from that account, not from a human pressing "start".
+    /// until the next write triggers it; that is the intended behavior.
     static func replayPendingDigestsAtLaunch() {
         Task.detached(priority: .utility) {
             do {
@@ -1126,9 +1125,9 @@ enum TurnDigestScheduler {
         }
     }
 
-    /// 启动时补一次轮账与时间。这两步不吃模型——它们只是把库里已经有的东西
-    /// 对齐，所以不该等人点「开始」：缺的时间轮是每次打开都看得见的那一格。
-    /// 摘要与关键词要模型，仍留在补录里（人点了才开始）。
+    /// Reconciles turn accounting and timestamps at startup: neither step uses the
+    /// model, only aligning existing rows, so neither may wait for a human "start".
+    /// Digest and keywords need the model and stay in backfill until a human starts it.
     static func backfillSourceTimesAtLaunch() {
         Task.detached(priority: .utility) {
             do {
@@ -1154,9 +1153,9 @@ enum TurnDigestScheduler {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // 摘要只看这一段文本：声明成内部动作，服务端就不做检索、不注上下文、
-        // 也不把它落成会话。不声明的话每条摘要都要多付一次冷预填（实测
-        // 7,550 B 上下文 + 2 s 检索），还会在 chat_messages 里留一对假问答。
+        // The digest reads only this segment: an internal action keeps the server from
+        // retrieving, injecting context, or persisting a conversation; otherwise each
+        // digest pays a prefill (7,550 B + 2 s) and leaves fake Q&A in chat_messages.
         request.setValue("internal", forHTTPHeaderField: "X-SimiGo-Request-Scope")
         request.timeoutInterval = 600
         let body: [String: Any] = [
@@ -1165,10 +1164,10 @@ enum TurnDigestScheduler {
             "messages": [["role": "user", "content": prompt]],
             "max_tokens": 600,
             "temperature": 0.2,
-            // ② 防关键词退化（owner 2026-11-23）：coder 模型做摘要时关键词行
-            // 重复循环填满 600 token、耗尽预算致缺标签 badFormat。repeat_penalty
-            // 抑制重复（服务端解析 repeat_penalty→config.repeatPenalty→引擎
-            // repetitionPenalty）。1.15 较短结构化输出的平衡值。
+            // Guards keyword degeneration: coder model summarizing repeats the keyword
+            // line until 600 tokens are exhausted and tags go missing (badFormat).
+            // repeat_penalty suppresses repetition: server parses repeat_penalty →
+            // config.repeatPenalty → repetitionPenalty. 1.15 fits structured output.
             "repeat_penalty": 1.15,
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

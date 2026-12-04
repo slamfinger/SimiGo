@@ -23,7 +23,7 @@ func sourceFilesystemError(
 /// ESISDatabase.swift to keep the carrier file navigable. Pure file move;
 /// no logic changes.
 extension ESISDatabase {
-    // MARK: - 工作目录内容结算（ES/IS：索引执行的结果落库，Δ 复用）
+    // MARK: - Working directory content settlement (ES/IS: index results persisted; Δ reused)
 
     public struct ContentSettleReport: Equatable, Sendable {
         public let scanned: Int
@@ -71,11 +71,11 @@ extension ESISDatabase {
         let tailWindowBytes: Int?
     }
 
-    /// 结算一个工作根：逐文件计算 SHA-256，内容写入内容寻址对象库
-    /// （相同字节只存一次），`file_contents` 只保留身份/摘要引用；索引与
-    /// 稳定来源依赖账本追加记录，历史不覆盖。实际读到的新字节形成新 revision；
-    /// 目录扫描未出现的路径不推断为删除、不撤销内容引用，也不使依赖失效。
-    /// 文本判定：utf8 且 ≤ fileByteCap。
+    /// Settle a root: SHA-256 each file, store content by address (identical bytes
+    /// once); `file_contents` keeps only identity/digest refs. Index and stable-source
+    /// deps append ledger records; history is never overwritten. New bytes form a
+    /// new revision; an absent path is not a deletion, revokes no ref, invalidates
+    /// no dependency. Text test: valid UTF-8 and ≤ fileByteCap.
     /// Root-wide guards default to 16,384 visited entries, 4,096 regular files,
     /// and 64 MiB of bytes read. The aggregate read cap also bounds Data retained
     /// in pending settlements.
@@ -126,8 +126,8 @@ extension ESISDatabase {
         try upsertRoot(rootID: rootID, category: category,
                        displayName: scanRoot.path,
                        locatorType: "path", status: "present")
-        // 同一个路径换了目录：挂载被替换、bind mount、整个卷换掉，都会长这样。
-        // 这时「看不到文件」不是删除，后面的清账一步都不许做。
+        // Same path, new directory: replaced mount, bind mount, or swapped volume
+        // looks like this. Missing files is not a deletion; no cleanup step runs.
         let locatorIdentityChanged = try noteLocatorIdentity(
             rootID: rootID, path: scanRoot.path)
         if locatorIdentityChanged {
@@ -330,11 +330,10 @@ try bind(prevStmt, 1, rootID)
                 finalCheckDescriptor))
             finalCheckDescriptor = nil
             // Above `fileByteCap` the settled bytes are a tail window, so the
-            // whole-file UTF-8 test below never runs and a binary file settles as
-            // if it were prose. Sniff the head instead: a NUL byte in the first
-            // 512 bytes is not text. Measured 2026-12-02 — six ~90 MB PDFs across
-            // two work roots were settled as text sources and re-read plus
-            // byte-scanned on every turn.
+            // whole-file UTF-8 test below never runs and a binary file would
+            // settle as prose. Sniff the head instead: a NUL byte in the first
+            // 512 bytes is not text, and rejecting it here avoids treating and
+            // re-scanning a large binary as a text source on every turn.
             if read.isTail, headLooksBinary(
                 rootDirectoryFD: rootDirectoryFD, relativePath: relative) {
                 nonTextPaths.insert(relative)
@@ -859,10 +858,10 @@ try bind(prevStmt, 1, rootID)
         func verifyUnchanged(
             recheck readBytes: Data? = nil,
             windowStart: off_t = 0) throws {
-            // 挂牌（过渡措施，非契约）：本校验只在「结算仍要读盘」时成立——它守的是
-            // 这次 read 的字节没被并发改写，不回答「这条值现在还可不可信」。等结算
-            // 不再读盘（内容进对象库、依赖按内容判同）时，verifyUnchanged 与
-            // rereadWindow 一并删除。见 #147。
+            // Transitional, not a contract: valid only while settlement reads disk;
+            // it guards that this read's bytes are not concurrently rewritten, not
+            // whether the value is still trustworthy. Once content is in the object
+            // store and deps compare by content, drop verifyUnchanged/rereadWindow.
             if let hook = beforeRootFileVerificationForTesting {
                 beforeRootFileVerificationForTesting = nil
                 hook()
@@ -888,10 +887,10 @@ try bind(prevStmt, 1, rootID)
             }
             detachedSnapshot = true
             // ctime moves for metadata too — rename, link, chmod — so a bare
-            // ctime change cannot tell a same-size rewrite (mtime restored, the
-            // #146 case) from an untouched file whose inode was merely renamed.
-            // Decide on bytes: re-read this exact window and require the content
-            // we indexed, then require ctime to have held across that re-read.
+            // ctime change cannot tell a same-size rewrite (mtime restored) from
+            // an untouched file whose inode was merely renamed. Decide on bytes:
+            // re-read this exact window and require the content we indexed, then
+            // require ctime to have held across that re-read.
             guard let readBytes, let fresh = try rereadWindow(
                 from: windowStart, byteCount: readBytes.count), fresh == readBytes else {
                 throw DatabaseError.sourceChangedWhileBeingRead(path: relativePath)
@@ -1056,8 +1055,8 @@ try bind(prevStmt, 1, rootID)
 
     /// Scan budget for one registered root: the file cap (4,096) times the
     /// per-file tail window (256 KB). Used by reconcile and by launch bootstrap
-    /// instead of the conservative 64 MiB single-settlement ceiling, which made
-    /// real desktop roots fail every launch (measured: 2.0 GB and 17.6 GB).
+    /// instead of a conservative 64 MiB single-settlement ceiling, which real
+    /// desktop roots exceed by orders of magnitude.
     public static let rootScanReadBudget = 4_096 * (256 << 10)
 
     /// Re-index roots that are reachable at this call. An unlocatable or
@@ -1144,7 +1143,7 @@ try bind(prevStmt, 1, rootID)
             invalidatedSettlements: invalidated)
     }
 
-    // MARK: - Demand 驱动的信息检索（原研究 execute_demand 语义）
+    // MARK: - Demand-driven information retrieval (execute_demand semantics)
 
     public struct DemandRetrieval: Equatable, Sendable {
         public let demandID: String
@@ -1278,18 +1277,17 @@ try bind(prevStmt, 1, rootID)
     /// format (see `invalidateRetrievalSettlementsInTransaction`) still refer to
     /// it; do not wire new callers to it.
     ///
-    /// 执行一次信息需求（demand）：
-    ///   demand_id = SHA256(query + 注册根集合 + 全部已结算内容摘要的规范串联)
-    /// 同一 demand 且结算有效 → 直接返回已结算结果（**不再重复计算**，即
-    /// ES₁ 已结算关系对 ES₂ 合法复用）；任一输入摘要变化 → 新 demand，重算
-    /// 并落新结算，旧结算置 invalidated。结果逐项摘要绑定，确定性 consumer
-    /// 不造内容。
+    /// Execute one information demand: demand_id = SHA256(query + registered roots
+    /// + canonical concat of all settled content digests). Same demand with a valid
+    /// settlement → return the settled result directly (**no recomputation**; ES₁
+    /// settled relations are legally reused by ES₂). Any input digest change → new
+    /// demand, recompute, write a new settlement, mark the old invalidated. Each
+    /// result item is digest-bound; a deterministic consumer creates no content.
     ///
-    /// 澄清（2026-11-16，owner 裁定 `ANOMALY_LEDGER_V0.1_20261116.md` A-09「改」）：上句「旧结算置
-    /// invalidated」指**因源变更而失效**（`invalidateRetrievalSettlementsInTransaction` /
-    /// `markSettlementsInvalidInTransaction`），**不是**同 query 的最新者胜清扫。本函数内曾有一条
-    /// 按 `query` 匹配、排除自己的 UPDATE，把同 query 的其它结算一律判失效，与「互斥结算并存、
-    /// 不提升任一为答案」的教义相反（`ConflictingSettlementTests`），已按该裁定删除；勿再加回。
+    /// "Old settlement invalidated" means invalidated by source change, not
+    /// latest-wins cleanup. `invalidateRetrievalSettlementsInTransaction` /
+    /// `markSettlementsInvalidInTransaction`. Same-query settlements coexist; none
+    /// is promoted (`ConflictingSettlementTests`); no same-query invalidation UPDATE.
     public func executeInformationDemand(
         query: String, rootID: String? = nil, limit: Int = 200
     ) throws -> DemandRetrieval {
@@ -1297,13 +1295,13 @@ try bind(prevStmt, 1, rootID)
         // one database revision. BEGIN IMMEDIATE also prevents a competing root
         // settlement from changing file_contents between these stages.
         return try transactionResult {
-            // 1) 输入摘要：查询 + 相关根的已结算内容摘要（规范排序串联）
+            // 1) Input digest: query + relevant roots' settled digests (canonical)
             let canonicalInput = try canonicalDemandInput(
                 query: query, rootIDs: rootID.map { [$0] })
-            // 候选文件的地址必须可解析，缺了就报错。但候选不等于依赖：
-            // 一次 demand 的 canonical input 是整个根的文件清单（实测一条
-            // demand 带回约 700 个候选），把它们逐条写成依赖边，184k 条
-            // 里 99% 都是候选清单，不是被引用的信息。
+            // Candidate addresses must resolve; a missing one is an error. But a
+            // candidate is not a dependency: a demand's canonical input is the whole
+            // root file list (~700 candidates); writing each as a dependency edge
+            // makes 99% of 184k edges candidate lists, not referenced information.
             for entry in canonicalInput.entries where entry.objectID == nil {
                 // Index-only settlement: the address is the identity record's
                 // metadata object, not a copy of the entity bytes.
@@ -1337,7 +1335,7 @@ try bind(prevStmt, 1, rootID)
                 strictSourceValidation: true)
             if currentHits.isEmpty { currentHits = filenameHits }
 
-            // 2) 复用检查：同 demand 且结算有效 → 读回已结算对象
+            // 2) Reuse check: same demand and valid settlement → read settled object
             let settled = try prepare("""
             SELECT result_object_id, result_sha256, result_json FROM retrieval_settlements
             WHERE demand_id=? AND status='valid';
@@ -1387,23 +1385,20 @@ try bind(prevStmt, 1, rootID)
                 }
             }
 
-            // 3) 重算：在同一数据库快照上、逐一校验 locator 后的检索结果
+            // 3) Recompute: one DB snapshot; validate each locator, then retrieve
             let hits = currentHits
             let resultData = try JSONEncoder().encode(hits)
             let resultSHA = NativeSHA256.hexDigest(resultData)
 
-            // 4) 结果写入对象库，结算行只保留引用；索引追加 demand 身份
+            // 4) Results to object store; settlement keeps refs; index logs demand id
             let objectID = try ensureObject(resultData)
-            // No latest-wins sweep. A statement here used to invalidate every
-            // other retrieval settlement carrying the same query text. That
-            // contradicted the doctrine that mutually exclusive settlements all
-            // remain retrievable and none is promoted to "the answer"
-            // (ConflictingSettlementTests), and it made a newer demand the sole
-            // authority by side effect rather than by evidence. Staleness is
-            // this row's own business: it is invalidated only when a source it
-            // cited changes, through invalidateRetrievalSettlementsInTransaction
-            // / markSettlementsInvalidInTransaction. Removed by owner ruling
-            // 2026-11-16 (ANOMALY_LEDGER A-09); do not re-add.
+            // No latest-wins sweep: a statement here must not invalidate every
+            // other retrieval settlement carrying the same query text. Mutually
+            // exclusive settlements all remain retrievable and none is promoted
+            // to "the answer" (ConflictingSettlementTests). Staleness is this
+            // row's own business: invalidate only when a source it cited changes,
+            // through invalidateRetrievalSettlementsInTransaction /
+            // markSettlementsInvalidInTransaction.
             try execBinding("""
             INSERT INTO retrieval_settlements(
                 demand_id, query, root_ids, root_ids_json, inputs_digest,
@@ -1436,7 +1431,7 @@ try bind(prevStmt, 1, rootID)
         }
     }
 
-    /// 文件名/路径命中的确定性 consumer（demand 结果的一部分）。
+    /// Deterministic consumer for filename/path hits (part of the demand result).
     private func fileNameHits(query: String, rootID: String?, limit: Int) throws -> [ContentHit] {
         guard limit > 0 else { return [] }
         var sql = """
@@ -1479,10 +1474,10 @@ try bind(prevStmt, 1, rootID)
         public let lineText: String
     }
 
-    /// 信息拓扑检索：在已结算的文件索引上按关键词命中（行级）。索引可以
-    /// 只保存定位符 + 摘要（不拷贝实体），因此文本从注册根的定位符读取，
-    /// 并**逐次校验结算摘要**：磁盘内容已变而尚未重新结算 → 该行不是命中，
-    /// 由 ES 侧触发再结算（IS 只存/验，不判断语义）。
+    /// Information topology retrieval: keyword hits on the settled file index
+    /// (row level). Index stores only locator + digest, so text is read from the
+    /// root locator and the settlement digest is verified each time: changed disk
+    /// without resettlement → no hit; ES resettles; IS stores/verifies only.
     public func searchSettledContent(query: String, rootID: String? = nil, limit: Int = 200)
         throws -> [ContentHit]
     {
@@ -1601,8 +1596,8 @@ try bind(prevStmt, 1, rootID)
     /// index-only sources are errors, not ordinary no-match results: silently
     /// skipping one would let a partial retrieval be persisted under a full basis.
     ///
-    /// 一条 root 的身份缺口是例外：它先走内容自证（R-17②），证不出来才降级成
-    /// `.staleExternalSource`（R-17①）——单点存疑不拖垮整库检索。
+    /// One root's identity gap is the exception: self-prove content first, else
+    /// `.staleExternalSource`—one doubtful point must not break whole-index retrieval.
     /// The two callers of the shared index-only source reader, and the only
     /// places they deliberately differ: retrieval surfaces a vanished source as
     /// a stale marker (and owns the self-proving loop that may re-pin to the
@@ -1624,12 +1619,10 @@ try bind(prevStmt, 1, rootID)
     /// Scan-scoped memo for the self-proving adoption loop. A root whose
     /// settled bytes cannot prove its identity fails the same way for every
     /// one of its files: re-running the proof per file re-reads the same
-    /// prefix bytes only to reach the same refusal (measured 2026-11-22 on
-    /// the live space: 543 stale files × repeated multi-MB proofs = 2.46 GB
-    /// read per resolve). One attempt per root per retrieval scan; a failed
-    /// root stays fail-closed (stale markers, no adoption, no audit row) and
-    /// the next scan retries fresh. Callers that pass nil keep the historical
-    /// per-file behavior.
+    /// prefix bytes only to reach the same refusal. Allow one attempt per root
+    /// per retrieval scan; a failed root stays fail-closed (stale markers, no
+    /// adoption, no audit row) and the next scan retries fresh. Callers that
+    /// pass nil keep per-file behavior.
     final class RootAdoptionScanMemo {
         var unprovable: Set<String> = []
     }
@@ -1682,17 +1675,17 @@ try bind(prevStmt, 1, rootID)
         // root identity before opening it, then prove the opened descriptor is
         // the same directory we checked.
         //
-        // 钉桩失败不再等于「整库检索不可用」。旗标本身有理由：换卷/迁移之后
-        // device+inode 变了，不能默认还是同一个目录，fail-closed 是对的。没有
-        // 道理的是 fail 的**粒度**，以及清旗以前只能人工介入。所以先让内容自己
-        // 作证（②）；证不出来就只把这一条 root 降级为不参与本次检索（①），其余
-        // root 照常。严格路径照旧把这个 stale 抛出去记账，不会因此发布残缺基准。
+        // A pin failure must not mean the whole library is unsearchable. The flag is
+        // justified: device+inode change after a volume swap or migration, so
+        // fail-closed is correct. The unjustified part is granularity: content proves
+        // itself first; if unprovable, only this root leaves this retrieval and the
+        // rest proceed; the strict path still throws stale, never a partial baseline.
         let snapshot: RootLocatorSnapshot
         switch context {
         case .retrieval(let provingRootIdentity):
             if provingRootIdentity {
-                // 自证回路要的是「这个目录当下的真身」，不是数据库记的那一对，
-                // 所以走 static 的 lstat 而不是可被测试探针改写的实例方法。
+                // Self-proof needs the directory's current true identity, not the
+                // recorded pair: static lstat, not a probe-overridable instance method.
                 let identity = try mapGone { try Self.directoryIdentity(atPath: locator) }
                 snapshot = RootLocatorSnapshot(
                     path: URL(fileURLWithPath: locator, isDirectory: true)
@@ -1901,9 +1894,10 @@ try bind(prevStmt, 1, rootID)
         try searchableFileText(row, provingRootIdentity: false, adoptionMemo: adoptionMemo)
     }
 
-    /// `provingRootIdentity` 只在下面那条自证回路里为 true：那时注册身份还没被
-    /// 采纳，钉桩必然失败、也不该失败——要证的是「还是这批字节」，不是「还是这个
-    /// 挂载点」。除此之外两条路径共用同一份逐字节口径，不另写第二套 digest 框架。
+    /// `provingRootIdentity` is true only in the self-proof path below: registered
+    /// identity is not yet adopted, so pinning must fail and should fail — the proof
+    /// is "still these bytes", not "still this mount point". Otherwise both paths
+    /// share one byte-for-byte measure; there is no second digest framework.
     private func searchableFileText(
         _ row: SettledFileRow, provingRootIdentity: Bool,
         adoptionMemo: RootAdoptionScanMemo? = nil
@@ -1990,8 +1984,9 @@ try bind(prevStmt, 1, rootID)
         return try Self.directoryIdentity(atPath: path)
     }
 
-    /// 记下或比对 root 所在目录的 device/inode pair。返回 true 表示「还是这个路径，
-    /// 但不是这个目录了」。第一次见到就记下来；README 里那三种挂载形状都靠它分开。
+    /// Records or compares the device/inode pair of the root's directory. true means
+    /// "same path, different directory". The first sighting is recorded; this is what
+    /// separates the three mount shapes described in README.
     @discardableResult
     func noteLocatorIdentity(rootID: String, path: String) throws -> Bool {
         let current = try rootDirectoryIdentity(atPath: path)
@@ -2046,7 +2041,7 @@ try bind(prevStmt, 1, rootID)
         return storedDevice != current.device || storedInode != current.inode
     }
 
-    /// 人确认「还是同一个目录，只是换了挂载」之后调用：把当前 device/inode pair 收作它的。
+    /// Human confirms same dir, only remounted: adopt the current device/inode pair.
     public func adoptRootLocatorIdentity(rootID: String) throws {
         guard let path = try rootLocatorPath(rootID) else {
             throw DatabaseError.sql(
@@ -2068,9 +2063,10 @@ try bind(prevStmt, 1, rootID)
         }
     }
 
-    /// 自动采纳留下的审计行落在 append-only 索引里（与 C 阶段失败审计同一套
-    /// 机制，不新建表、不加迁移）：identity = `root-identity-adoption:<root_id>`，
-    /// 只增不改，用 `resolveIndexIdentity` + `readObject` 就能原样读回。
+    /// Audit rows from automatic adoption land in the append-only index (same
+    /// mechanism as failure audit, no new table, no migration): identity =
+    /// `root-identity-adoption:<root_id>`, append-only, read back verbatim via
+    /// `resolveIndexIdentity` + `readObject`.
     public static let rootIdentityAdoptionIndexPrefix = "root-identity-adoption:"
     public static let rootIdentityAdoptionSchema = "root-identity-adoption-v1"
 
@@ -2078,27 +2074,30 @@ try bind(prevStmt, 1, rootID)
         rootIdentityAdoptionIndexPrefix + rootID
     }
 
-    /// 内容 digest 自证同一 → 自动采纳，并记审计行（R-17②）。
+    /// Content digest proves identity: automatic adoption, plus an audit row.
     ///
-    /// 用的尺比 device/inode 更直接：**已结算字节自己**。该 root 每一条
-    /// index-only 行都从注册定位符读回，按检索那同一份口径（含 tail 窗口）比对
-    /// 结算 digest，全部一致才采纳。携带对象与库内正文这两条快路径不碰磁盘、
-    /// 证不了目录，跳过；一条 index-only 行都没有就等于没有证据，也不采纳。
+    /// The measure is more direct than device/inode: the settled bytes themselves.
+    /// Every index-only row is read back from the registered locator and compared
+    /// against the settled digest with the retrieval measure (tail window included);
+    /// all must match. Carried-object/body fast paths are skipped; no rows, no adoption.
     ///
-    /// 采纳与审计同一个事务：审计写不进去就不采纳——宁可降级，也不留一次没人
-    /// 知道的身份变更。任何证明失败都只让这一条 root 降级、不外抛；代价是真正
-    /// 的载体故障在这里也会被报成 stale，但严格路径仍会把它记账，不是静默。
+    /// Adoption and audit share one transaction: no audit, no adoption — better to
+    /// degrade than leave an identity change nobody knows about. Any proof failure
+    /// degrades only this root and does not throw; a real carrier fault is then also
+    /// reported as stale here, but the strict path still records it, not silent.
     ///
-    /// 边界：**重定向不是身份缺口**。注册路径被换成符号链接指向别处时照旧大声
-    /// 拒绝，既不降级也不采纳；目录整个没了抛 `sourceGone`，由调用方收成 stale。
+    /// Boundary: redirection is not an identity gap. A registered path replaced by a
+    /// symlink to elsewhere is still refused loudly, neither degraded nor adopted; a
+    /// missing directory throws `sourceGone`, which the caller collects as stale.
     ///
-    /// 复杂度：证明失败时该 root 每条 index-only 行都会重跑一次证明（证明在首个
-    /// 不一致处停下），最坏 O(n·k)。裁定针对的换卷/迁移场景里证明是成功的，一次
-    /// 就清旗，走不到这里。
+    /// Complexity: on proof failure, every index-only row of the root re-runs the
+    /// proof (it stops at the first mismatch), worst case O(n·k). In the targeted
+    /// volume-swap/migration scenario proof succeeds, the flag clears once, and this
+    /// path is not reached.
     private func adoptRootIdentityIfContentProvesSame(rootID: String) throws -> Bool {
         guard let locator = try rootLocatorPath(rootID) else { return false }
-        // 复用 `openDirectoryNoFollow` 的第一道 guard（realpath 之后必须仍等于
-        // 注册路径）来分辨「重定向」与「身份缺口」，不另写第二把尺。
+        // Reuse `openDirectoryNoFollow`'s first guard — after realpath the path must
+        // still equal the registered path — to tell redirection from identity gap.
         let probeFD = try openDirectoryNoFollow(atPath: locator)
         Darwin.close(probeFD)
         var proved = 0

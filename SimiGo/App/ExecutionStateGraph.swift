@@ -447,12 +447,12 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// production-native constraint family only, so the gate never falls back to a
     /// Python validator, and an unknown/mismatched value refuses fail-closed.
     ///
-    /// The DEFAULT continuation contract = restatement-after-recovery (IS
-    /// codex-2026-11-11-ben#t8): `equals_binding` to `next_input` commits the
-    /// recovered value verbatim. Derivation is opened separately by supplying a
-    /// task-level contract (carrying its own `contract_id`) to
-    /// `settleContinuationResult`; this constant stays the restatement default and
-    /// is never silently swapped for a deriving contract.
+    /// The default continuation contract is restatement-after-recovery:
+    /// `equals_binding` to `next_input` commits the recovered value verbatim.
+    /// Derivation is opened separately by supplying a task-level contract
+    /// (carrying its own `contract_id`) to `settleContinuationResult`; this
+    /// constant stays the restatement default and is never silently swapped for a
+    /// deriving contract.
     static let referenceResultContractJSON: Data = Data("{\"schema_version\":\"simigo.result-contract/v1\",\"contract_id\":\"simigo.continuation.restatement\",\"fields\":{\"content\":{\"pattern\":\"^RESULT=(.+)$\",\"capture_group\":1,\"type\":\"string\",\"normalize\":\"trim\",\"nonempty\":true}},\"constraints\":[{\"kind\":\"equals_binding\",\"field\":\"content\",\"binding\":\"next_input\"}]}".utf8)
 
     /// Production settlement entry for a reference state.
@@ -947,8 +947,8 @@ struct ExecutionStateGraphView: View {
     @State private var selectedCheckpointID: UUID?
     @State private var settleInput = ""
 
-    /// 2026-10-16 收敛：窗口默认显示引擎真身（Live 只读投影）；
-    /// 契约参考图（ES Contract v1.0-amended 的产品化演示）保留为切换页。
+    /// The default window surface is the real engine (Live read-only projection);
+    /// the ES Contract reference view (productized demo) stays a switchable page.
     private enum Mode: String, CaseIterable, Identifiable {
         case live = "实时引擎"
         case reference = "契约参考图"
@@ -1241,9 +1241,9 @@ private struct StateNodeView: View {
     }
 }
 
-/// 引擎真身视图（2026-10-16 收敛）：消费 Service 的只读投影，
-/// 2s 轮询、task 随视图消失自动取消。无进程内运行时（外部进程 /
-/// 云后端 / 已停止）显示占位说明——不伪造状态（遥测语义诚实红线）。
+/// Real-engine view: reads the Service's read-only projection and polls at 2s;
+/// its task cancels when the view disappears. With no in-process runtime
+/// (external / cloud / stopped) it shows a placeholder — state is never faked.
 private struct LiveExecutionStateView: View {
     @EnvironmentObject private var svc: Service
     @State private var snapshot: EngineExecutionStateSnapshot?
@@ -1312,9 +1312,9 @@ private struct LiveExecutionStateView: View {
                 }
                 ForEach(Array(snapshot.forks.reversed().enumerated()), id: \.offset) { _, fork in
                     HStack {
-                        // fork 溯源是完整 storageKey：紧凑标签可碰撞（同
-                        // agent/尾段/branch），附完整键摘要保证可辨
-                        // （2026-10-16 外审 F2 残余收口）。
+                        // Fork provenance is the full storageKey: compact labels
+                        // collide (same agent/tail/branch), so a full-key digest
+                        // keeps them distinguishable.
                         Text("\(EngineExecutionStateSnapshot.forkProvenanceLabel(storageKey: fork.parent)) → \(EngineExecutionStateSnapshot.forkProvenanceLabel(storageKey: fork.child))")
                             .font(.system(.body, design: .monospaced))
                         Spacer()

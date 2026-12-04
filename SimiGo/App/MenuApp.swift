@@ -7,11 +7,11 @@ import SimiGoRuntimeContract
 struct MenuApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    // 菜单栏与窗口自 2026-10-15 起由 StatusBarCoordinator 直管（AppKit
-    // NSStatusItem + NSPopover）：MenuBarExtra(.window) 在系统睡眠唤醒后
-    // 点击静默失效（点击受理、按钮高亮、面板零创建），弃用该场景路径。
-    // 空 Settings 场景仅作 App body 占位；SwiftUI.Settings 全名修饰以
-    // 区别于本地 Settings 视图。
+    // The menu bar and window are managed directly by StatusBarCoordinator (AppKit
+    // NSStatusItem + NSPopover): MenuBarExtra(.window) silently drops clicks after
+    // system sleep/wake (click accepted, button highlights, no panel is created),
+    // so that path must not be used. The empty Settings scene only fills the App
+    // body; SwiftUI.Settings is qualified to distinguish it from local Settings.
     var body: some Scene {
         SwiftUI.Settings { EmptyView() }
     }
@@ -52,8 +52,8 @@ struct MenuPanelView: View {
             }
 
             if showBackendSwitch {
-                // 一个模型一行，不再按引擎分两个按钮：引擎由权重决定（GGUF
-                // 只能给 llama.cpp），让人先选引擎再选模型是两道多余的门。
+                // One row per model, not per engine: the engine follows the weights
+                // (GGUF runs only on llama.cpp); engine-first choice is redundant.
                 let locals = svc.modelChoices.filter { !$0.engine.isEmpty }
                 if locals.isEmpty {
                     MenuRowButton(title: "（未发现本地模型）", icon: "tray", leading: 12) {}
