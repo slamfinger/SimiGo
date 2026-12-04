@@ -3072,4 +3072,17 @@ extension ESISDatabaseTests {
         XCTAssertEqual(history.first?.relativePath, "legacy.md")
         XCTAssertEqual(history.first?.action, "attach")
     }
+
+    /// A turn's failure line is the only record left after a preparation error, and
+    /// the NSError bridge reduces the enum to a case index. The diagnostic spelling
+    /// must still name the statement and the result codes.
+    func testDiagnosticKeepsAssociatedValues() {
+        XCTAssertEqual(
+            ESISDatabase.DatabaseError.sql("no such column: x").diagnostic,
+            "sql: no such column: x")
+        XCTAssertEqual(
+            ESISDatabase.DatabaseError.executionFailure(
+                primary: 5, extended: 517, message: "database is locked").diagnostic,
+            "executionFailure(5/517): database is locked")
+    }
 }

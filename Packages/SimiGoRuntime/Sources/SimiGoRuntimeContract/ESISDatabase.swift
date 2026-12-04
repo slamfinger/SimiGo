@@ -104,6 +104,38 @@ public final class ESISDatabase {
         /// codes (including BUSY/LOCKED, I/O, and extended constraint codes) so
         /// callers can classify without parsing localized message strings.
         case executionFailure(primary: Int32, extended: Int32, message: String)
+
+        /// Payload-bearing spelling for logs. `localizedDescription` bridges this enum
+        /// to `"DatabaseError error N"` and drops every associated value, so a
+        /// post-mortem cannot tell which statement failed or with what result codes.
+        /// That spelling is the only thing the turn's failure line carries.
+        public var diagnostic: String {
+            switch self {
+            case .cannotOpen(let detail): "cannotOpen: \(detail)"
+            case .notADatabase(let detail): "notADatabase: \(detail)"
+            case .sql(let detail): "sql: \(detail)"
+            case .staleExternalSource(let rootID, let path):
+                "staleExternalSource: \(rootID)/\(path)"
+            case .sourceUnavailable(let rootID, let path):
+                "sourceUnavailable: \(rootID)/\(path)"
+            case .sourceReadUnavailable(let path, let code):
+                "sourceReadUnavailable: \(path) errno=\(code)"
+            case .sourceGone(let path): "sourceGone: \(path)"
+            case .sourceChangedWhileBeingRead(let path):
+                "sourceChangedWhileBeingRead: \(path)"
+            case .staleTurnDigestSource(let sessionID, let turnIndex):
+                "staleTurnDigestSource: \(sessionID)#\(turnIndex)"
+            case .rootLocatorUnusable(let rootID, let detail):
+                "rootLocatorUnusable: \(rootID) \(detail)"
+            case .contractVersionMismatch(let detail):
+                "contractVersionMismatch: \(detail)"
+            case .migrationMismatch(let detail): "migrationMismatch: \(detail)"
+            case .invalidExecutionLifecycle(let detail):
+                "invalidExecutionLifecycle: \(detail)"
+            case .executionFailure(let primary, let extended, let message):
+                "executionFailure(\(primary)/\(extended)): \(message)"
+            }
+        }
     }
 
     struct RootDirectoryIdentity: Equatable, Sendable {

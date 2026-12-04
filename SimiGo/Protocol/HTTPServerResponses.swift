@@ -2091,7 +2091,11 @@ extension HTTPServer {
                         toolContinuation: Self.isToolContinuation(parsed))
                 }
             } catch {
-                failureReason = "information_preparation_error: \(error.localizedDescription)"
+                // Same reason as TurnLifecycle's failure line: the NSError bridge
+                // keeps only the case index, so log the payload-bearing spelling.
+                failureReason = "information_preparation_error: "
+                    + ((error as? ESISDatabase.DatabaseError)?.diagnostic
+                        ?? error.localizedDescription)
                 let failure = Self.clientFacingFailure(error)
                 sendError(
                     failure.message,
