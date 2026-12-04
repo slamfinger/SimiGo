@@ -17,6 +17,7 @@ import Foundation
 nonisolated public enum IngressSurface: String, Sendable, Equatable {
     case chatCompletions = "chat.completions"
     case responses
+    case anthropic
     case mcp
 }
 
@@ -74,6 +75,17 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
         let messages =
             resultText.map { [call, adapter.adaptResult(text: $0, callID: callID)] } ?? [call]
         return IngressNormalization(surface: .mcp, conversation: IRConversation(messages: messages))
+    }
+
+    /// Anthropic Messages wire: system plus messages, tool results folded into
+    /// tool messages. Nil when the request carries a shape this layer rejects.
+    public static func anthropic(
+        system: JSONValue?, messages: [JSONValue], tools: [JSONValue]?
+    ) -> IngressNormalization? {
+        guard let conversation = try? AnthropicMessagesIngressAdapter().adapt(
+            system: system, messages: messages, tools: tools)
+        else { return nil }
+        return IngressNormalization(surface: .anthropic, conversation: conversation)
     }
 }
 

@@ -479,6 +479,142 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
     }
 }
 
+/// Anthropic Messages ingress → IR. A tool result arrives as a *user* message
+/// block, not as a message of its own; it becomes a tool message so the three
+/// wires agree on what a tool leg is. Blocks this layer does not model (images,
+/// thinking) keep their message's slot by turning it opaque when nothing else
+/// occupies it.
+nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
+    public init() {}
+
+    public func adapt(
+        system: JSONValue?, messages: [JSONValue], tools: [JSONValue]? = nil
+    ) throws -> IRConversation {
+        var adapted: [IRMessage] = []
+        if let text = systemText(system), !text.isEmpty {
+            adapted.append(IRMessage(role: .system, content: [.text(text)]))
+        }
+        for message in messages {
+            adapted += try adaptMessage(message)
+        }
+        let specs = try tools.map { try adaptToolList($0) } ?? []
+        return IRConversation(messages: adapted, tools: specs)
+    }
+
+    private func adaptMessage(_ value: JSONValue) throws -> [IRMessage] {
+        guard let object = value.object else {
+            throw IngressAdapterError.malformedMessage("anthropic message is not an object")
+        }
+        guard let roleRaw = object["role"]?.string else {
+            throw IngressAdapterError.missingField("message.role")
+        }
+        switch roleRaw {
+        case "user", "assistant":
+            break
+        default:
+            throw IngressAdapterError.unsupportedRole(roleRaw)
+        }
+        let isAssistant = roleRaw == "assistant"
+
+        // A plain string carries text. Blocks split one message into text, tool
+        // use (assistant) and tool result (user) legs.
+        if let text = object["content"]?.string {
+            return [IRMessage(role: isAssistant ? .assistant : .user, content: [.text(text)])]
+        }
+        guard case .array(let blocks)? = object["content"] else {
+            throw IngressAdapterError.malformedMessage(
+                "anthropic message content is neither string nor array")
+        }
+
+        var text: [String] = []
+        var calls: [IRToolCall] = []
+        var results: [(callID: String, text: String)] = []
+        var sawOpaque = false
+        for block in blocks {
+            guard let part = block.object, let type = part["type"]?.string else {
+                throw IngressAdapterError.malformedMessage("content block is not an object")
+            }
+            switch type {
+            case "text":
+                guard let value = part["text"]?.string else {
+                    throw IngressAdapterError.missingField("text block text")
+                }
+                text.append(value)
+            case "tool_use" where isAssistant:
+                guard let callID = part["id"]?.string,
+                      let name = part["name"]?.string
+                else {
+                    throw IngressAdapterError.missingField("tool_use id/name")
+                }
+                calls.append(IRToolCall(
+                    callID: callID, name: name,
+                    argumentsJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                        part["input"] ?? .object([:])) ?? "{}"))
+            case "tool_result" where !isAssistant:
+                guard let callID = part["tool_use_id"]?.string else {
+                    throw IngressAdapterError.missingField("tool_result.tool_use_id")
+                }
+                results.append((callID, responsesOutputText(part["content"])))
+            default:
+                // Images, thinking and provider-specific blocks have no message
+                // layer here; the slot is kept only if nothing else fills it.
+                sawOpaque = true
+            }
+        }
+
+        var adapted: [IRMessage] = []
+        let joined = text.joined()
+        if isAssistant {
+            if !calls.isEmpty || !joined.isEmpty {
+                adapted.append(IRMessage(
+                    role: .assistant,
+                    content: joined.isEmpty ? nil : [.text(joined)],
+                    toolCalls: calls.isEmpty ? nil : calls))
+            }
+        } else {
+            if !joined.isEmpty {
+                adapted.append(IRMessage(role: .user, content: [.text(joined)]))
+            }
+            for result in results {
+                adapted.append(IRMessage(
+                    role: .tool, content: [.text(result.text)], toolCallID: result.callID))
+            }
+        }
+        if adapted.isEmpty, sawOpaque {
+            adapted.append(IRMessage(role: .opaque, content: nil, name: "anthropic_block"))
+        }
+        return adapted
+    }
+
+    /// `system` is a string or a list of text blocks.
+    private func systemText(_ value: JSONValue?) -> String? {
+        guard let value else { return nil }
+        if let text = value.string { return text }
+        guard case .array(let blocks) = value else { return nil }
+        let parts = blocks.compactMap { block -> String? in
+            guard let part = block.object, part["type"]?.string == "text" else { return nil }
+            return part["text"]?.string
+        }
+        return parts.isEmpty ? nil : parts.joined()
+    }
+
+    private func adaptToolList(_ value: [JSONValue]) throws -> [IRToolSpec] {
+        try value.map { tool in
+            guard let object = tool.object else {
+                throw IngressAdapterError.malformedMessage("tool is not an object")
+            }
+            guard let name = object["name"]?.string else {
+                throw IngressAdapterError.missingField("tools.name")
+            }
+            return IRToolSpec(
+                name: name,
+                description: object["description"]?.string,
+                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                    object["input_schema"]))
+        }
+    }
+}
+
 /// MCP ingress → IR. MCP is not a session ingress: one tools/call is a tool
 /// interaction fragment of (name, arguments) → text block. isError is
 /// delivery-surface metadata, not message-layer data; error accounting has its own path.

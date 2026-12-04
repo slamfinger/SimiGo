@@ -1942,6 +1942,18 @@ extension HTTPServer {
         // ledger needs, so no field can be lost by decoding it into another shape.
         if let requested = json["model"] as? String,
            let route = passthroughProfileProvider?(requested) {
+            // The body speaks Responses; an Anthropic upstream cannot read it.
+            // Refusing here is the difference between a wrong-body forward and a
+            // 400 that names the right endpoint.
+            guard route.profile.wire == .responses else {
+                sendError(
+                    "Model \"\(requested)\" is served by an "
+                        + "\(route.profile.wire.rawValue) upstream; use /v1/messages",
+                    status: 400,
+                    on: context.connection,
+                    context: context)
+                return
+            }
             await handleResponsesPassthrough(
                 json,
                 route: route,

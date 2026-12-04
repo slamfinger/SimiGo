@@ -455,4 +455,79 @@ final class IngressIRTests: XCTestCase {
             .object(["role": .string("user"), "content": .string("总结一下")]),
         ])
     }
+
+    // MARK: - Anthropic adapter
+
+    /// One Anthropic turn: the tool result rides inside a user message, but IR
+    /// keeps it as its own tool message so all three wires share one shape.
+    func testAnthropicAdapterFoldsToolUseAndResult() throws {
+        let conversation = try AnthropicMessagesIngressAdapter().adapt(
+            system: .string("你是仓库助理。"),
+            messages: [
+                .object([
+                    "role": .string("user"),
+                    "content": .array([
+                        .object(["type": .string("text"), "text": .string("读 build 目录")]),
+                    ]),
+                ]),
+                .object([
+                    "role": .string("assistant"),
+                    "content": .array([
+                        .object([
+                            "type": .string("tool_use"),
+                            "id": .string("toolu_1"),
+                            "name": .string("read_file"),
+                            "input": .object(["path": .string("build")]),
+                        ]),
+                    ]),
+                ]),
+                .object([
+                    "role": .string("user"),
+                    "content": .array([
+                        .object([
+                            "type": .string("tool_result"),
+                            "tool_use_id": .string("toolu_1"),
+                            "content": .string("3 files"),
+                        ]),
+                    ]),
+                ]),
+                .object([
+                    "role": .string("assistant"),
+                    "content": .string("完成"),
+                ]),
+            ],
+            tools: [.object([
+                "name": .string("read_file"),
+                "description": .string("读一个文件"),
+                "input_schema": .object(["type": .string("object")]),
+            ])])
+
+        XCTAssertEqual(conversation.messages.map(\.role), [
+            .system, .user, .assistant, .tool, .assistant,
+        ])
+        XCTAssertEqual(conversation.messages[2].toolCalls?.first?.callID, "toolu_1")
+        XCTAssertEqual(
+            conversation.messages[2].toolCalls?.first?.argumentsJSON, "{\"path\":\"build\"}")
+        XCTAssertEqual(conversation.messages[3].toolCallID, "toolu_1")
+        XCTAssertEqual(conversation.messages[3].content, [.text("3 files")])
+        XCTAssertEqual(conversation.tools.first?.name, "read_file")
+        XCTAssertEqual(conversation.tools.first?.parametersJSON, "{\"type\":\"object\"}")
+    }
+
+    /// An image-only message has no text surface; it keeps its slot as opaque
+    /// rather than shifting every later element index.
+    func testAnthropicAdapterKeepsImageOnlyMessageAsOpaque() throws {
+        let conversation = try AnthropicMessagesIngressAdapter().adapt(
+            system: nil,
+            messages: [.object([
+                "role": .string("user"),
+                "content": .array([
+                    .object([
+                        "type": .string("image"),
+                        "source": .object(["type": .string("base64")]),
+                    ]),
+                ]),
+            ])])
+        XCTAssertEqual(conversation.messages.map(\.role), [.opaque])
+    }
 }
