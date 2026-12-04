@@ -19,11 +19,11 @@ final class ElementlessRequestTests: XCTestCase {
             session: "s", firstUserSHA: "问1", liveKeys: ["a"])
         let side = VolatileElementSessions.note(
             session: "s", firstUserSHA: "起个标题", liveKeys: [])
-        XCTAssertFalse(side.firstUserChanged, "旁路请求不算对话换了")
+        XCTAssertFalse(side.firstUserChanged, "a side call does not change the conversation")
         XCTAssertEqual(side.previousKeys, ["a"])
         let real = VolatileElementSessions.note(
             session: "s", firstUserSHA: "问1", liveKeys: ["a", "b"])
-        XCTAssertFalse(real.firstUserChanged, "真轮的首问没变，就不该整表作废")
+        XCTAssertFalse(real.firstUserChanged, "a real turn with the same first question must not void the table")
     }
 
     /// A leg whose text restates its own tool arguments is the call, not an answer.
@@ -38,12 +38,13 @@ final class ElementlessRequestTests: XCTestCase {
     }
 }
 
-/// 元素置换的判据（owner 2026-12-03 拆门）。
+/// Element substitution criteria (owner 2026-12-03, gate removed).
 ///
-/// 判据只剩两条结构性条件：渲染数组与客户端数组同字节、摘要非空且与原文有
-/// 差异。摘要算出来多长不归替换循环判——机械摘要是确定性函数、毫秒级、零模型
-/// 调用，trim 也是一种摘要，照样换。上一版加的「必须真缩短」是一道自设的门
-/// （为了让出工具位），已拆；本文件钉住拆掉之后的形状。
+/// Two structural conditions only: the rendered array is byte-identical to the
+/// client's, and the digest is non-empty and differs from the original. How much
+/// a digest shortens is not the loop's call: mechanical digest is deterministic,
+/// millisecond, zero model calls, and a trim is still a digest. The earlier
+/// "must really shrink" rule was a self-set gate and is gone.
 final class ElementDigestSubstitutionTests: XCTestCase {
     private var previousHome: String?
     private var homeURL: URL!
@@ -104,16 +105,16 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         ])
     }
 
-    /// 只有 trim 可做的元素也换：摘要与原文不同就是一次真置换，不判「值不值」。
+    /// An element that only trims still folds: digest != original is a real substitution.
     func testTrimOnlyElementIsSubstituted() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
         let session = "element-sub-trim"
-        // 140 字上下的工具读数（codex 实测那条的量级），首尾各一个换行：
-        // 远低于 tool 折叠下限，`elementDigest` 只会把它 trim 一遍。
+        // ~140-char tool reading (codex-sized), one newline at each end: far below
+        // the tool fold floor, so `elementDigest` only trims it.
         let short = "\n" + String(repeating: "读数一行", count: 34) + "\n"
-        XCTAssertLessThan(short.count, 1260, "用例本身要落在折叠下限之内")
+        XCTAssertLessThan(short.count, 1260, "the fixture must stay under the fold floor")
         let original: [JSONValue] = [
             message(role: "system", text: "sys"),
             message(role: "user", text: "问1"),
@@ -126,12 +127,12 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             original: original, messages: original,
             needIndex: 3, from: 0))
 
-        XCTAssertEqual(substituted.count, original.count, "元素数不变")
+        XCTAssertEqual(substituted.count, original.count, "element count unchanged")
         XCTAssertEqual(
             substituted[2].object?["content"]?.string,
             short.trimmingCharacters(in: .whitespacesAndNewlines),
-            "trim 与原文有差异就换：这正是拆掉的那道门之前会跳过的元素")
-        // 问句与 system 是锚点，永不改写。
+            "trim counts: this is the element the removed gate used to skip")
+        // The question and system are anchors, never rewritten.
         XCTAssertEqual(substituted[0].object?["content"]?.string, "sys")
         XCTAssertEqual(substituted[1].object?["content"]?.string, "问1")
         XCTAssertEqual(substituted[3].object?["content"]?.string, "问2")
@@ -156,7 +157,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             db: db, sessionID: session,
             original: real, messages: real, needIndex: 3, from: 0)
         XCTAssertEqual(
-            try db.elementDigests(sessionID: session).count, 1, "先登记一条")
+            try db.elementDigests(sessionID: session).count, 1, "one row registered first")
 
         let side: [JSONValue] = [
             message(role: "system", text: "sys"),
@@ -167,17 +168,17 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             original: side, messages: side, needIndex: 1, from: 0)
         XCTAssertEqual(
             try db.elementDigests(sessionID: session).count, 1,
-            "旁路请求没有元素可保，不能整表删除")
+            "a side call keeps nothing, but must not wipe the table")
     }
 
-    /// 同轮的大工具读数与小读数都换；元素数、顺序、role 都不变。
+    /// Large and small tool readings in one round both fold; count, order and role unchanged.
     func testMixedElementsAreBothSubstituted() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
         let session = "element-sub-mixed"
-        let long = String(repeating: "工具读数明细一行", count: 200)   // 1600 字
-        XCTAssertGreaterThan(long.count, 1260, "用例本身要超过 tool 折叠下限")
+        let long = String(repeating: "工具读数明细一行", count: 200)   // 1600 chars
+        XCTAssertGreaterThan(long.count, 1260, "the fixture must exceed the tool fold floor")
         let short = "\n  ok  \n"
         let original: [JSONValue] = [
             message(role: "system", text: "sys"),
@@ -192,20 +193,20 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             original: original, messages: original,
             needIndex: 4, from: 0))
 
-        XCTAssertEqual(substituted.count, original.count, "元素数不变")
+        XCTAssertEqual(substituted.count, original.count, "element count unchanged")
         let folded = try XCTUnwrap(substituted[2].object?["content"]?.string)
-        XCTAssertLessThan(folded.count, long.count, "大读数照旧真缩短")
-        // v2 起工具腿由 MechanicalDigest 渲染，自报家门的前缀是 `[leg v2 …]`
-        // 或兜底的 `[leg 原文 …]`，不再是 v1 的 `[元素摘要·tool`。
+        XCTAssertLessThan(folded.count, long.count, "a large reading still really shrinks")
+        // v2 renders legs via MechanicalDigest, tagged `[leg v2 …]` or the `[leg raw …]`
+        // fallback, not v1's `[element digest ·tool`.
         XCTAssertTrue(
             folded.hasPrefix("[leg "),
-            "折过的要自报家门：\(folded.prefix(40))")
+            "folded text must identify itself: \(folded.prefix(40))")
         XCTAssertEqual(
             substituted[3].object?["content"]?.string, "ok",
-            "小读数 trim 也换（拆门后不再让出工具位）")
+            "a small reading folds on trim too: no room-making gate")
     }
 
-    /// 元素本来就是规范形态（trim 前后同字节）：一个都不换，也不落空摘要。
+    /// Element already canonical (trim is a no-op): nothing folds, no empty digest stored.
     func testCanonicalElementIsLeftByteIdentical() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -223,14 +224,15 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             original: original, messages: original,
             needIndex: 3, from: 0)
 
-        XCTAssertNil(substituted, "摘要与原文同字节时没有可换的东西")
+        XCTAssertNil(substituted, "identical bytes leave nothing to substitute")
     }
 
-    /// 客户端不再重发某个元素时，它的摘要行清掉（owner 2026-12-03）。
+    /// When the client stops resending an element, its digest row is dropped (owner 2026-12-03).
     ///
-    /// 元素摘要是易失过程的摘要：agent 给出结论时常常把中间工具轮从数组里
-    /// 拿掉，那些行再没有渲染会引用。留着不是"多一分保险"，是白占空间——
-    /// 真需要时按内容重算即可，机械摘要字节相同。
+    /// Element digests summarise a volatile process: an agent that concludes often
+    /// drops intermediate tool rounds from the array, and no renderer references those
+    /// rows. Keeping them is not insurance but dead weight — recomputing from content
+    /// is byte-identical anyway.
     func testDigestsOfDroppedElementsArePruned() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -251,7 +253,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             needIndex: 4, from: 0)
         XCTAssertEqual(try db.elementDigests(sessionID: session).count, 2)
 
-        // 突变：两个工具轮消失，只留最终答复。
+        // Mutation: both tool rounds vanish, only the final answer remains.
         let mutated: [JSONValue] = [
             message(role: "system", text: "sys"),
             message(role: "user", text: "问1"),
@@ -264,13 +266,13 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             needIndex: 3, from: 0)
 
         let remaining = try db.elementDigests(sessionID: session)
-        XCTAssertEqual(remaining.count, 1, "被丢弃的工具轮摘要应清掉")
+        XCTAssertEqual(remaining.count, 1, "digests of dropped tool rounds are cleared")
         XCTAssertEqual(
             remaining.values.first, "最终结论",
-            "留下的应当是最后那个答复自己的摘要")
+            "only the final answer's own digest survives")
     }
 
-    /// 探针只落形状：消失的元素数由两轮键集差算出来，正文一个字都不进库。
+    /// The probe records shape only: vanished count is a key-set difference; no body text is stored.
     func testProbeCountsVanishedElementsAndNeverWritesContent() throws {
         let db = try openDatabase()
         defer { db.close() }
@@ -290,7 +292,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             liveKeys: [key(secret), key("中间结论")], known: 2,
             dropped: 0, replaced: 0, window: (2, 3),
             firstUser: "aaaa", previousKeys: nil, reset: false)
-        // 突变：工具轮消失，只剩一条答复。上一轮的两个键没了一个。
+        // Mutation: tool rounds vanish, one answer left. One of last round's two keys is gone.
         PromptShapeProbe.record(
             db: db, session: session,
             messages: [["role": "assistant", "content": "中间结论"]],
@@ -302,22 +304,23 @@ final class ElementDigestSubstitutionTests: XCTestCase {
 
         let mine = try db.promptShapes(sessionID: session)
         XCTAssertEqual(mine.count, 2)
-        XCTAssertFalse(mine[0].itemsJSON.contains(secret), "探针不落内容")
-        XCTAssertNil(mine[0].prevMissing, "第一条请求没有上一轮")
+        XCTAssertFalse(mine[0].itemsJSON.contains(secret), "the probe stores no content")
+        XCTAssertNil(mine[0].prevMissing, "the first request has no previous round")
         XCTAssertEqual(mine[1].prevLive, 2)
-        XCTAssertEqual(mine[1].prevMissing, 1, "消失的元素数 = 上一轮键集减去本轮")
+        XCTAssertEqual(mine[1].prevMissing, 1, "vanished = previous key set minus this one")
         XCTAssertEqual(mine[1].dropped, 1)
         XCTAssertTrue(mine[1].itemsJSON.contains("\"kind\":\"message\""))
         XCTAssertEqual(mine[1].windowStart, 1)
         XCTAssertEqual(mine[1].windowEnd, 2)
     }
 
-    /// 腿进易失表，与折不折无关（owner 2026-12-03）。
+    /// Legs enter the volatile table whether or not they fold (owner 2026-12-03).
     ///
-    /// 这条请求的折叠区间是空的（两个 user 之间没有 assistant/tool），替换
-    /// 一定是 0。但两只腿——一次 tool_call 和它的 tool_result——仍然要进
-    /// `element_digests`，带 call_id 与 name。否则「这条腿带了什么、属于哪次
-    /// 调用、结果正文的 sha 是哪个」在库外就没人答得上来。
+    /// This request's fold interval is empty (no assistant/tool between the two users),
+    /// so replacement is necessarily 0. The two legs — one tool_call and its
+    /// tool_result — still enter `element_digests` with call_id and name; otherwise
+    /// nothing outside the prompt can say which bytes a leg carried, which call it
+    /// belongs to, or the sha of its result.
     func testToolLegsAreRecordedBeforeAnyBoundary() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -351,21 +354,22 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             original: array, messages: array, needIndex: 3)
 
         let legs = try db.elementLegRows(sessionID: session)
-        XCTAssertEqual(legs.count, 2, "两只腿都要进易失表")
+        XCTAssertEqual(legs.count, 2, "both legs enter the volatile table")
         XCTAssertEqual(Set(legs.map(\.kind)), ["tool_call", "tool_result"])
-        XCTAssertEqual(Set(legs.compactMap(\.callID)), ["call_1"], "call 与 result 靠 call_id 对上")
+        XCTAssertEqual(Set(legs.compactMap(\.callID)), ["call_1"], "call and result pair through call_id")
         XCTAssertEqual(
             legs.first { $0.kind == "tool_call" }?.name, "read_file")
         XCTAssertEqual(
             legs.first { $0.kind == "tool_result" }?.bytesIn, "工具结果正文".count)
     }
 
-    /// 当前问句之后的腿：第一次生字节，第二次起换摘要（owner 2026-12-03）。
+    /// Legs behind the current question: raw on the first hop, digest after (owner 2026-12-03).
     ///
-    /// 这是产品里真正的生字节大头。实测一条 codex 请求 185 个元素里 87 条腿
-    /// 占 86% 字符，且全在当前问句之后，折叠区间一条都盖不到。时序判据只有
-    /// 一条：上一请求表里已经有这条摘要才换——模型必须先读到生字节，才知道
-    /// 下一步做什么。换了以后前缀里除新生那几条腿，其余字节与上一请求相同。
+    /// This is where the raw bytes are: in one codex request 87 of 185 elements were
+    /// legs carrying 86% of the characters, all behind the current question, beyond the
+    /// fold interval's reach. One timing criterion: replace only when the previous
+    /// request already stored this digest — the model must read the raw bytes once to
+    /// know what to do next.
     func testLegBehindTheQuestionIsReplacedOnlyOnceItsDigestIsKnown() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -381,35 +385,35 @@ final class ElementDigestSubstitutionTests: XCTestCase {
                 "content": .string(reading),
             ]),
         ]
-        // 第一次：腿在问句之后、表里没有它 → 原字节进数组，摘要只算不换。
+        // First hop: leg behind the question, absent from the table -> raw bytes, digest computed only.
         let first = try server.digestSubstitutedMessages(
             db: db, sessionID: session,
             original: array, messages: array, needIndex: 1)
-        XCTAssertNil(first, "第一次必须发原字节，否则模型永远读不到工具输出")
+        XCTAssertNil(first, "first hop must send raw bytes, or the model never reads the tool output")
         XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
-                       "算过的摘要要落在易失表里")
+                       "the computed digest lands in the volatile table")
 
-        // 第二次：同一只腿又随数组回来，摘要已在表里 → 换。
+        // Second hop: same leg returns, digest now known -> replace.
         let second = try server.digestSubstitutedMessages(
             db: db, sessionID: session,
             original: array, messages: array, needIndex: 1)
         let out = try XCTUnwrap(second)
-        XCTAssertEqual(out.count, array.count, "替换不改数组形状")
-        XCTAssertEqual(out[0], array[0], "问句一个字节都不动")
-        XCTAssertEqual(out[1], array[1], "问句一个字节都不动")
+        XCTAssertEqual(out.count, array.count, "substitution keeps the array shape")
+        XCTAssertEqual(out[0], array[0], "question bytes untouched")
+        XCTAssertEqual(out[1], array[1], "question bytes untouched")
         let replacedText = try XCTUnwrap(out[2].object?["content"]?.string)
         XCTAssertNotEqual(replacedText, reading)
         XCTAssertTrue(replacedText.hasPrefix("[leg "),
-                      "换进去的是摘要，不是原文的另一种截断写法")
+                      "what lands is the digest, not another truncation of the raw text")
         XCTAssertLessThan(replacedText.count, reading.count)
     }
 
-    /// 单问句会话：历史段没有可折的元素，腿照样要换（owner 2026-12-03）。
+    /// Single question: history has nothing foldable, the leg still folds (owner 2026-12-03).
     ///
-    /// 实测 qoder 2026-12-03：一问 + 一长串工具轮，trunkEnd == needIndex，早退
-    /// 把尾部循环整条关掉——32 次请求 replaced 全 0，数组字符从 43k 单调爬到 49k，
-    /// 25 条工具腿全以生字节进 prompt。本例把「历史段不可折」和「本请求无事可
-    /// 做」分开：第一次生字节（永不改写），第二次起换摘要。
+    /// Measured on qoder 2026-12-03: one question plus a long tool chain, trunkEnd ==
+    /// needIndex, and the early return shut the tail loop off — 32 requests replaced 0,
+    /// array chars climbing 43k to 49k, 25 legs entering the prompt raw. This case keeps
+    /// "history not foldable" separate from "nothing to do in this request".
     func testLegInSingleQuestionSessionIsReplacedOnceDigestKnown() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -425,35 +429,38 @@ final class ElementDigestSubstitutionTests: XCTestCase {
                 "content": .string(reading),
             ]),
         ]
-        // 第一次：表里没有这只腿 → 数组一个字节都不改，摘要只算不换。
+        // First hop: leg absent from the table -> not a byte changes, digest computed only.
         let first = try server.digestSubstitutedMessages(
             db: db, sessionID: session, original: array, messages: array, needIndex: 1)
-        XCTAssertEqual(first, array, "第一次必须原样发出")
+        XCTAssertEqual(first, array, "first hop must go out verbatim")
         XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
-                       "腿要在进数组时就登记，否则永远等不到第二次")
+                       "a leg is registered on arrival, or it never sees a second hop")
 
-        // 第二次：同一只腿随数组回来 → 换成摘要。
+        // Second hop: same leg returns -> replaced by its digest.
         let second = try server.digestSubstitutedMessages(
             db: db, sessionID: session, original: array, messages: array, needIndex: 1)
-        let out = try XCTUnwrap(second, "单问句会话里腿的第二次必须换")
-        XCTAssertEqual(out.count, array.count, "替换不改数组形状")
-        XCTAssertEqual(out[0], array[0], "system 不动")
-        XCTAssertEqual(out[1], array[1], "问句一个字节都不动")
+        let out = try XCTUnwrap(second, "in a single-question session the leg folds on its second hop")
+        XCTAssertEqual(out.count, array.count, "substitution keeps the array shape")
+        XCTAssertEqual(out[0], array[0], "system untouched")
+        XCTAssertEqual(out[1], array[1], "question bytes untouched")
         XCTAssertTrue(
             try XCTUnwrap(out[2].object?["content"]?.string).hasPrefix("[leg "),
-            "换进去的是摘要")
+            "the digest is what lands")
     }
 
-    /// 数组里没有历史（压缩/中断后回原窗口的样子）时，摘要也按数组回收。
+    /// With no history in the array (the shape after compaction or reconnect), digests
+    /// are reclaimed from the array too.
     ///
-    /// 这条路径以前一个都不删：元素路径才 prune，而压缩后的请求根本走不到
-    /// 元素路径。owner 2026-12-03：能探测出哪些工具结果真进了数组，其余就是
-    /// 无用行——那是恢复事实，不是丢证据。
+    /// This path used to delete nothing: only the element path pruned, and a compacted
+    /// request never reaches it. Owner 2026-12-03: which tool results really entered the
+    /// array is observable, everything else is dead rows — recovering fact, not losing
+    /// evidence.
     ///
-    /// 回收发生在**下一次带元素的请求**上，不在这次空数组请求上：空数组既可能是
-    /// 压缩后的会话，也可能是一条旁路调用（起标题/建议），两者结构上没有区别。
-    /// 空 keep 集 prune 会整表抹掉，而抹掉的代价是下一轮把腿全量重发、前缀位移；
-    /// 留一行过期摘要的代价只是占地方。所以空数组请求只观察、不动表。
+    /// Reclaim happens on the NEXT request that carries elements, not on the empty one:
+    /// an empty array is either a compacted conversation or a side call (title,
+    /// suggestion), structurally the same. Pruning with an empty keep set wipes the
+    /// table, and the price is resending every leg raw and moving the prefix; a stale
+    /// row only costs space. So the empty request observes and touches nothing.
     func testDigestsOfDroppedElementsArePrunedWithoutAnchorableHistory() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -474,16 +481,16 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             )])
         XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1)
 
-        // 只有当前问句：数组里一条历史都不剩。
+        // Current question only: no history left in the array.
         let collapsed: [JSONValue] = [message(role: "user", text: "问1")]
         _ = try server.digestSubstitutedMessages(
             db: db, sessionID: session,
             original: collapsed, messages: collapsed, needIndex: 0)
         XCTAssertEqual(
             try db.elementDigests(sessionID: session).count, 1,
-            "空数组请求只观察、不动表：它和旁路调用结构相同")
+            "an empty request only observes: it looks the same as a side call")
 
-        // 下一次带元素的请求按自己的数组回收：不在数组里的行这时才删。
+        // The next request with elements reclaims by its own array: rows gone from it are dropped then.
         let resumed: [JSONValue] = [
             message(role: "user", text: "问1"),
             message(role: "assistant", text: "答1"),
@@ -493,13 +500,13 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             original: resumed, messages: resumed, needIndex: 2)
         XCTAssertNil(
             try db.elementDigests(sessionID: session)[toolKey],
-            "数组里没有的元素，摘要行不再留着")
+            "rows for elements absent from the array are dropped")
     }
 
-    /// 首个 user 问句换了，就是另一段对话：易失记录整表作废（owner 2026-12-03）。
+    /// A different first user question is another conversation: the volatile table is void (owner 2026-12-03).
     ///
-    /// 这条不靠窗口 ID，也不靠元素重合度——问句对不上，旧工具结果跟当前
-    /// prompt 就没有关系，留着只是占地方。
+    /// Not keyed on window id or element overlap — if the question does not match, old
+    /// tool results have nothing to do with the current prompt; keeping them wastes space.
     func testNewFirstQuestionVoidsVolatileRows() throws {
         let server = makeServer()
         let db = try openDatabase()
@@ -518,7 +525,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
                 bytesOut: digest.count)])
         XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1)
 
-        // 第一段对话：问句 A。
+        // First conversation: question A.
         let conversationA: [JSONValue] = [
             message(role: "user", text: "问句A"),
             message(role: "assistant", text: "答复A"),
@@ -528,7 +535,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             db: db, sessionID: session,
             original: conversationA, messages: conversationA, needIndex: 2)
 
-        // 同一会话 id，但开头换成了问句 B：另一段对话。
+        // Same session id, head now question B: another conversation.
         let conversationB: [JSONValue] = [
             message(role: "user", text: "问句B"),
             message(role: "assistant", text: "答复B"),
@@ -541,6 +548,47 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         let remaining = try db.elementDigests(sessionID: session)
         XCTAssertFalse(
             remaining.values.contains(digest),
-            "换了一段对话，上一段对话的易失摘要不该留着")
+            "a different conversation must not keep the old volatile digests")
+    }
+    /// Question-less continuation (tool loop): no question anchors a fold
+    /// interval, but the legs still fold. Before the fix the render was skipped,
+    /// so a compacted long loop forwarded the whole array raw
+    /// (52 requests, 0 ELEMENT_PREFIX, 2026-12-04 11:45-12:03).
+    func testQuestionlessContinuationFoldsKnownLegs() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "questionless-\(UUID().uuidString)"
+        let reading = String(repeating: "读数行\n", count: 400)
+        let array: [JSONValue] = [
+            .object(["role": .string("system"), "content": .string("sys")]),
+            .object([
+                "role": .string("user"),
+                "content": .string(
+                    "Another language model started to solve this problem and produced a summary"),
+            ]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_7"),
+                "content": .string(reading),
+            ]),
+        ]
+        // First hop: unseen leg goes out raw; digest is computed and stored only.
+        XCTAssertNil(
+            try server.elementOnlySubstitutedMessages(
+                db: db, sessionID: session, original: array),
+            "first hop must send raw bytes, or the model never reads the tool output")
+        XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
+                       "computed digest must land in the volatile table")
+
+        // Second hop: same leg returns -> replaced, user bytes untouched.
+        let out = try XCTUnwrap(try server.elementOnlySubstitutedMessages(
+            db: db, sessionID: session, original: array))
+        XCTAssertEqual(out.count, array.count, "substitution keeps the array shape")
+        XCTAssertEqual(out[0], array[0], "system bytes untouched")
+        XCTAssertEqual(out[1], array[1], "user bytes untouched")
+        let replaced = try XCTUnwrap(out[2].object?["content"]?.string)
+        XCTAssertNotEqual(replaced, reading)
+        XCTAssertLessThan(replaced.count, reading.count)
     }
 }
