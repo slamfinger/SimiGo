@@ -231,7 +231,9 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             return IRMessage(
                 role: .tool, content: [.text(output)], toolCallID: callID)
         case let type:
-            throw IngressAdapterError.unsupportedInputItem(type)
+            // Keep the slot: index-anchored substitution must not shift because a
+            // shape has no consumer here. The type name rides in `name` for logs.
+            return IRMessage(role: .opaque, content: nil, name: type)
         }
     }
 
