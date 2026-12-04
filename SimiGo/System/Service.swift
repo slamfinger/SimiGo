@@ -691,6 +691,9 @@ public final class Service: ObservableObject {
 
         inferenceNode = InferenceNodeConfiguration.shared
         cloudAPIProfiles = AppConfig.cloudAPIProfiles
+        // A model the provider lists only after startup has no route yet; the
+        // probe reads the current declaration list rather than a startup copy.
+        cloudAPIRoutes.configuredProfiles = { AppConfig.cloudAPIProfiles }
         refreshCloudAPIProvider()
         modelRoots = AppConfig.localModelRoots
         // The protocol layer asks for a load by id and never learns what an

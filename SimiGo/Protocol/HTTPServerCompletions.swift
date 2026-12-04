@@ -88,6 +88,12 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
         guard
             let parsed = parseCompletionParams(
                 json,
@@ -427,6 +433,12 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
         guard
             let parsed = parseCompletionParams(
                 json,

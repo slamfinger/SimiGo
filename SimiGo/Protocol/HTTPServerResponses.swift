@@ -1299,6 +1299,12 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
         guard
             let parsed = parseResponsesParams(
                 json,
@@ -1936,6 +1942,12 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
 
         // A same-wire upstream receives the client's own request and returns its own
         // events. SimiGo writes those bytes through untouched and reads only what the

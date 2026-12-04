@@ -120,6 +120,9 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             },
             passthroughProfileProvider: { modelID in
                 cloudRoutes.passthroughRoute(modelID: modelID)
+            },
+            unknownModelProbe: { modelID in
+                await cloudRoutes.probe(modelID: modelID)
             }
         )
 

@@ -2863,6 +2863,12 @@ extension HTTPServer {
         context: ConnectionContext,
         resolvedIdentity: ResolvedExecutionIdentity? = nil
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
         if await dispatchChatPassthroughIfNeeded(
             json, headers: headers, context: context) {
             return
@@ -3499,6 +3505,12 @@ extension HTTPServer {
         context: ConnectionContext,
         resolvedIdentity: ResolvedExecutionIdentity? = nil
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
         if await dispatchChatPassthroughIfNeeded(
             json, headers: headers, context: context) {
             return

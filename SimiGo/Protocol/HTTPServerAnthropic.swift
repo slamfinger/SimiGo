@@ -13,6 +13,11 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendAnthropicError(
+                "not_found_error", refusal, status: 404, context: context)
+            return
+        }
         guard json["messages"] is [Any] else {
             sendAnthropicError(
                 "invalid_request_error", "messages must be an array",

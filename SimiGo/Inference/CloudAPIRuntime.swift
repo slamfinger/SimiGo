@@ -254,6 +254,18 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
 
     private let state = Mutex(State())
 
+    /// Where to look when a request names a model no route covers. The table
+    /// holds only what each profile listed at startup, so a model the provider
+    /// added since then has no route until it is probed again.
+    var configuredProfiles: @Sendable () -> [CloudAPIProfile] = { [] }
+
+    private let probes = Mutex<[String: Task<Bool, Never>]>([:])
+
+    /// A name nobody listed is remembered briefly: a client retrying a typo must
+    /// not turn every turn into a fresh round of provider probes.
+    private let refused = Mutex<[String: Date]>([:])
+    private let refusalLifetime: TimeInterval = 60
+
     public init() {}
 
     func install(_ provider: CloudAPIGenerationProvider?) {
@@ -294,6 +306,54 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
 
     func contains(modelID: String) -> Bool {
         state.withLock { $0.providers[modelID] != nil }
+    }
+
+    /// Admits a name no configured list carried at startup. Only a provider's own
+    /// `/models` answer turns it into a route: a name nobody lists stays unknown,
+    /// so a typo is refused rather than answered under another model's name.
+    /// Concurrent requests for the same new name share one probe.
+    func probe(modelID: String) async -> Bool {
+        if contains(modelID: modelID) { return true }
+        let recentlyRefused = refused.withLock { table -> Bool in
+            guard let at = table[modelID] else { return false }
+            if Date().timeIntervalSince(at) < refusalLifetime { return true }
+            table[modelID] = nil
+            return false
+        }
+        if recentlyRefused { return false }
+        let task = probes.withLock { table -> Task<Bool, Never> in
+            if let running = table[modelID] { return running }
+            let task = Task { [self] in await probeAndInstall(modelID) }
+            table[modelID] = task
+            return task
+        }
+        let found = await task.value
+        probes.withLock { $0[modelID] = nil }
+        // Remember the miss for a while; after the window the next request probes
+        // again, so a provider that was temporarily unreachable recovers on its own.
+        if !found { refused.withLock { $0[modelID] = Date() } }
+        return found
+    }
+
+    private func probeAndInstall(_ modelID: String) async -> Bool {
+        for profile in configuredProfiles() {
+            guard (try? profile.validate()) != nil,
+                  let apiKey = try? CloudAPIKeychainStore.shared.read(
+                      credentialID: profile.credentialID),
+                  let listed = try? await OpenAICompatibleClient.probeModels(
+                      profile: profile, apiKey: apiKey),
+                  let model = listed.first(where: { $0.id == modelID }),
+                  let provider = try? CloudAPIGenerationProvider(
+                      profile: profile, apiKey: apiKey, model: model.id,
+                      displayName: model.displayName,
+                      contextWindow: model.contextWindow)
+            else { continue }
+            state.withLock { $0.providers[modelID] = provider }
+            RuntimeTraceLogger.shared.trace(
+                "[CLOUD_ROUTE] probed id=\(modelID) provider=\(profile.name)")
+            return true
+        }
+        return false
     }
 
     /// A same-wire upstream: the provider declared a protocol SimiGo can forward

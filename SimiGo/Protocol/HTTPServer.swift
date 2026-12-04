@@ -856,6 +856,10 @@ public final class HTTPServer: @unchecked Sendable {
         /// can forward verbatim. Nil means this backend has no such upstream (a
         /// local engine), so the request keeps the translating path.
         var passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)?
+        /// Asked only for a model id this host has never seen: a configured
+        /// provider may list it. True means a route was installed, so the normal
+        /// dispatch can find it; false means nobody serves that name.
+        var unknownModelProbe: (@Sendable (String) async -> Bool)?
 
         /// Availability is read off the wiring, not declared separately: a nil
         /// handler IS the absence of that authority on this backend.
@@ -904,6 +908,10 @@ public final class HTTPServer: @unchecked Sendable {
     }
     var passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)? {
         backendBox.get().passthroughProfileProvider
+    }
+
+    var unknownModelProbe: (@Sendable (String) async -> Bool)? {
+        backendBox.get().unknownModelProbe
     }
     private var cancelGenerationHandler: CancelGenerationHandler? {
         backendBox.get().cancelGenerationHandler
@@ -1097,6 +1105,7 @@ public final class HTTPServer: @unchecked Sendable {
         requestBudget: RequestBudgetHandler? = nil,
         requestAdmission: RequestAdmissionScheduler? = nil,
         passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)? = nil,
+        unknownModelProbe: (@Sendable (String) async -> Bool)? = nil,
         requestLimits: RequestLimits = .production
     ) {
         self.port = port
@@ -1142,7 +1151,8 @@ public final class HTTPServer: @unchecked Sendable {
                 requestBudget: requestBudget,
                 requestAdmission: admission,
                 kvRepresentationAvailable: kvRepresentationAvailable,
-                passthroughProfileProvider: passthroughProfileProvider))
+                passthroughProfileProvider: passthroughProfileProvider,
+                unknownModelProbe: unknownModelProbe))
     }
 
     /// Best-effort terminal fact for a failed HTTP generation attempt.
@@ -2834,13 +2844,12 @@ public final class HTTPServer: @unchecked Sendable {
 
     /// Missing model preserves the existing default (the primary/local model).
     ///
-    /// A cloud model id is a real route: it must be one this host was configured
-    /// with, and a name that is not in the list is not silently served by the
-    /// local engine. A local name is only a label: the hardware serves exactly one
-    /// engine, so whatever the client writes resolves to the model actually
-    /// loaded. Refusing that label made every client with its own hardcoded name
-    /// unusable, and the refusal surfaced as "Invalid messages payload", which
-    /// pointed the operator at the wrong field.
+    /// A model id is a route, not a label: it is accepted only when this host can
+    /// serve that exact name — a configured wire, a name on disk (the hardware
+    /// serves one engine, so a name on disk IS a local switch), or the id serving
+    /// now. A name none of those cover is not answered under some other model's
+    /// name; `resolveRequestedModel` probes configured providers first, and a name
+    /// nobody lists is refused.
     ///
     /// A `cloud:` prefix is stripped before directory lookup and the strip is logged:
     /// cloud uses the bare model name, so one rename must not reject an entire round.
@@ -2864,14 +2873,46 @@ public final class HTTPServer: @unchecked Sendable {
             }
             return requested
         }
-        // Not a configured cloud route, not a known local id: treat it as a label
-        // for the local engine and pin it to whatever is actually serving.
-        if let serving = ModelArbitration.current.loaded, !serving.isEmpty {
-            RuntimeTraceLogger.shared.trace(
-                "[PROTOCOL] local_label from=\(trimmed) to=\(serving)")
-            return serving
-        }
+        if servableModelID(requested) { return requested }
+        RuntimeTraceLogger.shared.trace("[PROTOCOL] unknown_model name=\(trimmed)")
         return nil
+    }
+
+    /// One criterion for both readers of `model`: the request may name a wire
+    /// this host configured, a name on disk (the hardware serves one engine, so a
+    /// name on disk IS a local switch), the id serving now, or the `local` alias.
+    private func servableModelID(_ id: String) -> Bool {
+        if id == ModelRouteID.localAlias || availableModelIDs.contains(id) {
+            return true
+        }
+        let arbitration = ModelArbitration.current
+        return ModelHubCatalog.plan(for: id) != nil
+            || arbitration.loaded == id
+            || arbitration.loading == id
+    }
+
+    /// A request may name a model this host has never seen: a provider's list can
+    /// change after startup, or the name may belong to a profile whose probe ran
+    /// before that provider was configured. Before parsing, ask every configured
+    /// provider whether it lists the id; only a provider's own list turns an
+    /// unknown name into a route. A name nobody lists is refused — never served
+    /// under the local model's name.
+    func resolveRequestedModel(_ json: [String: Any]) async -> String? {
+        guard json.keys.contains("model") else { return nil }
+        guard let raw = json["model"] as? String else {
+            return "model must be a string"
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "model must be a non-empty string"
+        }
+        let normalized = ModelRouteID.normalize(trimmed)
+        if servableModelID(normalized) { return nil }
+        if let probe = unknownModelProbe, await probe(normalized) {
+            return nil
+        }
+        return "Unknown model \"\(trimmed)\": not a local model, and no "
+            + "configured cloud provider lists it"
     }
 
     /// These fields rely on a local runtime's branch/KV authority. A request
