@@ -1213,6 +1213,10 @@
       "output": "SimiGo/Observability/TraceLogger.swift"
     },
     {
+      "path": "SimiGo/Protocol/AnthropicMessagesStream.swift",
+      "output": "SimiGo/Protocol/AnthropicMessagesStream.swift"
+    },
+    {
       "path": "SimiGo/Protocol/BranchLifecycle.swift",
       "output": "SimiGo/Protocol/BranchLifecycle.swift"
     },
@@ -1231,6 +1235,10 @@
     {
       "path": "SimiGo/Protocol/HTTPServer.swift",
       "output": "SimiGo/Protocol/HTTPServer.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/HTTPServerAnthropic.swift",
+      "output": "SimiGo/Protocol/HTTPServerAnthropic.swift"
     },
     {
       "path": "SimiGo/Protocol/HTTPServerChat.swift",
@@ -1323,6 +1331,10 @@
     {
       "path": "SimiGoTests/AgentExecutionKeyTests.swift",
       "output": "SimiGoTests/AgentExecutionKeyTests.swift"
+    },
+    {
+      "path": "SimiGoTests/AnthropicMessagesTests.swift",
+      "output": "SimiGoTests/AnthropicMessagesTests.swift"
     },
     {
       "path": "SimiGoTests/BinaryDownloaderTests.swift",

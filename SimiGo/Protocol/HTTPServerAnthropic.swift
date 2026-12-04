@@ -32,12 +32,17 @@ extension HTTPServer {
                     status: 400, context: context)
                 return
             }
+            let turn = anthropicHostTurn(json, headers: headers, context: context)
             if (json["stream"] as? Bool) == true {
-                await handleAnthropicPassthroughStreaming(
-                    json, route: route, headers: headers, context: context)
+                await relayStreamingTurn(
+                    json, route: route, dialect: .anthropic, style: .anthropic,
+                    turn: turn, headers: headers, context: context)
             } else {
-                await handleAnthropicPassthroughWholeBody(
-                    json, route: route, headers: headers, context: context)
+                await relayWholeBodyTurn(
+                    json, route: route,
+                    summarize: ResponsesPassthrough.summarizeAnthropicBody,
+                    style: .anthropic,
+                    turn: turn, headers: headers, context: context)
             }
             return
         }
@@ -46,130 +51,6 @@ extension HTTPServer {
     }
 
     // MARK: - Cloud relay
-
-    /// Same-wire relay. The turn is settled from a read-only tap on the upstream's
-    /// events; the client's bytes are never decoded and re-encoded.
-    private func handleAnthropicPassthroughStreaming(
-        _ json: [String: Any],
-        route: PassthroughRoute,
-        headers: [String: String],
-        context: ConnectionContext
-    ) async {
-        let turn = anthropicHostTurn(json, headers: headers, context: context)
-
-        await withHostTurn(
-            json: json, headers: headers,
-            modelID: turn.modelID,
-            agentId: turn.agentId,
-            sessionId: turn.sessionId,
-            logicalBranchId: turn.logicalBranchId,
-            messages: turn.messages,
-            currentInput: turn.messages,
-            tools: turn.tools,
-            toolChoice: turn.toolChoice,
-            toolContinuation: turn.toolContinuation,
-            informationScope: Self.informationScope(
-                agentId: turn.agentId, messages: turn.messages),
-            endpoint: "anthropic", context: context
-        ) { sink in
-            guard sendAnthropicStreamHead(context: context) else {
-                return .failed("stream_head_refused")
-            }
-            guard var request = try? Self.passthroughRequest(
-                json: json, profile: route.profile, apiKey: route.apiKey)
-            else {
-                _ = sink.emit(AnthropicStreamEncoder.errorEvent(
-                    "api_error", "云端凭证不可用"))
-                closeStream(context)
-                return .failed("credential_unavailable")
-            }
-            request.timeoutInterval = 3600
-
-            do {
-                let summary = try await ResponsesPassthrough.relay(
-                    request: request,
-                    dialect: .anthropic,
-                    forward: { chunk in _ = sink.emit(chunk) })
-                sink.settle(
-                    summary.text,
-                    summary.finished && summary.errorMessage == nil
-                        ? .complete : .unconfirmed,
-                    !summary.toolCalls.isEmpty)
-                closeStream(context)
-                return TurnOutcome(
-                    success: summary.finished && summary.errorMessage == nil, reason: nil)
-            } catch {
-                _ = sink.emit(AnthropicStreamEncoder.errorEvent(
-                    "api_error", "上游流中断：\(error)"))
-                closeStream(context)
-                return .failed("passthrough_failed: \(error)")
-            }
-        }
-    }
-
-    /// A non-streaming request is answered with one JSON body; it is forwarded
-    /// unchanged and summarized from the message object it already is.
-    private func handleAnthropicPassthroughWholeBody(
-        _ json: [String: Any],
-        route: PassthroughRoute,
-        headers: [String: String],
-        context: ConnectionContext
-    ) async {
-        let turn = anthropicHostTurn(json, headers: headers, context: context)
-
-        await withHostTurn(
-            json: json, headers: headers,
-            modelID: turn.modelID,
-            agentId: turn.agentId,
-            sessionId: turn.sessionId,
-            logicalBranchId: turn.logicalBranchId,
-            messages: turn.messages,
-            currentInput: turn.messages,
-            tools: turn.tools,
-            toolChoice: turn.toolChoice,
-            toolContinuation: turn.toolContinuation,
-            informationScope: Self.informationScope(
-                agentId: turn.agentId, messages: turn.messages),
-            endpoint: "anthropic", context: context
-        ) { sink in
-            guard var request = try? Self.passthroughRequest(
-                json: json, profile: route.profile, apiKey: route.apiKey)
-            else {
-                sendAnthropicError(
-                    "api_error", "云端凭证不可用", status: 500, context: context)
-                return .failed("credential_unavailable")
-            }
-            request.timeoutInterval = 3600
-
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard status == 200 else {
-                    sendAnthropicError(
-                        "api_error", "上游返回 \(status)", status: status, context: context)
-                    return .failed("upstream_status_\(status)")
-                }
-                let summary = ResponsesPassthrough.summarizeAnthropicBody(data)
-                guard !context.closed else { return .failed("client_gone") }
-                var responseHeaders = corsHeaders()
-                responseHeaders["Content-Type"] = "application/json; charset=utf-8"
-                responseHeaders["X-Request-Id"] = context.requestId
-                guard sendResponse(
-                    status: 200, headers: responseHeaders, body: data,
-                    on: context.connection, context: context, close: true)
-                else { return .failed("head_refused") }
-                sink.settle(
-                    summary.text,
-                    summary.finished ? .complete : .unconfirmed,
-                    !summary.toolCalls.isEmpty)
-                return TurnOutcome(success: summary.finished, reason: nil)
-            } catch {
-                sendAnthropicError(
-                    "api_error", "上游请求失败：\(error)", status: 502, context: context)
-                return .failed("passthrough_failed: \(error)")
-            }
-        }
-    }
 
     // MARK: - Local answer
 
@@ -212,7 +93,7 @@ extension HTTPServer {
     }
 
     private func answerAnthropicStreaming(
-        turn: AnthropicTurn,
+        turn: WireTurn,
         context: ConnectionContext,
         sink: TurnSink
     ) async -> TurnOutcome {
@@ -268,7 +149,7 @@ extension HTTPServer {
     }
 
     private func answerAnthropicWhole(
-        turn: AnthropicTurn,
+        turn: WireTurn,
         context: ConnectionContext,
         sink: TurnSink
     ) async -> TurnOutcome {
@@ -319,20 +200,6 @@ extension HTTPServer {
 
 // MARK: - Request reading
 
-/// What a Messages turn is, once read: identity and the chat-form material the
-/// host half and the local engine need. Nothing here is wire-specific.
-struct AnthropicTurn {
-    let modelID: String
-    let agentId: String?
-    let sessionId: String
-    let logicalBranchId: String
-    let messages: [JSONValue]
-    let tools: [JSONValue]?
-    let toolChoice: ToolChoiceSelection?
-    let toolContinuation: Bool
-    let config: ModelConfig
-}
-
 extension HTTPServer {
     /// Cloud relay admits the client's own body; reading it through IR is a
     /// ledger convenience, so an unreadable shape falls back to an empty history
@@ -341,7 +208,7 @@ extension HTTPServer {
         _ json: [String: Any],
         headers: [String: String],
         context: ConnectionContext
-    ) -> AnthropicTurn {
+    ) -> WireTurn {
         let rawMessages = json["messages"] as? [Any] ?? []
         let ir = IngressNormalization.anthropic(
             system: json["system"].map { JSONValue.any($0) },
@@ -354,7 +221,7 @@ extension HTTPServer {
         } else {
             tools = nil
         }
-        return AnthropicTurn(
+        return WireTurn(
             modelID: requestedModelID(from: json) ?? modelId,
             agentId: identity.agentId,
             sessionId: identity.sessionId,
@@ -374,7 +241,7 @@ extension HTTPServer {
         headers: [String: String],
         requested: String,
         context: ConnectionContext
-    ) -> AnthropicTurn? {
+    ) -> WireTurn? {
         let rawMessages = json["messages"] as? [Any] ?? []
         guard let ir = IngressNormalization.anthropic(
             system: json["system"].map { JSONValue.any($0) },
@@ -410,7 +277,7 @@ extension HTTPServer {
             config.disableThinking = true
         }
         let identity = resolveExecutionIdentity(from: json, headers: headers)
-        return AnthropicTurn(
+        return WireTurn(
             modelID: requested,
             agentId: identity.agentId,
             sessionId: identity.sessionId,

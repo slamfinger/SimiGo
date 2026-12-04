@@ -15,6 +15,7 @@ enum ResponsesPassthrough {
     enum Dialect: Sendable {
         case responses
         case anthropic
+        case chat
     }
 
     struct Summary: Sendable {
@@ -28,6 +29,8 @@ enum ResponsesPassthrough {
         // Anthropic tool_use blocks arrive as an id/name header followed by
         // partial JSON deltas, so they are assembled here until block_stop.
         fileprivate var pendingTools: [Int: (id: String, name: String, json: String)] = [:]
+        // Chat tool calls are also fragmented: id/name first, argument text after.
+        fileprivate var pendingChatTools: [Int: (id: String, name: String, json: String)] = [:]
     }
 
     enum Failure: Error, Equatable {
@@ -69,6 +72,7 @@ enum ResponsesPassthrough {
                 into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
         }
         flushPendingTools(into: &summary, onToolCall: onToolCall)
+        flushPendingChatTools(into: &summary, onToolCall: onToolCall)
         return summary
     }
 
@@ -85,12 +89,21 @@ enum ResponsesPassthrough {
         guard trimmed.hasPrefix("data:") else { return }
         let payload = trimmed.dropFirst("data:".count)
             .trimmingCharacters(in: .whitespaces)
-        guard payload != "[DONE]",
-              let data = payload.data(using: .utf8),
-              let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = event["type"] as? String
+        if payload == "[DONE]" {
+            if dialect == .chat { summary.finished = true }
+            return
+        }
+        guard let data = payload.data(using: .utf8),
+              let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return }
-
+        // Chat events carry no `type` field; their dialect reads `choices` instead.
+        if dialect == .chat {
+            consumeChat(
+                event: event,
+                into: &summary, onTextDelta: onTextDelta, onToolCall: onToolCall)
+            return
+        }
+        guard let type = event["type"] as? String else { return }
         if dialect == .anthropic {
             consumeAnthropic(
                 type: type, event: event,
@@ -123,6 +136,58 @@ enum ResponsesPassthrough {
         default:
             break
         }
+    }
+
+    /// Chat Completions events: a delta carries text, tool calls arrive as
+    /// fragments keyed by `index`, and `finish_reason` (or `[DONE]`) ends it.
+    private static func consumeChat(
+        event: [String: Any],
+        into summary: inout Summary,
+        onTextDelta: @Sendable (String) -> Void,
+        onToolCall: @Sendable (ParsedToolCall) -> Void
+    ) {
+        if let error = event["error"] as? [String: Any] {
+            summary.errorMessage = error["message"] as? String
+            return
+        }
+        guard let choice = (event["choices"] as? [[String: Any]])?.first else { return }
+        if let delta = choice["delta"] as? [String: Any] {
+            if let content = delta["content"] as? String, !content.isEmpty {
+                summary.text += content
+                onTextDelta(content)
+            }
+            for raw in delta["tool_calls"] as? [[String: Any]] ?? [] {
+                guard let index = raw["index"] as? Int else { continue }
+                var pending = summary.pendingChatTools[index] ?? (id: "", name: "", json: "")
+                if let id = raw["id"] as? String { pending.id = id }
+                if let function = raw["function"] as? [String: Any] {
+                    if let name = function["name"] as? String { pending.name = name }
+                    if let arguments = function["arguments"] as? String {
+                        pending.json += arguments
+                    }
+                }
+                summary.pendingChatTools[index] = pending
+            }
+        }
+        if choice["finish_reason"] is String {
+            summary.finished = true
+        }
+    }
+
+    /// Chat fragments end at the finish event, not at a per-call stop event, so
+    /// every pending call is flushed once the stream ends.
+    private static func flushPendingChatTools(
+        into summary: inout Summary,
+        onToolCall: @Sendable (ParsedToolCall) -> Void
+    ) {
+        for index in summary.pendingChatTools.keys.sorted() {
+            guard let pending = summary.pendingChatTools[index], !pending.name.isEmpty
+            else { continue }
+            let call = toolCallFromFragments(id: pending.id, name: pending.name, json: pending.json)
+            summary.toolCalls.append(call)
+            onToolCall(call)
+        }
+        summary.pendingChatTools.removeAll()
     }
 
     /// Anthropic Messages events: text is a delta, a tool call is a header plus
@@ -168,7 +233,7 @@ enum ResponsesPassthrough {
             guard let index = event["index"] as? Int,
                   let pending = summary.pendingTools.removeValue(forKey: index)
             else { return }
-            let call = anthropicToolCall(id: pending.id, name: pending.name, json: pending.json)
+            let call = toolCallFromFragments(id: pending.id, name: pending.name, json: pending.json)
             summary.toolCalls.append(call)
             onToolCall(call)
 
@@ -198,14 +263,14 @@ enum ResponsesPassthrough {
     ) {
         for index in summary.pendingTools.keys.sorted() {
             guard let pending = summary.pendingTools[index] else { continue }
-            let call = anthropicToolCall(id: pending.id, name: pending.name, json: pending.json)
+            let call = toolCallFromFragments(id: pending.id, name: pending.name, json: pending.json)
             summary.toolCalls.append(call)
             onToolCall(call)
         }
         summary.pendingTools.removeAll()
     }
 
-    private static func anthropicToolCall(id: String, name: String, json: String) -> ParsedToolCall {
+    private static func toolCallFromFragments(id: String, name: String, json: String) -> ParsedToolCall {
         let arguments =
             (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
         return ParsedToolCall(
@@ -230,7 +295,7 @@ enum ResponsesPassthrough {
                     else { continue }
                     let json = (try? JSONSerialization.data(
                         withJSONObject: block["input"] ?? [:])) ?? Data("{}".utf8)
-                    summary.toolCalls.append(anthropicToolCall(
+                    summary.toolCalls.append(toolCallFromFragments(
                         id: id, name: name,
                         json: String(decoding: json, as: UTF8.self)))
                 default:
@@ -239,6 +304,28 @@ enum ResponsesPassthrough {
             }
         }
         summary.finished = (message["stop_reason"] as? String) != nil
+        return summary
+    }
+
+    /// Non-streaming chat body: text and tool calls in `choices[0].message`.
+    static func summarizeChatBody(_ data: Data) -> Summary {
+        var summary = Summary()
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let choice = (root["choices"] as? [[String: Any]])?.first
+        else { return summary }
+        if let message = choice["message"] as? [String: Any] {
+            summary.text = message["content"] as? String ?? ""
+            for raw in message["tool_calls"] as? [[String: Any]] ?? [] {
+                guard let id = raw["id"] as? String,
+                      let function = raw["function"] as? [String: Any],
+                      let name = function["name"] as? String
+                else { continue }
+                summary.toolCalls.append(toolCallFromFragments(
+                    id: id, name: name,
+                    json: function["arguments"] as? String ?? "{}"))
+            }
+        }
+        summary.finished = (choice["finish_reason"] as? String) != nil
         return summary
     }
 

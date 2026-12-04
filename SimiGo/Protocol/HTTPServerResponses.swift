@@ -1946,9 +1946,12 @@ extension HTTPServer {
             // Refusing here is the difference between a wrong-body forward and a
             // 400 that names the right endpoint.
             guard route.profile.wire == .responses else {
+                let endpoint: String =
+                    route.profile.wire == .anthropic
+                    ? "/v1/messages" : "/v1/chat/completions"
                 sendError(
                     "Model \"\(requested)\" is served by an "
-                        + "\(route.profile.wire.rawValue) upstream; use /v1/messages",
+                        + "\(route.profile.wire.rawValue) upstream; use \(endpoint)",
                     status: 400,
                     on: context.connection,
                     context: context)
@@ -2658,13 +2661,12 @@ extension HTTPServer {
 
     // MARK: - Responses Parameters
 
-    /// Fields SimiGo actually reads or maps. This is NOT an admission list:
+    /// Fields the *local* path reads or maps. This is NOT an admission list:
     /// anything outside it is traced and ignored (see `parseResponsesParams`),
-    /// never refused. SimiGo forwards to a Chat Completions upstream
-    /// (`CloudAPIRuntime.makeRequest`), so a Responses-only field like `text`
-    /// has nowhere to go — dropping it is correct, dropping it silently is not.
-    /// A hard 400 "Unsupported Responses fields: text" kills a real codex turn,
-    /// so the field is traced instead of refused.
+    /// never refused. A cloud profile on the Responses wire never reaches this
+    /// code — its body is relayed verbatim. On the local path a Responses-only
+    /// field like `text` has nowhere to go, so dropping it is correct and
+    /// dropping it silently is not; a hard 400 kills a real codex turn.
     private static let supportedResponsesFields: Set<String> = [
         "model", "input", "instructions", "previous_response_id",
         "tools", "tool_choice", "parallel_tool_calls", "store", "stream",
@@ -2872,9 +2874,9 @@ extension HTTPServer {
         }
 
         // Guardrail, not gate: unknown fields are reported, then ignored—not a 400.
-        // Outbound is Chat Completions; CloudAPIRuntime.makeRequest rebuilds the body,
-        // so Responses-only `text` has no slot to forward and ignoring it is correct;
-        // it must still be logged; otherwise it is silent parameter loss.
+        // This path renders the local chat form, so a Responses-only field like
+        // `text` has no slot to forward and ignoring it is correct; it must still
+        // be logged, otherwise it is silent parameter loss.
         let extraFields = Self.unsupportedResponsesFields(in: json)
         if !extraFields.isEmpty {
             RuntimeTraceLogger.shared.trace(

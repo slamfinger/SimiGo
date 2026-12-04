@@ -2785,12 +2785,88 @@ extension HTTPServer {
 
     // MARK: - Chat Completions / Streaming
 
+    /// A chat-wire cloud model is relayed, not translated: the client's own body
+    /// goes upstream and the provider's own events come back. Returns true when
+    /// the request was a cloud route (relayed or refused); false means the local
+    /// engine still owns the turn.
+    func dispatchChatPassthroughIfNeeded(
+        _ json: [String: Any],
+        headers: [String: String],
+        context: ConnectionContext
+    ) async -> Bool {
+        let requested = requestedModelID(from: json) ?? modelId
+        guard let route = passthroughProfileProvider?(requested) else { return false }
+        // The body speaks Chat Completions; a provider on another wire cannot
+        // read it. Refusing names the endpoint that can.
+        guard route.profile.wire == .chat else {
+            sendError(
+                "Model \"\(requested)\" is served by a "
+                    + "\(route.profile.wire.rawValue) upstream; "
+                    + "use /v1/responses or /v1/messages",
+                status: 400, on: context.connection, context: context)
+            return true
+        }
+        guard !requestUsesLocalSnapshotFeatures(
+            json, requestedModelID: requested) else {
+            sendError(
+                "Cloud API models cannot use local ES/KV continuation fields",
+                status: 400, on: context.connection, context: context)
+            return true
+        }
+        guard let turn = chatWireTurn(json, headers: headers) else {
+            sendError(
+                Self.chatPayloadError(in: json, providerRoute: true),
+                status: 400, on: context.connection, context: context)
+            return true
+        }
+        if (json["stream"] as? Bool) == true {
+            await relayStreamingTurn(
+                json, route: route, dialect: .chat, style: .chat,
+                turn: turn, headers: headers, context: context)
+        } else {
+            await relayWholeBodyTurn(
+                json, route: route,
+                summarize: ResponsesPassthrough.summarizeChatBody,
+                style: .chat,
+                turn: turn, headers: headers, context: context)
+        }
+        return true
+    }
+
+    private func chatWireTurn(
+        _ json: [String: Any],
+        headers: [String: String]
+    ) -> WireTurn? {
+        guard let rawMessages = json["messages"] as? [Any], !rawMessages.isEmpty
+        else { return nil }
+        let messages = rawMessages.map { JSONValue.any($0) }
+        let tools = (json["tools"] as? [Any])?.map { JSONValue.any($0) }
+        let ir = IngressNormalization.chat(messages: messages, tools: tools)
+        let identity = resolveExecutionIdentity(from: json, headers: headers)
+        var config = extractConfig(from: json)
+        config.toolChoice = ToolChoiceSelection.parse(json["tool_choice"])
+        return WireTurn(
+            modelID: requestedModelID(from: json) ?? modelId,
+            agentId: identity.agentId,
+            sessionId: identity.sessionId,
+            logicalBranchId: identity.logicalBranchId,
+            messages: messages,
+            tools: tools,
+            toolChoice: config.toolChoice,
+            toolContinuation: ir?.conversation.continuesToolExchange ?? false,
+            config: config)
+    }
+
     func handleStreaming(
         _ json: [String: Any],
         headers: [String: String],
         context: ConnectionContext,
         resolvedIdentity: ResolvedExecutionIdentity? = nil
     ) async {
+        if await dispatchChatPassthroughIfNeeded(
+            json, headers: headers, context: context) {
+            return
+        }
         guard
             let parsed = parseChatParams(
                 json,
@@ -3423,6 +3499,10 @@ extension HTTPServer {
         context: ConnectionContext,
         resolvedIdentity: ResolvedExecutionIdentity? = nil
     ) async {
+        if await dispatchChatPassthroughIfNeeded(
+            json, headers: headers, context: context) {
+            return
+        }
         guard
             let parsed = parseChatParams(
                 json,
