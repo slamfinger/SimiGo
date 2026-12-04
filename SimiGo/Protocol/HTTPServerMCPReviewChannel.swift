@@ -262,6 +262,39 @@ extension HTTPServer {
         let timedOut: Bool
     }
 
+    /// A bundle launched from Finder inherits launchd's PATH, which holds none of the
+    /// directories a user-installed CLI lands in — so `env codex` exited 127 even
+    /// though `~/.local/bin/codex` existed. Widening the child's search path is
+    /// lookup, not a gate: nothing is allowed or refused by it.
+    static func delegateSearchPath(
+        current: String, home: String = NSHomeDirectory()
+    ) -> String {
+        let extra = [
+            "\(home)/.local/bin",
+            "\(home)/.codex/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ]
+        let present = current.split(separator: ":").map(String.init)
+        return (present + extra.filter { !present.contains($0) }).joined(separator: ":")
+    }
+
+    /// The delegate's environment: the app's own, with the two variables a CLI needs
+    /// to exist and to find its own configuration.
+    static func delegateEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var environment = base
+        if environment["HOME"]?.isEmpty ?? true {
+            environment["HOME"] = NSHomeDirectory()
+        }
+        // The child's HOME decides where its own binaries live, so read it back.
+        environment["PATH"] = delegateSearchPath(
+            current: base["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+            home: environment["HOME"] ?? NSHomeDirectory())
+        return environment
+    }
+
     private static func runReviewCodex(
         prompt: String, cwd: URL, sandbox: String?,
         resume: String?, timeout: Int
@@ -285,6 +318,7 @@ extension HTTPServer {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = arguments
+        process.environment = delegateEnvironment()
         process.currentDirectoryURL = cwd
         let stdin = Pipe()
         process.standardInput = stdin

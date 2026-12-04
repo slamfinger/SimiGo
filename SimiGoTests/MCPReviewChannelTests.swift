@@ -37,6 +37,28 @@ final class MCPReviewChannelTests: XCTestCase {
         }
     }
 
+    /// A GUI-launched app has launchd's PATH; the delegate runs `env codex`, so the
+    /// child needs the user-level install directories appended — once each.
+    func testDelegateSearchPathAddsUserInstallDirectories() {
+        let path = HTTPServer.delegateSearchPath(
+            current: "/usr/bin:/bin", home: "/home/someone")
+        XCTAssertTrue(path.hasPrefix("/usr/bin:/bin:"), path)
+        for dir in ["/home/someone/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] {
+            XCTAssertTrue(path.split(separator: ":").contains(Substring(dir)), path)
+        }
+        let twice = HTTPServer.delegateSearchPath(current: path, home: "/home/someone")
+        XCTAssertEqual(twice, path, "同一个目录不能追加两遍")
+    }
+
+    func testDelegateEnvironmentKeepsHomeAndPath() {
+        let environment = HTTPServer.delegateEnvironment(
+            base: ["PATH": "/usr/bin", "HOME": "/home/someone", "OTHER": "kept"])
+        XCTAssertEqual(environment["OTHER"], "kept")
+        XCTAssertEqual(environment["HOME"], "/home/someone")
+        let parts = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        XCTAssertTrue(parts.contains("/home/someone/.local/bin"), environment["PATH"] ?? "")
+    }
+
     func testReadInsideRegisteredRoot() throws {
         let result = try HTTPServer.runMCPTool(
             name: "simigo_file_read",

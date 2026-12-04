@@ -292,6 +292,25 @@ extension HTTPServer {
         return false
     }
 
+    /// True when the assistant text is one of the tool calls' arguments, so it answers
+    /// nothing on its own. Compared as JSON, not bytes: the same object can be rendered
+    /// with different whitespace or key order.
+    static func echoesToolCall(_ text: String, _ arguments: [String]) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let field = trimmed.data(using: .utf8),
+              let echoed = try? JSONDecoder().decode(JSONValue.self, from: field)
+        else { return false }
+        for raw in arguments {
+            let call = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if call == trimmed { return true }
+            guard !call.isEmpty, let data = call.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(JSONValue.self, from: data)
+            else { continue }
+            if decoded == echoed { return true }
+        }
+        return false
+    }
+
     static func embeddedPrimaryQuestion(_ text: String) -> String? {
         let lines = text.components(separatedBy: .newlines)
         var question: [String] = []
@@ -1271,10 +1290,19 @@ extension HTTPServer {
             }
         }
         let legKeys = Set(legs.map(\.key))
-        let dropped = (try? db.pruneElementDigests(
-            sessionID: sessionID,
-            keeping: (observation?.firstUserChanged ?? false)
-                ? [] : liveKeys.union(legKeys))) ?? 0
+        // The digest table follows the client's array, so this request may only
+        // drop what the array itself says is gone. With no element at all (a side
+        // call: system + prompt) the keep set is empty, and pruning with an empty
+        // keep set wipes the session — the next real turn then resends every leg
+        // raw and moves the KV prefix. Nothing was observed, so nothing is dropped.
+        let observedKeys = liveKeys.union(legKeys)
+        var dropped = 0
+        if !observedKeys.isEmpty {
+            let keep: Set<String> = (observation?.firstUserChanged ?? false)
+                ? [] : observedKeys
+            dropped = (try? db.pruneElementDigests(
+                sessionID: sessionID, keeping: keep)) ?? 0
+        }
         let roleCounts = Self.roleCounts(in: original)
         let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
         var knownCount = 0
@@ -2075,10 +2103,17 @@ extension HTTPServer {
         _ turn: InformationTurn,
         assistantText: String,
         completion: GenerationCompletion,
-        producedToolCalls: Bool = false
+        producedToolCalls: Bool = false,
+        toolCallArguments: [String] = []
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        // A leg's text can be its own tool-argument JSON. qoder's first leg on
+        // 0e124ca9 wrote {"title":"更新 SimiGo 代码图谱"} as content plus a tool
+        // call, and that JSON was booked as a turn, a digest and a settlement
+        // summary. Text that only restates the call IS the call, not an answer.
+        let echoesCall = producedToolCalls
+            && Self.echoesToolCall(text, toolCallArguments)
+        guard !text.isEmpty || echoesCall else {
             // A leg that only asked for a tool answers the SAME question with a
             // tool request; the round's answer arrives in a later leg. It is not
             // a round: commit its rows so the pending turn does not terminalize
@@ -2089,7 +2124,8 @@ extension HTTPServer {
             do {
                 _ = try turn.db.commitChatTurn(
                     sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: "", model: turn.modelID, createdAt: Date(),
+                    assistantText: echoesCall ? text : "", model: turn.modelID,
+                    createdAt: Date(),
                     eligibility: turn.eligibility, requestID: turn.requestID)
             } catch {
                 RuntimeTraceLogger.shared.trace(
@@ -2099,6 +2135,7 @@ extension HTTPServer {
             }
             RuntimeTraceLogger.shared.trace(
                 "[SETTLE_SKIP] wire=chat reason=tool_leg "
+                    + "echo=\(echoesCall ? 1 : 0) "
                     + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                     + "settlement_written=0 turn_index=0")
             return nil
@@ -3626,7 +3663,8 @@ extension HTTPServer {
                     turn,
                     assistantText: content,
                     completion: result.completion,
-                    producedToolCalls: !calls.isEmpty)
+                    producedToolCalls: !calls.isEmpty,
+                    toolCallArguments: calls.map(\.argumentsJSON))
             }
             if calls.isEmpty {
                 message = [

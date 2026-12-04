@@ -32,8 +32,20 @@ enum VolatileElementSessions {
     static func note(
         session: String, firstUserSHA: String, liveKeys: Set<String>
     ) -> Observation {
-        lock.withLock { state -> Observation in
+        // A request with no assistant/tool element observes nothing about the
+        // conversation, and side calls (titles, suggestions) arrive exactly like
+        // that. Recording one would overwrite the conversation's fingerprint and
+        // keys with an empty pair, so the next real turn reads "first user
+        // changed" and drops the whole digest table. Skip the write.
+        let observed = !liveKeys.isEmpty
+        return lock.withLock { state -> Observation in
             let previous = state[session]
+            guard observed else {
+                return Observation(
+                    firstUserChanged: false,
+                    previousKeys: previous?.liveKeys,
+                    previousFirstUserSHA: previous?.firstUserSHA)
+            }
             state[session] = State(
                 firstUserSHA: firstUserSHA, liveKeys: liveKeys)
             order.withLock { order in
