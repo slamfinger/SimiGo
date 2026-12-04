@@ -373,4 +373,86 @@ final class IngressIRTests: XCTestCase {
         XCTAssertTrue(line.contains("\"ok\":false"), line)
         XCTAssertTrue(line.contains("\"face\":\"responses\""), line)
     }
+
+    // MARK: - Responses wire parity
+
+    /// A freeform tool leg is folded exactly as the wire parser folds it: the call
+    /// becomes a function call whose arguments are `{"input": …}`, and its output
+    /// becomes a tool message.
+    func testResponsesAdapterFoldsFreeformToolLeg() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([
+                .object([
+                    "type": .string("custom_tool_call"),
+                    "call_id": .string("c1"),
+                    "name": .string("apply_patch"),
+                    "input": .string("*** Begin Patch"),
+                ]),
+                .object([
+                    "type": .string("custom_tool_call_output"),
+                    "call_id": .string("c1"),
+                    "output": .string("Done"),
+                ]),
+            ]))
+
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[0].role, .assistant)
+        XCTAssertEqual(conversation.messages[0].toolCalls?.first?.name, "apply_patch")
+        XCTAssertEqual(
+            conversation.messages[0].toolCalls?.first?.argumentsJSON,
+            "{\"input\":\"*** Begin Patch\"}")
+        XCTAssertEqual(conversation.messages[1].role, .tool)
+        XCTAssertEqual(conversation.messages[1].content, [.text("Done")])
+        XCTAssertEqual(conversation.messages[1].toolCallID, "c1")
+    }
+
+    /// The Responses wire has always read a message without `role` as user input.
+    func testResponsesMessageWithoutRoleIsUser() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([.object(["content": .string("hello")])]))
+        XCTAssertEqual(conversation.messages.first?.role, .user)
+        XCTAssertEqual(conversation.messages.first?.content, [.text("hello")])
+    }
+
+    /// A repeated call id is a malformed request on the wire, not a second element.
+    func testResponsesAdapterRejectsDuplicateCall() {
+        let item = JSONValue.object([
+            "type": .string("function_call"),
+            "call_id": .string("call_a"),
+            "name": .string("read_file"),
+            "arguments": .string("{}"),
+        ])
+        XCTAssertThrowsError(
+            try ResponsesIngressAdapter().adapt(input: .array([item, item])))
+    }
+
+    /// The rendered wire form is the chat-form array the parser used to build by
+    /// hand: string content, empty content for tool-call turns, tool id preserved.
+    func testResponsesRenderMatchesWireShape() throws {
+        let conversation = try Self.responsesConversation()
+        let rendered = conversation.renderResponsesChatMessages()
+
+        XCTAssertEqual(rendered, [
+            .object(["role": .string("system"), "content": .string("你是仓库助理。")]),
+            .object(["role": .string("user"), "content": .string("读 build 目录")]),
+            .object([
+                "role": .string("assistant"),
+                "content": .string(""),
+                "tool_calls": .array([.object([
+                    "id": .string("call_a"),
+                    "type": .string("function"),
+                    "function": .object([
+                        "name": .string("read_file"),
+                        "arguments": .string("{\"path\":\"build\"}"),
+                    ]),
+                ])]),
+            ]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_a"),
+                "content": .string("3 files"),
+            ]),
+            .object(["role": .string("user"), "content": .string("总结一下")]),
+        ])
+    }
 }

@@ -56,6 +56,62 @@ private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
     return flag
 }
 
+/// The raw text of a custom tool's `input`. A string is itself; anything else is
+/// its JSON text, which is what the wire parser already sends upstream.
+private func inputText(_ value: JSONValue?) -> String {
+    guard let value else { return "" }
+    if case .string(let text) = value { return text }
+    return ChatCompletionsIngressAdapter.canonicalJSON(value) ?? ""
+}
+
+private func isJSONObject(_ text: String) -> Bool {
+    (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any]
+}
+
+/// Text surface of a Responses content value: a string, one text part, or a list
+/// of text parts joined. Nil when the value carries a non-text part.
+private func responsesContentText(_ value: JSONValue) -> String? {
+    switch value {
+    case .null:
+        return ""
+    case .string(let text):
+        return text
+    case .object(let object):
+        if let type = object["type"]?.string,
+           type != "input_text", type != "output_text", type != "text" {
+            return nil
+        }
+        return object["text"]?.string
+    case .array(let parts):
+        var text: [String] = []
+        for part in parts {
+            guard let piece = responsesContentText(part) else { return nil }
+            text.append(piece)
+        }
+        return text.joined()
+    case .bool, .number:
+        return nil
+    }
+}
+
+/// A tool output as text: its text surface when it has one, otherwise its JSON
+/// text. The upstream receives text either way, so the ledger must see the same.
+private func responsesOutputText(_ value: JSONValue?) -> String {
+    guard let value else { return "" }
+    if case .string(let text) = value { return text }
+    if let text = responsesContentText(value), !text.isEmpty { return text }
+    switch value {
+    case .null:
+        return ""
+    case .bool(let flag):
+        return flag ? "true" : "false"
+    case .number(let number):
+        return number == number.rounded() ? String(Int(number)) : String(number)
+    case .object, .array, .string:
+        return ChatCompletionsIngressAdapter.canonicalJSON(value) ?? ""
+    }
+}
+
 /// OpenAI Chat Completions ingress → IR; qoder, zcode, and owner scripts use this line.
 nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
     public init() {}
@@ -180,11 +236,18 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         if let instructions, !instructions.isEmpty {
             messages.append(IRMessage(role: .system, content: [.text(instructions)]))
         }
+        var seenCallInputs = Set<String>()
+        var seenCallOutputs = Set<String>()
         switch input {
         case .string(let text):
             messages.append(IRMessage(role: .user, content: [.text(text)]))
         case .array(let items):
-            messages += try items.map { try adaptItem($0) }
+            for item in items {
+                if let message = try adaptItem(
+                    item, seenCallInputs: &seenCallInputs, seenCallOutputs: &seenCallOutputs) {
+                    messages.append(message)
+                }
+            }
         case .null:
             throw IngressAdapterError.missingField("input")
         case .object, .bool, .number:
@@ -194,47 +257,131 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         return IRConversation(messages: messages, tools: specs)
     }
 
-    private func adaptItem(_ value: JSONValue) throws -> IRMessage {
+    /// Nil means "already seen": a repeated call/output carries no second element,
+    /// and the wire parser has always folded it away. Deciding here keeps the rule
+    /// in one place.
+    private func adaptItem(
+        _ value: JSONValue,
+        seenCallInputs: inout Set<String>,
+        seenCallOutputs: inout Set<String>
+    ) throws -> IRMessage? {
         guard let object = value.object else {
             throw IngressAdapterError.malformedMessage("input item is not an object")
         }
         switch object["type"]?.string ?? "message" {
         case "message":
-            guard let roleRaw = object["role"]?.string else {
-                throw IngressAdapterError.missingField("input item role")
-            }
+            // A message item without a role is a user message, which is how the
+            // Responses wire has always read it.
+            let roleRaw = object["role"]?.string ?? "user"
             guard let role = IRRole(rawValue: roleRaw) else {
                 throw IngressAdapterError.unsupportedRole(roleRaw)
             }
-            return IRMessage(role: role, content: try adaptContent(object["content"]))
+            return IRMessage(
+                role: role,
+                content: try adaptContent(object["content"]),
+                toolCalls: adaptMessageToolCalls(object))
         case "function_call":
-            guard let callID = object["call_id"]?.string else {
+            guard let callID = object["call_id"]?.string,
+                  !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
                 throw IngressAdapterError.missingField("function_call.call_id")
             }
-            guard let name = object["name"]?.string else {
+            guard let name = object["name"]?.string,
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
                 throw IngressAdapterError.missingField("function_call.name")
             }
             guard let arguments = object["arguments"]?.string else {
                 throw IngressAdapterError.missingField("function_call.arguments")
             }
+            guard isJSONObject(arguments) else {
+                throw IngressAdapterError.malformedMessage(
+                    "function_call.arguments is not a JSON object")
+            }
+            guard seenCallInputs.insert(callID).inserted else {
+                throw IngressAdapterError.malformedMessage(
+                    "duplicate function_call for \(callID)")
+            }
             return IRMessage(
                 role: .assistant,
                 content: nil,
                 toolCalls: [IRToolCall(callID: callID, name: name, argumentsJSON: arguments)])
-        case "function_call_output":
-            guard let callID = object["call_id"]?.string else {
-                throw IngressAdapterError.missingField("function_call_output.call_id")
+        case "custom_tool_call":
+            // A free-form tool leg: same shape as function_call, with `input` in
+            // place of `arguments`. The wire folds it into a function call, and
+            // so does this layer; a non-object body is carried as {"input": …}.
+            guard let callID = object["call_id"]?.string,
+                  !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw IngressAdapterError.missingField("custom_tool_call.call_id")
             }
-            guard let output = object["output"]?.string else {
-                throw IngressAdapterError.missingField("function_call_output.output")
+            guard let name = object["name"]?.string,
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw IngressAdapterError.missingField("custom_tool_call.name")
             }
+            let raw = inputText(object["input"])
+            let arguments = isJSONObject(raw)
+                ? raw : (ChatCompletionsIngressAdapter.canonicalJSON(
+                    .object(["input": .string(raw)])) ?? "{\"input\":\"\"}")
+            guard seenCallInputs.insert(callID).inserted else { return nil }
             return IRMessage(
-                role: .tool, content: [.text(output)], toolCallID: callID)
+                role: .assistant,
+                content: nil,
+                toolCalls: [IRToolCall(callID: callID, name: name, argumentsJSON: arguments)])
+        case "custom_tool_call_output":
+            return try adaptOutput(object, kind: "custom_tool_call_output",
+                                   seenCallOutputs: &seenCallOutputs)
+        case "function_call_output":
+            return try adaptOutput(object, kind: "function_call_output",
+                                   seenCallOutputs: &seenCallOutputs)
         case let type:
             // Keep the slot: index-anchored substitution must not shift because a
             // shape has no consumer here. The type name rides in `name` for logs.
             return IRMessage(role: .opaque, content: nil, name: type)
         }
+    }
+
+    private func adaptOutput(
+        _ object: [String: JSONValue], kind: String, seenCallOutputs: inout Set<String>
+    ) throws -> IRMessage {
+        guard let callID = object["call_id"]?.string,
+              !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw IngressAdapterError.missingField("\(kind).call_id")
+        }
+        guard object.keys.contains("output") else {
+            throw IngressAdapterError.missingField("\(kind).output")
+        }
+        guard seenCallOutputs.insert(callID).inserted else {
+            throw IngressAdapterError.malformedMessage("duplicate \(kind) for \(callID)")
+        }
+        return IRMessage(
+            role: .tool,
+            content: [.text(responsesOutputText(object["output"]))],
+            toolCallID: callID)
+    }
+
+    /// `tool_calls` / `calls` on a message item are the client's own declarations;
+    /// only well-formed entries enter IR, and malformed ones are left to the wire.
+    private func adaptMessageToolCalls(_ object: [String: JSONValue]) -> [IRToolCall]? {
+        let raw = arrayValue(object["tool_calls"]) ?? arrayValue(object["calls"])
+        guard let raw else { return nil }
+        let calls: [IRToolCall] = raw.compactMap { entry in
+            guard let call = entry.object,
+                  let callID = call["id"]?.string,
+                  let function = call["function"]?.object,
+                  let name = function["name"]?.string,
+                  let arguments = function["arguments"]?.string
+            else { return nil }
+            return IRToolCall(callID: callID, name: name, argumentsJSON: arguments)
+        }
+        return calls.isEmpty ? nil : calls
+    }
+
+    private func arrayValue(_ value: JSONValue?) -> [JSONValue]? {
+        guard case .array(let items)? = value else { return nil }
+        return items
     }
 
     private func adaptContent(_ value: JSONValue?) throws -> [IRContentPart]? {
@@ -243,23 +390,38 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             return nil
         case .some(.string(let text)):
             return [.text(text)]
+        case .some(.object(let object)):
+            guard let text = textPart(object) else {
+                throw IngressAdapterError.malformedMessage("content part is not text")
+            }
+            return [.text(text)]
         case .some(.array(let parts)):
             return try parts.map { part in
-                guard let object = part.object, let type = object["type"]?.string else {
+                guard let object = part.object else {
                     throw IngressAdapterError.malformedMessage("content part is not an object")
                 }
-                // Text parts in Responses take three forms: input_text, output_text, text.
-                guard type == "input_text" || type == "output_text" || type == "text" else {
-                    throw IngressAdapterError.unsupportedContentPart(type)
-                }
-                guard let text = object["text"]?.string else {
-                    throw IngressAdapterError.missingField("content part text")
+                guard let text = textPart(object) else {
+                    if let type = object["type"]?.string {
+                        throw IngressAdapterError.unsupportedContentPart(type)
+                    }
+                    throw IngressAdapterError.malformedMessage("content part has no text")
                 }
                 return .text(text)
             }
         case .some:
             throw IngressAdapterError.malformedMessage("content is neither string nor array")
         }
+    }
+
+    /// Text parts in Responses take three type names, and a part with no type is
+    /// read as text. Nil means this part is not a text part.
+    private func textPart(_ object: [String: JSONValue]) -> String? {
+        if object.keys.contains("type") {
+            guard let type = object["type"]?.string,
+                  type == "input_text" || type == "output_text" || type == "text"
+            else { return nil }
+        }
+        return object["text"]?.string
     }
 
     private func adaptToolList(_ value: [JSONValue]) throws -> [IRToolSpec] {
@@ -270,15 +432,18 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             let type = object["type"]?.string ?? "function"
             switch type {
             case "function":
-                guard let name = object["name"]?.string else {
+                // The Responses wire accepts both the flattened declaration and the
+                // chat-style nested `function` object; read whichever is present.
+                let function = object["function"]?.object ?? object
+                guard let name = function["name"]?.string else {
                     throw IngressAdapterError.missingField("tools.name")
                 }
                 return IRToolSpec(
                     name: name,
-                    description: object["description"]?.string,
+                    description: function["description"]?.string,
                     parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
-                        object["parameters"]),
-                    strict: try strictFlag(object["strict"], field: "tools.strict"))
+                        function["parameters"]),
+                    strict: try strictFlag(function["strict"], field: "tools.strict"))
             case "custom":
                 // codex apply_patch is a custom tool: name/description plus a
                 // format grammar, no JSON schema. Recorded as-is: the format's

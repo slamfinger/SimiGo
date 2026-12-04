@@ -133,6 +133,44 @@ extension IRConversation {
         }
     }
 
+    /// Responses wire: the chat-form message array the Responses parser used to build
+    /// by hand. Opaque slots hold positions only, so they do not render; everything
+    /// else renders with a string content, which is the shape the upstream and the
+    /// stored envelope already expect.
+    public func renderResponsesChatMessages() -> [JSONValue] {
+        messages.compactMap { message in
+            guard message.role != .opaque else { return nil }
+            var object: [String: JSONValue] = ["role": .string(message.role.rawValue)]
+            if let calls = message.toolCalls, !calls.isEmpty {
+                // An assistant turn that only calls tools has no text surface; the
+                // wire has always sent an empty string rather than null.
+                object["content"] = .string("")
+                object["tool_calls"] = .array(calls.map { call in
+                    .object([
+                        "id": .string(call.callID),
+                        "type": .string("function"),
+                        "function": .object([
+                            "name": .string(call.name),
+                            "arguments": .string(call.argumentsJSON),
+                        ]),
+                    ])
+                })
+            } else {
+                object["content"] = .string(Self.joinedText(message.content))
+            }
+            if let callID = message.toolCallID { object["tool_call_id"] = .string(callID) }
+            if let name = message.name { object["name"] = .string(name) }
+            return .object(object)
+        }
+    }
+
+    private static func joinedText(_ parts: [IRContentPart]?) -> String {
+        guard let parts else { return "" }
+        return parts.reduce(into: "") { text, part in
+            if case .text(let value) = part { text += value }
+        }
+    }
+
     /// chat-form tool-table rendering, mirroring the above with the nested function shape.
     public func renderChatTools() -> [JSONValue] {
         tools.map { spec in

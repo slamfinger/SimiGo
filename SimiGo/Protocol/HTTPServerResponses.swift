@@ -2876,182 +2876,22 @@ extension HTTPServer {
         let rawInput =
             json["input"]
 
-        // Responses IR convergence: one form, three surfaces; fail-open accounting.
-        IngressIRTrace.emit("responses", Result {
-            try ResponsesIngressAdapter().adapt(
+        // IR is the parse of record for the Responses surface: the wire form is
+        // produced from it, so there is one reading of a request, not two.
+        let conversation: IRConversation
+        do {
+            conversation = try ResponsesIngressAdapter().adapt(
                 input: rawInput.map { JSONValue.any($0) } ?? .null,
                 instructions: json["instructions"] as? String,
                 tools: (json["tools"] as? [Any]).map { $0.map { JSONValue.any($0) } })
-        })
-
-        var messages: [[String: Any]] = []
-
-        if let instructions =
-            json["instructions"] as? String,
-           !instructions.isEmpty {
-
-            messages.append([
-                "role": "system",
-                "content": instructions
-            ])
-        }
-
-        if let inputText =
-            rawInput as? String {
-
-            messages.append([
-                "role": "user",
-                "content": inputText
-            ])
-
-        } else if let inputItems =
-                    rawInput as? [[String: Any]] {
-
-            var seenCallInputs =
-                Set<String>()
-
-            var seenCallOutputs =
-                Set<String>()
-
-            for sourceItem in inputItems {
-                var item = sourceItem
-
-                var type: String?
-                if item.keys.contains("type") {
-                    guard let value = item["type"] as? String else {
-                        return nil
-                    }
-                    type = value
-                } else {
-                    type = nil
-                }
-
-                // `reasoning` items are the provider's own opaque trace; SimiGo
-                // rebuilds the upstream array from messages, so they carry
-                // nothing it can send, and refusing them rejects every turn that
-                // includes one. `custom_tool_call(_output)` is a free-form tool
-                // leg — same shape as function_call, with `input` in place of
-                // `arguments` — and folds into the same message.
-                if type == "reasoning" { continue }
-                if type == "custom_tool_call" {
-                    let raw = item["input"] as? String
-                        ?? (item["input"]).map {
-                            String(data: (try? JSONSerialization.data(
-                                withJSONObject: $0)) ?? Data(), encoding: .utf8) ?? ""
-                        } ?? ""
-                    let isObject = (raw.data(using: .utf8)).flatMap {
-                        (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any]
-                    } != nil
-                    item["arguments"] = isObject
-                        ? raw
-                        : (String(data: (try? JSONSerialization.data(
-                            withJSONObject: ["input": raw])) ?? Data(),
-                            encoding: .utf8) ?? "{}")
-                    item["type"] = "function_call"
-                    type = "function_call"
-                }
-                if type == "custom_tool_call_output" {
-                    item["type"] = "function_call_output"
-                    type = "function_call_output"
-                }
-
-                if type == "function_call_output" {
-                    guard let callId = item["call_id"] as? String,
-                          !callId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          item.keys.contains("output"),
-                          !seenCallOutputs.contains(callId) else {
-                        return nil
-                    }
-
-                    seenCallOutputs.insert(callId)
-                    messages.append([
-                        "role": "tool",
-                        "tool_call_id": callId,
-                        "content": Self.stringifyResponsesOutput(item["output"])
-                    ])
-                    continue
-                }
-
-                if type == "function_call" {
-                    guard let callId = item["call_id"] as? String,
-                          !callId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          let name = item["name"] as? String,
-                          !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          let arguments = item["arguments"] as? String,
-                          let argumentsData = arguments.data(using: .utf8),
-                          let argumentsObject = (try? JSONSerialization.jsonObject(
-                              with: argumentsData)) as? [String: Any],
-                          !seenCallInputs.contains(callId) else {
-                        return nil
-                    }
-                    // Validate the wire value as a JSON object, while preserving
-                    // the exact argument string for the downstream ToolCall decoder.
-                    _ = argumentsObject
-                    seenCallInputs.insert(callId)
-
-                    messages.append([
-                        "role": "assistant",
-                        "content": "",
-                        "tool_calls": [[
-                            "id": callId,
-                            "type": "function",
-                            "function": [
-                                "name": name,
-                                "arguments": arguments
-                            ]
-                        ]]
-                    ])
-                    continue
-                }
-
-                guard type == nil || type == "message" else {
-                    RuntimeTraceLogger.shared.trace(
-                        "[PROTOCOL] responses_item unsupported=\(type ?? "-")")
-                    return nil
-                }
-
-                let role: String
-                if item.keys.contains("role") {
-                    guard let value = item["role"] as? String else {
-                        return nil
-                    }
-                    role = value
-                } else {
-                    role = "user"
-                }
-
-                guard let contentText = Self.stringifyResponsesContent(
-                    item["content"]
-                ) else {
-                    return nil
-                }
-
-                var message: [String: Any] = [
-                    "role": role,
-                    "content": contentText
-                ]
-
-                if let calls =
-                    item["tool_calls"] as? [[String: Any]],
-                   !calls.isEmpty {
-
-                    message["tool_calls"] = calls
-
-                } else if let calls =
-                            item["calls"] as? [[String: Any]],
-                          !calls.isEmpty {
-
-                    message["tool_calls"] = calls
-                }
-
-                messages.append(message)
-            }
-
-        } else {
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] responses_ir_rejected error=\(error) route=\(selectedModelID)")
             return nil
         }
-
-        guard !messages.isEmpty else {
+        IngressIRTrace.emit("responses", .success(conversation))
+        let currentInputMessages = conversation.renderResponsesChatMessages()
+        guard !currentInputMessages.isEmpty else {
             return nil
         }
 
@@ -3106,20 +2946,7 @@ extension HTTPServer {
             return nil
         }
 
-        let currentInputMessages =
-            messages.map { message in
-                JSONValue.object(
-                    message.mapValues {
-                        JSONValue.any($0)
-                    }
-                )
-            }
-
-        guard let ingress = IngressNormalization.responses(
-            chatFormMessages: currentInputMessages, tools: tools)
-        else {
-            return nil
-        }
+        let ingress = IngressNormalization(surface: .responses, conversation: conversation)
 
         let split =
             splitResponsesEnvelope(
@@ -3169,7 +2996,7 @@ extension HTTPServer {
             "branch=\(identity.logicalBranchId) " +
             "source=\(identity.source) " +
             "previous=\(identity.parentResponseId ?? "-") " +
-            "input=\(messages.count) " +
+            "input=\(currentInputMessages.count) " +
             "parentHistory=\(parentHistoryCount) " +
             "canonical=\(canonicalMessages.count)"
         )
