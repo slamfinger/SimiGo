@@ -83,14 +83,49 @@ final class ResponsesPassthroughTests: XCTestCase {
     }
 
     func testUpstreamErrorIsReportedNotSwallowed() async {
-        PassthroughStubURLProtocol.responder = { _ in (503, Data()) }
+        let refusal = Data(#"{"error":{"message":"model_not_found"}}"#.utf8)
+        PassthroughStubURLProtocol.responder = { _ in (503, refusal) }
         do {
             _ = try await ResponsesPassthrough.relay(
                 request: request(), session: session, forward: { _ in })
             XCTFail("a 503 must surface, not read as an empty answer")
         } catch {
-            XCTAssertEqual(error as? ResponsesPassthrough.Failure, .upstreamStatus(503))
+            // The provider's own body travels with the status: a rewritten error
+            // hides the reason the provider named.
+            XCTAssertEqual(
+                error as? ResponsesPassthrough.Failure,
+                .upstreamStatus(503, refusal))
         }
+    }
+
+    /// The whole-body relay reads the same facts the event tap reads: text,
+    /// one row per call, and a terminal status.
+    func testWholeResponsesBodyReadsTextAndCalls() {
+        let body = Data("""
+            {"id":"resp_1","status":"completed","output":[
+              {"type":"message","role":"assistant","content":[
+                {"type":"output_text","text":"hello "},
+                {"type":"output_text","text":"world"}]},
+              {"type":"function_call","call_id":"call_1","name":"read_file",
+               "arguments":"{\\"path\\":\\"a.swift\\"}"},
+              {"type":"custom_tool_call","call_id":"call_2","name":"apply_patch",
+               "input":"*** Begin Patch"}]}
+            """.utf8)
+
+        let summary = ResponsesPassthrough.summarizeResponsesBody(body)
+
+        XCTAssertEqual(summary.text, "hello world")
+        XCTAssertTrue(summary.finished)
+        XCTAssertEqual(summary.toolCalls.map(\.name), ["read_file", "apply_patch"])
+        XCTAssertEqual(summary.toolCalls.first?.arguments["path"], .string("a.swift"))
+        XCTAssertEqual(
+            summary.toolCalls.last?.arguments["input"], .string("*** Begin Patch"))
+    }
+
+    /// An unfinished body must settle as unconfirmed, not as a complete answer.
+    func testWholeResponsesBodyWithoutStatusIsUnfinished() {
+        let body = Data(#"{"id":"resp_1","output":[]}"#.utf8)
+        XCTAssertFalse(ResponsesPassthrough.summarizeResponsesBody(body).finished)
     }
 
     private func request() -> URLRequest {

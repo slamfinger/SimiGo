@@ -20,13 +20,14 @@ extension HTTPServer {
     /// byte forwarding — is shared across wires.
     enum RelayStyle {
         case chat
+        case responses
         case anthropic
 
         func streamError(_ message: String) -> Data {
             switch self {
             case .anthropic:
                 return AnthropicStreamEncoder.errorEvent("api_error", message)
-            case .chat:
+            case .chat, .responses:
                 let body: [String: Any] = [
                     "error": ["message": message, "type": "server_error"],
                 ]
@@ -94,6 +95,15 @@ extension HTTPServer {
                     !summary.toolCalls.isEmpty)
                 closeStream(context)
                 return TurnOutcome(success: done, reason: nil)
+            } catch let ResponsesPassthrough.Failure.upstreamStatus(status, body) {
+                // The head is already on the wire, so the provider's own words go
+                // out as this wire's error event instead of a status line.
+                let detail = String(decoding: body.prefix(2000), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = sink.emit(style.streamError(
+                    detail.isEmpty ? "上游返回 \(status)" : "上游返回 \(status)：\(detail)"))
+                closeStream(context)
+                return .failed("upstream_status_\(status)")
             } catch {
                 _ = sink.emit(style.streamError("上游流中断：\(error)"))
                 closeStream(context)
@@ -128,45 +138,68 @@ extension HTTPServer {
                 agentId: turn.agentId, messages: turn.messages),
             endpoint: endpointName(for: style), context: context
         ) { sink in
-            guard var request = try? Self.passthroughRequest(
-                json: json, profile: route.profile, apiKey: route.apiKey)
-            else {
-                sendRelayError(
-                    style: style, message: "云端凭证不可用",
-                    status: 500, context: context)
-                return .failed("credential_unavailable")
-            }
-            request.timeoutInterval = 3600
+            await forwardWholeBody(
+                json: json, route: route, summarize: summarize,
+                style: style, context: context, sink: sink)
+        }
+    }
 
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard status == 200 else {
-                    sendRelayError(
-                        style: style, message: "上游返回 \(status)",
-                        status: status, context: context)
-                    return .failed("upstream_status_\(status)")
-                }
-                let summary = summarize(data)
-                guard !context.closed else { return .failed("client_gone") }
-                var responseHeaders = corsHeaders()
-                responseHeaders["Content-Type"] = "application/json; charset=utf-8"
-                responseHeaders["X-Request-Id"] = context.requestId
-                guard sendResponse(
-                    status: 200, headers: responseHeaders, body: data,
+    /// One upstream body forwarded unchanged, then summarized from the message
+    /// object it already is. Shared by every wire that answers in one body.
+    func forwardWholeBody(
+        json: [String: Any],
+        route: PassthroughRoute,
+        summarize: (Data) -> ResponsesPassthrough.Summary,
+        style: RelayStyle,
+        context: ConnectionContext,
+        sink: TurnSink
+    ) async -> TurnOutcome {
+        guard var request = try? Self.passthroughRequest(
+            json: json, profile: route.profile, apiKey: route.apiKey)
+        else {
+            sendRelayError(
+                style: style, message: "云端凭证不可用",
+                status: 500, context: context)
+            return .failed("credential_unavailable")
+        }
+        request.timeoutInterval = 3600
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                // A whole body has not been written yet, so the provider's refusal
+                // goes back exactly as it came: same status, same body.
+                var refusalHeaders = corsHeaders()
+                refusalHeaders["Content-Type"] =
+                    (response as? HTTPURLResponse)?
+                        .value(forHTTPHeaderField: "Content-Type")
+                    ?? "application/json; charset=utf-8"
+                refusalHeaders["X-Request-Id"] = context.requestId
+                _ = sendResponse(
+                    status: status, headers: refusalHeaders, body: data,
                     on: context.connection, context: context, close: true)
-                else { return .failed("head_refused") }
-                sink.settle(
-                    summary.text,
-                    summary.finished ? .complete : .unconfirmed,
-                    !summary.toolCalls.isEmpty)
-                return TurnOutcome(success: summary.finished, reason: nil)
-            } catch {
-                sendRelayError(
-                    style: style, message: "上游请求失败：\(error)",
-                    status: 502, context: context)
-                return .failed("passthrough_failed: \(error)")
+                return .failed("upstream_status_\(status)")
             }
+            let summary = summarize(data)
+            guard !context.closed else { return .failed("client_gone") }
+            var responseHeaders = corsHeaders()
+            responseHeaders["Content-Type"] = "application/json; charset=utf-8"
+            responseHeaders["X-Request-Id"] = context.requestId
+            guard sendResponse(
+                status: 200, headers: responseHeaders, body: data,
+                on: context.connection, context: context, close: true)
+            else { return .failed("head_refused") }
+            sink.settle(
+                summary.text,
+                summary.finished ? .complete : .unconfirmed,
+                !summary.toolCalls.isEmpty)
+            return TurnOutcome(success: summary.finished, reason: nil)
+        } catch {
+            sendRelayError(
+                style: style, message: "上游请求失败：\(error)",
+                status: 502, context: context)
+            return .failed("passthrough_failed: \(error)")
         }
     }
 
@@ -174,6 +207,7 @@ extension HTTPServer {
     private func endpointName(for style: RelayStyle) -> String {
         switch style {
         case .chat: return "chat"
+        case .responses: return "responses"
         case .anthropic: return "anthropic"
         }
     }
@@ -185,7 +219,7 @@ extension HTTPServer {
         context: ConnectionContext
     ) {
         switch style {
-        case .chat:
+        case .chat, .responses:
             sendError(
                 message, status: status,
                 on: context.connection, context: context)

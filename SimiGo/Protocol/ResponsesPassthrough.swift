@@ -34,7 +34,9 @@ enum ResponsesPassthrough {
     }
 
     enum Failure: Error, Equatable {
-        case upstreamStatus(Int)
+        /// The provider's own refusal, carried with its body: a rewritten status
+        /// hides the field, model, or quota the provider named.
+        case upstreamStatus(Int, Data)
     }
 
     /// Streams `request` upstream and hands every raw chunk to `forward`.
@@ -50,7 +52,12 @@ enum ResponsesPassthrough {
     ) async throws -> Summary {
         let (bytes, response) = try await session.bytes(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw Failure.upstreamStatus(http.statusCode)
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 64 * 1024 { break }
+            }
+            throw Failure.upstreamStatus(http.statusCode, body)
         }
 
         var summary = Summary()
@@ -326,6 +333,31 @@ enum ResponsesPassthrough {
             }
         }
         summary.finished = (choice["finish_reason"] as? String) != nil
+        return summary
+    }
+
+    /// Non-streaming Responses body: `output` already holds the same items the
+    /// streaming events build, so the ledger reads them directly.
+    static func summarizeResponsesBody(_ data: Data) -> Summary {
+        var summary = Summary()
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return summary }
+        for item in root["output"] as? [[String: Any]] ?? [] {
+            if (item["type"] as? String) == "message" {
+                for block in item["content"] as? [[String: Any]] ?? []
+                where (block["type"] as? String) == "output_text" {
+                    summary.text += block["text"] as? String ?? ""
+                }
+                continue
+            }
+            if let call = toolCall(from: item) {
+                summary.toolCalls.append(call)
+            }
+        }
+        switch root["status"] as? String {
+        case "completed", "incomplete": summary.finished = true
+        default: break
+        }
         return summary
     }
 

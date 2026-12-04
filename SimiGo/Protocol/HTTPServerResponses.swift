@@ -1323,6 +1323,35 @@ extension HTTPServer {
             return
         }
 
+        // A same-wire upstream answers the whole body itself; the client's own
+        // request goes up and the provider's own body comes back byte for byte.
+        if let route = passthroughProfileProvider?(
+            parsed.config.requestedModelID ?? modelId) {
+            guard route.profile.wire == .responses else {
+                let endpoint: String =
+                    route.profile.wire == .anthropic
+                    ? "/v1/messages" : "/v1/chat/completions"
+                sendError(
+                    "Model \"\(parsed.config.requestedModelID ?? modelId)\" is "
+                        + "served by an \(route.profile.wire.rawValue) upstream; "
+                        + "use \(endpoint)",
+                    status: 400,
+                    on: context.connection,
+                    context: context)
+                return
+            }
+            await withTurn(
+                json: json, headers: headers, parsed: parsed,
+                endpoint: "responses", context: context
+            ) { sink in
+                await forwardWholeBody(
+                    json: json, route: route,
+                    summarize: ResponsesPassthrough.summarizeResponsesBody,
+                    style: .responses, context: context, sink: sink)
+            }
+            return
+        }
+
         // C-scope managed continuation. Inert (no C-scope field) leaves this
         // path byte-identical; a refused request writes its typed terminal and
         // never generates, stores or settles anything.

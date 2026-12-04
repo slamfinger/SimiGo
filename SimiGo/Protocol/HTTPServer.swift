@@ -2867,10 +2867,9 @@ public final class HTTPServer: @unchecked Sendable {
             : normalized
         guard !requested.isEmpty else { return nil }
         if availableModelIDs.contains(requested) {
-            if requested != trimmed {
-                RuntimeTraceLogger.shared.trace(
-                    "[PROTOCOL] model_alias from=\(trimmed) to=\(requested)")
-            }
+            // No per-resolution trace: this function is read several times per
+            // request, and the resolved id is already on the response and in the
+            // ledger. Only a name nobody serves is worth a line.
             return requested
         }
         if servableModelID(requested) { return requested }
