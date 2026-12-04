@@ -1645,6 +1645,10 @@
       "output": "SimiGoTests/ResponsesContinuationSettlementContractTests.swift"
     },
     {
+      "path": "SimiGoTests/ResponsesFreeformToolTests.swift",
+      "output": "SimiGoTests/ResponsesFreeformToolTests.swift"
+    },
+    {
       "path": "SimiGoTests/ResponsesManagedContinuationHTTPTests.swift",
       "output": "SimiGoTests/ResponsesManagedContinuationHTTPTests.swift"
     },
