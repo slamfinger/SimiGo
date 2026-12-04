@@ -188,12 +188,13 @@ final class IngressIRTests: XCTestCase {
         }
     }
 
-    func testResponsesAdapterRejectsUnsupportedItems() {
+    func testResponsesAdapterKeepsUnknownItemsAsOpaqueSlots() throws {
         let adapter = ResponsesIngressAdapter()
-        XCTAssertThrowsError(try adapter.adapt(
-            input: .array([.object(["type": .string("reasoning")])]))) { error in
-            XCTAssertEqual(error as? IngressAdapterError, .unsupportedInputItem("reasoning"))
-        }
+        let conversation = try adapter.adapt(
+            input: .array([.object(["type": .string("reasoning")])]))
+        XCTAssertEqual(conversation.messages.count, 1)
+        XCTAssertEqual(conversation.messages[0].role, .opaque)
+        XCTAssertEqual(conversation.messages[0].name, "reasoning")
     }
 
     /// 没见过的工具类型不再让整面 IR 失明。IR 只回答「这个请求声明了什么」，
@@ -355,7 +356,8 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(line[marker.upperBound...].prefix(16).count, 16)
     }
 
-    /// 记账失败路径：adapter 拒绝时不抛、不改请求行为，只落一条 ok=false。
+    /// Trace failure path: when the adapter really rejects a shape (unknown role),
+    /// the trace records ok=false and the request still proceeds.
     func testIngressIRTraceIsFailOpen() {
         var lines: [String] = []
         IngressIRTrace.sink = { lines.append($0) }
@@ -363,7 +365,8 @@ final class IngressIRTests: XCTestCase {
 
         IngressIRTrace.emit("responses", Result {
             try ResponsesIngressAdapter().adapt(
-                input: .array([.object(["type": .string("reasoning")])]), tools: [])
+                input: .array([.object(["role": .string("wizard"), "content": .string("x")])]),
+                tools: [])
         })
 
         let line = lines.first ?? ""

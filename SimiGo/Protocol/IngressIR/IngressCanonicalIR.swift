@@ -6,13 +6,17 @@ import Foundation
 /// converge here first, then the render layer consumes them; the wire form stays the de
 /// facto standard (OpenAI-compatible) and is not reinvented. This layer carries only
 /// semantic structure: role／text content／tool calls and declarations. Shapes outside
-/// the minimal set — image and other non-text parts, non-function tools, MCP isError —
-/// are rejected explicitly by the adapter (fail-closed), never silently downgraded.
+/// the minimal set — image and other non-text parts, reasoning items, non-function
+/// tools, MCP isError — keep their slot as `opaque`: substitution is anchored by index,
+/// so dropping or rejecting them would shift every later element.
 ///
 /// Write scope: new files only; it does not attach to the existing parse paths in
 /// HTTPServerChat／HTTPServerResponses／HTTPServerMCP. Integration is separate work.
 nonisolated public enum IRRole: String, Codable, Sendable, Equatable, CaseIterable {
     case system, developer, user, assistant, tool
+    /// An item this layer does not model (reasoning, image part, …). It holds a
+    /// position only: no content, not a substitutable element.
+    case opaque
 }
 
 nonisolated public enum IRContentPart: Codable, Sendable, Equatable {
