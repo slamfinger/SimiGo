@@ -1301,6 +1301,10 @@
       "output": "SimiGo/System/EngineIdentityLedger.swift"
     },
     {
+      "path": "SimiGo/System/EngineOrphanSweep.swift",
+      "output": "SimiGo/System/EngineOrphanSweep.swift"
+    },
+    {
       "path": "SimiGo/System/EnvManager.swift",
       "output": "SimiGo/System/EnvManager.swift"
     },
@@ -1387,6 +1391,10 @@
     {
       "path": "SimiGoTests/EngineIdentityLedgerTests.swift",
       "output": "SimiGoTests/EngineIdentityLedgerTests.swift"
+    },
+    {
+      "path": "SimiGoTests/EngineOrphanSweepTests.swift",
+      "output": "SimiGoTests/EngineOrphanSweepTests.swift"
     },
     {
       "path": "SimiGoTests/EnvBootstrapEntryTests.swift",
