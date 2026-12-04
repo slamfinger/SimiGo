@@ -1293,6 +1293,10 @@
       "output": "SimiGo/Protocol/SettlementConsumptionEntry.swift"
     },
     {
+      "path": "SimiGo/Protocol/TurnLifecycle.swift",
+      "output": "SimiGo/Protocol/TurnLifecycle.swift"
+    },
+    {
       "path": "SimiGo/Protocol/VolatileElementSessions.swift",
       "output": "SimiGo/Protocol/VolatileElementSessions.swift"
     },
