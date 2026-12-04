@@ -200,6 +200,57 @@ extension HTTPServer {
         return rendered
     }
 
+    /// The IS consumption contract is a reader discipline the *agent's own*
+    /// instruction block carries, not a message SimiGo inserts.
+    ///
+    /// Three reasons the instruction block is the only honest anchor:
+    /// 1. The cloud model has no IS tool. Anything it must know before asking
+    ///    "what is in the space" has to arrive with the instructions it already
+    ///    reads, or it never reads it.
+    /// 2. A synthesized `system` message the agent did not send is an array-shape
+    ///    change; the engine sees new bytes at a new position and prefills cold.
+    ///    Appending to a block the agent already resends keeps every other byte
+    ///    where it was — one prefix shift, then constant.
+    /// 3. codex (`developer`), zcode and qoder (`system`) all put their
+    ///    instructions at index 0 and resend them byte-identically. Anything else
+    ///    at index 0 (a legacy transcript starting with `user`) is left alone:
+    ///    no block, no contract, rather than an appended message the agent would
+    ///    not recognise as its own.
+    ///
+    /// The text is read from `contract@owner`, never hardcoded here; re-recording
+    /// the contract is the intended way to change what agents are told.
+    nonisolated static func consumingContractMessages(
+        _ messages: [JSONValue],
+        claim: String,
+        noteID: String
+    ) -> [JSONValue] {
+        let marker = "[SimiGo IS 消费协议]"
+        guard !claim.isEmpty,
+              var first = messages.first?.object,
+              let role = first["role"]?.string,
+              role == "developer" || role == "system",
+              let content = first["content"]
+        else { return messages }
+        let body = content.messageText
+        guard !body.contains(marker) else { return messages }
+        first["content"] = .string(
+            body + "\n\n" + marker + " note_id: " + noteID + "\n" + claim)
+        var rendered = messages
+        rendered[0] = .object(first)
+        return rendered
+    }
+
+    /// Owner policy, read the same way the MCP handshake reads it. A missing or
+    /// unreadable contract is not an error here: the turn proceeds without the
+    /// block rather than failing retrieval over a note.
+    static func ownerConsumptionContract(_ db: ESISDatabase) -> (claim: String, noteID: String)? {
+        guard let note = try? db.currentProjectNote(
+            kind: ESISDatabase.scopedKind("contract", scope: ESISDatabase.ownerNamespace)),
+              !note.claim.isEmpty
+        else { return nil }
+        return (note.claim, note.noteID)
+    }
+
     /// Close only an uncompleted local user row. Successful settlement, reuse,
     /// incomplete and tool-loop chat writes have already moved the row out of
     /// pending, so this terminalization is intentionally idempotent.
@@ -559,16 +610,24 @@ extension HTTPServer {
             requestedInfoSession, clientIdentityID: clientIdentityID)
         // No question = tool-loop continuation: nothing anchors an interval, but the legs carry the bytes.
         guard !rawQuery.isEmpty else {
-            guard Self.digestPrefixSubstitutionEnabled else { return (messages, nil) }
             guard let db = try? ESISDatabase(
                 url: ManagedPaths.databaseURL, createIfNeeded: true),
                   (try? db.runMigrations()) != nil
             else { return (messages, nil) }
+            // The continuation request resends the same instruction block as the
+            // turn that started the loop: the contract must ride both, or the
+            // first tool leg lands on a prefix that lost ~700 bytes at index 0.
+            var contracted = messages
+            if let contract = Self.ownerConsumptionContract(db) {
+                contracted = Self.consumingContractMessages(
+                    messages, claim: contract.claim, noteID: contract.noteID)
+            }
+            guard Self.digestPrefixSubstitutionEnabled else { return (contracted, nil) }
             let folded = try? elementOnlySubstitutedMessages(
-                db: db, sessionID: infoSession, original: messages,
+                db: db, sessionID: infoSession, original: messages, messages: contracted,
                 model: selectedModelID,
                 windowTokens: ModelContextWindow.tokens(for: selectedModelID))
-            return (folded ?? messages, nil)
+            return (folded ?? contracted, nil)
         }
         // Retrieval, the demand row and the reuse key are keyed on the question,
         // not the client's per-turn envelope: envelope terms pollute the
@@ -837,7 +896,14 @@ extension HTTPServer {
             && toolChoice?.mode == ToolChoiceMode.none
             && (tools?.isEmpty ?? true)
             && !toolContinuation
+        // Rendering array only: `original` keeps the client bytes for anchoring,
+        // `augmented` is what the engine sees. The contract is attached before the
+        // pre-substitution snapshot so a post-admission re-render reproduces it.
         var augmented = messages
+        if let contract = Self.ownerConsumptionContract(db) {
+            augmented = Self.consumingContractMessages(
+                messages, claim: contract.claim, noteID: contract.noteID)
+        }
         func attach(_ block: String, at index: Int) {
             guard !block.isEmpty, var object = augmented[index].object,
                 let content = object["content"]
@@ -1271,7 +1337,7 @@ extension HTTPServer {
     /// a leg never folds below the round it arrived in. Nil when nothing changed.
     func elementOnlySubstitutedMessages(
         db: ESISDatabase, sessionID: String,
-        original: [JSONValue], model: String? = nil,
+        original: [JSONValue], messages: [JSONValue]? = nil, model: String? = nil,
         windowTokens: Int? = nil
     ) throws -> [JSONValue]? {
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
@@ -1280,7 +1346,7 @@ extension HTTPServer {
             liveKeys: Self.elementKeys(in: original))
         return try elementSubstitutedMessages(
             db: db, sessionID: sessionID,
-            original: original, messages: original,
+            original: original, messages: messages ?? original,
             needIndex: 0, from: 0,
             model: model, observation: observation,
             firstUserSHA: firstUserSHA, windowTokens: windowTokens)
