@@ -238,12 +238,17 @@ public enum TurnDigestText {
     /// truncation is only the fallback for shapes it cannot recognise. The rule
     /// that conclusions never enter a digest is unchanged.
     ///
-    /// Assistant elements are not folded below 4000 characters: the bytes saved
-    /// do not buy back the conclusion. In a real snapshot the tool legs hold the
-    /// overwhelming share of foldable bytes while the final reply holds the
-    /// conclusion, so folding tools alone removes most of the reducible weight
-    /// with no loss. Past 4000 characters the answer is itself a document and is
-    /// folded head 3000 + tail 900.
+    /// Assistant elements fold by selection, not by truncation. Below 800
+    /// characters the bytes saved do not pay for a rewrite, so the element is
+    /// returned verbatim. Above it, sentences are scored (conclusion cues, an
+    /// explicit digit, a path, position) and kept in source order until ~40% of
+    /// the original length is used, so the middle of an answer is never cut out
+    /// wholesale. The opening sentence is always kept: it is where a reply states
+    /// what it concluded.
+    ///
+    /// A digest is never recomputed for an element already stored: the ledger
+    /// returns the bytes it already sent, so changing this rule only affects
+    /// elements seen from now on and never rewrites a prefix mid-conversation.
     public static func elementDigest(role: String, text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -251,16 +256,85 @@ public enum TurnDigestText {
             let digest = MechanicalDigest.toolDigest(trimmed)
             return digest.count < trimmed.count ? digest : trimmed
         }
-        // assistant: the conclusion itself never enters a digest. Only
-        // document-sized answers over 4000 characters are folded.
-        let head = 3000
-        let tail = 900
-        guard trimmed.count > 4000 else { return trimmed }
-        let headText = String(trimmed.prefix(head))
-        let tailText = String(trimmed.suffix(tail))
-        let omitted = trimmed.count - headText.count - tailText.count
-        return "[元素摘要·\(role) 原文 \(trimmed.count) 字，中略 \(omitted) 字]\n"
-            + headText + "\n…\n" + tailText
+        // Idempotent: a digest already in the array is never folded twice.
+        guard !trimmed.hasPrefix("[元素摘要") else { return trimmed }
+        guard trimmed.count > 800 else { return trimmed }
+        let budget = max(320, trimmed.count * 2 / 5)
+        let digest = assistantExtract(trimmed, budget: budget)
+        return digest.count < trimmed.count ? digest : trimmed
+    }
+
+    /// Markers that make a sentence worth keeping: a stated conclusion, a
+    /// decision, or the next step. They only rank selection; no sentence is ever
+    /// rewritten, so nothing here can turn a proposal into a decision.
+    private static let assistantCues = [
+        "结论", "综上", "因此", "所以", "已完成", "已修复", "已合并", "已装机",
+        "建议", "下一步", "注意", "风险", "根因", "原因", "方案", "决定", "裁定",
+        "失败", "报错", "未验证", "未点验",
+    ]
+
+    /// Sentence units under the same boundary rule the turn digest uses, but
+    /// keeping the terminator: the element digest quotes sentences, so the
+    /// punctuation is part of what it carries. Kept separate from
+    /// `firstSentence` because that text is already stored and must not change.
+    static func sentenceUnits(_ text: String) -> [String] {
+        let cjkEnders: Set<Character> = ["。", "！", "？", "；", "\n"]
+        let latinEnders: Set<Character> = [".", "!", "?", ";"]
+        let chars = Array(text)
+        var units: [String] = []
+        var current = ""
+        for i in chars.indices {
+            let ch = chars[i]
+            if cjkEnders.contains(ch) {
+                current.append(ch == "\n" ? " " : ch)
+                units.append(current)
+                current = ""
+                continue
+            }
+            if latinEnders.contains(ch) {
+                let next = i + 1 < chars.count ? chars[i + 1] : nil
+                if next == nil || next!.isWhitespace {
+                    current.append(ch)
+                    units.append(current)
+                    current = ""
+                    continue
+                }
+            }
+            current.append(ch)
+        }
+        units.append(current)
+        return units
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Selects sentences until `budget` characters are used, then restores source
+    /// order: a digest reads as the original argument with the connective tissue
+    /// removed, not as a re-ordered list.
+    static func assistantExtract(_ text: String, budget: Int) -> String {
+        let units = sentenceUnits(text)
+        guard units.count > 1 else { return text }
+        var scores = [Int](repeating: 0, count: units.count)
+        for (i, unit) in units.enumerated() {
+            if i == 0 { scores[i] += 3 }
+            if i == units.count - 1 { scores[i] += 1 }
+            if assistantCues.contains(where: { unit.contains($0) }) { scores[i] += 3 }
+            if unit.contains(where: { $0.isNumber }) { scores[i] += 1 }
+            if unit.contains("/") { scores[i] += 1 }
+        }
+        var kept: Set<Int> = [0]
+        var used = units[0].count
+        for i in units.indices.dropFirst().sorted(by: { lhs, rhs in
+            scores[lhs] != scores[rhs] ? scores[lhs] > scores[rhs] : lhs < rhs
+        }) {
+            guard used + units[i].count <= budget else { continue }
+            kept.insert(i)
+            used += units[i].count
+        }
+        let body = kept.sorted().map { units[$0] }.joined(separator: "\n")
+        guard !body.isEmpty else { return text }
+        return "[元素摘要·assistant 原文 \(text.count) 字，保留 \(kept.count)/\(units.count) 句]\n"
+            + body
     }
 
     /// Keyword extraction: CJK terms (2–8 characters, by character n-gram
