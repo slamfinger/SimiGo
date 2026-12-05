@@ -70,10 +70,13 @@ final class TopicSemanticGenesisTests: XCTestCase {
 
     // MARK: - schema
 
-    func testSchema64AddsOnlySemanticsAndClarification() throws {
+    func testV64AddedOnlySemanticsAndClarification() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
-        XCTAssertEqual(ESISDatabase.currentSchemaVersion, 64)
+        // Pin the v64 row, not v64 being the head: a later migration must not
+        // break this contract.
+        XCTAssertEqual(try db.count("schema_migrations WHERE version=64"), 1)
+        XCTAssertGreaterThanOrEqual(ESISDatabase.currentSchemaVersion, 64)
         XCTAssertEqual(try db.count("""
             sqlite_master WHERE type='table'
               AND name IN ('turn_semantics', 'topic_scope_clarification')
@@ -89,14 +92,18 @@ final class TopicSemanticGenesisTests: XCTestCase {
             """), 4)
     }
 
-    func testSchema64MigrationIsIdempotentAfterRepair() throws {
+    func testMigrationRepairIsIdempotentAtTheHead() throws {
         let (url, db) = try open()
         defer { db.close(); cleanup(url) }
-        try db.rawExec("DELETE FROM schema_migrations WHERE version=64;")
+        // Repairing a record only re-runs migrations after the deleted row, so
+        // the deleted row has to be the head.
+        let head = ESISDatabase.currentSchemaVersion
+        try db.rawExec("DELETE FROM schema_migrations WHERE version=\(head);")
         try db.runMigrations()
-        XCTAssertEqual(try db.count("schema_migrations WHERE version=64"), 1)
-        XCTAssertEqual(try db.count(
-            "sqlite_master WHERE type='table' AND name='turn_semantics'"), 1)
+        XCTAssertEqual(try db.count("schema_migrations WHERE version=\(head)"), 1)
+        XCTAssertEqual(try db.count("""
+            sqlite_master WHERE type='table' AND name='turn_memory'
+            """), 1, "rerunning the head must not perturb what it created")
     }
 
     // MARK: - 中筛标签
