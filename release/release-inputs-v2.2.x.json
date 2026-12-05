@@ -813,6 +813,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/make_fixtures.py"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ForkRebuildTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ForkRebuildTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISAdmissionTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISAdmissionTests.swift"
     },
@@ -1467,6 +1471,10 @@
     {
       "path": "SimiGoTests/ExternalTurnSinkTests.swift",
       "output": "SimiGoTests/ExternalTurnSinkTests.swift"
+    },
+    {
+      "path": "SimiGoTests/ForkRebuildTests.swift",
+      "output": "SimiGoTests/ForkRebuildTests.swift"
     },
     {
       "path": "SimiGoTests/G1G3HeadlessEntryTests.swift",

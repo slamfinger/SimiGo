@@ -829,6 +829,143 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return model.isEmpty ? nil : model
     }
 
+    /// A prefix rebuilt from settled turns, for the request where the client
+    /// compacted its own array (elements it showed last request vanished between
+    /// two requests).
+    ///
+    /// Only immutable, already-settled rows enter: the stored turn digests, one
+    /// line each, newest kept when the budget is tight. A line is "question +
+    /// conclusion + up to four pointers"; the pointers are what let a later
+    /// reader resolve a claim instead of trusting the prose. The block is built
+    /// from storage and never rewrites a row.
+    public struct ForkRebuild: Equatable, Sendable {
+        public let block: String
+        public let turns: Int
+        public let firstTurn: Int
+        public let lastTurn: Int
+        /// Highest ledger turn the block's build considered. The next build asks
+        /// for `turn_index > coveredThrough`, which is what makes the increment
+        /// an increment rather than a re-derivation.
+        public let coveredThrough: Int
+
+        public init(
+            block: String, turns: Int, firstTurn: Int, lastTurn: Int,
+            coveredThrough: Int? = nil
+        ) {
+            self.block = block
+            self.turns = turns
+            self.firstTurn = firstTurn
+            self.lastTurn = lastTurn
+            self.coveredThrough = coveredThrough ?? lastTurn
+        }
+    }
+
+    /// Settled turns after `afterTurn`, oldest first. `afterTurn = 0` is the
+    /// first build; anything else returns only what the previous block did not
+    /// cover, so the caller can append instead of rewriting bytes it already
+    /// froze (an append keeps the block's own prefix stable).
+    public func forkRebuildBlock(
+        sessionID: String, afterTurn: Int = 0, maxTurns: Int = 400,
+        maxChars: Int = 6000, stateHead: [String] = []
+    ) throws -> ForkRebuild? {
+        guard maxTurns > 0, maxChars > 0 else { return nil }
+        let stmt = try prepare("""
+        SELECT turn_index, digest FROM turn_digests
+         WHERE session_id=? AND turn_index>? ORDER BY turn_index ASC LIMIT ?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        try bind(stmt, 2, Int64(afterTurn))
+        try bind(stmt, 3, Int64(maxTurns))
+        var rows: [(turn: Int, digest: String)] = []
+        var covered = afterTurn
+        while try stepRowOrDone(stmt) {
+            let turn = Int(sqlite3_column_int64(stmt, 0))
+            let digest = (sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            covered = max(covered, turn)
+            if !digest.isEmpty { rows.append((turn, digest)) }
+        }
+        // Turns past the query's limit are still covered by the next watermark:
+        // the budget is a rendering limit, not a data limit.
+        covered = max(covered, try latestDigestTurn(sessionID: sessionID) ?? covered)
+        return Self.renderForkRebuild(
+            rows, maxChars: maxChars, stateHead: stateHead, coveredThrough: covered)
+    }
+
+    /// Highest turn with a digest row, regardless of the row being an artifact.
+    public func latestDigestTurn(sessionID: String) throws -> Int? {
+        let stmt = try prepare("""
+        SELECT MAX(turn_index) FROM turn_digests WHERE session_id=?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        guard try stepRowOrDone(stmt), sqlite3_column_type(stmt, 0) != SQLITE_NULL
+        else { return nil }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
+    /// Pure renderer: one fixed header, optional state lines, one line per turn,
+    /// oldest first, trimmed from the oldest end so the newest turns survive.
+    ///
+    /// The header is a constant on purpose. An append has to keep every byte the
+    /// previous build froze, and a header carrying a turn range would change on
+    /// the very first line at every rebuild — the prefix the engine committed
+    /// would break inside the block, which is the one place a rebuild is allowed
+    /// to be stable.
+    static func renderForkRebuild(
+        _ rows: [(turn: Int, digest: String)], maxChars: Int,
+        stateHead: [String] = [], coveredThrough: Int? = nil
+    ) -> ForkRebuild? {
+        // The client's compaction round trip is not a conversation turn: simigo
+        // serves the compactor prompt ("You are performing a CONTEXT CHECKPOINT
+        // COMPACTION") and then the resumed turn whose question is the summary
+        // itself. Both settle into the ledger. Measured on session 01a24438:
+        // 13 of 36 turns and 66% of the digest bytes were this artifact. Rendering
+        // it would fill the rebuild budget with compaction noise.
+        let rows = rows.filter { !isCompactionArtifact($0.digest) }
+        let head = [Self.forkRebuildHeader] + stateHead
+        guard let last = rows.last else {
+            // Nothing settled inside this range: the state head is still a valid
+            // block (the fork has to keep the live operational facts even when
+            // there is no history line to carry).
+            guard !stateHead.isEmpty else { return nil }
+            return ForkRebuild(
+                block: head.joined(separator: "\n"), turns: 0,
+                firstTurn: 0, lastTurn: 0,
+                coveredThrough: coveredThrough ?? 0)
+        }
+        let first = rows.first ?? last
+        var kept: [String] = []
+        var used = head.reduce(0) { $0 + $1.count + 1 }
+        for row in rows.reversed() {
+            let line = "t\(row.turn) \(row.digest)"
+            guard used + line.count + 1 <= maxChars || kept.isEmpty else { break }
+            kept.append(line)
+            used += line.count + 1
+        }
+        guard !kept.isEmpty else { return nil }
+        let block = (head + kept.reversed()).joined(separator: "\n")
+        return ForkRebuild(
+            block: block, turns: kept.count,
+            firstTurn: first.turn, lastTurn: last.turn,
+            coveredThrough: coveredThrough ?? last.turn)
+    }
+
+    /// Fixed first line of every rebuild block. It is also the marker the fork
+    /// scan uses to tell our own block from the client's prose: a compaction
+    /// answered from IS puts this text into the client's history, so the next
+    /// fork must keep those bytes instead of replacing them again.
+    public static let forkRebuildHeader = "[SimiGo rebuild]"
+
+    /// A digest carved from the client's own compaction machinery, not from a
+    /// user turn. Mechanical digests start with "问题：" followed by the question,
+    /// so the two client prompts are recognised by their opening words.
+    static func isCompactionArtifact(_ digest: String) -> Bool {
+        digest.hasPrefix("问题：You are performing a CONTEXT CHECKPOINT COMPACTION")
+            || digest.hasPrefix("问题：Another language model started to solve this problem")
+    }
+
     /// Folded reuse turns (identical Q+A source) are one round seen twice; the
     /// coverage gate still requires a digest ROW per constituent ledger turn.
     /// A reuse turn has no generation leg to warm-digest, so its row is copied
@@ -3703,5 +3840,24 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             let json = sqlite3_column_text(stmt, 1).map({ String(cString: $0) })
         else { return nil }
         return (block, json)
+    }
+
+    /// The most recently written block for a scope. An increment appends to it,
+    /// so the bytes the engine already committed stay untouched; the watermark
+    /// stored next to it says which ledger turns it already covers.
+    public func latestRenderSnapshot(scope: String) throws -> (
+        index: Int, block: String, resolutionJSON: String
+    )? {
+        let stmt = try prepare("""
+        SELECT msg_index, block, resolution_json FROM is_render_snapshots
+        WHERE scope=? ORDER BY rowid DESC LIMIT 1;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, scope)
+        guard try stepRowOrDone(stmt),
+            let block = sqlite3_column_text(stmt, 1).map({ String(cString: $0) }),
+            let json = sqlite3_column_text(stmt, 2).map({ String(cString: $0) })
+        else { return nil }
+        return (Int(sqlite3_column_int64(stmt, 0)), block, json)
     }
 }

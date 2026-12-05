@@ -166,6 +166,15 @@ public enum TurnDigestText {
     /// frequencies (2–8 characters, stable first-seen order). The same input
     /// always yields the same output, which makes this the byte-stable source
     /// for both the rendered prefix and the retrieval vocabulary.
+    ///
+    /// Up to four evidence pointers ride after the sentence (`{…}`): the
+    /// identifiers a later reader can resolve instead of trusting the prose —
+    /// a note/state id first, then a commit sha, then a file path. They are
+    /// extracted from the answer only, ordered by that priority (text order
+    /// breaks ties inside one kind), deduplicated, and never invented. This is
+    /// the material a rebuilt prefix reads: one line per turn that can be
+    /// checked, not a paraphrase nobody can follow. Stored rows are immutable,
+    /// so this only changes digests written from now on.
     public static func mechanical(
         question: String, answer: String
     ) -> (digest: String, keywords: [String]) {
@@ -218,10 +227,60 @@ public enum TurnDigestText {
         let a = firstSentence(cleanAnswer, limit: 200)
         var digest = "问题：\(q)。回答要点：\(a)。"
         if a.isEmpty { digest = "问题：\(q)。" }
+        let pointers = evidencePointers(in: cleanAnswer)
+        if !pointers.isEmpty {
+            digest += " {\(pointers.joined(separator: " "))}"
+        }
         // Keywords come from the same cleaned text: otherwise the receipt's own
         // n-grams enter the index as if they were content.
         let keywords = mechanicalKeywords(question: cleanQuestion, answer: cleanAnswer)
         return (digest, keywords)
+    }
+
+    /// Resolvable identifiers found in an answer, in the order a reader can act
+    /// on them: note/state UUID, then commit sha, then absolute file path.
+    ///
+    /// Deterministic: kind priority first, source position second. A sha-shaped
+    /// run inside a UUID is that UUID's own bytes, not a second pointer, so
+    /// anything overlapping a UUID match is dropped.
+    public static func evidencePointers(in text: String, limit: Int = 4) -> [String] {
+        guard !text.isEmpty, limit > 0 else { return [] }
+        let ns = text as NSString
+        let uuidPattern =
+            "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+            + "[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+        let patterns: [(rank: Int, pattern: String)] = [
+            (0, uuidPattern),
+            (1, "(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])"),
+            (2, "(?<![\\w])/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\\.[A-Za-z0-9]{1,6}"),
+        ]
+        var found: [(rank: Int, location: Int, text: String)] = []
+        var uuidRanges: [NSRange] = []
+        for (rank, pattern) in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            for match in regex.matches(
+                in: text, range: NSRange(location: 0, length: ns.length))
+            {
+                if rank == 0 { uuidRanges.append(match.range) }
+                let overlapsUUID = rank != 0 && uuidRanges.contains {
+                    NSIntersectionRange($0, match.range).length > 0
+                }
+                guard !overlapsUUID else { continue }
+                var piece = ns.substring(with: match.range)
+                if rank == 2, piece.count > 80 { piece = String(piece.prefix(80)) }
+                found.append((rank, match.range.location, piece))
+            }
+        }
+        found.sort { lhs, rhs in
+            lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.location < rhs.location
+        }
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in found where seen.insert(item.text).inserted {
+            out.append(item.text)
+            if out.count == limit { break }
+        }
+        return out
     }
 
     /// Element digest: one row per assistant/tool element, mechanical,

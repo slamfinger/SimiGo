@@ -11,8 +11,10 @@ import SimiGoRuntimeContract
 ///   this is only the declared value when no better source exists.
 /// - Local: no declaration means no number; a guess becomes a criterion.
 ///
-/// It measures remaining window after digest replacement and report occupancy;
-/// it is not a hard compression trigger—the agent's compression boundary decides.
+/// It measures remaining window after digest replacement and reports occupancy.
+/// Since 2026-12-06 the rebuild trigger reads the same ruler: simigo rebuilds at
+/// ~200K prompt tokens of ITS rendered prompt, not on the agent's compaction
+/// boundary (the client compacts on its own history, which is a different size).
 enum ModelContextWindow {
     static let cloudDeclared = 200_000
 
