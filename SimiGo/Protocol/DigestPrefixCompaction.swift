@@ -103,9 +103,24 @@ enum DigestPrefixCompaction {
         let body = items.map { item -> String in
             let head = item.first == item.last
                 ? "t\(item.first): " : "t\(item.first)–t\(item.last): "
-            return head + squeeze(item.digests.joined(separator: " "), budget: perItem)
+            return head + squeeze(deduped(item.digests), budget: perItem)
         }.joined(separator: "\n")
         return boundedAnchor + body
+    }
+
+    /// Exact repeats only. A round that adds nothing new (a bare "继续", a repeated
+    /// receipt) must not spend the group's budget twice; near-duplicates need a
+    /// similarity measure this layer does not have, and inventing one here would
+    /// make the brief non-recomputable.
+    private static func deduped(_ digests: [String]) -> String {
+        var seen = Set<String>()
+        var kept: [String] = []
+        for digest in digests {
+            let trimmed = digest.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            kept.append(trimmed)
+        }
+        return kept.joined(separator: " ")
     }
 
     private static func subitems(
@@ -124,10 +139,18 @@ enum DigestPrefixCompaction {
         return items.map { (first: $0.first, last: $0.last, digests: $0.digests) }
     }
 
-    /// Per-item trim: truncate and mark overflow; the fact anchor keeps exact facts.
+    /// Per-item trim: keep both ends and mark the elision.
+    ///
+    /// A round's conclusion usually sits at its tail ("因此把 X 改成 Y") and the
+    /// next round cites it there, so a head-only cut drops the part the reader
+    /// came for. The fact anchor still carries exact tokens; what this keeps is
+    /// the sentence shape at both ends.
     private static func squeeze(_ text: String, budget: Int) -> String {
-        guard text.count > budget else { return text }
-        return String(text.prefix(max(0, budget - 1))) + "…"
+        guard budget > 0, text.count > budget else { return text }
+        guard budget > 3 else { return String(text.prefix(max(0, budget - 1))) + "…" }
+        let room = budget - 1
+        let head = room * 2 / 3
+        return String(text.prefix(head)) + "…" + String(text.suffix(room - head))
     }
 
     /// No-semantics fallback: deterministic, recomputable, byte-identical to ungrouped.
@@ -147,7 +170,7 @@ enum DigestPrefixCompaction {
             ? String(anchorLine.prefix(budgetChars)) : anchorLine
         let narrativeBudget = max(0, budgetChars - boundedAnchor.count)
         let narrative = narrativeBudget == 0
-            ? "" : String(joined.prefix(narrativeBudget)) + "…"
+            ? "" : squeeze(joined, budget: narrativeBudget)
         return boundedAnchor + narrative
     }
 
@@ -156,12 +179,39 @@ enum DigestPrefixCompaction {
         sourceBlocks: [String], budgetChars: Int
     ) -> String? {
         guard !sourceBlocks.isEmpty, budgetChars > 0 else { return nil }
-        let preserved = sourceBlocks.joined(separator: "\n")
-        guard preserved.count <= budgetChars else { return nil }
+        // Carry what fits instead of refusing the whole brief. Refusing sent the
+        // longest sessions — the ones compaction exists for — back to the per-turn
+        // chain, so the mechanism was off exactly when it mattered. Blocks fill
+        // from the newest end: the compacted range is the far past, and the end of
+        // it is what the next step is most likely to reopen. A block that does not
+        // fit is squeezed, not dropped, and a dropped quote costs no fact: the
+        // anchor line below still carries exact tokens from every digest.
+        var carried: [String] = []
+        var carriedOriginals = Set<String>()
+        var used = 0
+        for block in sourceBlocks.reversed() {
+            let separator = carried.isEmpty ? 0 : 1
+            if used + separator + block.count <= budgetChars {
+                carried.append(block)
+                carriedOriginals.insert(block)
+                used += separator + block.count
+                continue
+            }
+            let room = budgetChars - used - separator
+            if room > 8 {
+                carried.append(squeeze(block, budget: room))
+                carriedOriginals.insert(block)
+            }
+            break
+        }
+        guard !carried.isEmpty else { return nil }
+        let preserved = carried.reversed().joined(separator: "\n")
         let remaining = budgetChars - preserved.count
         guard remaining > 0 else { return preserved }
         let narrativeDigests = digests.map { item -> (turnIndex: Int, digest: String, group: String?) in
-            guard let source = sourceBlocks.first(where: { item.digest.hasSuffix($0) }) else {
+            guard let source = sourceBlocks.first(where: {
+                carriedOriginals.contains($0) && item.digest.hasSuffix($0)
+            }) else {
                 return item
             }
             var narrative = String(item.digest.dropLast(source.count))
