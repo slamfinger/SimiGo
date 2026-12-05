@@ -325,20 +325,8 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXPrefixRecomputeExecutor.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MaterializationCoordinator.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MaterializationCoordinator.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3CStreamingForward.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3CStreamingForward.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6SegmentPhaseProfiler.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6SegmentPhaseProfiler.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedSegmentMaterializer.swift",
@@ -357,6 +345,10 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PerTensorSafetensorsReader.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift"
     },
@@ -371,10 +363,6 @@
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/TaskRunOutcomeClassification.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/TaskRunOutcomeClassification.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift",
@@ -523,10 +511,6 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/QuantizedKVPoolRoundTripTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/QuantizedKVPoolRoundTripTests.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/TaskRunOutcomeClassificationTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/TaskRunOutcomeClassificationTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/BootstrapTests.swift",
