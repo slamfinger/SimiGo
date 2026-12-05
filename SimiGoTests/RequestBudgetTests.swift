@@ -41,7 +41,7 @@ final class RequestBudgetControllerTests: XCTestCase {
         }
         XCTAssertTrue(
             ManagedPaths.databaseURL.path.hasPrefix(
-                URL(fileURLWithPath: home, isDirectory: true).path),
+                (home as NSString).standardizingPath),
             "authoritative store resolves outside the isolation root")
     }
 
