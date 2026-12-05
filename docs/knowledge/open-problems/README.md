@@ -20,7 +20,7 @@
 ## 使用规则
 
 - 只有在修复前后证据满足对应范围时才关闭问题，并链接验收读数。
-- 冻结证据（`docs/audit/`、`docs/lessons/`、`ES-IS-research:docs/research/`）不因索引精简而删除或改写。
+- 冻结证据（`docs/lessons/`、`ES-IS-research:docs/research/`）不因索引精简而删除或改写。
 - 不将已撤销路线列为当前产品待办；不把测试层通过扩大为安装版或第三方 Agent 通过。
 
 ## 已关闭（保留证据）

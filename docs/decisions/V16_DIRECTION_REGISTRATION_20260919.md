@@ -31,6 +31,6 @@
 
 ## 与现有文档关系
 
-- 外审代码体检清单执行记录：`docs/audit/POST_FREEZE_CODE_AUDIT_2026-09-19.md`
+- 外审代码体检清单执行记录：`ES-IS-research:docs/research/records/audits/POST_FREEZE_CODE_AUDIT_2026-09-19.md`
 - V1.5 终局决策：`docs/decisions/V15_ENDGAME_DECISION_20260919.md`
 - roadmap §13 现有排序继续有效（P2 Batch/continuous batching 冻结不变）

@@ -11,7 +11,7 @@ This directory contains current contracts, evidence records, and historical rese
 - [Decisions](decisions/README.md) — accepted decisions, proposals, and superseded direction records, separated by status.
 - [Open problems](knowledge/open-problems/README.md) — current product issues that still require evidence or closure.
 - [Knowledge](knowledge/README.md) — principles, invariants, and open problems that guide the product.
-- [Historical audits](audit/README.md) — dated review records of the product code that stay with the product.
+- Historical audits（ES-IS-research:docs/research/records/audits/README.md）— dated review records of the product code, moved 2026-12-06; the research index keeps their original three-section structure.
 - Experiments and research evidence（ES-IS-research:docs/research/experiments/README.md） — moved to `ES-IS-research` on 2026-12-06; this repository keeps no research copy.
 - [Lessons](lessons/README.md) — incidents, regressions, and engineering lessons.
 - [Evolution history](evolution/README.md) — architecture transitions.
@@ -20,7 +20,7 @@ This directory contains current contracts, evidence records, and historical rese
 
 ## Evidence and archive rules
 
-- `audit/` and `lessons/` preserve dated product evidence; research material, benchmarks and experiment evidence live in `ES-IS-research`. Read each record's scope and limitations; do not infer current product behavior from an old audit.
+- `lessons/` preserves dated engineering post-mortems; research material, benchmarks, experiment evidence and dated audit records live in `ES-IS-research`. Read each record's scope and limitations; do not infer current product behavior from an old audit.
 - The loose files directly under `docs/` are a mixed set: `AGENT-ACCESS.md` is current integration guidance; `README.md` is this navigation map; `ARCHIVE_AUDIT_PUBLIC_CURATION_20260927.md`, `AUDIT_BASELINE_20260928.md`, `RELEASE_v2.0.0-beta.md`, and `V2.1_REFERENCE_APP_ARCHITECTURE.md` are historical audit, beta, or reference snapshots. Do not treat the historical files as current product instructions.
 - Historical records are not rewritten to match current code. Correct current-state navigation and known issues in the relevant indexes instead.
 - When a claim depends on current behavior, verify it against the current source, tests, and the matching real-machine evidence. Package tests, app tests, installed builds, and real-model carrier tests are distinct evidence levels.

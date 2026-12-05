@@ -12,7 +12,7 @@ V4.5 是历史稳定基础；其 99 条历史铁律不自动延续为当前规�
 
 ### V5.0 Core Architecture Baseline
 - 归档基线（原 `README_base.md`，2026-10-30 归档）：`ES-IS-research:docs/research/archive/2026-09/CORE_ARCHITECTURE_BASELINE_V5_20260912.md`
-- [Post-audit deletion record](../audit/POST_AUDIT_DELETION_RECORD_2026-09-11.md)
+- Post-audit deletion record：`ES-IS-research:docs/research/records/audits/POST_AUDIT_DELETION_RECORD_2026-09-11.md`
 - [Simplification migration lessons](../lessons/AUDIT_SIMPLIFY_MIGRATION_LESSONS_2026-09-12.md)
 
 V5.0 的主要变化是把 MLX / MLXLMCommon 已提供的语义归还上游，并收缩 SimiGo 自身的权威边界。

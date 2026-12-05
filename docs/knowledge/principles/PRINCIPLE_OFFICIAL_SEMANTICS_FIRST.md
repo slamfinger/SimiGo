@@ -26,7 +26,7 @@ Does not prohibit local code for application concerns such as protocol mapping, 
 ## Evidence
 
 - `docs/lessons/AUDIT_SIMPLIFY_MIGRATION_LESSONS_2026-09-12.md`
-- `docs/audit/POST_AUDIT_DELETION_RECORD_2026-09-11.md`
+- `ES-IS-research:docs/research/records/audits/POST_AUDIT_DELETION_RECORD_2026-09-11.md`
 - `ES-IS-research:docs/research/archive/2026-09/CORE_ARCHITECTURE_BASELINE_V5_20260912.md`（原 `README_base.md`）, §5 and §13
 
 ## Related architecture
