@@ -3,7 +3,7 @@
 > **Execution continuity beyond a model's KV cache**  
 > **让已完成的计算脱离旧执行载体，在新的执行链中被验证、恢复和继续使用。**
 
-SimiGo studies how a completed computation can outlive the model process and its KV cache. It separates **Execution State (ES)**—the authority for continuation—from **Information Space (IS / PALACE)**—the ledger for settled results, provenance, dependencies, and validity. A fresh execution may consume a prior result when the result's own integrity, validity, dependency closure and declared semantic contract still verify. Producer model or Agent identity is recorded as provenance and does not by itself gate semantic reuse; only a physical KV representation is identity-bound. Releasing the model process and its KV cache and then consuming the settled result from a genuinely new execution state has been exercised on MLX and llama.cpp; per-backend readings and the public replication chain are tracked in the [experiment index](docs/experiments/README.md).
+SimiGo studies how a completed computation can outlive the model process and its KV cache. It separates **Execution State (ES)**—the authority for continuation—from **Information Space (IS / PALACE)**—the ledger for settled results, provenance, dependencies, and validity. A fresh execution may consume a prior result when the result's own integrity, validity, dependency closure and declared semantic contract still verify. Producer model or Agent identity is recorded as provenance and does not by itself gate semantic reuse; only a physical KV representation is identity-bound. Releasing the model process and its KV cache and then consuming the settled result from a genuinely new execution state has been exercised on MLX and llama.cpp; per-backend readings and the public replication chain are tracked in the experiment index（ES-IS-research:docs/research/experiments/README.md）.
 
 SimiGo 是一个围绕 **Execution State（ES）** 与 **Information Space（IS / PALACE）** 的 AI Runtime 与系统研究项目。它探索一个比缓存复用更根本的问题：
 
@@ -64,7 +64,7 @@ SimiGo 并不排斥 KV Cache，也不把所有缓存优化都称为 ES/IS 连续
 
 turn digest 把逐字历史换成紧凑摘要时，附带的 L3 source carrier 保留来源 ID、版本、现值与替代关系，使摘要呈现仍能支持 current source 的消费判定；坏来源块回退逐字历史，压实时不得截断来源块。
 successor13 的 raw/digest 配对九格已通过 L3 消费保真独立验收：raw 7/9、digest 9/9，runner、独立审计与巡更窗原始证据复算三方一致。该读数只覆盖语义/结构面，不证明物理 KV 复用或缓存收益（digest B6 命中为 0）。
-契约、逐轴更正轨迹与边界见 [digest 替换态消费契约](docs/research/es-is/DIGEST_SUBSTITUTION_CONTRACT_V0.1_20261126.md)，实验入口见 [P-E / successor13](docs/experiments/README.md#p-e--successor13-l3)。
+契约、逐轴更正轨迹与边界见 digest 替换态消费契约（ES-IS-research:docs/research/es-is-core/DIGEST_SUBSTITUTION_CONTRACT_V0.1_20261126.md），实验入口见 P-E / successor13（ES-IS-research:docs/research/experiments/README.md#p-e--successor13-l3）。
 
 ### 三条路径：是坐标不同，不是功能不同
 
@@ -75,7 +75,7 @@ successor13 的 raw/digest 配对九格已通过 L3 消费保真独立验收：r
 | **零模型调用** | **只读应答复用**（read-only answer reuse）：同文本直接返回，复用事件 `consumer_state_id: nil` | **消费**（consumption）：新谱系 + 声明契约 + consumer ES + `DERIVED_CONSUMPTION` |
 | **≥1 次模型调用** | **拒绝**：类型化理由落到失败审计，结算写入数为 0 | **生成 / 续接**（continuation）：子执行状态 + 生成类结算 |
 
-这三个词与论文 §3.3 的网格同源，定义只在术语正本里出现一次：[ES/IS 术语正本](docs/research/es-is/TERMINOLOGY_V0.1_20261109.md)。其中"只读应答复用"过去在实现侧被称为 `hint`，那是分支绰号，不是论文用词；"结算指纹"也**不是** KV 层的 `kvFingerprint`。
+这三个词与论文 §3.3 的网格同源，定义只在术语正本里出现一次：ES/IS 术语正本（ES-IS-research:docs/research/es-is-core/TERMINOLOGY_V0.1_20261109.md）。其中"只读应答复用"过去在实现侧被称为 `hint`，那是分支绰号，不是论文用词；"结算指纹"也**不是** KV 层的 `kvFingerprint`。
 
 ## 目标执行路径
 
@@ -225,16 +225,16 @@ xcodebuild build \
 - [代码地图](docs/code-map/README.md)：模块规模、依赖、入口索引与逐文件字典（快照 `47beffc`）。
 - [Agent API / MCP 接入合同](docs/AGENT-ACCESS.md)
 - [IS 外部轮次数据合同与证据边界](docs/architecture/IS_EXTERNAL_TURN_CONTRACT_20261030.md)
-- [Execution State 历史研究脉络](docs/research/EXECUTION_STATE_RESEARCH_STORY_20260922.md)
-- [digest 替换态消费契约](docs/research/es-is/DIGEST_SUBSTITUTION_CONTRACT_V0.1_20261126.md)
+- Execution State 历史研究脉络（ES-IS-research:docs/research/archive/2026-09/EXECUTION_STATE_RESEARCH_STORY_20260922.md）
+- digest 替换态消费契约（ES-IS-research:docs/research/es-is-core/DIGEST_SUBSTITUTION_CONTRACT_V0.1_20261126.md）
 - [当前未关闭问题](docs/knowledge/open-problems/README.md)
-- [实验索引](docs/experiments/README.md)
+- 实验索引（ES-IS-research:docs/research/experiments/README.md）
 - [架构决策索引](docs/decisions/README.md)
 - [Transcript collection 接入历史与边界](docs/history/COLLECTION_INTEGRATION_20261105.md)
 - [当前发布记录](RELEASE.md) · [历史发行候选记录（v2.2.4 build 34）](docs/releases/HISTORICAL_CANDIDATE_v2.2.4-34.md)
 - [部署与源码构建](部署指南.md)
 
-`docs/research/`、`docs/evolution/`、`docs/history/` 与证据目录保留研究和实现演进记录。历史规格、实验结论和候选构建不自动代表当前产品能力或新的实现授权。
+`docs/research/` 已撤除：研究件、实验证据与研究发现只在 `ES-IS-research`（私有仓），本仓不保留副本、也不维护链接；`docs/evolution/`、`docs/history/` 与 `docs/knowledge/` 保留产品实现记录。历史规格、实验结论和候选构建不自动代表当前产品能力或新的实现授权。
 
 ## License
 

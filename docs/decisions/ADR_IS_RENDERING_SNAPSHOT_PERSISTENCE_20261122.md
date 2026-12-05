@@ -51,7 +51,7 @@ T4 铁证：真重启 `poolRescan entries=9` → `continuation_admitted`（授�
 - `Packages/.../ISContextLedger.swift`：写穿 + 温加载 + durable 存储协议（注入存储后端，契约包不直接依赖 SQLite——经协议由 app 侧 ESISDatabase 实现，保持 MLX-free/可测）。
 - `Packages/.../ESISDatabaseInformationSpace.swift`：`is_render_snapshots` 表 DDL + 读写（幂等 DDL，独立于编号迁移）。
 - `SimiGo/Protocol/HTTPServerChat.swift`：回放循环（:496）无需改（frozenBlock 温加载后自然命中）；写穿门控接 RuntimeTuning。
-- 研究地图缺口：渲染/冻结子系统补进 `docs/research/es-is`（锚点+测试+读数），承 2026-11-21 ADR 后续。
+- 研究地图缺口：渲染/冻结子系统补进 `ES-IS-research:docs/research/es-is`（锚点+测试+读数），承 2026-11-21 ADR 后续。
 
 ## 与既有裁定的关系
 

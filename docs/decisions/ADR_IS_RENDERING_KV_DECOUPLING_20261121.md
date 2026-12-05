@@ -6,7 +6,7 @@
 
 ## 背景：漂移是怎么发生的
 
-研究起点（`docs/research/es-is/`，地图 V0.1 / 术语正本 / 运行时形态）：
+研究起点（`ES-IS-research:docs/research/es-is/`，地图 V0.1 / 术语正本 / 运行时形态）：
 
 - §8「复用不是键的属性」，`key` 只是 `admissible(settlement, declaration, t)` 的一个输入。
 - P2 恢复是**重判**（七步准入 fail-closed），不是重建；朴素键缓存是反例（Arm B）。
@@ -106,7 +106,7 @@ delta 仅 122–590 tok。差异不在模型/硬件，在**注入位置是否随
 - `SimiGo/Protocol/HTTPServerChat.swift`：`prepareInformationTurn` query/target 回指真实需求。
 - `Packages/.../ESISDatabaseInformationSpace.swift`：新增只读 `pendingUserMessageID`；
   `appendChatMessage` 保持原 request-scoped 语义。
-- 研究地图缺口：注入/冻结子系统仍未补进 `docs/research/es-is`（锚点+测试+读数），列为后续。
+- 研究地图缺口：注入/冻结子系统仍未补进 `ES-IS-research:docs/research/es-is`（锚点+测试+读数），列为后续。
 
 ## 补遗（2026-11-21，build 8 装机实测后）：决定第 2 条（入口收养）移除为死代码
 

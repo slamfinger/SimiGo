@@ -4,7 +4,7 @@
 
 日期：2026-09-11
 状态：历史快照（P0 于 2026-09-12 定版；P1 / P2 当前状态须重新核对）
-背景：三模型对照排查（docs/experiments/MODEL_COMPATIBILITY_MATRIX.md）结束后的
+背景：三模型对照排查（ES-IS-research:docs/research/experiments/MODEL_COMPATIBILITY_MATRIX.md）结束后的
 优先级重排。本阶段目标不是"支持更多模型"，而是：
 
 > 任何模型出了问题，SimiGo 都能准确告诉你：是协议、session、cache、tool、
@@ -182,7 +182,7 @@ generation task，否则 cache lock 可能被一直持有。验收标准：
 
 ## P2 —— 已完成/外部
 
-- 兼容性回归矩阵：docs/experiments/MODEL_COMPATIBILITY_MATRIX.md ✅
+- 兼容性回归矩阵：ES-IS-research:docs/research/experiments/MODEL_COMPATIBILITY_MATRIX.md ✅
 - MLX upstream issue：外部（素材：19:44 sample 栈 + 三模型对照 + draftN 对照
   + S1 B>1/T=1 差异记录）
 

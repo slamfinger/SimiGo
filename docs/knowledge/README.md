@@ -1,15 +1,14 @@
 # 知识索引
 
-本目录保留由证据提炼的产品 / 架构知识，不保存研究过程日志，也不替代证据原件。
+本目录保留由证据提炼、并用于指导产品实现的产品 / 架构知识；研究过程、实验读数与发现归 `ES-IS-research`。
 
 ## 分类
 
-- [Findings](findings/README.md)：2026-09 历史实验与生产观察形成的有界发现。
 - [Principles](principles/README.md)：从历史证据抽象的工程原则，需检查前提是否仍成立。
 - [Invariants](invariants/README.md)：以 v5.0 Runtime / Residency 为基线的历史不变量记录，未经复核不代表当前 ES / IS 架构已验证。
 - [Open Problems](open-problems/README.md)：当前仍未关闭的问题与待核验风险。
 
-历史迁移材料与来源说明见 [Research archive](../research/README.md) 和 [Evolution](../evolution/README.md)。
+研究过程与实验发现（含原 `findings/`）已迁至 `ES-IS-research`；本目录只保留指导产品实现的条目。演进脉络见 [Evolution](../evolution/README.md)。
 
 ## 证据规则
 

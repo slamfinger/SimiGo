@@ -11,7 +11,7 @@
 - 本文中的“可检索”仅指 turn_state='committed' 的 chat 行可进入 InformationLoop 检索输入；不等于该内容已具备跨请求答案复用资格，更不等于已完成 ES continuation 消费验收。
 
 **边界**：本文只记录产品代码与测试层已经成立的事实。真机验收读数另见
-`research/agent-runs/simigo-es-is-realmodel-20261026/ACCEPTANCE-20261026-BUILD-97043902.md`
+`ES-IS-research:docs/research/prefix/managed-kv-restore-20261026/ACCEPTANCE-20261026-BUILD-97043902.md`
 （测试层读数不写入该文件）；W4、Agent 分类取证等未关闭项见 §8。
 
 **状态（2026-11-06）**：云端代理已从源码树删除 —— `RemoteOpenAIRuntime`、

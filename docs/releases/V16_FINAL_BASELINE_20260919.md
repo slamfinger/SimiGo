@@ -22,7 +22,7 @@ SIMIGO_LIFECYCLE_RACE），另可按需执行。
 - 新增能力：ExecutionID 遥测 / ExecutionPolicy 判定边界 /
   ConditionalRestoreConfiguration 单请求快照 / ExecutionControlling
   五动作协议面 / ExecutionLineage 血统日志
-- 证据：docs/audit/EXECID_TEST_QUALITY_REVIEW_2026-09-19.md（九~十二轮）
+- 证据：ES-IS-research:docs/research/records/audits/EXECID_TEST_QUALITY_REVIEW_2026-09-19.md（九~十二轮）
 
 ## 后续路径指针
 

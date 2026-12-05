@@ -181,7 +181,7 @@ digest 逐轮、来源校验、append-only；brief 跨轮综合（丢细节更�
 - `SimiGo/Inference/NativeMLXObservation.swift`：`trimFork` 计数 + `noteTrimFork()` + snapshot `trim_fork` 事件。
 - `SimiGoTests/DigestPrefixSubstitutionTests.swift`：18/18（+键锚定 brief 保留晚轮事实 + 产品默认替换 ON 守卫；setUp 显式 OFF 基线与产品默认解耦）。EngineIdentityLedgerTests 8/8。
 - **产品默认**：替换 **ON**（owner 2026-11-23，env=0 可关）/ 压实 KEEP=0（质量门未过不提升）/ 内存池 ON / 磁盘池永久 OFF / A 杠杆 SIMIGO_TRIM_REUSE 默认 OFF（研究对照）。
-- 研究地图：两模型 trimmability 裁定 + 压实形态实测补进 `docs/research/es-is`（研究窗）。
+- 研究地图：两模型 trimmability 裁定 + 压实形态实测补进 `ES-IS-research:docs/research/es-is`（研究窗）。
 
 ## 10. L46 参数治理（2026-11-28）
 
