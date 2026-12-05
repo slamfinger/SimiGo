@@ -36,12 +36,23 @@ enum ModelContextWindow {
         reported[key] = contextWindow
     }
 
-    static func tokens(for modelID: String) -> Int? {
+    /// `isOnDisk` is the caller-visible form of "this host has weights for it";
+    /// nil asks discovery. It exists so the fallback rule can be exercised
+    /// without a directory walk.
+    static func tokens(for modelID: String, isOnDisk: Bool? = nil) -> Int? {
         let normalized = ModelRouteID.normalize(modelID)
         reportedLock.lock()
         let reportedWindow = reported[normalized]
         reportedLock.unlock()
         if let reportedWindow { return reportedWindow }
+        // Discovery answers "does this host serve it", and it is the same
+        // criterion the route decision uses (`HTTPServer.isCloudModel`). The
+        // `/` test alone reads a bare id from an operator-picked folder as
+        // cloud and hands it the 200K reference; locally that reports
+        // near-zero occupancy and hides where the agent actually compresses.
+        // `isOnDisk` lets the rule be tested without a directory walk.
+        let onDisk = isOnDisk ?? (ModelHubCatalog.plan(for: normalized) != nil)
+        if onDisk { return nil }
         return ModelRouteID.isCloud(normalized) ? cloudDeclared : nil
     }
 }
