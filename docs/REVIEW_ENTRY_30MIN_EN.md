@@ -19,24 +19,24 @@ An external review observed that 156 markdown files are an archive, not an entry
 
 ### ① Semantic definitions (~7 min) — judge "are the distinctions discriminative?"
 
-- [B0 glossary](upstream/B0_ESIS_GLOSSARY_20261105.md): 15 terms with positive/negative definitions + three semantic boundaries (ES ≠ Snapshot ≠ Carrier; the Settlement / Settled Result / Settlement Record trichotomy; Carrier Independence split into a semantic-layer principle and an implementation-layer claim). ACCEPTED, frozen.
-- [B1 minimal formalization](upstream/B1_ESIS_MINIMAL_FORMALIZATION_20261105.md): skeleton `ES_n ──Settlement──▶ IS ──Admission──▶ ES_{n+1}`; R1–R6; **the two predicates Settled(ρ) and Recoverable(ρ,ctx,t) are separated**. A relational skeleton, not a proven complete formal system; OQ-1/3/8 explicitly OPEN.
-- Implementation-side terminology of record: [TERMINOLOGY_V0.1](research/es-is/TERMINOLOGY_V0.1_20261109.md).
+- [B0 glossary](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/B0_ESIS_GLOSSARY_20261105.md): 15 terms with positive/negative definitions + three semantic boundaries (ES ≠ Snapshot ≠ Carrier; the Settlement / Settled Result / Settlement Record trichotomy; Carrier Independence split into a semantic-layer principle and an implementation-layer claim). ACCEPTED, frozen.
+- [B1 minimal formalization](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/B1_ESIS_MINIMAL_FORMALIZATION_20261105.md): skeleton `ES_n ──Settlement──▶ IS ──Admission──▶ ES_{n+1}`; R1–R6; **the two predicates Settled(ρ) and Recoverable(ρ,ctx,t) are separated**. A relational skeleton, not a proven complete formal system; OQ-1/3/8 explicitly OPEN.
+- Implementation-side terminology of record: [TERMINOLOGY_V0.1](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/es-is-core/TERMINOLOGY_V0.1_20261109.md).
 
 **Ask yourself after reading**: are `Settled ≠ Recoverable`, `Refuse ≠ re-execution`, and dependency-closure invalidation touching only the closure — relabelings, or distinctions with discriminative power?
 
 ### ② Evidence boundaries (~7 min) — judge "are the boundaries honest?"
 
-- [Research map](research/es-is/ESIS_RESEARCH_MAP_V0.1_20261108.md): each thesis → code anchor → test → reading → gap (G1–G6). Four propositions P1–P4.
+- [Research map](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/es-is-core/ESIS_RESEARCH_MAP_V0.1_20261108.md): each thesis → code anchor → test → reading → gap (G1–G6). Four propositions P1–P4.
 - [Open problems](knowledge/open-problems/README.md): each item carries a "boundary" subsection stating what is *not* proven.
-- [Experiment index](experiments/README.md) reading principles: a passing experiment supports only its stated scope; different file/directory names ≠ independent evidence; historical experiments do not automatically represent current capability.
+- [Experiment index](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/README.md) reading principles: a passing experiment supports only its stated scope; different file/directory names ≠ independent evidence; historical experiments do not automatically represent current capability.
 
 **Ask yourself**: does the author actively narrow the scope of their own conclusions? Are n=1, latency contamination, and single-path coverage labeled honestly?
 
 ### ③ How to reproduce a minimal chain (~6 min read) — judge "can it be reproduced?"
 
-- [P2 four-stage experiment plan](upstream/P2_EXPERIMENT_PLAN_20261105.md): real-model settlement → release old KV → IS recovery → new ES continuation. Plan G1 CONDITIONAL PASS; **a sound plan ≠ a passing experiment**; the public reproducible main-chain Run has not yet been executed (hard precondition: key experiments must not lag the research description).
-- Executed supporting evidence (n=1): [ESIS gap-closure four arms](experiments/ESIS_GAP_CLOSURE_20261110/README.md) (carrier independence: SIGKILL → cold start → zero-call consumption); [C2 Session Readiness matrix results](experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113.md) (H1 supported in weak form; C/F recorded N/A-this-build).
+- [P2 four-stage experiment plan](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/P2_EXPERIMENT_PLAN_20261105.md): real-model settlement → release old KV → IS recovery → new ES continuation. Plan G1 CONDITIONAL PASS; **a sound plan ≠ a passing experiment**; the public reproducible main-chain Run has not yet been executed (hard precondition: key experiments must not lag the research description).
+- Executed supporting evidence (n=1): [ESIS gap-closure four arms](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/esis-gap-closure-20261110/README.md) (carrier independence: SIGKILL → cold start → zero-call consumption); [C2 Session Readiness matrix results](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113.md) (H1 supported in weak form; C/F recorded N/A-this-build).
 
 **Ask yourself**: are the acceptance conditions of this chain checkable? Which readings already exist, and which are still missing?
 
@@ -49,7 +49,7 @@ The minimal chain is not one device but three tiers, with rising prerequisites a
 ### Tier 0 · Probe self-check (zero build / zero model — actually run and verified)
 
 ```bash
-python3 docs/experiments/ESIS_GAP_CLOSURE_20261110/rig/compose_probe/compose_probe.py --self-check
+python3 ../ES-IS-research/docs/research/experiments/esis-gap-closure-20261110/rig/compose_probe/compose_probe.py --self-check
 ```
 
 - **Prerequisites**: python3 standard library only (argparse/json/os/shutil/sqlite3/subprocess/sys/tempfile). No third-party dependency, no model, no App build, no running instance. Self-contained in a temp directory.
@@ -85,7 +85,7 @@ python3 .../compose_probe/compose_probe.py --cli <path-to-contract-cli-binary> [
 
 ## 3. Form a judgment (~5 minutes)
 
-Against [route doc §5, four related-work comparisons](upstream/DEEPSEEK_ES_IS_SEMANTIC_ROUTE_20261105.md) (hypothesis status; until the per-system six-question audit is done, do not assert that an existing system "lacks" a capability):
+Against [route doc §5, four related-work comparisons](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/DEEPSEEK_ES_IS_SEMANTIC_ROUTE_20261105.md) (hypothesis status; until the per-system six-question audit is done, do not assert that an existing system "lacks" a capability):
 
 | System compared | What it does | What ES/IS claims is different |
 |---|---|---|

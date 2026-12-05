@@ -23,7 +23,7 @@
 systematic runner；先 harness 后实验。
 
 **状态（2026-09-19）**：Harness v0 已交付并 10K 冒烟
-（`tools/runtime_matrix.py` + `docs/experiments/V17_RUNTIME_MATRIX/`）。
+（`tools/legacy/v17/runtime_matrix.py` + `ES-IS-research:docs/experiments/V17_RUNTIME_MATRIX/`）。
 冒烟暴露校准项：客户端回显形状分歧（cdd0272 类）致 WARM/RESTORE 路径
 失真——矩阵测量前置校准见 V17_RUNTIME_MATRIX/README.md。
 

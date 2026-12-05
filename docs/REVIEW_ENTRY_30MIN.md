@@ -19,24 +19,24 @@
 
 ### ① 语义定义（约 7 分钟）——判断「区分是否有判别力」
 
-- [B0 术语表](upstream/B0_ESIS_GLOSSARY_20261105.md)：15 术语正反定义 + 三大语义边界（ES≠Snapshot≠Carrier；Settlement / Settled Result / Settlement Record 三分；Carrier Independence 分语义层原则与实现层命题）。ACCEPTED 冻结。
-- [B1 最小形式化](upstream/B1_ESIS_MINIMAL_FORMALIZATION_20261105.md)：骨架 `ES_n ──Settlement──▶ IS ──Admission──▶ ES_{n+1}`；R1–R6；**Settled(ρ) 与 Recoverable(ρ,ctx,t) 两谓词分离**。关系骨架，不是已证明的完整形式系统；OQ-1/3/8 显式 OPEN。
-- 术语正本（实现侧用词）：[TERMINOLOGY_V0.1](research/es-is/TERMINOLOGY_V0.1_20261109.md)。
+- [B0 术语表](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/B0_ESIS_GLOSSARY_20261105.md)：15 术语正反定义 + 三大语义边界（ES≠Snapshot≠Carrier；Settlement / Settled Result / Settlement Record 三分；Carrier Independence 分语义层原则与实现层命题）。ACCEPTED 冻结。
+- [B1 最小形式化](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/B1_ESIS_MINIMAL_FORMALIZATION_20261105.md)：骨架 `ES_n ──Settlement──▶ IS ──Admission──▶ ES_{n+1}`；R1–R6；**Settled(ρ) 与 Recoverable(ρ,ctx,t) 两谓词分离**。关系骨架，不是已证明的完整形式系统；OQ-1/3/8 显式 OPEN。
+- 术语正本（实现侧用词）：[TERMINOLOGY_V0.1](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/es-is-core/TERMINOLOGY_V0.1_20261109.md)。
 
 **读后问自己**：`Settled ≠ Recoverable`、`Refuse ≠ 重执行`、依赖闭包失效只波及闭包——这几条是换皮还是有判别力的区分？
 
 ### ② 证据边界（约 7 分钟）——判断「边界是否诚实」
 
-- [研究地图](research/es-is/ESIS_RESEARCH_MAP_V0.1_20261108.md)：每个论题 → 代码锚点 → 测试 → 读数 → 缺口（G1–G6）。四命题 P1–P4。
+- [研究地图](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/es-is-core/ESIS_RESEARCH_MAP_V0.1_20261108.md)：每个论题 → 代码锚点 → 测试 → 读数 → 缺口（G1–G6）。四命题 P1–P4。
 - [未关闭问题](knowledge/open-problems/README.md)：每条带「边界」小节，主动写明未证明什么。
-- [实验索引](experiments/README.md) 阅读原则：实验通过只支持其明确范围；文件名/目录不同 ≠ 独立证据；历史实验不自动代表当前能力。
+- [实验索引](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/README.md) 阅读原则：实验通过只支持其明确范围；文件名/目录不同 ≠ 独立证据；历史实验不自动代表当前能力。
 
 **读后问自己**：作者是否主动缩小了自己结论的适用范围？n=1、时延污染、单路径覆盖是否如实标注？
 
 ### ③ 如何复现一条最小链（约 6 分钟读）——判断「能否复现」
 
-- [P2 四阶段实验方案](upstream/P2_EXPERIMENT_PLAN_20261105.md)：真实模型结算 → 释放旧 KV → IS 恢复 → 新 ES 续推。方案 G1 CONDITIONAL PASS；**方案成立 ≠ 实验通过**；公开可复刻主链 Run 尚未跑（硬前置，关键实验不得晚于研究说明）。
-- 已执行的旁证（n=1）：[ESIS gap closure 四臂](experiments/ESIS_GAP_CLOSURE_20261110/README.md)（载体独立性 SIGKILL→冷启动→零调用消费）、[C2 Session Readiness 矩阵结果](experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113.md)（H1 弱形式 supported，C/F 记 N/A-this-build）。
+- [P2 四阶段实验方案](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/P2_EXPERIMENT_PLAN_20261105.md)：真实模型结算 → 释放旧 KV → IS 恢复 → 新 ES 续推。方案 G1 CONDITIONAL PASS；**方案成立 ≠ 实验通过**；公开可复刻主链 Run 尚未跑（硬前置，关键实验不得晚于研究说明）。
+- 已执行的旁证（n=1）：[ESIS gap closure 四臂](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/esis-gap-closure-20261110/README.md)（载体独立性 SIGKILL→冷启动→零调用消费）、[C2 Session Readiness 矩阵结果](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113.md)（H1 弱形式 supported，C/F 记 N/A-this-build）。
 
 **读后问自己**：这条链的验收条件是否可检验？哪些读数已存在、哪些仍缺？
 
@@ -49,7 +49,7 @@
 ### 层 0 · 探针自检（零构建 / 零模型，已实跑核验）
 
 ```bash
-python3 docs/experiments/ESIS_GAP_CLOSURE_20261110/rig/compose_probe/compose_probe.py --self-check
+python3 ../ES-IS-research/docs/research/experiments/esis-gap-closure-20261110/rig/compose_probe/compose_probe.py --self-check
 ```
 
 - **前置**：仅 python3 标准库（argparse/json/os/shutil/sqlite3/subprocess/sys/tempfile），无第三方依赖、无模型、无 App 构建、无运行实例。临时目录自包含。
@@ -85,7 +85,7 @@ python3 .../compose_probe/compose_probe.py --cli <contract-cli 二进制路径> 
 
 ## 3. 给出判断（约 5 分钟）
 
-对照 [路线文档 §5 相关工作四项对照](upstream/DEEPSEEK_ES_IS_SEMANTIC_ROUTE_20261105.md)（hypothesis 状态，逐系统六问核查未完成前不得断言现有系统「不具备」某能力）：
+对照 [路线文档 §5 相关工作四项对照](https://github.com/slamfinger/ES-IS-research/blob/main/docs/upstream/p2-20261106/DEEPSEEK_ES_IS_SEMANTIC_ROUTE_20261105.md)（hypothesis 状态，逐系统六问核查未完成前不得断言现有系统「不具备」某能力）：
 
 | 对照系统 | 它们做什么 | ES/IS 声称的不同 |
 |---|---|---|

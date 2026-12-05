@@ -50,7 +50,7 @@
 2. **固定当前二进制**，重复 LIVE / 1024 / 2048 三臂实验补 n
    （审计最高优先动作）。
 3. 期间穿插 **Execution Fork F0 探针**（只读、零行为变更，与跑分不冲突；
-   见 `docs/experiments/EXECUTION_FORK_F0_PROBE_20260918.md`）。
+   见 `ES-IS-research:docs/research/experiments/EXECUTION_FORK_F0_PROBE_20260918.md`）。
 4. 数据齐备后再决策：V1.5 停在 Conditional Restore，还是向
    Execution Fork 推进。
 

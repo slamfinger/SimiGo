@@ -6,7 +6,7 @@ import MLXHuggingFace
 @testable import SimiGo
 
 /// Roll-forward Phase A 测量实验（探索文档
-/// `docs/experiments/BRANCH_FORK_ROLLFORWARD_EXPLORATION_20260918.md` §5 Phase A，
+/// `ES-IS-research:docs/research/experiments/BRANCH_FORK_ROLLFORWARD_EXPLORATION_20260918.md` §5 Phase A，
 /// 2026-09-18）。
 ///
 /// 目标：验证 checkpoint-recovery 能否作为**分歧隔离执行模式**——

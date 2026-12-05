@@ -729,7 +729,7 @@ prefill statistics
 > （llama.cpp sequence 模型给出的能力边界参照：
 > `seq_cp` 同 stream 仅改元数据零数据复制。）
 
-实验登记：`docs/experiments/EXECUTION_FORK_F0_PROBE_20260918.md`。
+实验登记：`ES-IS-research:docs/research/experiments/EXECUTION_FORK_F0_PROBE_20260918.md`。
 答案无论「是 / 否」都可判定下一步：是 → ExecutionState / sequence
 identity 最小切片（F1）；否 → 上游 issue + 停止应用层 workaround。
 Roll-forward / 阶梯恢复 / risk 修复均为该主线下的一次性过程修补。
@@ -751,7 +751,7 @@ Roll-forward / 阶梯恢复 / risk 修复均为该主线下的一次性过程修
 
 > **状态同步（2026-09-18）**：Phase A 测量实验已完成
 > （`RollForwardExperimentTests`，SIMIGO_ROLLFWD_EXP=1 宿主测试；
-> 结果与原始数据：`docs/experiments/BENCH_ROLLFORWARD_PHASE_A_20260918/`）。
+> 结果与原始数据：`ES-IS-research:docs/experiments/BENCH_ROLLFORWARD_PHASE_A_20260918/`）。
 > 本节从"待做"改为"Phase A 已完成 / Phase B 未实现"。
 
 Phase A 已证（实测，545s，40 轮 roll-forward + 15 轮对照）：
