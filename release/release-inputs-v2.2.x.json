@@ -277,22 +277,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ChatTemplateGeneration.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/CrossBackendLogitProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/CrossBackendLogitProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/CrossBackendMarginProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/CrossBackendMarginProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/CrossBackendTokenProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/CrossBackendTokenProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/E5ExecutionStateScenario.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/E5ExecutionStateScenario.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionBindingRegistry.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionBindingRegistry.swift"
     },
@@ -309,16 +293,8 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionState.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStateMaterializationExperiment.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStateMaterializationExperiment.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStatePrefixPool.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStatePrefixPool.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExperimentSchema.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExperimentSchema.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ForkPointAddress.swift",
@@ -337,144 +313,28 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/MeasuredExecutionTracePilot.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/MeasuredTraceCollection.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/MeasuredTraceCollection.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/L4Identity.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/L4Identity.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/L4Reconciliation.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/L4Reconciliation.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateAB.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateAB.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateAdapter.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateAdapter.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateBackend.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateBackend.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateCancellation.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateCancellation.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateExecutor.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateExecutor.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateForkRestore.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LLAMAServerExecutionStateForkRestore.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerDemandCSV.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerDemandCSV.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerDemandExperimentRunner.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerDemandExperimentRunner.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerPolicy.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerPolicy.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerResidencyEngine.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerResidencyEngine.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXExecutionStateBackend.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXExecutionStateBackend.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXExecutionStateCostProfile.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXExecutionStateCostProfile.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupGate.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupGate.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupInferenceGate.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupInferenceGate.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupLifecycleExperiment.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupLifecycleExperiment.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupResidencyBenchmark.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXGroupResidencyBenchmark.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXParameterSwapGate.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXParameterSwapGate.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXPrefixRecomputeExecutor.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXPrefixRecomputeExecutor.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXResidencyBackend.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXResidencyBackend.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MaterializationCoordinator.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MaterializationCoordinator.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ModelInventoryReference.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ModelInventoryReference.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/NamedSourceConformanceProfile.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/NamedSourceConformanceProfile.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O2BaselineProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O2BaselineProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3CSegmentWiseProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3CSegmentWiseProbe.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3CStreamingForward.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3CStreamingForward.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3SkeletonProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O3SkeletonProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O4GenerationProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O4GenerationProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O4OversizedGenerationProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O4OversizedGenerationProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6CancellationAB.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6CancellationAB.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6FixedPrefixPhaseStudy.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6FixedPrefixPhaseStudy.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6SegmentPhaseProfiler.swift",
@@ -497,20 +357,8 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PerTensorSafetensorsReader.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PlannerBudgetSweep.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PlannerBudgetSweep.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/RepresentationCaptureAudit.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/RepresentationCaptureAudit.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyBenchmark.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyBenchmark.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyContractStateMachine.swift",
@@ -521,36 +369,16 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyController.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyPolicyKind.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyPolicyKind.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsGroupMaterializer.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsGroupMaterializer.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/StateSequenceSweep.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/StateSequenceSweep.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/TaskRunOutcomeClassification.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/TaskRunOutcomeClassification.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UIBranchSessions.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UIBranchSessions.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/WorkloadTrace.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/WorkloadTrace.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Bootstrap.swift",
