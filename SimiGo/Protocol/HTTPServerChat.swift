@@ -1656,28 +1656,24 @@ extension HTTPServer {
             liveKeys: liveKeys)
         // The client compacted its own array: elements it showed last request are
         // gone, and its own prose summary is the only thing that carried them.
-        // IS still holds the settled turns, so rebuild that history here and hang
-        // it on the current question. Only the question's own message changes, so
-        // the trunk before it stays byte-identical and costs no cold prefill. The
-        // client's summary is kept, not replaced: it carries running state
-        // (paths, worktrees) that no per-turn digest owns.
-        if Self.forkRebuildEnabled, needIndex < messages.count {
+        // Replace that prose with the history IS still holds (settled turns, one
+        // line each, pointers included), then let the ordinary digest substitution
+        // carry on: the rebuilt text becomes part of the prefix every later turn
+        // re-renders, byte-identical because it is frozen at the fork that built
+        // it. One build per compaction, carried on every request after it.
+        var messages = messages
+        if Self.forkRebuildEnabled {
             let vanished = (observation.previousKeys ?? []).subtracting(liveKeys).count
-            if vanished > 0, !observation.firstUserChanged,
-                let rebuild = try? db.forkRebuildBlock(sessionID: sessionID)
+            let forked = vanished > 0 && !observation.firstUserChanged
+            if let applied = Self.rebuildCompactedSummary(
+                db: db, sessionID: sessionID, original: original,
+                messages: &messages, needIndex: needIndex, forked: forked)
             {
-                var out = messages
-                if var object = out[needIndex].object, let content = object["content"] {
-                    object["content"] = .string(
-                        content.messageText + "\n\n" + rebuild.block)
-                    out[needIndex] = .object(object)
-                }
                 RuntimeTraceLogger.shared.trace(
                     "[REBUILD] session=\(RuntimeTraceLogger.short(sessionID))"
-                        + " vanished=\(vanished) turns=\(rebuild.turns)"
-                        + " t\(rebuild.firstTurn)–t\(rebuild.lastTurn)"
-                        + " chars=\(rebuild.block.count) action=attach")
-                return out
+                        + " vanished=\(vanished) index=\(applied.index)"
+                        + " chars=\(applied.chars) replay=\(applied.replay ? 1 : 0)"
+                        + " action=replace")
             }
         }
         // Each assistant/tool element carries one mechanical summary, one ledger row.
@@ -2685,12 +2681,81 @@ extension HTTPServer {
     }
 
     /// Rebuild the vanished history from IS at the fork the client creates when
-    /// it compacts its own array. On by default; `SIMIGO_FORK_REBUILD=0` turns it
-    /// off for an A/B on one session. The attach touches only the current
-    /// question, so the statement is: the trunk never moves, the rebuilt lines
-    /// ride the increment.
+    /// it compacts its own array, and replace the client's own prose summary
+    /// with it. Built once per compaction and frozen, so every later request
+    /// replays the same bytes: the digest substitution and the increment then
+    /// carry it forward without moving the prefix. On by default;
+    /// `SIMIGO_FORK_REBUILD=0` turns it off for an A/B on one session.
     static var forkRebuildEnabled: Bool {
         ProcessInfo.processInfo.environment["SIMIGO_FORK_REBUILD"] != "0"
+    }
+
+    /// Replace the client's own compaction prose with the rebuilt history.
+    ///
+    /// The client's summary is the only long user message in the array that is
+    /// not a settled question: every question it kept is on the ledger by hash.
+    /// At the fork that message is rebuilt from IS and frozen; on every later
+    /// request the same occurrence (scope, index, text sha) replays those exact
+    /// bytes, so the prefix the engine committed never moves. A real long
+    /// question is never replaced — its hash is on the ledger.
+    private static func rebuildCompactedSummary(
+        db: ESISDatabase, sessionID: String, original: [JSONValue],
+        messages: inout [JSONValue], needIndex: Int, forked: Bool
+    ) -> (index: Int, chars: Int, replay: Bool)? {
+        guard needIndex > 0 else { return nil }
+        let scope = "is-rebuild:" + sessionID
+        var settled: Set<String>?
+        for index in stride(from: needIndex - 1, through: 0, by: -1) {
+            guard original.indices.contains(index),
+                original[index].object?["role"]?.string == "user"
+            else { continue }
+            let raw = original[index].object?["content"]?.questionText ?? ""
+            guard raw.count >= 500 else { continue }
+            let sha = TurnDigestText.sourceSHA256(raw)
+            if let hit = try? db.loadRenderSnapshot(
+                scope: scope, index: index, userTextSHA256: sha)
+            {
+                if replaceContent(of: &messages, at: index, with: hit.block) {
+                    return (index, hit.block.count, true)
+                }
+                return nil
+            }
+            guard forked else { continue }
+            if settled == nil, let hashes = try? db.turnSourceHashes(sessionID: sessionID) {
+                settled = Set(hashes.map { $0.value.question })
+            }
+            // A settled question must never be replaced, and the ledger may have
+            // hashed either the envelope-stripped or the raw form: test every
+            // reading before calling this message "not a question".
+            let readings = [
+                raw, raw.trimmingCharacters(in: .whitespacesAndNewlines),
+                original[index].object?["content"]?.messageText ?? "",
+            ].map(TurnDigestText.sourceSHA256)
+            guard let settledHashes = settled,
+                readings.allSatisfy({ !settledHashes.contains($0) }),
+                let rebuild = try? db.forkRebuildBlock(sessionID: sessionID)
+            else { continue }
+            _ = try? db.saveRenderSnapshot(
+                scope: scope, index: index, userTextSHA256: sha,
+                block: rebuild.block, resolutionJSON: "{}")
+            if replaceContent(of: &messages, at: index, with: rebuild.block) {
+                return (index, rebuild.block.count, false)
+            }
+            return nil
+        }
+        return nil
+    }
+
+    private static func replaceContent(
+        of messages: inout [JSONValue], at index: Int, with block: String
+    ) -> Bool {
+        guard messages.indices.contains(index),
+            var object = messages[index].object,
+            object["content"] != nil
+        else { return false }
+        object["content"] = .string(block)
+        messages[index] = .object(object)
+        return true
     }
 
     /// The gate lives in the loop so every entry point shares one fail-closed
