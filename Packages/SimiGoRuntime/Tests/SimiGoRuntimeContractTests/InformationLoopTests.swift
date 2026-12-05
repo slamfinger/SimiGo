@@ -1140,6 +1140,38 @@ final class InformationLoopTests: XCTestCase {
             "a refused cache read must not rewrite the settled retrieval")
     }
 
+    /// Notes rank, and no other basis component observed them: writing one
+    /// between settling this demand and asking the same question again kept the
+    /// id and then refused the read as divergent, which failed the whole turn.
+    /// The id must move with the ranking so the retry recomputes.
+    func testNoteRecordedAfterSettlementMintsANewDemandInsteadOfRefusing() throws {
+        let (url, db) = try open("note-watermark")
+        defer { db.close(); cleanup(url) }
+        _ = try db.appendChatMessage(
+            sessionID: "source-chat", role: "assistant",
+            content: "needle lives here",
+            model: nil, createdAt: Date())
+        let loop = InformationLoop(database: db)
+        let demand = InformationLoop.Demand(
+            sessionID: "consumer-note",
+            requestIdentity: "request-note-watermark",
+            query: "needle",
+            includeChat: true,
+            chatSessionIDs: ["source-chat"])
+        let first = try loop.resolve(demand)
+        XCTAssertFalse(first.reused)
+
+        _ = try db.recordProjectNote(
+            kind: "status", claim: "needle is now judged by this note")
+
+        let second = try loop.resolve(demand)
+        XCTAssertNotEqual(second.demandID, first.demandID)
+        XCTAssertFalse(second.reused)
+        XCTAssertTrue(
+            second.hits.contains { $0.kind == "note" },
+            "the note that moved the basis must be in the recomputed result")
+    }
+
     func testAdvancedDemandCannotBeReopenedAsResolved() throws {
         let (url, db) = try open("demand-no-regression")
         let root = try makeWorkRoot()

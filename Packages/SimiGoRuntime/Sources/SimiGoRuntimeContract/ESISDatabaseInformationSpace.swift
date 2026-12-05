@@ -2573,6 +2573,27 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return Int(sqlite3_column_int64(stmt, 0))
     }
 
+    /// Append watermark of the notes that can rank, for the demand basis.
+    ///
+    /// Notes are a ranked source but no other basis component covers them: a
+    /// new judgement changes what `projectNotesMatchingAny` returns while the
+    /// chat and settlement watermarks stay put, which made an already settled
+    /// demand refuse as "cached retrieval result diverges" until a different
+    /// question was asked. `rowid` is append-only here and `COUNT(*)` also
+    /// notices the one historical delete (v49).
+    ///
+    /// Rolling digests are excluded because ranking excludes them: rewriting a
+    /// digest each few minutes must not mint a new demand id.
+    public func projectNoteRankingWatermark() throws -> (count: Int, maxRowID: Int64) {
+        let stmt = try prepare("""
+        SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM project_notes
+         WHERE substr(kind, 1, instr(kind || '@', '@') - 1) <> 'digest';
+        """)
+        defer { sqlite3_finalize(stmt) }
+        guard try stepRowOrDone(stmt) else { return (0, 0) }
+        return (Int(sqlite3_column_int64(stmt, 0)), sqlite3_column_int64(stmt, 1))
+    }
+
     /// Read judgements by keyword; return only the newest row per kind.
     ///
     /// Judgements are excluded from object-projection ranking: one brief rewrite leaves
