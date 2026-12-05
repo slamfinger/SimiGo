@@ -175,6 +175,11 @@ public enum TurnDigestText {
     /// the material a rebuilt prefix reads: one line per turn that can be
     /// checked, not a paraphrase nobody can follow. Stored rows are immutable,
     /// so this only changes digests written from now on.
+    /// A one-word acknowledgement ("接受。") is a sentence, not a conclusion:
+    /// keep taking sentences until the line carries this much substance. The
+    /// caller's `limit` still bounds the result.
+    static let digestMinimumSentenceChars = 80
+
     public static func mechanical(
         question: String, answer: String
     ) -> (digest: String, keywords: [String]) {
@@ -194,28 +199,80 @@ public enum TurnDigestText {
             return kept.joined(separator: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        func firstSentence(_ text: String, limit: Int) -> String {
+        func firstSentence(_ text: String, limit: Int, joinLines: Bool) -> String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return "" }
+            // Structure is not prose. A reply that opens with "## 结论" or a
+            // table row used to make every digest read "回答要点：## 结论。":
+            // the rebuilt prefix then carried question text and a heading,
+            // no conclusion. Skip leading structural lines and take the first
+            // prose sentence; a structural-only answer keeps the old text.
+            var body = trimmed
+            while !body.isEmpty {
+                let head = body.prefix(while: { $0 != "\n" })
+                    .trimmingCharacters(in: .whitespaces)
+                let structural = head.isEmpty || head.hasPrefix("#")
+                    || head.hasPrefix("|") || head.hasPrefix("```")
+                guard structural else { break }
+                guard let cut = body.firstIndex(of: "\n") else {
+                    body = ""
+                    break
+                }
+                body = String(body[body.index(after: cut)...])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if body.isEmpty { body = trimmed }
             // Sentence boundary: CJK terminators end a sentence outright, Latin
             // terminators only when followed by whitespace or end of text. The
             // dots in `127.0.0.1:8000` and `config.toml` stay inside the
             // sentence, so the subject is never truncated away.
-            let cjkEnders: Set<Character> = ["。", "！", "？", "；", "\n"]
-            let latinEnders: Set<Character> = [".", "!", "?", ";"]
-            let chars = Array(trimmed)
+            //
+            // A clause separator ("；", ";") and a newline do not end it: cutting
+            // at a semicolon is the heading problem one level down, and the line
+            // has to stay one line once it is rendered into the block.
+            let cjkEnders: Set<Character> = ["。", "！", "？"]
+            let latinEnders: Set<Character> = [".", "!", "?"]
+            let chars = Array(body)
             var sentence = ""
             for i in chars.indices {
                 let ch = chars[i]
-                if cjkEnders.contains(ch) { break }
+                if cjkEnders.contains(ch) {
+                    sentence.append(ch)
+                    if sentence.count >= Self.digestMinimumSentenceChars { break }
+                    continue
+                }
                 if latinEnders.contains(ch) {
                     let next = i + 1 < chars.count ? chars[i + 1] : nil
-                    if next == nil || next!.isWhitespace { break }
+                    if next == nil || next!.isWhitespace {
+                        sentence.append(ch)
+                        if next == nil
+                            || sentence.count >= Self.digestMinimumSentenceChars
+                        {
+                            break
+                        }
+                        continue
+                    }
+                }
+                if ch == "\n" {
+                    // A question is often a structured block (a source-record
+                    // header, a checklist): its first line is the identity, and
+                    // joining lines would fold the whole header into the digest.
+                    // An answer is prose; the heading is skipped above, so the
+                    // rest reads as one paragraph.
+                    guard joinLines else { break }
+                    // A blank line ends the paragraph: what follows is a table,
+                    // a fence, or a new section — structure, not the sentence.
+                    var ahead = i + 1
+                    while ahead < chars.count, chars[ahead] == " " { ahead += 1 }
+                    if ahead >= chars.count || chars[ahead] == "\n" { break }
+                    sentence.append(" ")
+                    continue
                 }
                 sentence.append(ch)
                 if sentence.count >= limit { break }
             }
             sentence = sentence.trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "。；：，、,;.!?！？"))
             if sentence.count > limit {
                 sentence = String(sentence.prefix(limit))
             }
@@ -223,8 +280,8 @@ public enum TurnDigestText {
         }
         let cleanQuestion = stripInjectionReceipts(question)
         let cleanAnswer = stripInjectionReceipts(answer)
-        let q = firstSentence(cleanQuestion, limit: 120)
-        let a = firstSentence(cleanAnswer, limit: 200)
+        let q = firstSentence(cleanQuestion, limit: 120, joinLines: false)
+        let a = firstSentence(cleanAnswer, limit: 200, joinLines: true)
         var digest = "问题：\(q)。回答要点：\(a)。"
         if a.isEmpty { digest = "问题：\(q)。" }
         let pointers = evidencePointers(in: cleanAnswer)
