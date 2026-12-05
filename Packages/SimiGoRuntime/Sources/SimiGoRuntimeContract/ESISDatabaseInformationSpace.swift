@@ -2495,6 +2495,24 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         public let supersedes: String?
         public let objectID: String
         public let recordedAt: String
+        /// True when `claim` is an increment on top of `supersedes` rather than a
+        /// restatement of the whole judgement. Readers of the current judgement
+        /// never see a bare increment: `currentProjectNote` composes the chain
+        /// first, so an append row only ever reaches callers through history.
+        public let appended: Bool
+
+        public init(
+            noteID: String, kind: String, claim: String, supersedes: String?,
+            objectID: String, recordedAt: String, appended: Bool = false
+        ) {
+            self.noteID = noteID
+            self.kind = kind
+            self.claim = claim
+            self.supersedes = supersedes
+            self.objectID = objectID
+            self.recordedAt = recordedAt
+            self.appended = appended
+        }
     }
 
     /// Append a judgement of `kind` and supersede the current one of the same
@@ -2506,7 +2524,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// a claim.
     @discardableResult
     public func recordProjectNote(
-        kind: String, claim: String, at: Date = Date()
+        kind: String, claim: String, append: Bool = false, at: Date = Date()
     ) throws -> (note: ProjectNote, superseded: String?, created: Bool) {
         let text = claim.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
@@ -2518,6 +2536,12 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
         return try transactionResult {
             let current = try currentProjectNote(kind: trimmedKind)
+            // An increment has nothing to increment without a base: writing it as
+            // a base would silently turn a delta into the whole judgement.
+            if append, current == nil {
+                throw DatabaseError.sql(
+                    "project note append requires a base note of kind \(trimmedKind)")
+            }
             let objectID = try ensureObject(Data(text.utf8))
             if let current, current.objectID == objectID {
                 return (current, nil, false)
@@ -2526,8 +2550,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             let recordedAt = Self.stamp(at)
             try execBinding("""
             INSERT INTO project_notes(
-                note_id, kind, claim, supersedes, object_id, recorded_at)
-            VALUES(?,?,?,?,?,?);
+                note_id, kind, claim, supersedes, object_id, recorded_at, append)
+            VALUES(?,?,?,?,?,?,?);
             """) { stmt in
                 try bind(stmt, 1, noteID)
                 try bind(stmt, 2, trimmedKind)
@@ -2535,6 +2559,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 try bind(stmt, 4, current?.noteID)
                 try bind(stmt, 5, objectID)
                 try bind(stmt, 6, recordedAt)
+                try bind(stmt, 7, Int64(append ? 1 : 0))
             }
             let note = ProjectNote(
                 noteID: noteID, kind: trimmedKind, claim: text,
@@ -2542,15 +2567,46 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 // The row keeps exactly what `stamp(at)` produced; the value
                 // handed back obeys the same epoch contract every read does, so
                 // a write and the read that follows cannot disagree.
-                recordedAt: ProjectNoteEpoch.normalizedStamp(recordedAt))
+                recordedAt: ProjectNoteEpoch.normalizedStamp(recordedAt),
+                appended: append)
             return (note, current?.noteID, true)
         }
     }
 
     /// The note of `kind` that nothing later supersedes, if one was recorded.
+    ///
+    /// When the newest row is an increment, the chain behind it is composed here:
+    /// the reader gets one judgement (base text followed by every increment in
+    /// order), never a bare delta. Composition is a pure function of the stored
+    /// rows, so the same history always renders the same bytes.
     public func currentProjectNote(kind: String) throws -> ProjectNote? {
+        guard let head = try headProjectNote(kind: kind) else { return nil }
+        guard head.appended else { return head }
+        return try composedProjectNote(head: head)
+    }
+
+    /// The newest row of `kind`, exactly as stored. Composition starts here so a
+    /// caller never walks a chain that was already composed.
+    private func headProjectNote(kind: String) throws -> ProjectNote? {
+        // Migrations that fold legacy kinds (v48/v49) read notes while the store
+        // is still below v66, where `append` does not exist yet. Reading is a
+        // pure observation either way; only the composition differs.
+        guard try projectNotesHaveAppendColumn() else {
+            let legacy = try prepare("""
+            SELECT note_id, kind, claim, supersedes, object_id, recorded_at
+              FROM project_notes
+             WHERE kind = ?
+               AND note_id NOT IN (
+                   SELECT supersedes FROM project_notes WHERE supersedes IS NOT NULL)
+             ORDER BY rowid DESC LIMIT 1;
+            """)
+            defer { sqlite3_finalize(legacy) }
+            try bind(legacy, 1, kind)
+            guard try stepRowOrDone(legacy) else { return nil }
+            return projectNote(from: legacy)
+        }
         let stmt = try prepare("""
-        SELECT note_id, kind, claim, supersedes, object_id, recorded_at
+        SELECT note_id, kind, claim, supersedes, object_id, recorded_at, append
           FROM project_notes
          WHERE kind = ?
            AND note_id NOT IN (
@@ -2560,7 +2616,72 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, kind)
         guard try stepRowOrDone(stmt) else { return nil }
-        return projectNote(from: stmt)
+        return projectNote(from: stmt, appended: sqlite3_column_int64(stmt, 6) != 0)
+    }
+
+    private func projectNotesHaveAppendColumn() throws -> Bool {
+        try columnExists("project_notes", "append")
+    }
+
+    /// Compose `base + increments`. Bounded: a corrupt or circular chain stops at
+    /// `limit` rows instead of walking forever.
+    private func composedProjectNote(
+        head: ProjectNote, limit: Int = 512
+    ) throws -> ProjectNote {
+        var chain: [ProjectNote] = [head]
+        var cursor = head
+        var steps = 0
+        while cursor.appended, let previousID = cursor.supersedes, steps < limit {
+            steps += 1
+            guard let previous = try projectNoteByID(previousID) else { break }
+            chain.append(previous)
+            cursor = previous
+        }
+        let claim = chain.reversed().map(\.claim).joined(separator: "\n\n")
+        return ProjectNote(
+            noteID: head.noteID, kind: head.kind, claim: claim,
+            supersedes: nil, objectID: head.objectID,
+            recordedAt: head.recordedAt, appended: true)
+    }
+
+    private func projectNoteByID(_ noteID: String) throws -> ProjectNote? {
+        guard try projectNotesHaveAppendColumn() else { return nil }
+        let stmt = try prepare("""
+        SELECT note_id, kind, claim, supersedes, object_id, recorded_at, append
+          FROM project_notes WHERE note_id = ? LIMIT 1;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, noteID)
+        guard try stepRowOrDone(stmt) else { return nil }
+        return projectNote(from: stmt, appended: sqlite3_column_int64(stmt, 6) != 0)
+    }
+
+    /// What the current judgement is made of: base characters, how many
+    /// increments, and how large the last one was relative to the whole.
+    /// Reported after a write so a rewrite is visible as a rewrite.
+    public func projectNoteComposition(
+        kind: String
+    ) throws -> (baseChars: Int, appends: Int, assembledChars: Int, lastIncrementChars: Int)? {
+        guard let head = try headProjectNote(kind: kind) else { return nil }
+        var chain: [ProjectNote] = [head]
+        var cursor = head
+        var steps = 0
+        while cursor.appended, let previousID = cursor.supersedes, steps < 512 {
+            steps += 1
+            guard let previous = try projectNoteByID(previousID) else { break }
+            chain.append(previous)
+            cursor = previous
+        }
+        let ordered = Array(chain.reversed())
+        let baseChars = ordered.first?.claim.count ?? 0
+        let appends = max(0, ordered.count - 1)
+        let assembled = ordered.map(\.claim).joined(separator: "\n\n").count
+        return (
+            baseChars: baseChars,
+            appends: appends,
+            assembledChars: assembled,
+            lastIncrementChars: appends > 0 ? (ordered.last?.claim.count ?? 0) : 0
+        )
     }
 
     /// Newest first. The whole history of a kind is what makes a changed
@@ -2961,7 +3082,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return rows.reversed()
     }
 
-    private func projectNote(from stmt: OpaquePointer) -> ProjectNote {
+    private func projectNote(
+        from stmt: OpaquePointer, appended: Bool = false
+    ) -> ProjectNote {
         func text(_ i: Int32) -> String {
             sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
         }
@@ -2972,7 +3095,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             // normalizing here fixes every reader (display, `newer_notes`,
             // the digest throttle) without rewriting the append-only row.
             objectID: text(4),
-            recordedAt: ProjectNoteEpoch.normalizedStamp(text(5)))
+            recordedAt: ProjectNoteEpoch.normalizedStamp(text(5)),
+            appended: appended)
     }
 
     /// Most recent local user row of a session, if it has one. This is used
