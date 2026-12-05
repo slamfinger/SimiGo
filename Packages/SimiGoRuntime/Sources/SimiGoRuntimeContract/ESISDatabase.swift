@@ -3000,6 +3000,40 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 65 {
+            // Per-turn accounting of what a digest kept from the turn it replaced.
+            //
+            // This is SimiGo's own ledger, not a prompt: the numbers come from bytes
+            // the host already holds (the settled question+answer and the digest
+            // text), so no model is asked to judge its own recall and the wire is
+            // untouched. `anchor_*` counts verbatim fact tokens (codes, versions,
+            // quantities) in the turn versus those the digest still says — the
+            // density claim becomes a division instead of a belief.
+            //
+            // Keyed by (session_id, turn_index) like turn_digests, deliberately
+            // WITHOUT model: cloud models must share one history, so a model name
+            // may never segment the record. `model` stays provenance for cost.
+            // No foreign key: this is derived, rebuildable, and must not block or
+            // cascade with digest repair.
+            try transaction {
+                try rawExec("""
+                CREATE TABLE IF NOT EXISTS turn_memory(
+                    session_id TEXT NOT NULL,
+                    turn_index INTEGER NOT NULL,
+                    raw_chars INTEGER NOT NULL,
+                    digest_chars INTEGER NOT NULL,
+                    anchor_total INTEGER NOT NULL,
+                    anchor_kept INTEGER NOT NULL,
+                    lane TEXT,
+                    model TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(session_id, turn_index)
+                );
+                """)
+                try recordMigrationRow(65, "simigo-turn-memory-v65")
+            }
+        }
+
         // Freed pages are not returned to the filesystem automatically, so the freelist
         // can grow large; check its size on open and VACUUM above a threshold.
         //

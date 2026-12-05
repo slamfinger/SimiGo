@@ -711,7 +711,12 @@ enum TurnDigestScheduler {
         lane: String = "mechanical", sourceRoute: String? = nil,
         expectedQuestionSHA256: String? = nil,
         expectedAnswerSHA256: String? = nil,
-        insertIfAbsent: Bool = false
+        insertIfAbsent: Bool = false,
+        /// The settled turn these bytes came from, when the caller holds them. The
+        /// accounting row is derived from it in the same connection as the digest,
+        /// so it cannot describe a different turn than the one just written.
+        memory: (question: String, answer: String)? = nil,
+        sourceModel: String? = nil
     ) throws -> ESISDatabase.TurnDigestRecord {
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
@@ -734,6 +739,13 @@ enum TurnDigestScheduler {
         // durable row just written; a cold process fails open to the IS read.
         ISContextLedger.shared.rememberDigest(
             scope: sessionID, turnIndex: turnIndex, digest: record.digest)
+        if let memory {
+            TurnMemoryAccount.record(
+                sessionID: sessionID, turnIndex: turnIndex,
+                question: memory.question, answer: memory.answer,
+                digest: record.digest, lane: lane,
+                model: sourceModel ?? route, using: db)
+        }
         // Zero-call fold fill (forward): a reuse turn that settled BEFORE this
         // digest landed inherits it now, instead of waiting for the async drain
         // (build20 no_coverage: turn 2 settled ~13s before turn 1's warm write).
@@ -781,7 +793,8 @@ enum TurnDigestScheduler {
                 lane: lane,
                 expectedQuestionSHA256: job.questionSHA256,
                 expectedAnswerSHA256: job.answerSHA256,
-                insertIfAbsent: true)
+                insertIfAbsent: true,
+                memory: (job.question, job.answer))
         } catch let error as ESISDatabase.DatabaseError {
             if case .staleTurnDigestSource = error {
                 throw Digestion.staleSource
@@ -1121,6 +1134,10 @@ enum TurnDigestScheduler {
                     expectedQuestionSHA256: TurnDigestText.sourceSHA256(turn.question),
                     expectedAnswerSHA256: TurnDigestText.sourceSHA256(turn.answer),
                     insertIfAbsent: true)
+                TurnMemoryAccount.record(
+                    sessionID: turn.sessionID, turnIndex: turn.turnIndex,
+                    question: turn.question, answer: turn.answer, digest: digest,
+                    lane: "mechanical", model: nil, using: db)
                 return .done
             } catch let error as ESISDatabase.DatabaseError {
                 if case .staleTurnDigestSource = error {

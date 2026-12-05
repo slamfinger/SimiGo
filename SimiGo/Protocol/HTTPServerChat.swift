@@ -2447,7 +2447,8 @@ extension HTTPServer {
                 lane: "mechanical",
                 expectedQuestionSHA256: TurnDigestText.sourceSHA256(job.question),
                 expectedAnswerSHA256: TurnDigestText.sourceSHA256(job.answer),
-                insertIfAbsent: true)
+                insertIfAbsent: true,
+                memory: (job.question, job.answer), sourceModel: modelId)
             let elapsed = Int(Date().timeIntervalSince(t0) * 1000)
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_WARM] session=\(RuntimeTraceLogger.short(job.sessionID)) "
