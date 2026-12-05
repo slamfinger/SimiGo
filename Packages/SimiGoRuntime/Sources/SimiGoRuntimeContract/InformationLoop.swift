@@ -324,6 +324,10 @@ public struct InformationLoop {
         // Query path: which keywords miss the trigram index (1–2 chars). It records only
         // this query's path, not demand identity; the same query's hits do not change.
         let unindexedTerms = keywords.filter { !ESISDatabase.isFTSEligible($0) }
+        // Notes rank (see projectNotesMatchingAny below) and nothing else in the
+        // basis observes them, so a note written between settling this demand and
+        // retrying it used to leave the id unchanged while the ranking moved.
+        let noteWatermark = try database.projectNoteRankingWatermark()
         // Every citation below is a line that must mention a keyword, and the
         // case-insensitive Unicode scan that decides it is the most expensive
         // thing in this function: a 38 MB chat body over 806k lines costs tens of
@@ -689,7 +693,7 @@ public struct InformationLoop {
             chatScopeMode = requestedChatSessionIDs.isEmpty ? "legacy-all" : "explicit-sessions"
         }
         let canonicalObject: [String: Any] = [
-            "schema": "simigo.information-demand/basis-v9",
+            "schema": "simigo.information-demand/basis-v10",
             // Evaluator identity is part of the basis. Folding the `result`/`ranking` versions into
             // the id makes any algorithm change a new id, so rows with the old id are never read
             // and need no explicit expiry. Otherwise `cachedResolution` sees cache and current
@@ -709,6 +713,14 @@ public struct InformationLoop {
                 "root_ids": requestedRootIDs,
             ],
             "keywords": keywords.sorted(),
+            // The path this query takes through the index is part of the basis:
+            // it is compared against the stored result, so it must be able to
+            // change the id when `isFTSEligible` changes.
+            "unindexed_terms": unindexedTerms,
+            "note_inputs": [
+                "count": noteWatermark.count,
+                "max_rowid": noteWatermark.maxRowID,
+            ],
             "file_inputs": [
                 "count": fileInputs.count,
                 "sha256": fileInputs.finalizeHex(),
