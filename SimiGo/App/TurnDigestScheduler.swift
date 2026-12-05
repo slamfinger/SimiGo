@@ -727,9 +727,11 @@ enum TurnDigestScheduler {
         let record = try db.recordTurnDigest(
             sessionID: sessionID, turnIndex: turnIndex,
             digest: digest, keywords: keywords.joined(separator: " "),
-            // Diagnostic field: name the model that answered, not the summarizer
-            // default. `model` stays as the fallback for rows with no known route.
-            model: route ?? model, lane: lane, sourceRoute: route,
+            // Two different facts, two columns: `model` is who wrote this summary
+            // (always the mechanical lane on this host), `sourceRoute` is the model
+            // that answered the turn. Copying the route into `model` made the
+            // producer column claim a model id it never used (6520857, reverted).
+            model: model, lane: lane, sourceRoute: route,
             requestSpaceAssignment: true,
             expectedQuestionSHA256: expectedQuestionSHA256,
             expectedAnswerSHA256: expectedAnswerSHA256,

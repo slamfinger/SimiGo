@@ -39,7 +39,8 @@ import argparse, glob, hashlib, json, os, plistlib, sys, time
 INJECT_ROOTS = ("SIMIGO_HOME", "SIMIGO_CACHE_ROOT", "SIMIGO_STATE_GRAPH_STORE")
 INJECT_ENVIRONMENT_KEYS = (
     "SIMIGO_TRANSPORT", "SIMIGO_GGUF_E2E_MODEL", "SIMIGO_GGUF_E2E_BIN",
-    "CONTINUATION_MODEL_PATH", "SIMIGO_PREFIX_POOL")
+    "CONTINUATION_MODEL_PATH", "SIMIGO_PREFIX_POOL",
+    "SIMIGO_KV_RESTORE_LANE", "SIMIGO_REQUEST_BUDGET_MS", "SIMIGO_ADOPTION_LANE")
 ISOLATED_BASENAME = "xctestrun_isolated.xctestrun"
 
 
@@ -148,6 +149,12 @@ def main():
         env["CONTINUATION_MODEL_PATH"] = os.path.abspath(a.continuation_model)
     if a.prefix_pool:
         env["SIMIGO_PREFIX_POOL"] = "1"
+    # Lane opt-ins that a suite checks for itself. Forwarded only when set in the
+    # calling shell, so an ordinary run never silently enters a manual lane.
+    for key in ("SIMIGO_KV_RESTORE_LANE", "SIMIGO_REQUEST_BUDGET_MS",
+                "SIMIGO_ADOPTION_LANE"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
     for key, val in env.items():
         if key in INJECT_ROOTS:
             if not os.path.isabs(val) or os.path.commonpath([os.path.abspath(val), iso]) != iso:
@@ -165,6 +172,16 @@ def main():
             weights = glob.glob(os.path.join(val, "*.safetensors"))
             if not os.path.isdir(val) or not os.path.isfile(os.path.join(val, "config.json")) or not weights:
                 die("CONTINUATION_MODEL_PATH must be an MLX model directory with config.json and safetensors: %s" % val)
+        elif key == "SIMIGO_KV_RESTORE_LANE":
+            if val != "1":
+                die("SIMIGO_KV_RESTORE_LANE is injectable only as the literal 1: %s" % val)
+        elif key == "SIMIGO_ADOPTION_LANE":
+            if val != "1":
+                die("SIMIGO_ADOPTION_LANE is injectable only as the literal 1: %s" % val)
+        elif key == "SIMIGO_REQUEST_BUDGET_MS":
+            if val != "0":
+                die("SIMIGO_REQUEST_BUDGET_MS is injectable only as 0 (the off "
+                    "switch); the live gate is the default: %s" % val)
         elif key == "SIMIGO_PREFIX_POOL":
             if val != "1":
                 die("SIMIGO_PREFIX_POOL is injectable only as the literal 1 (opt-in); "

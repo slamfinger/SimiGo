@@ -21,12 +21,16 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
 
     /// TLS / fail-closed intent requires a dedicated secure-mode process;
     /// loopback defaults to plaintext otherwise (owner ruling 2026-10-26).
-    private func requireSecureTransportPrecondition() {
-        XCTAssertEqual(
-            ProcessInfo.processInfo.environment["SIMIGO_TRANSPORT"]?
-                .lowercased(),
-            "secure",
-            "TLS/fail-closed test requires a dedicated SIMIGO_TRANSPORT=secure process"
+    /// A precondition the runner cannot meet is a SKIP, not a failure: a red
+    /// here says nothing about the behaviour under test, it only says the lane
+    /// was launched wrong (`--secure-localb`).
+    private func requireSecureTransportPrecondition() throws {
+        let transport =
+            ProcessInfo.processInfo.environment["SIMIGO_TRANSPORT"]?.lowercased()
+        try XCTSkipUnless(
+            transport == "secure",
+            "TLS/fail-closed test requires a dedicated SIMIGO_TRANSPORT=secure process "
+                + "(tools/run_isolated_tests.sh --secure-localb)"
         )
     }
 
@@ -1297,7 +1301,7 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
     /// verified context, and a paired client serves through the full
     /// challenge → proof → dispatch flow.
     func testDefaultHostResolutionServesAuthorizedRequests() throws {
-        requireSecureTransportPrecondition()
+        try requireSecureTransportPrecondition()
         let environment = try makeBootstrapHostEnvironment()
         let port = randomPort()
         let server = makeServer(port: port)
@@ -1375,7 +1379,7 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
     /// a TLS identity but no activated host, protected routes answer 503
     /// while open routes keep serving.
     func testDefaultHostResolutionFailsClosedBeforeActivation() throws {
-        requireSecureTransportPrecondition()
+        try requireSecureTransportPrecondition()
         let hostDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "localb-b3-unactivated-\(UUID().uuidString)",
