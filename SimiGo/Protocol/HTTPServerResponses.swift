@@ -152,12 +152,21 @@ final class ResponsesStateStore: @unchecked Sendable {
 final class ResponsesStreamState: @unchecked Sendable {
     private let lock = NSLock()
 
+    /// Flat tool name → the (group, member) pair the client registered. A call
+    /// carried back keeps both halves: the client resolves the pair by exact key
+    /// lookup, so a flat name alone falls through to the default namespace.
+    private let toolAddresses: [String: IRToolAddress]
+
     private var sequenceNumber = 0
     private var outputItems: [[String: Any]] = []
 
     private var messageItemId: String?
     private var messageText = ""
     private var messageContentStarted = false
+
+    init(toolAddresses: [String: IRToolAddress] = [:]) {
+        self.toolAddresses = toolAddresses
+    }
 
     func nextSequence() -> Int {
         lock.withLock {
@@ -254,7 +263,7 @@ final class ResponsesStreamState: @unchecked Sendable {
             let outputIndex = outputItems.count
             let itemId = "fc-\(UUID().uuidString.lowercased())"
 
-            let inProgress: [String: Any] = [
+            var inProgress: [String: Any] = [
                 "id": itemId,
                 "type": "function_call",
                 "status": "in_progress",
@@ -262,6 +271,10 @@ final class ResponsesStreamState: @unchecked Sendable {
                 "name": call.name,
                 "arguments": ""
             ]
+            if let address = toolAddresses[call.name] {
+                inProgress["name"] = address.name
+                inProgress["namespace"] = address.namespace
+            }
 
             outputItems.append(inProgress)
 
@@ -288,7 +301,7 @@ final class ResponsesStreamState: @unchecked Sendable {
                 "arguments": call.argumentsJSON
             ])
 
-            let doneItem: [String: Any] = [
+            var doneItem: [String: Any] = [
                 "id": itemId,
                 "type": "function_call",
                 "status": "completed",
@@ -296,6 +309,10 @@ final class ResponsesStreamState: @unchecked Sendable {
                 "name": call.name,
                 "arguments": call.argumentsJSON
             ]
+            if let address = toolAddresses[call.name] {
+                doneItem["name"] = address.name
+                doneItem["namespace"] = address.namespace
+            }
 
             outputItems[outputIndex] = doneItem
 
@@ -431,6 +448,12 @@ struct ResponsesParsedRequest: @unchecked Sendable {
 
     let tools: [JSONValue]?
     let config: ModelConfig
+
+    /// Flat tool name → the (group, member) pair the client registered, read from
+    /// the same IR table the engine was handed.
+    var toolAddresses: [String: IRToolAddress] {
+        ingress?.conversation.toolAddresses ?? [:]
+    }
 
     let responseId: String
 
@@ -905,7 +928,8 @@ extension HTTPServer {
         let created = Int(Date().timeIntervalSince1970)
         let output = buildResponsesOutput(
             content: result.content,
-            calls: result.toolCalls)
+            calls: result.toolCalls,
+            toolAddresses: parsed.toolAddresses)
         var response = makeResponseObject(
             responseId: parsed.responseId,
             created: created,
@@ -1668,7 +1692,8 @@ extension HTTPServer {
             let output =
                 buildResponsesOutput(
                     content: content,
-                    calls: calls
+                    calls: calls,
+                    toolAddresses: parsed.toolAddresses
                 )
 
             var response =
@@ -2198,7 +2223,7 @@ extension HTTPServer {
             Int(Date().timeIntervalSince1970)
 
         let streamState =
-            ResponsesStreamState()
+            ResponsesStreamState(toolAddresses: parsed.toolAddresses)
 
         let toolCalls =
             Locked<[ParsedToolCall]>([])
@@ -2956,10 +2981,11 @@ extension HTTPServer {
             return nil
         }
 
-        // One reader: the IR above already read `tools`, keeping codex's
-        // namespace groups, `custom` tools and host tools as opaque specs. A
-        // second reader here used to drop every non-function declaration — most
-        // of what codex sends — so the engine saw a turn with almost no tools.
+        // One reader: the IR above already read `tools`, flattening codex's
+        // namespace groups into their members and keeping `custom` / host tools
+        // as opaque specs. A second reader here used to drop every non-function
+        // declaration — most of what codex sends — so the engine saw a turn with
+        // almost no tools.
         let tools: [JSONValue]? =
             json.keys.contains("tools") && !(json["tools"] is NSNull)
             ? conversation.renderChatTools()
@@ -3899,7 +3925,8 @@ extension HTTPServer {
 
     func buildResponsesOutput(
         content: String,
-        calls: [ParsedToolCall]
+        calls: [ParsedToolCall],
+        toolAddresses: [String: IRToolAddress] = [:]
     ) -> [[String: Any]] {
 
         var items:
@@ -3923,7 +3950,7 @@ extension HTTPServer {
 
         for call in calls {
 
-            items.append([
+            var item: [String: Any] = [
                 "id":
                     "fc-\(UUID().uuidString.lowercased())",
                 "type": "function_call",
@@ -3932,7 +3959,12 @@ extension HTTPServer {
                 "name": call.name,
                 "arguments":
                     call.argumentsJSON
-            ])
+            ]
+            if let address = toolAddresses[call.name] {
+                item["name"] = address.name
+                item["namespace"] = address.namespace
+            }
+            items.append(item)
         }
 
         return items

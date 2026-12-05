@@ -50,20 +50,58 @@ nonisolated public struct IRToolSpec: Codable, Equatable, Sendable {
     public let parametersJSON: String?
     /// Structured output enforcement requested by the caller, when supplied.
     public let strict: Bool?
+    /// The Responses namespace group this tool was declared in, when it came
+    /// from one. A call has to echo it back or the client resolves the name
+    /// under the default namespace and finds nothing.
+    public let namespace: String?
 
     public init(
-        name: String, description: String?, parametersJSON: String?, strict: Bool? = nil
+        name: String, description: String?, parametersJSON: String?, strict: Bool? = nil,
+        namespace: String? = nil
     ) {
         self.name = name
         self.description = description
         self.parametersJSON = parametersJSON
         self.strict = strict
+        self.namespace = namespace
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, description, strict
+        case name, description, strict, namespace
         case parametersJSON = "parameters_json"
     }
+
+    /// The name a flat tool table advertises. A chat table has no groups, so a
+    /// grouped member needs the group in front of it to stay unique; the wire
+    /// keeps the two apart, and `IRToolAddress` carries both back.
+    public var flatName: String { flatToolName(namespace: namespace, name) }
+
+    func within(namespace: String) -> IRToolSpec {
+        IRToolSpec(
+            name: name,
+            description: description,
+            parametersJSON: parametersJSON,
+            strict: strict,
+            namespace: namespace)
+    }
+}
+
+/// One tool's wire address: the group it was declared in and the name it was
+/// declared under. The client resolves a call by exactly this pair
+/// (`ToolName { namespace, name }` — a plain key lookup, no fallback), so both
+/// halves travel back on an echoed call.
+nonisolated public struct IRToolAddress: Equatable, Sendable {
+    public let namespace: String
+    public let name: String
+    public var flatName: String { flatToolName(namespace: namespace, name) }
+}
+
+/// Group prefix + member name, the spelling a flat table and the echoed call
+/// share. Used in both directions so the table and the call cannot drift.
+nonisolated func flatToolName(namespace: String?, _ name: String) -> String {
+    guard let namespace, !namespace.isEmpty, !name.hasPrefix(namespace + "_")
+    else { return name }
+    return namespace + "_" + name
 }
 
 nonisolated public struct IRMessage: Codable, Equatable, Sendable {
@@ -101,6 +139,17 @@ nonisolated public struct IRConversation: Codable, Equatable, Sendable {
     public init(messages: [IRMessage], tools: [IRToolSpec] = []) {
         self.messages = messages
         self.tools = tools
+    }
+
+    /// Flat tool name → its wire address, for tools declared in a group. A call
+    /// the engine makes comes back as the flat name; the address is what the
+    /// client resolves.
+    public var toolAddresses: [String: IRToolAddress] {
+        tools.reduce(into: [:]) { table, spec in
+            guard let namespace = spec.namespace else { return }
+            let address = IRToolAddress(namespace: namespace, name: spec.name)
+            table[address.flatName] = address
+        }
     }
 
     /// Byte-stable: the same conversation always yields the same byte string (sortedKeys

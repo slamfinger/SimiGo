@@ -61,6 +61,11 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         return s
     }
 
+    public var array: [JSONValue]? {
+        guard case .array(let values) = self else { return nil }
+        return values
+    }
+
     /// Canonical text form of a chat message `content`; the single source of truth.
     ///
     /// OpenAI wire permits two representations of the same content semantics:

@@ -186,7 +186,7 @@ extension IRConversation {
     /// chat-form tool-table rendering, mirroring the above with the nested function shape.
     public func renderChatTools() -> [JSONValue] {
         tools.map { spec in
-            var function: [String: JSONValue] = ["name": .string(spec.name)]
+            var function: [String: JSONValue] = ["name": .string(spec.flatName)]
             if let description = spec.description {
                 function["description"] = .string(description)
             }
