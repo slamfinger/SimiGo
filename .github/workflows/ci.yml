@@ -353,6 +353,7 @@ jobs:
             -only-testing:SimiGoTests/TurnDigestRetryTests \
             -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
             -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
+            -only-testing:SimiGoTests/RenderedShapeTests \
             -only-testing:SimiGoTests/ElementlessRequestTests \
             -only-testing:SimiGoTests/LOCALBRequestAuthWiringTests \
             -only-testing:SimiGoTests/GGUFEngineClientTests \
@@ -418,6 +419,7 @@ jobs:
             -only-testing:SimiGoTests/TurnDigestRetryTests \
             -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
             -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
+            -only-testing:SimiGoTests/RenderedShapeTests \
             -only-testing:SimiGoTests/ElementlessRequestTests \
             -only-testing:SimiGoTests/GGUFEngineClientTests \
             -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
