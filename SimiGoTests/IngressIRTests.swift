@@ -333,6 +333,51 @@ final class IngressIRTests: XCTestCase {
             rendered[1].object?["function"]?.object?["name"]?.string, "mcp__simigo_search")
     }
 
+    /// A freeform tool (codex's apply_patch) is declared to a chat engine as the one
+    /// string the model can fill. Declaring its format grammar as `parameters` hands
+    /// the engine a schema nothing can satisfy, so the tool goes unused.
+    func testFreeformToolRendersAsOneStringToAChatEngine() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .string("q"),
+            tools: [.object([
+                "type": .string("custom"),
+                "name": .string("apply_patch"),
+                "description": .string("apply a patch"),
+                "format": .object([
+                    "type": .string("grammar"),
+                    "syntax": .string("lark"),
+                    "definition": .string("start: begin_patch"),
+                ]),
+            ])])
+        let spec = try XCTUnwrap(conversation.tools.first)
+        XCTAssertTrue(spec.isFreeform, "the declared type survives the crossing")
+        let rendered = conversation.renderChatTools()
+        XCTAssertEqual(
+            rendered.first?.object?["function"]?.object?["name"]?.string, "apply_patch")
+        let parameters = rendered.first?.object?["function"]?.object?["parameters"]?.object
+        XCTAssertEqual(parameters?["type"]?.string, "object")
+        XCTAssertEqual(
+            parameters?["properties"]?.object?["input"]?.object?["type"]?.string, "string")
+        XCTAssertEqual(parameters?["required"]?.array?.compactMap(\.string), ["input"])
+    }
+
+    /// The reply to that declaration comes back chat-shaped; it is turned into the
+    /// item the client declared, because a `function_call` for apply_patch is not
+    /// something codex can execute.
+    func testFreeformCallComesBackAsCustomToolCall() {
+        let state = ResponsesStreamState(freeformNames: ["apply_patch"])
+        let events = state.appendToolCall(
+            ParsedToolCall(
+                id: "call-1", name: "apply_patch",
+                arguments: ["input": .string("*** Begin Patch")]))
+        let types = events.compactMap { $0["type"] as? String }
+        XCTAssertTrue(types.contains("response.custom_tool_call_input.done"))
+        let done = events.first { ($0["type"] as? String) == "response.output_item.done" }
+        let item = done?["item"] as? [String: Any]
+        XCTAssertEqual(item?["type"] as? String, "custom_tool_call")
+        XCTAssertEqual(item?["input"] as? String, "*** Begin Patch")
+    }
+
     /// 没有 `tools` 数组的 namespace 组退回原样记录：成员在哪不知道，就不猜。
     /// 这是摊平的兜底分支，不是主路径。
     func testResponsesAdapterNamespaceWithoutBodyHasNoSchema() throws {

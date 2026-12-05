@@ -493,7 +493,9 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         case "custom":
             // codex apply_patch is a custom tool: name/description plus a
             // format grammar, no JSON schema. Recorded as-is: the format's
-            // canonical JSON goes into parametersJSON, not posing as a schema.
+            // canonical JSON goes into parametersJSON, not posing as a schema,
+            // and `kind` keeps it recognisable so a chat engine can be given the
+            // one-string shape it can actually call.
             guard let name = object["name"]?.string else {
                 throw IngressAdapterError.missingField("tools.name")
             }
@@ -501,7 +503,8 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                 name: name,
                 description: object["description"]?.string,
                 parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
-                    object["format"]))]
+                    object["format"]),
+                kind: "custom")]
         case "web_search":
             // Host built-in tool with no schema; the name itself is the shape to record.
             return [IRToolSpec(
