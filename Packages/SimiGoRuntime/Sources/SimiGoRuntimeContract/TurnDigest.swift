@@ -199,7 +199,7 @@ public enum TurnDigestText {
             return kept.joined(separator: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        func firstSentence(_ text: String, limit: Int) -> String {
+        func firstSentence(_ text: String, limit: Int, joinLines: Bool) -> String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return "" }
             // Structure is not prose. A reply that opens with "## 结论" or a
@@ -254,6 +254,12 @@ public enum TurnDigestText {
                     }
                 }
                 if ch == "\n" {
+                    // A question is often a structured block (a source-record
+                    // header, a checklist): its first line is the identity, and
+                    // joining lines would fold the whole header into the digest.
+                    // An answer is prose; the heading is skipped above, so the
+                    // rest reads as one paragraph.
+                    guard joinLines else { break }
                     // A blank line ends the paragraph: what follows is a table,
                     // a fence, or a new section — structure, not the sentence.
                     var ahead = i + 1
@@ -274,8 +280,8 @@ public enum TurnDigestText {
         }
         let cleanQuestion = stripInjectionReceipts(question)
         let cleanAnswer = stripInjectionReceipts(answer)
-        let q = firstSentence(cleanQuestion, limit: 120)
-        let a = firstSentence(cleanAnswer, limit: 200)
+        let q = firstSentence(cleanQuestion, limit: 120, joinLines: false)
+        let a = firstSentence(cleanAnswer, limit: 200, joinLines: true)
         var digest = "问题：\(q)。回答要点：\(a)。"
         if a.isEmpty { digest = "问题：\(q)。" }
         let pointers = evidencePointers(in: cleanAnswer)

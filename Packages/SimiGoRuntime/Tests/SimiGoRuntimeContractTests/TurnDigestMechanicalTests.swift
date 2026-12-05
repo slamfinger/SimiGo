@@ -218,4 +218,13 @@ final class TurnDigestMechanicalTests: XCTestCase {
             question: "表", answer: "| 甲 | 乙 |\n|---|---|")
         XCTAssertTrue(out.digest.contains("甲"), out.digest)
     }
+
+    /// 用户消息本身是来源记录头时要保留「首行即身份」：把整段头并进问题，
+    /// document_id 这类字段会跟着进摘要（2026-12-06 CI 在 #457 上撞到）。
+    func testStructuredQuestionKeepsItsFirstLine() {
+        let q = "source_id: C60C1378\nversion: 2\ndocument_id: IS-NOTE\nvalue: x"
+        let out = TurnDigestText.mechanical(question: q, answer: "收到。")
+        XCTAssertTrue(out.digest.hasPrefix("问题：source_id: C60C1378。"), out.digest)
+        XCTAssertFalse(out.digest.contains("document_id:"), out.digest)
+    }
 }
