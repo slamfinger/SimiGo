@@ -242,7 +242,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             XCTAssertEqual(agent["model_catalog"] as? String, "/v1/models")
             XCTAssertEqual(
                 agent["request_paths"] as? [String],
-                ["/v1/chat/completions", "/v1/responses"])
+                ["/v1/chat/completions", "/v1/responses", "/v1/messages"])
             XCTAssertEqual(agent["model_selector"] as? String, "model")
             XCTAssertEqual(agent["mcp_required"] as? Bool, false)
             let isInteraction = try XCTUnwrap(agent["is_interaction"] as? [String: Any])

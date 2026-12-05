@@ -90,6 +90,23 @@ final class ManagedContinuationAdapterTests: XCTestCase {
     }
 
     override func tearDown() {
+        // The corruption below is staged in the ABSOLUTE database every suite in
+        // this process shares: left in place, the next store that loads the graph
+        // fails on the damaged payload (`readObject` digest mismatch), which is a
+        // property of this test leaking into unrelated ones. Put the row and the
+        // append-only trigger back before leaving.
+        if let undo = corruptUndo { try? restoreCorruptedObject(undo) }
+        corruptUndo = nil
+        // The root row outlives the directory it points at. A registered root
+        // whose files are gone or rewritten makes EVERY later demand resolve in
+        // this process degrade (IS_DEGRADED reason=demand sourceRevisionChanged),
+        // and a degraded demand never reuses a settled answer: unrelated suites
+        // then fail with "a reuse spends no model call". Remove the row with the
+        // directory it names.
+        if let rootID, let db = try? openDatabase() {
+            try? db.removeRoot(rootID: rootID)
+            db.close()
+        }
         if let modelPath { try? FileManager.default.removeItem(atPath: modelPath) }
         if let workRoot { try? FileManager.default.removeItem(atPath: workRoot.path) }
         super.tearDown()
@@ -97,7 +114,15 @@ final class ManagedContinuationAdapterTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func corruptObject(_ objectID: String) throws {
+    private struct CorruptUndo {
+        let objectID: String
+        let content: Data?
+        let byteSize: Int64
+        let triggerSQL: String?
+    }
+    private var corruptUndo: CorruptUndo?
+
+    private func withHandle<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
         var handle: OpaquePointer?
         let openRC = sqlite3_open_v2(
             ManagedPaths.databaseURL.path, &handle, SQLITE_OPEN_READWRITE, nil)
@@ -105,21 +130,110 @@ final class ManagedContinuationAdapterTests: XCTestCase {
             throw NSError(domain: "ManagedContinuationAdapterTests", code: Int(openRC))
         }
         defer { sqlite3_close_v2(handle) }
+        return try body(handle)
+    }
+
+    /// What the row and the trigger held before `corruptObject` edits them.
+    private func captureCorruptionUndo(_ objectID: String) throws -> CorruptUndo {
+        try withHandle { handle in
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            let rc = sqlite3_prepare_v2(
+                handle,
+                "SELECT byte_size, content FROM is_objects WHERE object_id=?;",
+                -1, &stmt, nil)
+            guard rc == SQLITE_OK, let stmt else {
+                throw NSError(domain: "ManagedContinuationAdapterTests", code: Int(rc))
+            }
+            sqlite3_bind_text(
+                stmt, 1, objectID, -1,
+                unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            guard sqlite3_step(stmt) == SQLITE_ROW else {
+                throw NSError(domain: "ManagedContinuationAdapterTests", code: 1)
+            }
+            let size = sqlite3_column_int64(stmt, 0)
+            var content: Data?
+            if let base = sqlite3_column_blob(stmt, 1) {
+                let bytes = Int(sqlite3_column_bytes(stmt, 1))
+                content = Data(bytes: base, count: bytes)
+            }
+            var trigger: OpaquePointer?
+            defer { sqlite3_finalize(trigger) }
+            let trc = sqlite3_prepare_v2(
+                handle,
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='is_objects_append_only_update';",
+                -1, &trigger, nil)
+            guard trc == SQLITE_OK, let trigger else {
+                throw NSError(domain: "ManagedContinuationAdapterTests", code: Int(trc))
+            }
+            var triggerSQL: String?
+            if sqlite3_step(trigger) == SQLITE_ROW,
+               let text = sqlite3_column_text(trigger, 0) {
+                triggerSQL = String(cString: text)
+            }
+            return CorruptUndo(
+                objectID: objectID, content: content, byteSize: size, triggerSQL: triggerSQL)
+        }
+    }
+
+    private func restoreCorruptedObject(_ undo: CorruptUndo) throws {
+        try withHandle { handle in
+            var stmt: OpaquePointer?
+            let rc = sqlite3_prepare_v2(
+                handle,
+                "UPDATE is_objects SET content=?, byte_size=? WHERE object_id=?;",
+                -1, &stmt, nil)
+            guard rc == SQLITE_OK, let stmt else {
+                throw NSError(domain: "ManagedContinuationAdapterTests", code: Int(rc))
+            }
+            defer { sqlite3_finalize(stmt) }
+            if let content = undo.content {
+                content.withUnsafeBytes { raw in
+                    _ = sqlite3_bind_blob(
+                        stmt, 1, raw.baseAddress, Int32(raw.count),
+                        unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                }
+            } else {
+                sqlite3_bind_null(stmt, 1)
+            }
+            sqlite3_bind_int64(stmt, 2, undo.byteSize)
+            sqlite3_bind_text(
+                stmt, 3, undo.objectID, -1,
+                unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw NSError(domain: "ManagedContinuationAdapterTests", code: 2)
+            }
+            if let triggerSQL = undo.triggerSQL {
+                var error: UnsafeMutablePointer<CChar>?
+                let trc = sqlite3_exec(handle, triggerSQL, nil, nil, &error)
+                if let error { sqlite3_free(error) }
+                guard trc == SQLITE_OK else {
+                    throw NSError(domain: "ManagedContinuationAdapterTests", code: Int(trc))
+                }
+            }
+        }
+    }
+
+    private func corruptObject(_ objectID: String) throws {
+        let undo = try captureCorruptionUndo(objectID)
         // 源对象表是 write-once（触发器 ABORT），先摘触发器再改字节，
         // 与真实磁盘损坏绕开 SQL 层一致；字节数不变，CHECK 约束仍通过。
         let sql = """
         DROP TRIGGER IF EXISTS is_objects_append_only_update;
         UPDATE is_objects SET content=x'00', byte_size=1 WHERE object_id='\(objectID)';
         """
-        var error: UnsafeMutablePointer<CChar>?
-        let rc = sqlite3_exec(handle, sql, nil, nil, &error)
-        guard rc == SQLITE_OK, sqlite3_changes(handle) == 1 else {
-            let message = error.map { String(cString: $0) } ?? "sqlite rc=\(rc)"
-            if let error { sqlite3_free(error) }
-            throw NSError(
-                domain: "ManagedContinuationAdapterTests", code: Int(rc),
-                userInfo: [NSLocalizedDescriptionKey: message])
+        try withHandle { handle in
+            var error: UnsafeMutablePointer<CChar>?
+            let rc = sqlite3_exec(handle, sql, nil, nil, &error)
+            guard rc == SQLITE_OK, sqlite3_changes(handle) == 1 else {
+                let message = error.map { String(cString: $0) } ?? "sqlite rc=\(rc)"
+                if let error { sqlite3_free(error) }
+                throw NSError(
+                    domain: "ManagedContinuationAdapterTests", code: Int(rc),
+                    userInfo: [NSLocalizedDescriptionKey: message])
+            }
         }
+        corruptUndo = undo
     }
 
     private func openDatabase() throws -> ESISDatabase {
