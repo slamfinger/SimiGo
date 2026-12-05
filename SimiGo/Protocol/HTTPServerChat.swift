@@ -1427,6 +1427,24 @@ extension HTTPServer {
                     + String(format: " pct=%.2f", percent)
                     + " agent_compacted=\(agentCompacted ? 1 : 0)"
                     + " elem_dropped=\(vanished)")
+            // Read-only probe at the fork the agent creates when it compacts its
+            // own array: how many elements vanished, and how many of them already
+            // have a summary in this session's table (`knownAtEntry`, read before
+            // this request registers/prunes). That ratio is the only question
+            // worth answering before designing a rebuild: without summary rows
+            // there is no material, and a rebuild would be a guess.
+            if vanished > 0 {
+                let vanishedKeys = (observation?.previousKeys ?? [])
+                    .subtracting(liveKeys)
+                let covered = vanishedKeys.reduce(into: 0) { count, key in
+                    if knownAtEntry[key] != nil { count += 1 }
+                }
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_FORK] session=\(RuntimeTraceLogger.short(sessionID))"
+                        + " vanished=\(vanished) covered=\(covered)"
+                        + " live=\(liveKeys.count)"
+                        + " first_user_changed=\((observation?.firstUserChanged ?? false) ? 1 : 0)")
+            }
         }
         // Do not early-return when the history segment has no foldable elements
         // (single-question session: only system in the interval): folding and the
