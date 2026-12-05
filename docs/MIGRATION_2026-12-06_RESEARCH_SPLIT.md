@@ -76,12 +76,12 @@
 
 | 路径 | 件数 | 研究仓落点 | 判据 |
 |---|---:|---|---|
-| `docs/audit/BETA_AUDIT_3_REAUDIT_20260929.md` | 1 | `docs/research/records/` | beta 发布期生命周期复核（PASS 收据） |
-| `docs/audit/BETA_RELEASE_SMOKE_1_20260929.md` | 1 | `docs/research/records/` | suspend/resume 发布冒烟收据 |
-| `docs/audit/BETA_STORAGE_1_20260929.md` | 1 | `docs/research/records/` | checkpoint / prefix-pool 保留门禁收据 |
+| `docs/audit/BETA_AUDIT_3_REAUDIT_20260929.md` | 1 | `docs/research/records/audits/` | beta 发布期生命周期复核（PASS 收据） |
+| `docs/audit/BETA_RELEASE_SMOKE_1_20260929.md` | 1 | `docs/research/records/audits/` | suspend/resume 发布冒烟收据 |
+| `docs/audit/BETA_STORAGE_1_20260929.md` | 1 | `docs/research/records/audits/` | checkpoint / prefix-pool 保留门禁收据 |
 
 第四批账本：`docs/MIGRATION_2026-12-06_BATCH4.tsv`（3 件）。发布期验证收据随研究证据走；
-`docs/audit/` 当时只剩代码评审与设计登记。
+`docs/audit/` 当时只剩代码评审与设计登记。第五批后这 3 件并入 `records/audits/`（研究仓 BATCH6 记账）。
 
 ## 第五批（同日，owner 裁定「进研究仓」，落点 `records`，按原研究结构索引）
 
