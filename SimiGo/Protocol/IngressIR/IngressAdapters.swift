@@ -350,12 +350,11 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         else {
             throw IngressAdapterError.missingField("\(kind).call_id")
         }
-        // An output item that carries no `output` key is empty output, not a
-        // malformed round. Real codex traffic sends such items (the local trace
-        // has thousands of `responses_ir_rejected … function_call_output.output`),
-        // and refusing the turn there drops a tool leg the client already ran.
-        // The key set rides the trace so the shape is learned from a payload
-        // instead of guessed.
+        // Tool output travels as a string or as content parts (structured MCP
+        // results arrive as `input_text` arrays); responsesOutputText reads both.
+        // A missing `output` key is empty output, not a malformed round: refusing
+        // it would drop a tool leg the client already ran. The key set rides the
+        // trace so an unseen shape is learned from the payload instead of guessed.
         if object["output"] == nil {
             RuntimeTraceLogger.shared.trace(
                 "[PROTOCOL] tool_output_without_output kind=\(kind) "

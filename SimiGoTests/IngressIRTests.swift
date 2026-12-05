@@ -426,9 +426,8 @@ final class IngressIRTests: XCTestCase {
             try ResponsesIngressAdapter().adapt(input: .array([item, item])))
     }
 
-    /// An output item with no `output` key keeps its slot as empty output. Codex
-    /// sends these in real traffic; failing the whole turn would drop a tool leg
-    /// the client already ran.
+    /// An output item with no `output` key keeps its slot as empty output;
+    /// failing the whole turn would drop a tool leg the client already ran.
     func testResponsesAdapterReadsMissingToolOutputAsEmpty() throws {
         let conversation = try ResponsesIngressAdapter().adapt(
             input: .array([
@@ -447,6 +446,41 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(conversation.messages.count, 2)
         XCTAssertEqual(conversation.messages[1].role, .tool)
         XCTAssertEqual(conversation.messages[1].content, [.text("")])
+        XCTAssertEqual(conversation.messages[1].toolCallID, "call_a")
+    }
+
+    /// Structured MCP results arrive as content parts, not a string; the parts'
+    /// text joins into one tool message so the leg stays readable downstream.
+    func testResponsesAdapterReadsContentPartsOutput() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([
+                .object([
+                    "type": .string("function_call"),
+                    "call_id": .string("call_a"),
+                    "name": .string("simigo_is_search"),
+                    "arguments": .string("{}"),
+                ]),
+                .object([
+                    "type": .string("function_call_output"),
+                    "call_id": .string("call_a"),
+                    "output": .array([
+                        .object([
+                            "type": .string("input_text"),
+                            "text": .string("Wall time: 0.02 seconds\nOutput:"),
+                        ]),
+                        .object([
+                            "type": .string("input_text"),
+                            "text": .string("{\"items\":[]}"),
+                        ]),
+                    ]),
+                ]),
+            ]))
+
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[1].role, .tool)
+        XCTAssertEqual(
+            conversation.messages[1].content,
+            [.text("Wall time: 0.02 seconds\nOutput:{\"items\":[]}")])
         XCTAssertEqual(conversation.messages[1].toolCallID, "call_a")
     }
 
