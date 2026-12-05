@@ -160,6 +160,12 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // 2026-11-23 ruling); ON-arm tests setenv "1" below. Decouples the
         // test baseline from the product default so both stay testable.
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "0", 1)
+        // The fold pay-gate is ON in the product (a fold that is not shorter
+        // than what it replaces is not a gain). These fixtures are short on
+        // purpose — they assert the substitution shape, not its economics — so
+        // the baseline switches the gate OFF and the two gate tests arm it
+        // explicitly. Same pattern as the substitution flag above.
+        setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "0", 1)
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         MessageSignatureDiagnostics.sink = nil
@@ -197,6 +203,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
+        unsetenv("SIMIGO_DIGEST_FOLD_PAY_GATE")
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_DIGEST_COMPACTION_KEEP")
         unsetenv("SIMIGO_DIGEST_COMPACTION_BUDGET_CHARS")
@@ -1113,6 +1120,62 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertTrue(
                 (rendered[3].object?["content"]?.messageText ?? "").hasPrefix("Q2-ON"))
             XCTAssertFalse(self.renderedTexts(rendered).contains { $0 == "A1-ON" })
+        }
+    }
+
+    /// Pay-gate, short side. A settled turn whose whole raw text is shorter than
+    /// the digest header plus the per-request contract is a net loss to fold
+    /// (measured 6 bytes -> 496). With the gate armed the render returns the
+    /// client's array untouched: no contract, no pointer, no rewrite.
+    func testFoldPayGateKeepsShortExchangeVerbatim() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "1", 1)
+        let session = "gate-short-\(UUID().uuidString)"
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GS")])
+            try self.seedDigest(session: session, turn: 1, text: "DIGEST-GS-TEXT")
+            let history: [[String: Any]] = [
+                self.system, self.user("Q1-GS"), self.assistant("READY."), self.user("Q2-GS"),
+            ]
+            _ = try await self.dispatch(session: session, messages: history)
+            let rendered = self.stub.messages
+            XCTAssertEqual(rendered.count, history.count)
+            for (index, message) in history.enumerated() {
+                XCTAssertEqual(
+                    rendered[index].object?["content"]?.messageText,
+                    message["content"] as? String,
+                    "element \(index) keeps the client's own bytes")
+            }
+            XCTAssertFalse(self.renderedTexts(rendered).contains {
+                $0.contains("[Earlier turn") || $0.contains("上下文说明")
+            }, "a net-loss fold must not be rendered")
+        }
+    }
+
+    /// Pay-gate, gain side. The same shape with a long settled answer still
+    /// folds; the gate is one byte account over the rendered elements and does
+    /// not touch the client's questions or the frontier.
+    func testFoldPayGateStillFoldsWhenNetSaving() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "1", 1)
+        let session = "gate-long-\(UUID().uuidString)"
+        let longAnswer = "LONG-ANSWER-" + String(repeating: "内容", count: 600)
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GL")])
+            try self.seedDigest(session: session, turn: 1, text: "DIGEST-GL-TEXT")
+            let history: [[String: Any]] = [
+                self.system, self.user("Q1-GL"), self.assistant(longAnswer), self.user("Q2-GL"),
+            ]
+            _ = try await self.dispatch(session: session, messages: history)
+            let rendered = self.stub.messages
+            XCTAssertEqual(rendered.count, history.count)
+            self.assertFolded(self.renderedTexts(rendered), at: 2,
+                              "[Earlier turn t1 digest] DIGEST-GL-TEXT")
+            XCTAssertFalse(self.renderedTexts(rendered).contains { $0 == longAnswer },
+                           "the long settled answer folds away")
+            XCTAssertTrue(
+                (rendered[1].object?["content"]?.messageText ?? "").hasPrefix("Q1-GL"),
+                "the client's own question is never rewritten")
         }
     }
 
