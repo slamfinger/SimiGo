@@ -1472,8 +1472,11 @@ extension HTTPServer {
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " messages=\(original.count) live_elements=\(liveKeys.count)"
                 + " dropped=\(dropped)")
-        // Distance to the window: chars after digest replacement (cloud 1M).
-        // This only reports a reading; compaction still follows the agent's boundary.
+        // Distance to the window, measured on the client's array: that is the array
+        // whose own threshold triggers compaction. It is not the rendered prompt —
+        // after digest substitution the model receives fewer characters
+        // (ELEMENT_PREFIX bytes_out, ELEMENT_SPAN span_chars). This only reports a
+        // reading; compaction still follows the agent's boundary.
         if let windowTokens {
             let chars = original.reduce(0) {
                 $0 + ($1.object?["content"]?.messageText.count ?? 0)
@@ -1590,17 +1593,20 @@ extension HTTPServer {
                   let rewritten = Self.substitutingElementText(out[index], with: digest)
             else { continue }
             out[index] = rewritten
-            replaced += 1
             legsReplaced += 1
-            bytesIn += text.count
-            bytesOut += digest.count
             legsBytesIn += text.count
             legsBytesOut += digest.count
         }
         if !tailFresh.isEmpty {
             try? db.storeElementDigests(sessionID: sessionID, rows: tailFresh)
         }
-        guard replaced > 0 else {
+        // Fold and legs are two readings, not one. A leg sits behind the current
+        // question and outside the fold interval; counting it as a fold made
+        // `replaced` exceed `elements` (elements=0 replaced=26 in the 01:54 trace),
+        // wrote a fold count the interval never made into `prompt_shapes.replaced`,
+        // and put leg bytes under ELEMENT_PREFIX where they read as history folding.
+        // Keep each number on its own line; a legs-only request still returns `out`.
+        guard replaced > 0 || legsReplaced > 0 else {
             // Report even when nothing is replaced (the file's no-more-silent-nil
             // rule); otherwise the log only shows the gate falling through and cannot
             // distinguish "no foldable elements" from "elements miss their objects".
@@ -1616,6 +1622,7 @@ extension HTTPServer {
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
+                + " legs_replaced=\(legsReplaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)")
         // Legs on their own line: shows a tool-round conclusion entering the prompt
         // without raw text; kept separate from history replacement, no subtraction.
@@ -1631,15 +1638,16 @@ extension HTTPServer {
         // consecutive requests must share its sha. The body segment is this
         // request's rewritten result; element digests are deterministic, so the
         // same history must share its sha — a change means replacement is unstable.
-        // Empty interval: both segments are empty, and all-zero reads as a broken prefix.
-        // A prefix of zero messages is structural, not a fault: when the fold
-        // interval starts at message 0 there are no bytes in front of it. Append
-        // vs rewrite is `[RENDER_SHAPE]`, which compares the rendered array.
+        // An empty prefix is not a broken prefix: when the interval starts at 0 the
+        // whole array is body, and the empty-string sha would read as a failure.
+        // fold_start/fold_end say which case this line is. Append vs rewrite is
+        // `[RENDER_SHAPE]`, which compares the rendered array.
         guard start > 0 || end > 0 else { return out }
         let prefixTexts = out[..<start].compactMap { $0.object?["content"]?.messageText }
         let bodyTexts = out[start..<end].compactMap { $0.object?["content"]?.messageText }
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_SPAN] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " fold_start=\(start) fold_end=\(end)"
                 + " prefix_messages=\(prefixTexts.count)"
                 + " prefix_chars=\(prefixTexts.reduce(0) { $0 + $1.count })"
                 + " prefix_sha="

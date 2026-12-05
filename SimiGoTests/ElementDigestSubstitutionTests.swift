@@ -442,6 +442,13 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertTrue(replacedText.hasPrefix("[leg "),
                       "what lands is the digest, not another truncation of the raw text")
         XCTAssertLessThan(replacedText.count, reading.count)
+        // The fold interval is empty; only the leg was replaced. `replaced` in the
+        // shape row is the interval's number, so it must stay 0 — a leg counted as a
+        // fold made `elements=0 replaced=N` and corrupted the stability reading.
+        let shapes = try db.promptShapes(sessionID: session)
+        XCTAssertEqual(shapes.last?.replaced, 0,
+                       "a leg behind the question is not a fold in prompt_shapes")
+        XCTAssertEqual(shapes.last?.messages, array.count)
     }
 
     /// Single question: history has nothing foldable, the leg still folds (owner 2026-12-03).
