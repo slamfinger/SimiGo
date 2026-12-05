@@ -2157,6 +2157,30 @@ extension HTTPServer {
         if let first {
             applied[first] = Self.digestConsumptionContract + "\n\n" + (applied[first] ?? "")
         }
+        // Pay-gate: a fold is only a gain if the replacement is smaller than what
+        // it replaces. The contract is a fixed ~460-character toll per request and
+        // rides on the first folded element, so a short exchange can end up paying
+        // more tokens for less information (measured: 6 bytes -> 496). One account
+        // per render, over exactly the elements the loop below would rewrite; when
+        // the whole fold is not a net saving, keep the client's bytes verbatim.
+        // Fail-open in the only direction that costs nothing: it returns the input.
+        if !applied.isEmpty, RuntimeTuning.digestFoldPayGateEnabled {
+            var rawChars = 0
+            var foldedChars = 0
+            for (index, text) in applied where index >= 0 && index < messages.count {
+                guard let object = messages[index].object else { continue }
+                guard object["content"] == nil || object["content"]?.string != nil else { continue }
+                rawChars += object["content"]?.string?.count ?? 0
+                foldedChars += text.count
+            }
+            if foldedChars >= rawChars {
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_GATE] session=" + RuntimeTraceLogger.short(sessionID)
+                        + " skip reason=not_worth raw=\(rawChars) folded=\(foldedChars)"
+                        + " elements=\(applied.count) need=\(needIndex)")
+                return messages
+            }
+        }
         var out = messages
         for (index, text) in applied where index >= 0 && index < out.count {
             guard var object = out[index].object else { continue }
