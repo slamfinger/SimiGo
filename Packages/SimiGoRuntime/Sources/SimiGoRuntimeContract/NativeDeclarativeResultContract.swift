@@ -378,8 +378,6 @@ public struct NativeResultValidationTrace: Codable, Sendable, Equatable {
 /// Validates generated output solely using a declared contract and values from the
 /// verified IS admission result. No task/item ID is accepted, deliberately.
 public enum NativeProducerResultContractGate {
-    public static let rejectionStage = "PRODUCER_RESULT_CONTRACT"
-
     /// Production call point: invoke after model generation but before settlement/signing.
     /// `verifiedBindings` must be projected from the successful, signature-checked IS admission.
     public static func validateBeforeSettlement(

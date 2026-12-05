@@ -235,21 +235,11 @@ public final class ESISDatabase {
             verifiedAt[path] = now
         }
 
-        func clear() {
-            lock.lock()
-            defer { lock.unlock() }
-            verifiedAt.removeAll()
-        }
     }
 
     private static let openIntegrityMemo = OpenIntegrityMemo()
     /// Set once at product process start; the default preserves the per-open full check contract tests rely on.
     public static var openIntegrityPolicy: OpenIntegrityPolicy = .everyOpen
-
-    /// Forget the "this path was just verified" memory, so the next open runs a full check again.
-    public static func forgetOpenIntegrity(_ url: URL) {
-        openIntegrityMemo.clear()
-    }
 
     /// Open (and optionally create) the database at `url`, applying PRAGMAs.
     ///
@@ -9766,11 +9756,6 @@ try apply(stmt)
 
     // MARK: - Chat session ↔ ES link
 
-    public func linkChatSession(sessionID: String, stateID: String,
-                                modelIdentity: String) throws {
-        try insertChatSessionLink(sessionID: sessionID, stateID: stateID, modelIdentity: modelIdentity)
-    }
-
     /// Caller owns the transaction when this helper is part of a larger write.
     private func insertChatSessionLink(
         sessionID: String, stateID: String, modelIdentity: String
@@ -10123,15 +10108,6 @@ try apply(stmt)
             try bind(stmt, 1, status)
             try bind(stmt, 2, Self.stamp(Date()))
             try bind(stmt, 3, rootID)
-        }
-    }
-
-    /// Change a root's state without pretending it was scanned — used when the
-    /// backing directory is absent, so its carried content is left untouched.
-    public func markRootStatus(_ rootID: String, status: String) throws {
-        try execBinding("UPDATE roots SET status=? WHERE root_id=?;") { stmt in
-            try bind(stmt, 1, status)
-            try bind(stmt, 2, rootID)
         }
     }
 

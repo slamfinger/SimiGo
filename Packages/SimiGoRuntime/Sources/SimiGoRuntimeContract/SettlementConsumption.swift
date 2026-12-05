@@ -26,10 +26,6 @@ public enum SettlementConsumption {
         public static let demandClass = "exact-repeat"
         public static let version = "v1"
         public static let defaultExtractField = "content"
-        /// Human-readable identity requirement; the enforced comparison is the
-        /// producer/consumer binding pair recorded with the settlement.
-        public static let identityBinding =
-            "producer.model_identity+producer.tokenizer_identity"
     }
 
     public struct Request: Sendable {
