@@ -40,5 +40,17 @@ ditto "$MNT/SimiGo.app" /Applications/SimiGo.app
 [ "$(shasum -a 256 /Applications/SimiGo.app/Contents/MacOS/SimiGo | cut -c1-8)" = "$WANT" ] || {
   echo "落位后 hash 不符，回滚"; python3 -c "import shutil; shutil.rmtree('/Applications/SimiGo.app')"
   mv "/Applications/SimiGo.app.bak-$TS" /Applications/SimiGo.app; exit 1; }
-open -a /Applications/SimiGo.app
-echo "已装 v$VER ($BUILD) $WANT；旧包留在 /Applications/SimiGo.app.bak-$TS"
+# LaunchServices refuses the first open right after a quit returns -600
+# (procNotFound); a host left down is the exact failure this script exists to
+# avoid, so retry before declaring the install done.
+for attempt in 1 2 3; do
+  open -a /Applications/SimiGo.app >/dev/null 2>&1 || true
+  for _ in {1..12}; do
+    pgrep -f "/Applications/SimiGo.app/Contents/MacOS/SimiGo" >/dev/null && break 2
+    sleep 0.5
+  done
+  echo "open attempt $attempt did not start the host; retrying"
+done
+pgrep -f "/Applications/SimiGo.app/Contents/MacOS/SimiGo" >/dev/null || {
+  echo "装好了但没起来：/Applications/SimiGo.app ($WANT)"; exit 1; }
+echo "已装 v$VER ($BUILD) $WANT 并已启动；旧包留在 /Applications/SimiGo.app.bak-$TS"
