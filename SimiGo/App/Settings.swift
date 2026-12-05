@@ -69,6 +69,7 @@ struct Settings: View {
     @State private var roomWithoutHome: RoomSummary?
     /// Before merge, confirm which name to keep and show it in the confirmation dialog.
     @State private var pendingMergeTitle: String?
+    @State private var mergeRoomTitle = ""
     @State private var pendingMergeID: String?
     /// Rename-and-keep is the fallback when no room can take over a deleted name.
     @State private var renameTarget: RoomSummary?
@@ -239,9 +240,11 @@ struct Settings: View {
                 defer { db.close() }
                 let report = try db.mergeSpace(
                     source: request.room.id, into: request.target.id)
+                let pass = try? db.assignTurnSpaces()
                 message = "已删名字「\(request.room.title)」，归属交给「\(request.target.title)」："
                     + "目录 \(report.movedRoots) · 轮次 \(report.movedTurns)"
                     + " · 会话 \(report.movedSessions)"
+                    + (pass.map { "；重算归属 \($0.rowsWritten) 行" } ?? "")
             } catch {
                 message = "删名失败：\(error)"
             }
@@ -254,19 +257,23 @@ struct Settings: View {
     }
 
     /// Multi-select merge. The kept name is chosen automatically: the one with most
-    /// members (ties take the earlier list entry), and confirmation states it. Merge
-    /// moves ownership rows (directory/turn/session); turns and objects themselves stay.
+    /// members (ties take the later list entry) — but the name is the human's call, so
+    /// the dialog opens with that title prefilled and editable. Merge moves ownership
+    /// rows (directory/turn/session); turns and objects themselves stay.
     private func mergeSelectedRooms() {
         let chosen = rooms.filter { selectedRooms.contains($0.id) }
         guard chosen.count >= 2 else { return }
         let kept = chosen.max { lhs, rhs in
             lhs.turns + lhs.roots < rhs.turns + rhs.roots
         } ?? chosen[0]
+        mergeRoomTitle = kept.title
         pendingMergeTitle = kept.title
         pendingMergeID = kept.id
     }
 
     private func commitMerge(keeping title: String) {
+        let typed = mergeRoomTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetTitle = typed.isEmpty ? title : typed
         let sources = rooms.filter {
             selectedRooms.contains($0.id) && $0.id != pendingMergeID
         }
@@ -274,24 +281,40 @@ struct Settings: View {
         pendingMergeTitle = nil
         pendingMergeID = nil
         guard let targetID, !sources.isEmpty else { return }
-        let targetTitle = title
         Task.detached(priority: .utility) {
             var moved = 0
             var failure: String?
+            var attribution = ""
             do {
                 let db = try ESISDatabase(
                     url: ManagedPaths.databaseURL, createIfNeeded: true)
                 defer { db.close() }
+                // Aliases learn the target's title as it stands at merge time, so the
+                // name is settled before the first source is folded in.
+                if targetTitle != title {
+                    try db.renameSpace(targetID, title: targetTitle)
+                }
                 for source in sources {
                     let report = try db.mergeSpace(source: source.id, into: targetID)
                     moved += report.movedTurns + report.movedRoots + report.movedSessions
+                }
+                // The rows just moved were attributed under the rules as they stood
+                // before the merge, so re-derive them now that the merged criteria are
+                // in the alias table. A failed pass must not read as a failed merge.
+                if let pass = try? db.assignTurnSpaces() {
+                    let top = pass.byRoom.sorted { $0.value > $1.value }.prefix(2)
+                        .map { "\($0.key) \($0.value)" }.joined(separator: " · ")
+                    attribution = "；重算归属 \(pass.rowsWritten) 行（\(top)）"
+                } else {
+                    attribution = "；重算归属未成功，下次刷新状态会补"
                 }
             } catch {
                 failure = "\(error)"
             }
             await MainActor.run {
                 roomMessage = failure.map { "合并失败：\($0)" }
-                    ?? "已合并 \(sources.count) 个名字到「\(targetTitle)」，搬运 \(moved) 项归属"
+                    ?? "已合并 \(sources.count) 个名字到「\(targetTitle)」，"
+                        + "搬运 \(moved) 项归属\(attribution)"
                 selectedRooms.subtract(sources.map(\.id))
                 refreshRooms()
             }
@@ -578,10 +601,11 @@ struct Settings: View {
             ),
             presenting: pendingMergeTitle
         ) { kept in
+            TextField("合并后的房间名", text: $mergeRoomTitle)
             Button("合并", role: .destructive) { commitMerge(keeping: kept) }
             Button("取消", role: .cancel) { pendingMergeTitle = nil }
-        } message: { kept in
-            Text("这些房间的归属都挂到名字「\(kept)」下面，其余名字消失；"
+        } message: { _ in
+            Text("把勾选的房间并成一个，名字由这里填；其余名字消失。"
                 + "轮次、目录、会话与结算都不动。")
         }
         .alert(

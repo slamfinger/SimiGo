@@ -942,8 +942,22 @@ public final class HTTPServer: @unchecked Sendable {
 
     /// Replaces backend wholesale. Listener and accepted connections are unaffected;
     /// in-flight requests finish in their connections; new requests use new backend.
+    /// Installing a backend changes who answers; it must not change which
+    /// upstreams this host can reach. A local engine declares no passthrough,
+    /// and inheriting the host's keeps a cloud model routable while that engine
+    /// is loaded. Without this, a cloud request falls into the translating path
+    /// and is refused there as if the client had used the wrong wire
+    /// (2026-12-05 21:52: local MLX loaded, cloud responses dead).
     func install(_ backend: Backend) {
-        backendBox.set(backend)
+        var next = backend
+        let host = backendBox.get()
+        if next.passthroughProfileProvider == nil {
+            next.passthroughProfileProvider = host.passthroughProfileProvider
+        }
+        if next.unknownModelProbe == nil {
+            next.unknownModelProbe = host.unknownModelProbe
+        }
+        backendBox.set(next)
     }
 
     var backendSnapshot: Backend { backendBox.get() }
