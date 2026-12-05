@@ -395,6 +395,42 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         """)
     }
 
+    /// Write the per-turn memory accounting (see migration v65).
+    ///
+    /// Measurement only: no reader gates on this row, so a caller may ignore a
+    /// failure. Upsert keeps the newest count for a turn; a re-digested turn
+    /// simply replaces its own line.
+    public func recordTurnMemory(
+        sessionID: String, turnIndex: Int,
+        rawChars: Int, digestChars: Int,
+        anchorTotal: Int, anchorKept: Int,
+        lane: String? = nil, model: String? = nil,
+        updatedAt: Date = Date()
+    ) throws {
+        try execBinding("""
+        INSERT INTO turn_memory(
+            session_id, turn_index, raw_chars, digest_chars,
+            anchor_total, anchor_kept, lane, model, updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(session_id, turn_index) DO UPDATE SET
+            raw_chars=excluded.raw_chars, digest_chars=excluded.digest_chars,
+            anchor_total=excluded.anchor_total, anchor_kept=excluded.anchor_kept,
+            lane=COALESCE(excluded.lane, turn_memory.lane),
+            model=COALESCE(excluded.model, turn_memory.model),
+            updated_at=excluded.updated_at;
+        """) { stmt in
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, Int64(turnIndex))
+            try bind(stmt, 3, Int64(rawChars))
+            try bind(stmt, 4, Int64(digestChars))
+            try bind(stmt, 5, Int64(anchorTotal))
+            try bind(stmt, 6, Int64(anchorKept))
+            try bind(stmt, 7, lane)
+            try bind(stmt, 8, model)
+            try bind(stmt, 9, Self.stamp(updatedAt))
+        }
+    }
+
     @discardableResult
     public func recordTurnDigest(
         sessionID: String, turnIndex: Int,

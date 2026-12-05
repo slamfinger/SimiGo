@@ -1,4 +1,5 @@
 import Foundation
+import SimiGoRuntimeContract
 
 /// Form ② compactor producer — DECOUPLED from the rendering policy
 /// (`HTTPServer.digestSubstitutedMessages`) and from the engine/KV handling.
@@ -250,17 +251,81 @@ enum DigestPrefixCompaction {
             + "|" + factQuantity
             + "|" + factNumber)
 
+    /// Verbatim fact tokens in first-occurrence order, one copy each. The brief and
+    /// the memory accounting read this one list, so "facts kept" means the same thing
+    /// in both places.
+    static func facts(in text: String) -> [String] {
+        var seen = Set<String>()
+        var found: [String] = []
+        let range = NSRange(text.startIndex..., in: text)
+        for match in factPattern.matches(in: text, range: range) {
+            guard let r = Range(match.range, in: text) else { continue }
+            let token = String(text[r])
+            if seen.insert(token).inserted { found.append(token) }
+        }
+        return found
+    }
+
     private static func factAnchor(_ texts: [String]) -> String {
         var seen = Set<String>()
-        var facts: [String] = []
+        var anchor: [String] = []
         for text in texts {
-            let range = NSRange(text.startIndex..., in: text)
-            for match in factPattern.matches(in: text, range: range) {
-                guard let r = Range(match.range, in: text) else { continue }
-                let token = String(text[r])
-                if seen.insert(token).inserted { facts.append(token) }
+            for token in Self.facts(in: text) where seen.insert(token).inserted {
+                anchor.append(token)
             }
         }
-        return facts.joined(separator: "、")
+        return anchor.joined(separator: "、")
+    }
+}
+
+/// Per-turn accounting of what a digest kept from the turn it replaced.
+///
+/// This is SimiGo's own ledger, not prompt text: every number is computed from bytes
+/// the host already holds (the settled question+answer and the digest), so no model is
+/// asked to judge its own recall and nothing is added to the outbound request. It is
+/// measurement, never a gate — a failed write is dropped and the turn is unaffected.
+enum TurnMemoryAccount {
+    struct Counts: Equatable {
+        var rawChars = 0
+        var digestChars = 0
+        var anchorTotal = 0
+        var anchorKept = 0
+    }
+
+    static func counts(question: String, answer: String, digest: String) -> Counts {
+        let raw = question + "\n" + answer
+        let facts = DigestPrefixCompaction.facts(in: raw)
+        return Counts(
+            rawChars: raw.count,
+            digestChars: digest.count,
+            anchorTotal: facts.count,
+            anchorKept: facts.filter { digest.contains($0) }.count)
+    }
+
+    static func record(
+        sessionID: String, turnIndex: Int,
+        question: String, answer: String, digest: String,
+        lane: String, model: String?, using db: ESISDatabase
+    ) {
+        let counts = counts(question: question, answer: answer, digest: digest)
+        try? db.recordTurnMemory(
+            sessionID: sessionID, turnIndex: turnIndex,
+            rawChars: counts.rawChars, digestChars: counts.digestChars,
+            anchorTotal: counts.anchorTotal, anchorKept: counts.anchorKept,
+            lane: lane, model: model)
+    }
+
+    static func record(
+        sessionID: String, turnIndex: Int,
+        question: String, answer: String, digest: String,
+        lane: String, model: String?
+    ) {
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: false) else { return }
+        defer { db.close() }
+        record(
+            sessionID: sessionID, turnIndex: turnIndex,
+            question: question, answer: answer, digest: digest,
+            lane: lane, model: model, using: db)
     }
 }

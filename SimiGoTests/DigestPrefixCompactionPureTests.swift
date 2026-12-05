@@ -54,6 +54,20 @@ final class DigestPrefixCompactionPureTests: XCTestCase {
         XCTAssertTrue(brief.contains("改 brief"), "the round that did say something stays")
     }
 
+    /// The accounting is mechanical and uses the same fact list as the brief, so
+    /// "kept" cannot quietly come to mean something different from "anchored".
+    func testTurnMemoryCountsWhatTheDigestKept() {
+        let question = "现场摊铺温度和项目编号是什么？"
+        let answer = "摊铺温度 155℃，项目编号 X-9942，监理通知单 JL-3105，质保金 5.5%。"
+        let digest = "回答要点：摊铺温度 155℃，项目编号 X-9942。"
+        let counts = TurnMemoryAccount.counts(
+            question: question, answer: answer, digest: digest)
+        XCTAssertEqual(counts.rawChars, question.count + 1 + answer.count)
+        XCTAssertEqual(counts.digestChars, digest.count)
+        XCTAssertEqual(counts.anchorTotal, 4, "155℃ / X-9942 / JL-3105 / 5.5%")
+        XCTAssertEqual(counts.anchorKept, 2, "the notice and the rate were dropped")
+    }
+
     /// Trimming keeps both ends: the conclusion of a round sits at its tail, and
     /// a head-only cut drops the sentence the next round cites.
     func testCompactionBriefKeepsBothEndsWhenATurnOverflowsItsShare() {
