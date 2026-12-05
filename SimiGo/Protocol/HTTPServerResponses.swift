@@ -2000,7 +2000,6 @@ extension HTTPServer {
             {
                 emitCompactionAnswer(block, parsed: parsed, json: json, context: context)
                 sink.settle(block, .complete, false)
-                closeStream(context)
                 return TurnOutcome(success: true, reason: nil)
             }
 
@@ -2131,7 +2130,11 @@ extension HTTPServer {
             "sequence_number": state.nextSequence(),
             "response": response,
         ])
-        enqueueResponsesEvents(context: context, events: events, close: false)
+        // The terminal frame must ride the same serial send queue as the events
+        // before it. A separate close sent from the caller overtakes the queued
+        // batch, and the client then reads a body that ended before
+        // `response.completed` arrived — the compaction turn is retried for it.
+        enqueueResponsesEvents(context: context, events: events, close: true)
         RuntimeTraceLogger.shared.trace(
             "[COMPACT_ANSWER] wire=responses sent=1 chars=\(text.count) model_calls=0")
     }
