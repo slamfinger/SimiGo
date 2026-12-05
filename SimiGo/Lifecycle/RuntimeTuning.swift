@@ -193,6 +193,17 @@ nonisolated enum RuntimeTuning {
         ProcessInfo.processInfo.environment["SIMIGO_DIGEST_FOLD_PAY_GATE"] != "0"
     }
 
+    /// Below the first checkpoint the client's raw tail is append-only, which is
+    /// the one shape the engine's message-prefix gate can reuse. Folding there
+    /// rewrites one settled element per turn and breaks that prefix — the same
+    /// rewrite the checkpoint design exists to amortise. Off by default: arming
+    /// it changes what a live session sends, so it must be read on a real engine
+    /// first (`cacheHitTokens` across turns). `SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT=1`
+    /// arms the arm; the 2026-12-01 per-turn fold stays the product default.
+    static var digestHoldPreCheckpointEnabled: Bool {
+        ProcessInfo.processInfo.environment["SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT"] == "1"
+    }
+
     /// No-anchor baseline (no client-array history matches): the IS index keeps this
     /// many per-turn digest texts and folds the rest into the brief. Independent
     /// of checkpoint interval; it is only the display window for recent turns.

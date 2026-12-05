@@ -166,6 +166,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // the baseline switches the gate OFF and the two gate tests arm it
         // explicitly. Same pattern as the substitution flag above.
         setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "0", 1)
+        unsetenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT")
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         MessageSignatureDiagnostics.sink = nil
@@ -204,6 +205,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
         unsetenv("SIMIGO_DIGEST_FOLD_PAY_GATE")
+        unsetenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT")
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_DIGEST_COMPACTION_KEEP")
         unsetenv("SIMIGO_DIGEST_COMPACTION_BUDGET_CHARS")
@@ -2119,6 +2121,55 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertTrue(
                 rendered.contains { $0.contains("[Earlier turn") },
                 "below a checkpoint the per-turn chain still folds in place")
+        }
+    }
+
+    /// ③ arm: below the first checkpoint the rendered array stays the client's
+    /// raw history, so consecutive requests are append-only and the engine's
+    /// message-prefix gate can match. Armed explicitly; the product default is
+    /// still the 2026-12-01 per-turn fold until a real-engine reading (this arm
+    /// vs the one above, same session shape, `cacheHitTokens` per turn) says
+    /// which side pays.
+    func testHoldPreCheckpointKeepsRawHistory() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_DIGEST_COMPACTION_KEEP", "2", 1)
+        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS", "8", 1)
+        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS", "0", 1)
+        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "1", 1)
+        let session = "hold-pre-\(UUID().uuidString)"
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-H")])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-H"), self.assistant("A1-H"), self.user("Q2-H"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-H"), self.assistant("A1-H"),
+                self.user("Q2-H"), self.assistant("A2-H"), self.user("Q3-H"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-H"), self.assistant("A1-H"),
+                self.user("Q2-H"), self.assistant("A2-H"),
+                self.user("Q3-H"), self.assistant("A3-H"), self.user("Q4-H"),
+            ])
+            for t in 1...4 {
+                try self.seedDigest(session: session, turn: t, text: "DIGEST-H-\(t)")
+            }
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-H"), self.assistant("A1-H"),
+                self.user("Q2-H"), self.assistant("A2-H"),
+                self.user("Q3-H"), self.assistant("A3-H"),
+                self.user("Q4-H"), self.assistant("A4-H"), self.user("Q5-H"),
+            ])
+            let rendered = self.renderedTexts(self.stub.messages)
+            XCTAssertEqual(rendered.first, "DIGEST-SPIKE-TRUNK-SYSTEM")
+            XCTAssertTrue(rendered.last?.hasPrefix("Q5-H") == true)
+            XCTAssertEqual(rendered.count, 10, "the client's array keeps its shape")
+            for answer in ["A1-H", "A2-H", "A3-H", "A4-H"] {
+                XCTAssertTrue(rendered.contains(answer), "settled answers stay raw")
+            }
+            XCTAssertFalse(
+                rendered.contains { $0.contains("[Earlier turn") || $0.contains("上下文说明") },
+                "below a checkpoint nothing is rewritten")
         }
     }
 
