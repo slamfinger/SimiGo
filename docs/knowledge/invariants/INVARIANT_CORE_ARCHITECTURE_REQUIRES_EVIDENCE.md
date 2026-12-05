@@ -25,6 +25,6 @@ The Core Architecture should become smaller and more stable as evidence accumula
 
 ## Traceability
 
-- `docs/history/CORE_ARCHITECTURE_BASELINE_V5_20260912.md`（原 `README_base.md`）, §12–§13
-- `docs/experiments/README.md`
+- `ES-IS-research:docs/research/archive/2026-09/CORE_ARCHITECTURE_BASELINE_V5_20260912.md`（原 `README_base.md`）, §12–§13
+- `ES-IS-research:docs/research/experiments/README.md`
 - `docs/decisions/README.md`

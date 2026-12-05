@@ -17,8 +17,8 @@ owner 裁定：「先冻结本轮事实审计结论，不再扩充审计文档�
 |---|---|---|---|
 | `CODE-AUDIT-STEPS-1-2-20261107.md` | 311 | 23184 | `a710a9ae3ebfbf9f` |
 | `CODE-AUDIT-STEP3-397-20261107.md` | 189 | 24051 | `32597ec62ff0c20c` |
-| `V4-FINDINGS-20261107.md` | 72 | 7554 | `645e8b27e754e184` |
-| `V7-FINDINGS-20261107.md` | 150 | 14924 | `d93af0e09982c5c1` |
+| `ES-IS-research:docs/research/findings/V4-FINDINGS-20261107.md` | 72 | 7554 | `645e8b27e754e184` |
+| `ES-IS-research:docs/research/findings/V7-FINDINGS-20261107.md` | 150 | 14924 | `d93af0e09982c5c1` |
 | `P391-CONSOLIDATED-20261107.md` | 122 | 21245 | `5099b7d9e666e8e6` |
 
 条目计数（同一轮现场重测，按目录内出现的编号集合统计）：**Ⅰ=20 ／ Ⅱ=15 ／ Ⅲ=13**。
@@ -62,8 +62,8 @@ owner 裁定：「先冻结本轮事实审计结论，不再扩充审计文档�
 |---|---|---|---|---|
 | `CODE-AUDIT-STEPS-1-2-20261107.md` | 311（未变） | 23184（未变） | 无 | `a710a9ae3ebfbf9f`（与冻结身份相同） |
 | `CODE-AUDIT-STEP3-397-20261107.md` | 189（未变） | 24051（未变） | 无 | `32597ec62ff0c20c`（与冻结身份相同） |
-| `V4-FINDINGS-20261107.md` | 72（未变） | 7554（未变） | 无 | `645e8b27e754e184`（与冻结身份相同） |
-| `V7-FINDINGS-20261107.md` | 150（未变） | 14924（未变） | 无 | `d93af0e09982c5c1`（与冻结身份相同） |
+| `ES-IS-research:docs/research/findings/V4-FINDINGS-20261107.md` | 72（未变） | 7554（未变） | 无 | `645e8b27e754e184`（与冻结身份相同） |
+| `ES-IS-research:docs/research/findings/V7-FINDINGS-20261107.md` | 150（未变） | 14924（未变） | 无 | `d93af0e09982c5c1`（与冻结身份相同） |
 | `P391-CONSOLIDATED-20261107.md` | 122（未变） | 21113（−132） | 4 处仓内互链由绝对 `file://` 改为相对链接（4×33 B） | `a119c268f4afdd6a` |
 | `ARCH-MECHANISM-PROJECTION-20261107.md` | 168（未变） | 14219（−33） | 1 处仓内互链同上 | `e84a1a00e56aab1f` |
 | `AUDIT-FREEZE-20261107.md` | 本副本 | 本副本 | 1 处互链 + 1 处本机仓绝对路径改为中性标签 + §3 限定 1 改正一处计数失准并登记源文档内部表述不一致 + 本节 | 见本 PR 提交 |

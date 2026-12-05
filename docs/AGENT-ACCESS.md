@@ -144,7 +144,7 @@ user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项
 
 > 原缺陷 **D-1**（Responses 在工具续轮上仍可命中复用，返回不带 `function_call` 的旧文本、
 > 截断工具循环）已由上述守卫关闭。原始登记与三选项分析保留在
-> `research/agent-runs/simigo-es-is-realmodel-20261026/STAGE1-GAP-MATRIX-20261028.md` §4.8 / §4.16。
+> `ES-IS-research:` 的 simigo-es-is-realmodel-20261026 运行记录（`STAGE1-GAP-MATRIX-20261028.md`，未随仓收录） §4.8 / §4.16。
 
 ### 2.5 线上可核验的标记
 

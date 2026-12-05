@@ -26,7 +26,7 @@
 - [V1.5 终局决策](V15_ENDGAME_DECISION_20260919.md)：历史阶段决策。
 - [V1.6 方向登记](V16_DIRECTION_REGISTRATION_20260919.md)：历史路线登记，不是当前实施计划。
 - [V1.7 方向登记](V17_DIRECTION_REGISTRATION_20260919.md)：历史实验路线登记，不是当前实施计划。
-- [v4.5 Stable Foundation 基线](V4_5_STABLE_FOUNDATION_BASELINE.md)：已由 [v5.0 Core Architecture Baseline](../history/CORE_ARCHITECTURE_BASELINE_V5_20260912.md) 取代；仅保留溯源。
+- [v4.5 Stable Foundation 基线](V4_5_STABLE_FOUNDATION_BASELINE.md)：已由 v5.0 Core Architecture Baseline（`ES-IS-research:docs/research/archive/2026-09/CORE_ARCHITECTURE_BASELINE_V5_20260912.md`） 取代；仅保留溯源。
 
 ## 阅读规则
 

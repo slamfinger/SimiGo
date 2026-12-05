@@ -4,12 +4,9 @@
 
 ## Beta / release validation（2026-09-29）
 
-- [BETA4 production findings](BETA4_PROD_FINDINGS_20260929.md) — v2.0.0-beta.4 首份生产日志发现。
 - [BETA audit 3 re-audit](BETA_AUDIT_3_REAUDIT_20260929.md) — 当时 Beta 生命周期审计复核。
 - [BETA release smoke](BETA_RELEASE_SMOKE_1_20260929.md) — 当时 suspend/resume 冒烟记录。
 - [BETA storage audit](BETA_STORAGE_1_20260929.md) — checkpoint / prefix-pool retention 范围。
-- [Performance convergence](PERF_CONVERGENCE_20260929.md) — beta.4 性能收敛证据链。
-- [Hedge-skip experiment design](B_HEDGE_SKIP_EXPERIMENT_DESIGN_20260929.md) — design-only；设计登记不代表实验获批或执行。
 
 ## Request / session / streaming lifecycle（2026-09-11）
 
@@ -29,7 +26,6 @@
 - [Conditional Restore external audit — follow-up](CONDITIONAL_RESTORE_EXTERNAL_AUDIT_2026-09-19.md) — 后续复审，不是独立重复样本。
 - [CancellationToken placement audit](CANCELLATION_TOKEN_PLACEMENT_AUDIT_2026-09-09.md)
 - [NativeMLX pressure-policy audit](NATIVE_MLX_PRESSURE_POLICY_AUDIT_2026-09-09.md)
-- [Official MLX capability matrix](OFFICIAL_MLX_CAPABILITY_MATRIX_2026-09-11.md) — 仅对正文锁定的依赖版本与源码基线成立。
 - [ExecutionID test-quality review](EXECID_TEST_QUALITY_REVIEW_2026-09-19.md)
 - [Lifecycle external review](LIFECYCLE_EXTERNAL_REVIEW_2026-09-19.md)
 - [Post-freeze code audit](POST_FREEZE_CODE_AUDIT_2026-09-19.md)
@@ -44,8 +40,8 @@
 - [#391 全仓问题清单全貌](P391-CONSOLIDATED-20261107.md) — 20 条实现缺陷 ／ 15 条架构缺口 ／ 13 条运行时待验证，含 7 条关键负面核验。
 - [核验 1–2：三条推理线同构站点与失败断连写集](CODE-AUDIT-STEPS-1-2-20261107.md)
 - [核验 3（#397）：roots 写入 ／ branches 三条 ／ LOCALB challenge ／ reconcile 全写集](CODE-AUDIT-STEP3-397-20261107.md)
-- [V-4 真机取证：responses 工具循环中间轮（未复现）＋ F-A／F-B／F-C](V4-FINDINGS-20261107.md)
-- [V-7 真机取证：chat 提交与 ES 结算之间的崩溃半状态（命中）](V7-FINDINGS-20261107.md)
+- V-4 真机取证（responses 工具循环中间轮未复现，F-A／F-B／F-C）：`ES-IS-research:docs/research/findings/V4-FINDINGS-20261107.md`
+- V-7 真机取证（chat 提交与 ES 结算间的崩溃半状态，命中）：`ES-IS-research:docs/research/findings/V7-FINDINGS-20261107.md`
 - [架构审核机制投影](ARCH-MECHANISM-PROJECTION-20261107.md) — 下一阶段入口，非任务清单；把 48 条投影到五个共同机制。
 
 **证据边界（不得越过）**：原始真机证据（SQLite 副本、逐调用 JSON、脚本与日志）不在本仓，未随文档入库；

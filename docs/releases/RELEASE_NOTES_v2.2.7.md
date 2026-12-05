@@ -210,6 +210,6 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
 
 - 仓库：<https://github.com/slamfinger/SimiGo>
 - 集成契约：`docs/AGENT-ACCESS.md`
-- 术语正本：`docs/research/es-is/TERMINOLOGY_V0.1_20261109.md`
+- 术语正本：`ES-IS-research:docs/research/es-is-core/TERMINOLOGY_V0.1_20261109.md`
 - 决策记录：`docs/decisions/`
 - 许可与第三方声明：`LICENSE`、`THIRD_PARTY_NOTICES.md`
