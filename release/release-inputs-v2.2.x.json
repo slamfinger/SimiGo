@@ -1873,18 +1873,6 @@
       "output": "docs/audit/AUDIT-FREEZE-20261107.md"
     },
     {
-      "path": "docs/audit/BETA_AUDIT_3_REAUDIT_20260929.md",
-      "output": "docs/audit/BETA_AUDIT_3_REAUDIT_20260929.md"
-    },
-    {
-      "path": "docs/audit/BETA_RELEASE_SMOKE_1_20260929.md",
-      "output": "docs/audit/BETA_RELEASE_SMOKE_1_20260929.md"
-    },
-    {
-      "path": "docs/audit/BETA_STORAGE_1_20260929.md",
-      "output": "docs/audit/BETA_STORAGE_1_20260929.md"
-    },
-    {
       "path": "docs/audit/CANCELLATION_TOKEN_PLACEMENT_AUDIT_2026-09-09.md",
       "output": "docs/audit/CANCELLATION_TOKEN_PLACEMENT_AUDIT_2026-09-09.md"
     },

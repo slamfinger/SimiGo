@@ -8,7 +8,7 @@ owner 裁定：「先冻结本轮事实审计结论，不再扩充审计文档�
 - 权威基线：`origin/main` = `8d87e325928277078afc4fb892f4749a3ce39082`
   （`Fri Nov 6 21:41:29 2026 +0800  Merge pull request #69 from slamfinger/fix/integrated-es-is-recovery-20261106`）
 - 真仓 `（本机权威仓工作树，路径不入库）` 工作树在本轮结束时的全部改动仅为 owner 自己的
-  `docs/upstream/P2_*`（1 改 3 未跟踪）；本轮**零产品代码改动**。
+  `ES-IS-research:docs/upstream/p2-20261106/P2_*`（1 改 3 未跟踪）；本轮**零产品代码改动**。
 - 本轮**零新真机实验**（V-7 崩溃窗口属上一轮；本轮为代码级核验）。
 
 ## 2. 冻结身份（写入前现场重测，非转录）

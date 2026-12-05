@@ -2,12 +2,6 @@
 
 本目录保存按日期形成的审计、回归复核与设计登记。**它是历史证据档案，不是当前缺陷清单、当前实现说明或实施授权。** 每份记录只对其标明的 commit、分支、机器和测试范围成立。
 
-## Beta / release validation（2026-09-29）
-
-- [BETA audit 3 re-audit](BETA_AUDIT_3_REAUDIT_20260929.md) — 当时 Beta 生命周期审计复核。
-- [BETA release smoke](BETA_RELEASE_SMOKE_1_20260929.md) — 当时 suspend/resume 冒烟记录。
-- [BETA storage audit](BETA_STORAGE_1_20260929.md) — checkpoint / prefix-pool retention 范围。
-
 ## Request / session / streaming lifecycle（2026-09-11）
 
 - [ChatSession and request lifecycle](CHATSESSION_AND_REQUEST_LIFECYCLE_AUDIT_2026-09-11.md)

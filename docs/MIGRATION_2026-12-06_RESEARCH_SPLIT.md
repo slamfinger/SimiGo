@@ -44,7 +44,7 @@
 | 目录 | 性质 | 判据 |
 |---|---|---|
 | `docs/knowledge/` | 产品知识：不变量、原则、open problems（findings 已迁出） | 直接指导实现与排障，是产品入口 |
-| `docs/audit/` | 产品代码审计记录 | 审计对象是产品码，不是研究命题 |
+| `docs/audit/` | 产品代码审计与设计登记（第四批后只剩这一类） | 审计对象是产品码的缺陷与测试，不是研究命题；beta 发布期验证收据已迁出 |
 | `docs/lessons/` | 事故与回归复盘 | 运维/发布知识 |
 | `docs/architecture/`、`docs/decisions/` | 产品契约与 ADR | 实现决策，不是研究过程 |
 | `docs/releases/`、`docs/history/` | 发布与历史快照 | 正是"产品仓保留的历史记录" |
@@ -72,6 +72,17 @@
 | `docs/history/CORE_ARCHITECTURE_BASELINE_V5_20260912.md` | 1 | `docs/research/archive/2026-09/` | v5.0 架构白皮书（研究基线原件） |
 
 第三批账本：`docs/MIGRATION_2026-12-06_BATCH3.tsv`（6 件）。产品仓 `docs/history/` 只剩 `COLLECTION_INTEGRATION_20261105.md`。
+
+## 第四批（同日，owner 裁定「属于研究历史及证据」）
+
+| 路径 | 件数 | 研究仓落点 | 判据 |
+|---|---:|---|---|
+| `docs/audit/BETA_AUDIT_3_REAUDIT_20260929.md` | 1 | `docs/research/records/` | beta 发布期生命周期复核（PASS 收据） |
+| `docs/audit/BETA_RELEASE_SMOKE_1_20260929.md` | 1 | `docs/research/records/` | suspend/resume 发布冒烟收据 |
+| `docs/audit/BETA_STORAGE_1_20260929.md` | 1 | `docs/research/records/` | checkpoint / prefix-pool 保留门禁收据 |
+
+第四批账本：`docs/MIGRATION_2026-12-06_BATCH4.tsv`（3 件）。`docs/audit/` 此后只剩产品码审计与设计登记
+（对代码的评审意见，随代码演进），发布期验证收据随研究证据走。
 
 ## 链接政策
 
