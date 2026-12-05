@@ -3041,6 +3041,10 @@
       "output": "tools/execution_bench.py"
     },
     {
+      "path": "tools/install_dmg.sh",
+      "output": "tools/install_dmg.sh"
+    },
+    {
       "path": "tools/isq",
       "output": "tools/isq"
     },
