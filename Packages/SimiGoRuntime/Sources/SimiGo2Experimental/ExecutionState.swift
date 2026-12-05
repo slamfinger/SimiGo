@@ -24,10 +24,6 @@ public enum LayerResidencyError: Error, LocalizedError, Sendable {
     case missingModelIndexOfFile(String)
     case invalidSafetensorsHeader(String)
     case invalidTensorEntry(String)
-    case unknownLayerGroup(String)
-    case unknownSequence(String)
-    case unknownWorkloadTrace(String)
-    case shortTensorRead(String, expected: Int, actual: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -39,14 +35,6 @@ public enum LayerResidencyError: Error, LocalizedError, Sendable {
             return "Invalid Safetensors header in \(path)"
         case .invalidTensorEntry(let name):
             return "Invalid Safetensors tensor entry: \(name)"
-        case .unknownLayerGroup(let id):
-            return "Unknown layer group: \(id)"
-        case .unknownSequence(let id):
-            return "Unknown state sequence: \(id)"
-        case .unknownWorkloadTrace(let id):
-            return "Unknown workload trace: \(id)"
-        case .shortTensorRead(let name, let expected, let actual):
-            return "Short tensor read for \(name): expected \(expected), got \(actual)"
         }
     }
 }

@@ -289,31 +289,6 @@ public enum GroupExecutionTraceProbe {
         return true
     }
 
-    /// Discovery helper: lists leaf module paths of the loaded model that
-    /// contain the filter substring. Used to register the actual module
-    /// naming per model class before installing observation points.
-    public static func leafModulePathAudit(
-        modelDirectory: URL,
-        filterSubstring: String
-    ) async throws -> LeafModulePathAuditReport {
-        let container = try await LLMModelFactory.shared.loadContainer(
-            from: modelDirectory,
-            using: #huggingFaceTokenizerLoader()
-        )
-        return await container.perform { (context: ModelContext) -> LeafModulePathAuditReport in
-            let paths = context.model.leafModules().flattened().map(\.0).sorted()
-            let matching = paths.filter { $0.contains(filterSubstring) }
-            return LeafModulePathAuditReport(
-                modelType: String(describing: type(of: context.model)),
-                leafModuleCount: paths.count,
-                matchingCount: matching.count,
-                sampleMatchingPaths: Array(matching.prefix(80)),
-                matchingLayers: Set(matching.compactMap { decoderLayer(fromPath: $0) })
-                    .sorted()
-            )
-        }
-    }
-
     public static func run(
         modelDirectory: URL,
         prompt: String = "Return exactly one word: ping",

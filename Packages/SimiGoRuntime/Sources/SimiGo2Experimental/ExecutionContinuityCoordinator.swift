@@ -272,8 +272,6 @@ public final class ExecutionContinuityCoordinator: ExecutionContinuityRuntime, @
 
     public var recordCount: Int { records.count }
 
-    public var recordsSnapshot: [LifecycleRecord] { records }
-
     public func handle(_ id: ExecutionID) -> ExecutionStateHandle? {
         handles[id]
     }

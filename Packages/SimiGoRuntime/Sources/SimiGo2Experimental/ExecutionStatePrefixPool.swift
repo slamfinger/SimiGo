@@ -462,14 +462,6 @@ public final class ExecutionStatePrefixPool: @unchecked Sendable {
         }
     }
 
-    /// LRU eviction until within budget. Called automatically on export;
-    /// public for pressure hooks.
-    public func evictToBudget() {
-        lock.lock()
-        defer { lock.unlock() }
-        evictLocked()
-    }
-
     private func evictLocked() {
         var total = entries.reduce(0) { $0 + $1.tokenCount }
         var totalBytes = entries.reduce(0) { total, entry in

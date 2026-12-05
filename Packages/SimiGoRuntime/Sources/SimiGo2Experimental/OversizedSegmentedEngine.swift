@@ -148,7 +148,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
     // transaction). C_model is calibrated at T0 for THIS engine; epsilon is
     // a beta value and requires calibration review before GA.
     private var cModelBytes: Int64 = 0
-    private let reconcileEpsilonBytes: Int64 = 64 * 1024 * 1024
     public private(set) var residencyReconcileChecks = 0
     public private(set) var residencyReconcileDivergences = 0
     public private(set) var residencyReconcileRecoveries = 0
@@ -161,8 +160,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         guard let residency else { return false }
         return residency.auditReplay().residentGroupIDs == residency.residentGroupIDs
     }
-    public var residencyTransferCount: Int { residency?.transferLog.count ?? 0 }
-
     public init(
         modelDirectory: URL,
         unitLayers: Int = OversizedSegmentedEngine.defaultUnitLayers,
@@ -430,9 +427,9 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         // Admit the persistent floor through the controller (logged loads).
         let floorUnitIDs = Set(units.prefix(floorUnits).map { unitID($0) })
         if !floorUnitIDs.isEmpty {
-            _ = try await residency.admit(
+            try await residency.admit(
                 requiredGroupIDs: floorUnitIDs,
-                budget: ResidencyBudgetPolicy(fixedBytes: groupBudgetBytes)
+                budgetBytes: groupBudgetBytes
             )
         }
 
@@ -530,28 +527,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         )
     }
 
-    /// Strict replay of the bootstrap turn: consumes the CURRENT bound
-    /// representation (the position-0 prefix after restoreSession(to: 0))
-    /// with an EMPTY next input — bit-identical to the original bootstrap.
-    @discardableResult
-    public func replayBootstrapTurn(
-        maxNewTokens: Int,
-        stopTokenIDs: Set<Int> = [],
-        onToken: (@Sendable (OversizedEngineGauge, String) -> Void)? = nil
-    ) async throws -> OversizedEngineTurn {
-        guard model != nil, reader != nil, tokenizer != nil else {
-            throw OversizedEngineError.notLoaded
-        }
-        guard let state = currentState, let stateBackend else {
-            throw OversizedEngineError.notLoaded
-        }
-        return try await executeTurn(
-            state: state, backend: stateBackend, nextInput: [],
-            messages: [], maxNewTokens: maxNewTokens,
-            stopTokenIDs: stopTokenIDs, onToken: onToken
-        )
-    }
-
     private func executeTurn(
         state: ExecutionStateHandle,
         backend: OversizedSegmentedStateBackend,
@@ -604,9 +579,9 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
                 // (logged) and evicts whatever no longer fits the group
                 // budget; INV-1 is audited after every transition.
                 let gid = unitID(unit)
-                _ = try await residency.admit(
+                try await residency.admit(
                     requiredGroupIDs: [gid],
-                    budget: ResidencyBudgetPolicy(fixedBytes: groupBudgetBytes)
+                    budgetBytes: groupBudgetBytes
                 )
                 self.residencyINV1Checks += 1
                 if !self.residencyINV1Holds {
