@@ -70,6 +70,7 @@ public struct OversizedEngineTurn: Sendable {
 public enum OversizedEngineError: Error, LocalizedError {
     case unsupportedModelType(String)
     case notLoaded
+    case invalidTensorIndex
     case residencyDivergence(String)
 
     public var errorDescription: String? {
@@ -78,6 +79,8 @@ public enum OversizedEngineError: Error, LocalizedError {
             return "unsupported model type for the oversized segmented engine: \(t)"
         case .notLoaded:
             return "engine not loaded — call load() first"
+        case .invalidTensorIndex:
+            return "model.safetensors.index.json has no usable weight_map"
         case .residencyDivergence(let detail):
             return "residency reconciliation divergence: \(detail)"
         }
@@ -248,7 +251,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             with: Data(contentsOf: modelDirectory.appendingPathComponent("model.safetensors.index.json"))
         ) as? [String: Any]
         guard let weightMap = index?["weight_map"] as? [String: String] else {
-            throw O3CError.invalidTensorIndex
+            throw OversizedEngineError.invalidTensorIndex
         }
         let reader = try PerTensorSafetensorsReader(
             modelDirectory: modelDirectory, weightMap: weightMap

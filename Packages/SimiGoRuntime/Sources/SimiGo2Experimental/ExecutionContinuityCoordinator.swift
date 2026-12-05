@@ -36,13 +36,6 @@ public final class ExecutionContinuityCoordinator: ExecutionContinuityRuntime, @
         public let resultContinuation: ExecutionContinuation
     }
 
-    /// ExecutionRepresentation is not Equatable (opaque payload); equality
-    /// is keyed on (executionID, position) which the coordinator owns.
-    public struct RepresentationRecord: Equatable, Sendable {
-        public let executionID: ExecutionID
-        public let position: ExecutionPosition
-    }
-
     private let backend: any ExecutionStateBackend
     private var handles: [ExecutionID: ExecutionStateHandle] = [:]
     private(set) var records: [LifecycleRecord] = []

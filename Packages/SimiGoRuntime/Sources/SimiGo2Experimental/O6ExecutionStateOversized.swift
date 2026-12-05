@@ -54,7 +54,7 @@ final class O6SegmentedCore: @unchecked Sendable {
     let configData = try Data(contentsOf: modelDirectory.appendingPathComponent("config.json"))
     let baseConfig = try JSONDecoder.json5().decode(BaseConfiguration.self, from: configData)
     guard baseConfig.modelType == "qwen3_next" else {
-      throw O3CError.invalidTensorIndex
+      throw OversizedEngineError.invalidTensorIndex
     }
     let index =
       try JSONSerialization.jsonObject(
@@ -62,7 +62,7 @@ final class O6SegmentedCore: @unchecked Sendable {
           contentsOf: modelDirectory.appendingPathComponent("model.safetensors.index.json"))
       ) as? [String: Any]
     guard let weightMap = index?["weight_map"] as? [String: String] else {
-      throw O3CError.invalidTensorIndex
+      throw OversizedEngineError.invalidTensorIndex
     }
     reader = try PerTensorSafetensorsReader(
       modelDirectory: modelDirectory, weightMap: weightMap

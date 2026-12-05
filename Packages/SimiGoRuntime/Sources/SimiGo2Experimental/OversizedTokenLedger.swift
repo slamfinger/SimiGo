@@ -1,8 +1,9 @@
 import Foundation
 import SimiGoRuntimeContract
 
-/// Token Ledger (review-approved gate) — append-only record of confirmed
-/// token-prefix facts per Execution State.
+/// Token Ledger (review-approved gate) — validates every confirmed
+/// token-prefix fact against the backend's binding record and the
+/// per-execution position order. It keeps no copy: nothing reads one.
 ///
 /// Ownership: conceptually the Execution State representation layer (the
 /// prefix IS the physical representation; the ledger is its token-level
@@ -48,7 +49,6 @@ public struct OversizedTokenLedgerEntry: Equatable, Sendable {
 
 public final class OversizedTokenLedger: @unchecked Sendable {
     private let lock = NSLock()
-    private var entries: [OversizedTokenLedgerEntry] = []
     /// Last committed position per execution — drives I-L2 validation.
     private var lastCommittedPosition: [ExecutionID: Int] = [:]
     /// I-L3 authority — the backend's own binding record, queried per
@@ -96,18 +96,5 @@ public final class OversizedTokenLedger: @unchecked Sendable {
             }
         }
         lastCommittedPosition[entry.executionID] = entry.position
-        entries.append(entry)
-    }
-
-    public func entries(for executionID: ExecutionID) -> [OversizedTokenLedgerEntry] {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.filter { $0.executionID == executionID }
-    }
-
-    public var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
     }
 }

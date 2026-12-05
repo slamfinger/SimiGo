@@ -534,14 +534,6 @@ public enum GroupExecutionTraceProbe {
         Double(start.duration(to: .now).components.attoseconds) / 1e18 * 1000
     }
 }
-public struct LeafModulePathAuditReport: Codable, Sendable {
-    public let modelType: String
-    public let leafModuleCount: Int
-    public let matchingCount: Int
-    public let sampleMatchingPaths: [String]
-    public let matchingLayers: [Int]
-}
-
 public struct GroupExecutionTraceReport: Codable, Sendable {
     public let status: String
     public let modelType: String
