@@ -38,6 +38,42 @@ final class ElementlessRequestTests: XCTestCase {
     }
 }
 
+/// `[ELEMENT_SPAN]`'s prefix segment is empty once the fold interval starts at
+/// message 0, so it cannot say whether a render appended or rewrote. This
+/// reading compares per-message shas instead. 2026-12-06: one turn boundary
+/// changed the whole-span hash while every one of the 254 shared messages kept
+/// its sha — exactly the case the span hash misreads.
+final class RenderedShapeTests: XCTestCase {
+    func testAppendKeepsEveryPreviousMessage() {
+        let previous = ["aa", "bb", "cc"]
+        let shape = HTTPServer.renderedShape(
+            previous: previous, current: previous + ["dd", "ee"])
+        XCTAssertEqual(shape.lcp, 3)
+        XCTAssertEqual(shape.action, "append")
+    }
+
+    func testFirstSightIsNeitherAppendNorRewrite() {
+        let shape = HTTPServer.renderedShape(previous: nil, current: ["aa"])
+        XCTAssertEqual(shape.lcp, 0)
+        XCTAssertEqual(shape.action, "first")
+    }
+
+    func testRewrittenMiddleIsDivergedAndNamesTheIndex() {
+        let shape = HTTPServer.renderedShape(
+            previous: ["aa", "bb", "cc"], current: ["aa", "bb", "zz"])
+        XCTAssertEqual(shape.lcp, 2)
+        XCTAssertEqual(shape.action, "diverged")
+    }
+
+    /// A shorter array cannot be an append even if the shared prefix matches.
+    func testTruncationIsDiverged() {
+        let shape = HTTPServer.renderedShape(
+            previous: ["aa", "bb", "cc"], current: ["aa", "bb"])
+        XCTAssertEqual(shape.lcp, 2)
+        XCTAssertEqual(shape.action, "diverged")
+    }
+}
+
 /// Element substitution criteria (owner 2026-12-03, gate removed).
 ///
 /// Two structural conditions only: the rendered array is byte-identical to the
