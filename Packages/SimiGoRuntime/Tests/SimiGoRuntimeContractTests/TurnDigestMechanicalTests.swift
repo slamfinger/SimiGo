@@ -60,11 +60,11 @@ final class TurnDigestMechanicalTests: XCTestCase {
     }
 
     func testPointersRankIdentifierOverPathAndKeepSourceOrderWithinKind() {
-        let a = "见 /Users/a/doc/plan.md，裁定 c7687e1d 与 8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA。"
+        let a = "见 /opt/demo/doc/plan.md，裁定 c7687e1d 与 8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA。"
         let pointers = TurnDigestText.evidencePointers(in: a)
         XCTAssertEqual(pointers.first, "8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA")
         XCTAssertTrue(pointers.contains("c7687e1d"))
-        XCTAssertTrue(pointers.contains("/Users/a/doc/plan.md"))
+        XCTAssertTrue(pointers.contains("/opt/demo/doc/plan.md"))
         XCTAssertEqual(Array(pointers.prefix(2)).count, 2)
         XCTAssertEqual(pointers[0], "8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA",
                        "UUID 先于 sha/路径，与正文出现顺序无关")
@@ -86,8 +86,8 @@ final class TurnDigestMechanicalTests: XCTestCase {
 
     func testDigestCarriesPointersAndNoBraceWhenAbsent() {
         let with = TurnDigestText.mechanical(
-            question: "合并了吗", answer: "已合并 63fed90，见 /Users/a/Settings.swift。")
-        XCTAssertTrue(with.digest.contains("{63fed90 /Users/a/Settings.swift}"),
+            question: "合并了吗", answer: "已合并 63fed90，见 /opt/demo/Settings.swift。")
+        XCTAssertTrue(with.digest.contains("{63fed90 /opt/demo/Settings.swift}"),
                       with.digest)
         let without = TurnDigestText.mechanical(
             question: "结论如何", answer: "成立，先上。")
