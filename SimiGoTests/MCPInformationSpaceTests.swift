@@ -20,7 +20,13 @@ final class MCPInformationSpaceTests: XCTestCase {
         dbURL = dir.appendingPathComponent("simigo.sqlite3")
     }
 
-    override func tearDownWithError() throws {
+    /// The digest worker is process-global: a suite that leaves one running hands
+    /// the next suite a live worker, and its guard fails with "previous test left
+    /// a live digest worker" — which says nothing about the suite that tripped.
+    /// Drain here, where the worker was started, not in the victim.
+    override func tearDown() async throws {
+        _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
         try? FileManager.default.removeItem(at: dir)
     }
 

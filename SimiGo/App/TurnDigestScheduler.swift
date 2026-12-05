@@ -82,7 +82,12 @@ enum TurnDigestScheduler {
         return components.url!
     }
 
-    static var model = "local"
+    /// Who wrote the summary: SimiGo's own mechanical lane, not a model. Owner
+    /// ruling 2026-12-05-③ — the digest is recorded by the SimiGo side and
+    /// recorded as `simigo`; the answering model lives in `sourceRoute`, never here.
+    /// The value is a label, not a route: nothing resolves it and nothing may
+    /// treat it as a model id.
+    static var model = "simigo"
 
     /// Tests that check wording must intercept the HTTP layer with a URLProtocol stub.
     /// The product path is always `shared`; only tests write it, as with `model`.
