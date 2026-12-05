@@ -28,10 +28,11 @@ private func simigoCarrierAuthorizer(
 ) -> Int32 {
     let table: String?
     switch action {
-    case SQLITE_ALTER_TABLE, SQLITE_DROP_TABLE:
+    case SQLITE_ALTER_TABLE:
         // arg1 is the database name, arg2 the table name.
         table = arg2.map { String(cString: $0) }
-    case SQLITE_UPDATE, SQLITE_DELETE:
+    case SQLITE_DROP_TABLE, SQLITE_UPDATE, SQLITE_DELETE:
+        // arg1 is the table name.
         table = arg1.map { String(cString: $0) }
     default:
         return SQLITE_OK
