@@ -305,22 +305,25 @@ final class IngressIRTests: XCTestCase {
             input: .string("q"), tools: tools)
 
         XCTAssertEqual(
-            conversation.tools.map(\.name),
+            conversation.tools.map(\.flatName),
             [
                 "apply_patch", "mcp__simigo_search", "mcp__codex_app_search",
                 "mcp__node_repl_search", "web_search",
             ])
         let member = conversation.tools[1]
+        XCTAssertEqual(member.name, "search", "IR 里存客户端声明的成员名，不存拼好的名字")
         XCTAssertEqual(member.namespace, "mcp__simigo")
         XCTAssertEqual(member.description, "search the space")
         XCTAssertNil(member.parametersJSON, "成员没有 schema 就不造 schema")
         XCTAssertNil(conversation.tools[0].namespace, "顶层工具不属于任何组")
         XCTAssertEqual(
-            conversation.toolNamespaces,
+            conversation.toolAddresses,
             [
-                "mcp__simigo_search": "mcp__simigo",
-                "mcp__codex_app_search": "mcp__codex_app",
-                "mcp__node_repl_search": "mcp__node_repl",
+                "mcp__simigo_search": IRToolAddress(namespace: "mcp__simigo", name: "search"),
+                "mcp__codex_app_search": IRToolAddress(
+                    namespace: "mcp__codex_app", name: "search"),
+                "mcp__node_repl_search": IRToolAddress(
+                    namespace: "mcp__node_repl", name: "search"),
             ])
 
         // 引擎收到的表里没有组，只有成员；形状是 chat 的嵌套 function。
@@ -341,6 +344,22 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(conversation.tools.map(\.name), ["mcp__simigo"])
         XCTAssertNil(conversation.tools[0].parametersJSON)
         XCTAssertNil(conversation.tools[0].namespace, "兜底记录没有组名可带")
+    }
+
+    /// 回放一条带 namespace 的 function_call：平铺表里它是「组_成员」，
+    /// 历史里也必须同名，否则模型看到自己调过不存在的工具。
+    func testFunctionCallWithNamespaceReplaysUnderItsFlatName() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([.object([
+                "type": .string("function_call"),
+                "call_id": .string("call-1"),
+                "namespace": .string("mcp__simigo"),
+                "name": .string("search"),
+                "arguments": .string("{}"),
+            ])]),
+            tools: nil)
+        XCTAssertEqual(
+            conversation.messages.last?.toolCalls?.first?.name, "mcp__simigo_search")
     }
 
     // MARK: - parameters schema 的 canonical 键序

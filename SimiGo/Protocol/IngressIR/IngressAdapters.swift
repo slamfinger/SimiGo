@@ -305,7 +305,12 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             return IRMessage(
                 role: .assistant,
                 content: nil,
-                toolCalls: [IRToolCall(callID: callID, name: name, argumentsJSON: arguments)])
+                toolCalls: [IRToolCall(
+                    callID: callID,
+                    // A grouped tool comes back as (group, member); the flat tool
+                    // table spells it with the group in front, so replay matches.
+                    name: flatToolName(namespace: object["namespace"]?.string, name),
+                    argumentsJSON: arguments)])
         case "custom_tool_call":
             // A free-form tool leg: same shape as function_call, with `input` in
             // place of `arguments`. The wire folds it into a function call, and
@@ -328,7 +333,10 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             return IRMessage(
                 role: .assistant,
                 content: nil,
-                toolCalls: [IRToolCall(callID: callID, name: name, argumentsJSON: arguments)])
+                toolCalls: [IRToolCall(
+                    callID: callID,
+                    name: flatToolName(namespace: object["namespace"]?.string, name),
+                    argumentsJSON: arguments)])
         case "custom_tool_call_output":
             return try adaptOutput(object, kind: "custom_tool_call_output",
                                    seenCallOutputs: &seenCallOutputs)
@@ -442,7 +450,7 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
     private func adaptTool(_ tool: JSONValue, namespace: String? = nil) throws -> [IRToolSpec] {
         let specs = try adaptDeclaredTool(tool)
         guard let namespace else { return specs }
-        return specs.map { $0.qualified(by: namespace) }
+        return specs.map { $0.within(namespace: namespace) }
     }
 
     private func adaptDeclaredTool(_ tool: JSONValue) throws -> [IRToolSpec] {

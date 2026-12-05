@@ -152,10 +152,10 @@ final class ResponsesStateStore: @unchecked Sendable {
 final class ResponsesStreamState: @unchecked Sendable {
     private let lock = NSLock()
 
-    /// Flat tool name → the namespace group it was declared in. A call carried
-    /// back to the client keeps that group name: without it the client looks the
-    /// tool up under the default namespace and finds nothing.
-    private let toolNamespaces: [String: String]
+    /// Flat tool name → the (group, member) pair the client registered. A call
+    /// carried back keeps both halves: the client resolves the pair by exact key
+    /// lookup, so a flat name alone falls through to the default namespace.
+    private let toolAddresses: [String: IRToolAddress]
 
     private var sequenceNumber = 0
     private var outputItems: [[String: Any]] = []
@@ -164,8 +164,8 @@ final class ResponsesStreamState: @unchecked Sendable {
     private var messageText = ""
     private var messageContentStarted = false
 
-    init(toolNamespaces: [String: String] = [:]) {
-        self.toolNamespaces = toolNamespaces
+    init(toolAddresses: [String: IRToolAddress] = [:]) {
+        self.toolAddresses = toolAddresses
     }
 
     func nextSequence() -> Int {
@@ -271,8 +271,9 @@ final class ResponsesStreamState: @unchecked Sendable {
                 "name": call.name,
                 "arguments": ""
             ]
-            if let namespace = toolNamespaces[call.name] {
-                inProgress["namespace"] = namespace
+            if let address = toolAddresses[call.name] {
+                inProgress["name"] = address.name
+                inProgress["namespace"] = address.namespace
             }
 
             outputItems.append(inProgress)
@@ -308,8 +309,9 @@ final class ResponsesStreamState: @unchecked Sendable {
                 "name": call.name,
                 "arguments": call.argumentsJSON
             ]
-            if let namespace = toolNamespaces[call.name] {
-                doneItem["namespace"] = namespace
+            if let address = toolAddresses[call.name] {
+                doneItem["name"] = address.name
+                doneItem["namespace"] = address.namespace
             }
 
             outputItems[outputIndex] = doneItem
@@ -447,11 +449,10 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     let tools: [JSONValue]?
     let config: ModelConfig
 
-    /// Flat tool name → namespace group for the tools this turn declared. Read
-    /// from the same IR table the engine was handed, so an echoed call names the
-    /// group the client registered.
-    var toolNamespaces: [String: String] {
-        ingress?.conversation.toolNamespaces ?? [:]
+    /// Flat tool name → the (group, member) pair the client registered, read from
+    /// the same IR table the engine was handed.
+    var toolAddresses: [String: IRToolAddress] {
+        ingress?.conversation.toolAddresses ?? [:]
     }
 
     let responseId: String
@@ -928,7 +929,7 @@ extension HTTPServer {
         let output = buildResponsesOutput(
             content: result.content,
             calls: result.toolCalls,
-            toolNamespaces: parsed.toolNamespaces)
+            toolAddresses: parsed.toolAddresses)
         var response = makeResponseObject(
             responseId: parsed.responseId,
             created: created,
@@ -1692,7 +1693,7 @@ extension HTTPServer {
                 buildResponsesOutput(
                     content: content,
                     calls: calls,
-                    toolNamespaces: parsed.toolNamespaces
+                    toolAddresses: parsed.toolAddresses
                 )
 
             var response =
@@ -2222,7 +2223,7 @@ extension HTTPServer {
             Int(Date().timeIntervalSince1970)
 
         let streamState =
-            ResponsesStreamState(toolNamespaces: parsed.toolNamespaces)
+            ResponsesStreamState(toolAddresses: parsed.toolAddresses)
 
         let toolCalls =
             Locked<[ParsedToolCall]>([])
@@ -3925,7 +3926,7 @@ extension HTTPServer {
     func buildResponsesOutput(
         content: String,
         calls: [ParsedToolCall],
-        toolNamespaces: [String: String] = [:]
+        toolAddresses: [String: IRToolAddress] = [:]
     ) -> [[String: Any]] {
 
         var items:
@@ -3959,8 +3960,9 @@ extension HTTPServer {
                 "arguments":
                     call.argumentsJSON
             ]
-            if let namespace = toolNamespaces[call.name] {
-                item["namespace"] = namespace
+            if let address = toolAddresses[call.name] {
+                item["name"] = address.name
+                item["namespace"] = address.namespace
             }
             items.append(item)
         }

@@ -194,12 +194,14 @@ final class ResponsesSplitEnvelopeTests: XCTestCase {
         ]))
     }
 
-    /// 回程的 function_call 必须带回声明它的 namespace 组：codex 按
-    /// (namespace, name) 精确查表，缺 namespace 就落到默认命名空间，
-    /// MCP 工具一个也找不到。
+    /// 回程的 function_call 必须带回声明它的 (namespace, 成员名)：codex 按这一对
+    /// 精确查表（mcp__elicitation + request_input 就是它的测试夹具），
+    /// 只给平铺名会落到默认命名空间，MCP 工具一个也找不到。
     func testToolCallEchoesItsNamespaceGroup() {
         let state = ResponsesStreamState(
-            toolNamespaces: ["mcp__simigo_search": "mcp__simigo"])
+            toolAddresses: [
+                "mcp__simigo_search": IRToolAddress(namespace: "mcp__simigo", name: "search")
+            ])
         let events = state.appendToolCall(
             ParsedToolCall(
                 id: "call-1", name: "mcp__simigo_search",
@@ -207,7 +209,7 @@ final class ResponsesSplitEnvelopeTests: XCTestCase {
 
         XCTAssertEqual(events.last?["type"] as? String, "response.output_item.done")
         let done = events.last?["item"] as? [String: Any]
-        XCTAssertEqual(done?["name"] as? String, "mcp__simigo_search")
+        XCTAssertEqual(done?["name"] as? String, "search", "回程用的是成员名")
         XCTAssertEqual(done?["namespace"] as? String, "mcp__simigo")
 
         let plain = ResponsesStreamState()
