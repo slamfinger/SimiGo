@@ -157,6 +157,11 @@ final class ResponsesStreamState: @unchecked Sendable {
     /// lookup, so a flat name alone falls through to the default namespace.
     private let toolAddresses: [String: IRToolAddress]
 
+    /// Flat names the client declared freeform (`type: "custom"`). A chat engine
+    /// answers them as ordinary function calls, so the reply has to be turned back
+    /// into the item the client declared or the client cannot execute it.
+    private let freeformNames: Set<String>
+
     private var sequenceNumber = 0
     private var outputItems: [[String: Any]] = []
 
@@ -164,8 +169,9 @@ final class ResponsesStreamState: @unchecked Sendable {
     private var messageText = ""
     private var messageContentStarted = false
 
-    init(toolAddresses: [String: IRToolAddress] = [:]) {
+    init(toolAddresses: [String: IRToolAddress] = [:], freeformNames: Set<String> = []) {
         self.toolAddresses = toolAddresses
+        self.freeformNames = freeformNames
     }
 
     func nextSequence() -> Int {
@@ -262,6 +268,53 @@ final class ResponsesStreamState: @unchecked Sendable {
 
             let outputIndex = outputItems.count
             let itemId = "fc-\(UUID().uuidString.lowercased())"
+
+            if freeformNames.contains(call.name), let input = call.arguments["input"]?.string {
+                var inProgress: [String: Any] = [
+                    "id": itemId,
+                    "type": "custom_tool_call",
+                    "status": "in_progress",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "input": "",
+                ]
+                if let address = toolAddresses[call.name] {
+                    inProgress["name"] = address.name
+                    inProgress["namespace"] = address.namespace
+                }
+                outputItems.append(inProgress)
+                events.append([
+                    "type": "response.output_item.added",
+                    "sequence_number": nextSequenceLocked(),
+                    "output_index": outputIndex,
+                    "item": inProgress,
+                ])
+                events.append([
+                    "type": "response.custom_tool_call_input.delta",
+                    "sequence_number": nextSequenceLocked(),
+                    "item_id": itemId,
+                    "output_index": outputIndex,
+                    "delta": input,
+                ])
+                events.append([
+                    "type": "response.custom_tool_call_input.done",
+                    "sequence_number": nextSequenceLocked(),
+                    "item_id": itemId,
+                    "output_index": outputIndex,
+                    "input": input,
+                ])
+                var doneItem = inProgress
+                doneItem["status"] = "completed"
+                doneItem["input"] = input
+                outputItems[outputIndex] = doneItem
+                events.append([
+                    "type": "response.output_item.done",
+                    "sequence_number": nextSequenceLocked(),
+                    "output_index": outputIndex,
+                    "item": doneItem,
+                ])
+                return events
+            }
 
             var inProgress: [String: Any] = [
                 "id": itemId,
@@ -453,6 +506,10 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     /// the same IR table the engine was handed.
     var toolAddresses: [String: IRToolAddress] {
         ingress?.conversation.toolAddresses ?? [:]
+    }
+
+    var freeformToolNames: Set<String> {
+        Set((ingress?.conversation.tools ?? []).filter(\.isFreeform).map(\.flatName))
     }
 
     let responseId: String
@@ -2223,7 +2280,9 @@ extension HTTPServer {
             Int(Date().timeIntervalSince1970)
 
         let streamState =
-            ResponsesStreamState(toolAddresses: parsed.toolAddresses)
+            ResponsesStreamState(
+                toolAddresses: parsed.toolAddresses,
+                freeformNames: parsed.freeformToolNames)
 
         let toolCalls =
             Locked<[ParsedToolCall]>([])

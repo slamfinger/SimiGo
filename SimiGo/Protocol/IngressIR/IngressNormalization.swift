@@ -190,7 +190,18 @@ extension IRConversation {
             if let description = spec.description {
                 function["description"] = .string(description)
             }
-            if let parametersJSON = spec.parametersJSON,
+            if spec.isFreeform {
+                // A chat engine knows only JSON-schema functions. Declaring the
+                // freeform body as one string is the shape the model can fill; the
+                // reply is turned back into `custom_tool_call` on the way out (see
+                // ResponsesStreamState). Declaring the caller's format grammar as
+                // `parameters` would hand the engine something it cannot satisfy.
+                function["parameters"] = .object([
+                    "type": .string("object"),
+                    "properties": .object(["input": .object(["type": .string("string")])]),
+                    "required": .array([.string("input")]),
+                ])
+            } else if let parametersJSON = spec.parametersJSON,
                let parameters = try? JSONDecoder().decode(
                    JSONValue.self, from: Data(parametersJSON.utf8)) {
                 function["parameters"] = parameters

@@ -54,20 +54,27 @@ nonisolated public struct IRToolSpec: Codable, Equatable, Sendable {
     /// from one. A call has to echo it back or the client resolves the name
     /// under the default namespace and finds nothing.
     public let namespace: String?
+    /// The wire's own `type` when it was not `function` ("custom", "web_search",
+    /// anything else). Kept because a chat engine has no such types: a freeform tool
+    /// has to be declared to it as a one-string function and its reply turned back
+    /// into the item the client declared, which is only possible if this survives
+    /// the crossing. nil means an ordinary function.
+    public let kind: String?
 
     public init(
         name: String, description: String?, parametersJSON: String?, strict: Bool? = nil,
-        namespace: String? = nil
+        namespace: String? = nil, kind: String? = nil
     ) {
         self.name = name
         self.description = description
         self.parametersJSON = parametersJSON
         self.strict = strict
         self.namespace = namespace
+        self.kind = kind
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, description, strict, namespace
+        case name, description, strict, namespace, kind
         case parametersJSON = "parameters_json"
     }
 
@@ -82,8 +89,13 @@ nonisolated public struct IRToolSpec: Codable, Equatable, Sendable {
             description: description,
             parametersJSON: parametersJSON,
             strict: strict,
-            namespace: namespace)
+            namespace: namespace,
+            kind: kind)
     }
+
+    /// A tool the client declared freeform (`type: "custom"`): its body is one
+    /// string, not a JSON object.
+    public var isFreeform: Bool { kind == "custom" }
 }
 
 /// One tool's wire address: the group it was declared in and the name it was
