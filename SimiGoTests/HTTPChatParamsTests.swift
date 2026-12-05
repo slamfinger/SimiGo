@@ -68,6 +68,31 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.5.requestedModelID, "org/serving")
     }
 
+    /// 本地模型名只是标签：硬件只有一个引擎，客户端写什么名字都落到
+    /// 真实在服务的那个模型。云端名仍按配置路由，不是本地标签。
+    func testUnknownLocalLabelPinsToTheServingModel() {
+        ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
+        defer { ModelArbitration.forget() }
+        let server = makeServer(additionalModels: {
+            [["id": "org/serving", "object": "model"],
+             ["id": "reasoning-model", "object": "model"]]
+        })
+        let parsed = server.parseChatParams([
+            "model": "some-client-hardcoded-name",
+            "messages": [["role": "user", "content": "hello"]],
+        ])
+        XCTAssertEqual(parsed?.5.requestedModelID, "org/serving",
+                       "本地标签必须落到真实加载的模型，而不是被拒")
+
+        // A configured cloud route keeps its own identity; the label rule must
+        // not swallow it into the local engine.
+        let cloud = server.parseChatParams([
+            "model": "reasoning-model",
+            "messages": [["role": "user", "content": "hello"]],
+        ])
+        XCTAssertEqual(cloud?.5.requestedModelID, "reasoning-model")
+    }
+
     func testUnknownOrMalformedExplicitModelIsRejected() {
         let server = makeServer(additionalModels: {
             [["id": "reasoning-model", "object": "model"]]

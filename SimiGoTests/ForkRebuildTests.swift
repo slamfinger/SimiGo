@@ -405,12 +405,12 @@ final class ForkRebuildReplacementTests: XCTestCase {
                     ]),
                 ]),
             ]),
-            user("<environment_context><cwd>/Users/x/repo</cwd></environment_context>"),
+            user("<environment_context><cwd>/srv/repo</cwd></environment_context>"),
         ]
         let first = try XCTUnwrap(
             server.compactionAnswerBlock(db: db, sessionID: session, messages: tail))
         XCTAssertTrue(first.hasPrefix(ESISDatabase.forkRebuildHeader))
-        XCTAssertTrue(first.contains("cwd=/Users/x/repo"), "state head rides the block")
+        XCTAssertTrue(first.contains("cwd=/srv/repo"), "state head rides the block")
         XCTAssertTrue(first.contains("在跑：exec_command"), "in-flight tool is named")
         XCTAssertTrue(first.contains("t1 ") && first.contains("t2 "))
 
