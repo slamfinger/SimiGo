@@ -578,6 +578,63 @@ final class ESISDatabaseTests: XCTestCase {
             "superseding one kind leaves the others alone")
     }
 
+    /// A judgement grows by increments: the reader sees base + every appends in
+    /// order, while history still shows each increment as its own row.
+    func testProjectNoteAppendComposesBasePlusIncrements() throws {
+        let url = tempURL("project-note-append")
+        defer { cleanup(url) }
+        let db = try ESISDatabase(url: url)
+        defer { db.close() }
+        try db.runMigrations()
+
+        let base = try db.recordProjectNote(kind: "brief", claim: "主线不变。")
+        XCTAssertEqual(try db.currentProjectNote(kind: "brief")?.claim, "主线不变。")
+
+        let delta = try db.recordProjectNote(
+            kind: "brief", claim: "增量一：fork 已实测。", append: true)
+        XCTAssertEqual(delta.superseded, base.note.noteID)
+        XCTAssertTrue(delta.note.appended)
+        XCTAssertEqual(
+            try db.currentProjectNote(kind: "brief")?.claim,
+            "主线不变。\n\n增量一：fork 已实测。",
+            "the reader gets the composed judgement, never a bare increment")
+
+        try db.recordProjectNote(kind: "brief", claim: "增量二：材料账已量。", append: true)
+        XCTAssertEqual(
+            try db.currentProjectNote(kind: "brief")?.claim,
+            "主线不变。\n\n增量一：fork 已实测。\n\n增量二：材料账已量。")
+        XCTAssertEqual(
+            try db.projectNoteHistory(kind: "brief").map(\.claim),
+            ["增量二：材料账已量。", "增量一：fork 已实测。", "主线不变。"],
+            "history keeps increments as increments")
+
+        let composition = try db.projectNoteComposition(kind: "brief")
+        XCTAssertEqual(composition?.baseChars, 5)
+        XCTAssertEqual(composition?.appends, 2)
+        XCTAssertEqual(
+            composition?.assembledChars,
+            try db.currentProjectNote(kind: "brief")?.claim.count)
+
+        // A new base ends the chain: the composed text is the new base alone.
+        try db.recordProjectNote(kind: "brief", claim: "新基线。")
+        XCTAssertEqual(try db.currentProjectNote(kind: "brief")?.claim, "新基线。")
+        XCTAssertEqual(try db.projectNoteComposition(kind: "brief")?.appends, 0)
+    }
+
+    /// An increment without a base is refused: writing it as a base would turn a
+    /// delta into the whole judgement without anyone noticing.
+    func testProjectNoteAppendRequiresBase() throws {
+        let url = tempURL("project-note-append-orphan")
+        defer { cleanup(url) }
+        let db = try ESISDatabase(url: url)
+        defer { db.close() }
+        try db.runMigrations()
+
+        XCTAssertThrowsError(
+            try db.recordProjectNote(kind: "brief", claim: "只有增量", append: true))
+        XCTAssertNil(try db.currentProjectNote(kind: "brief"))
+    }
+
     func testInformationStatusPreflightPassesOnWritableDatabaseWithBrief() throws {
         let (url, db) = try open("status-preflight")
         defer { cleanup(url) }

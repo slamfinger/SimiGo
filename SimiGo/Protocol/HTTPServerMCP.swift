@@ -920,7 +920,12 @@ extension HTTPServer {
                     + "decision, open-question. "
                     + "Append-only: the previous note stays readable, the new one "
                     + "becomes current by being the note nothing supersedes. "
-                    + "Recording an identical claim again is a no-op. MCP writes are "
+                    + "Recording an identical claim again is a no-op. "
+                    + "Pass append=true to record ONLY the increment on top of the "
+                    + "current note: the reader then composes base + increments in "
+                    + "order, so a judgement grows by deltas instead of being "
+                    + "restated in full each time. The result reports mode, "
+                    + "increment_share and verdict=increment|rewrite. MCP writes are "
                     + "scoped to owner for loopback calls or to the HTTP-authenticated LAN Client ID; the "
                     + "Agent does not provide or choose an identity string.",
                 "inputSchema": [
@@ -928,6 +933,7 @@ extension HTTPServer {
                     "properties": [
                         "kind": ["type": "string"],
                         "claim": ["type": "string"],
+                        "append": ["type": "boolean"],
                     ],
                     "required": ["kind", "claim"],
                 ],
@@ -2436,9 +2442,14 @@ extension HTTPServer {
             }
             let kind = ESISDatabase.scopedKind(requestedKind, scope: scope)
             let claim = try requiredString(arguments, "claim")
+            // `append=1` says "claim is only the increment". It is a statement
+            // about the text, not a gate: a full-text rewrite is accepted and
+            // reported as one (share over one half), because the guardrail is
+            // that the shape of a write is visible, not that it is forbidden.
+            let append = (arguments["append"] as? Bool) ?? false
             let db = try openESISDatabase(databaseURL)
-            let result = try db.recordProjectNote(kind: kind, claim: claim)
-            return [
+            let result = try db.recordProjectNote(kind: kind, claim: claim, append: append)
+            var response: [String: Any] = [
                 "note_id": result.note.noteID,
                 "kind": kind,
                 "supersedes": result.superseded ?? "",
@@ -2448,7 +2459,24 @@ extension HTTPServer {
                 "current_is_this": try db.currentProjectNote(kind: kind)?.noteID
                     == result.note.noteID,
                 "history": try db.projectNoteCount(kind: kind),
+                "mode": append ? "append" : "base",
             ]
+            if let composition = try db.projectNoteComposition(kind: kind) {
+                response["base_chars"] = composition.baseChars
+                response["appends"] = composition.appends
+                response["assembled_chars"] = composition.assembledChars
+                // A base write restates the whole judgement by definition; only an
+                // append can be a real increment, and only when it is a minority of
+                // the composed text.
+                let increment = result.note.claim.count
+                response["increment_chars"] = increment
+                let share = composition.assembledChars > 0
+                    ? Double(increment) / Double(composition.assembledChars) : 0
+                response["increment_share"] = (share * 1000).rounded() / 1000
+                response["verdict"] =
+                    (append && share <= 0.5) ? "increment" : "rewrite"
+            }
+            return response
 
         case "simigo_chat_round":
             // A round written by somebody else's model: recorded with external

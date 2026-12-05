@@ -3034,6 +3034,31 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 66 {
+            // A judgement is a base plus increments, not a new full text each time.
+            //
+            // `project_notes` already keeps every version, but a version that
+            // restates the whole judgement makes the "increment" unknowable: the
+            // store then holds N copies and no way to say what changed between
+            // them. `append=1` marks a row whose claim is ONLY the increment; the
+            // row it points at through `supersedes` is the previous state, and the
+            // reader composes base + increments in order. Existing rows default to
+            // 0 and therefore keep their meaning exactly.
+            //
+            // This is a description, not a gate: a full-text rewrite still writes,
+            // it is only reported as a rewrite (increment share over one half).
+            try transaction {
+                // A replayed step (version register rolled back while the physical
+                // schema survived) must not try to add the column twice.
+                if try !columnExists("project_notes", "append") {
+                    try rawExec("""
+                    ALTER TABLE project_notes ADD COLUMN append INTEGER NOT NULL DEFAULT 0;
+                    """)
+                }
+                try recordMigrationRow(66, "simigo-project-note-append-v66")
+            }
+        }
+
         // Freed pages are not returned to the filesystem automatically, so the freelist
         // can grow large; check its size on open and VACUUM above a threshold.
         //
@@ -3084,7 +3109,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 65
+    public static let currentSchemaVersion = 66
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
