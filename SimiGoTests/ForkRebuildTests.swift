@@ -33,10 +33,14 @@ final class ForkRebuildReplacementTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: homeURL, withIntermediateDirectories: true)
         setenv("SIMIGO_HOME", homeURL.path, 1)
+        // These cases exercise the replacement itself; the 200K rhythm has its
+        // own two cases below.
+        setenv("SIMIGO_REBUILD_TRIGGER_TOKENS", "0", 1)
         VolatileElementSessions.reset()
     }
 
     override func tearDownWithError() throws {
+        unsetenv("SIMIGO_REBUILD_TRIGGER_TOKENS")
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)
         } else {
@@ -241,5 +245,112 @@ final class ForkRebuildReplacementTests: XCTestCase {
         XCTAssertEqual(rebuild.turns, 2)
         XCTAssertEqual(rebuild.firstTurn, 1)
         XCTAssertEqual(rebuild.lastTurn, 4)
+    }
+
+    /// Below the window the fork keeps the client's prose: rebuilding a prompt
+    /// that is nowhere near the wall is structural work for no reason. Measured
+    /// 2026-12-05: client compactions landed at 45–97% of the 200K window.
+    func testBelowWindowForkKeepsClientProse() throws {
+        setenv("SIMIGO_REBUILD_TRIGGER_TOKENS", "200000", 1)
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "fork-below-\(UUID().uuidString)"
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 1,
+            digest: "问题：问一。回答要点：答一。", keywords: "")
+
+        let before: [JSONValue] = [
+            user("问一"),
+            .object([
+                "role": .string("assistant"),
+                "content": .string(""),
+                "tool_calls": .array([
+                    .object([
+                        "id": .string("call_1"),
+                        "function": .object([
+                            "name": .string("read_file"),
+                            "arguments": .string("{}"),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_1"),
+                "content": .string(String(repeating: "读数。\n", count: 100)),
+            ]),
+            user("问二"),
+        ]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: before, messages: before,
+            needIndex: 3)
+
+        let compacted: [JSONValue] = [
+            user("问一"),
+            user(Self.instructions),
+            user("继续"),
+            user(Self.summary),
+        ]
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: compacted, messages: compacted,
+            needIndex: 3)
+        XCTAssertNil(try? db.loadRenderSnapshot(
+            scope: "is-rebuild:" + session, index: 3,
+            userTextSHA256: TurnDigestText.sourceSHA256(Self.summary)),
+            "below the window nothing is built")
+    }
+
+    /// At ~200K tokens of simigo's own prompt the fork rebuilds — even though the
+    /// client's array has just shrunk to a few thousand characters.
+    func testForkAtWindowIsRebuilt() throws {
+        setenv("SIMIGO_REBUILD_TRIGGER_TOKENS", "200000", 1)
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "fork-window-\(UUID().uuidString)"
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 1,
+            digest: "问题：问一。回答要点：答一。", keywords: "")
+
+        // Previous request ≈ 400K chars = 200K tokens by the same chars/2 ruler
+        // the [DIGEST_BOUNDARY] pct uses.
+        var before: [JSONValue] = [user("问一")]
+        before.append(.object([
+            "role": .string("assistant"),
+            "content": .string(""),
+            "tool_calls": .array([
+                .object([
+                    "id": .string("call_1"),
+                    "function": .object([
+                        "name": .string("read_file"),
+                        "arguments": .string("{}"),
+                    ]),
+                ]),
+            ]),
+        ]))
+        before.append(.object([
+            "role": .string("tool"),
+            "tool_call_id": .string("call_1"),
+            "content": .string(String(repeating: "读数行。\n", count: 1000)),
+        ]))
+        for _ in 0..<200 {
+            before.append(user(String(repeating: "过程记录。\n", count: 334)))
+        }
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: before, messages: before,
+            needIndex: before.count - 1)
+
+        let compacted: [JSONValue] = [
+            user("问一"),
+            user(Self.instructions),
+            user("继续"),
+            user(Self.summary),
+        ]
+        let out = try XCTUnwrap(try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: compacted, messages: compacted,
+            needIndex: 3))
+        XCTAssertTrue(out[3].object?["content"]?.string?.hasPrefix("[IS rebuild") == true,
+                      "at the window the summary is rebuilt")
     }
 }

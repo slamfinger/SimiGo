@@ -1326,7 +1326,8 @@ extension HTTPServer {
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
-            liveKeys: Self.elementKeys(in: original))
+            liveKeys: Self.elementKeys(in: original),
+            promptChars: Self.promptChars(of: original))
         return try elementSubstitutedMessages(
             db: db, sessionID: sessionID,
             original: original, messages: messages ?? original,
@@ -1651,9 +1652,10 @@ extension HTTPServer {
         // No window ID: the window is ours, the first question is the client's.
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let liveKeys = Self.elementKeys(in: original)
+        let promptChars = Self.promptChars(of: original)
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
-            liveKeys: liveKeys)
+            liveKeys: liveKeys, promptChars: promptChars)
         // The client compacted its own array: elements it showed last request are
         // gone, and its own prose summary is the only thing that carried them.
         // Replace that prose with the history IS still holds (settled turns, one
@@ -1666,16 +1668,37 @@ extension HTTPServer {
         if Self.forkRebuildEnabled {
             let vanished = (observation.previousKeys ?? []).subtracting(liveKeys).count
             let forked = vanished > 0 && !observation.firstUserChanged
+            // Rebuild rhythm is simigo's own, not the client's (owner 2026-12-06):
+            // the trigger is the render size of the request the client just
+            // replaced, ~200K tokens. The client compacts on its own history — a
+            // different ruler — at 45–97% of this window today; following it
+            // would rebuild nine times a day to keep a prompt that is nowhere
+            // near the wall. Below the trigger the client's prose stays: it is
+            // one short element, not a reason for a cold structural rebuild.
+            let forkTokens = (observation.previousPromptChars ?? 0) / 2
+            let rebuildDue = forkTokens >= Self.rebuildTriggerTokens
             if let applied = Self.rebuildCompactedSummary(
                 db: db, sessionID: sessionID, original: original,
-                messages: &messages, needIndex: needIndex, forked: forked)
+                messages: &messages, needIndex: needIndex,
+                forked: forked && rebuildDue)
             {
                 rebuiltElement = true
                 RuntimeTraceLogger.shared.trace(
                     "[REBUILD] session=\(RuntimeTraceLogger.short(sessionID))"
                         + " vanished=\(vanished) index=\(applied.index)"
                         + " chars=\(applied.chars) replay=\(applied.replay ? 1 : 0)"
-                        + " action=replace")
+                        + " action=replace fork_tokens=\(forkTokens)"
+                        + " trigger=\(Self.rebuildTriggerTokens)")
+            } else if forked, !rebuildDue {
+                RuntimeTraceLogger.shared.trace(
+                    "[REBUILD_SKIP] session=\(RuntimeTraceLogger.short(sessionID))"
+                        + " reason=below_window fork_tokens=\(forkTokens)"
+                        + " trigger=\(Self.rebuildTriggerTokens) action=keep_client_prose")
+            } else if forked {
+                RuntimeTraceLogger.shared.trace(
+                    "[REBUILD_SKIP] session=\(RuntimeTraceLogger.short(sessionID))"
+                        + " reason=no_candidate fork_tokens=\(forkTokens)"
+                        + " action=keep_client_prose")
             }
         }
         // Each assistant/tool element carries one mechanical summary, one ledger row.
@@ -2695,6 +2718,19 @@ extension HTTPServer {
         ProcessInfo.processInfo.environment["SIMIGO_FORK_REBUILD"] != "0"
     }
 
+    /// Rebuild rhythm, in the ruler simigo renders on (owner 2026-12-06): the
+    /// request the client just replaced, measured in prompt tokens (chars / 2,
+    /// the same reading `[DIGEST_BOUNDARY] pct` uses). The client compacts on its
+    /// own history and did so at 45–97% of this window on 2026-12-05; mirroring
+    /// that clock rebuilt nine times a day to keep a prompt far from the wall.
+    /// `SIMIGO_REBUILD_TRIGGER_TOKENS=0` restores "rebuild at every fork".
+    static var rebuildTriggerTokens: Int {
+        guard let raw = ProcessInfo.processInfo.environment["SIMIGO_REBUILD_TRIGGER_TOKENS"],
+            let value = Int(raw), value >= 0
+        else { return 200_000 }
+        return value
+    }
+
     /// Replace the client's own compaction prose with the rebuilt history.
     ///
     /// The client's compaction summary is recognised by its own fixed preamble
@@ -2750,6 +2786,14 @@ extension HTTPServer {
     /// this sentence is the carrier the fork must replace, never a real question.
     static func isClientCompactionSummary(_ text: String) -> Bool {
         text.hasPrefix("Another language model started to solve this problem")
+    }
+
+    /// Characters of the client's array, counted the same way the
+    /// `[DIGEST_BOUNDARY]` reading does; tokens are this / 2.
+    static func promptChars(of messages: [JSONValue]) -> Int {
+        messages.reduce(0) {
+            $0 + ($1.object?["content"]?.messageText.count ?? 0)
+        }
     }
 
     private static func replaceContent(

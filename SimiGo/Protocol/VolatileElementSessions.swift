@@ -14,6 +14,11 @@ enum VolatileElementSessions {
     struct State {
         let firstUserSHA: String
         let liveKeys: Set<String>
+        /// Characters the client's array carried on that request. The rebuild
+        /// trigger is simigo's own render size (owner 2026-12-06), so the fork
+        /// needs the size of the request the compaction replaced — not the
+        /// client's history, which is a different ruler.
+        let promptChars: Int
     }
 
     struct Observation {
@@ -22,6 +27,8 @@ enum VolatileElementSessions {
         /// Previous request's element keys; nil on first sight, nothing to compare.
         let previousKeys: Set<String>?
         let previousFirstUserSHA: String?
+        /// Previous request's prompt size in characters; nil on first sight.
+        let previousPromptChars: Int?
     }
 
     /// FIFO cap: this is memory, not a database; evict the oldest entry when exceeded.
@@ -30,7 +37,8 @@ enum VolatileElementSessions {
     private static let order = Mutex<[String]>([])
 
     static func note(
-        session: String, firstUserSHA: String, liveKeys: Set<String>
+        session: String, firstUserSHA: String, liveKeys: Set<String>,
+        promptChars: Int = 0
     ) -> Observation {
         // A request with no assistant/tool element observes nothing about the
         // conversation, and side calls (titles, suggestions) arrive exactly like
@@ -44,10 +52,12 @@ enum VolatileElementSessions {
                 return Observation(
                     firstUserChanged: false,
                     previousKeys: previous?.liveKeys,
-                    previousFirstUserSHA: previous?.firstUserSHA)
+                    previousFirstUserSHA: previous?.firstUserSHA,
+                    previousPromptChars: previous?.promptChars)
             }
             state[session] = State(
-                firstUserSHA: firstUserSHA, liveKeys: liveKeys)
+                firstUserSHA: firstUserSHA, liveKeys: liveKeys,
+                promptChars: promptChars)
             order.withLock { order in
                 order.removeAll { $0 == session }
                 order.append(session)
@@ -59,7 +69,8 @@ enum VolatileElementSessions {
             return Observation(
                 firstUserChanged: previous.map { $0.firstUserSHA != firstUserSHA } ?? false,
                 previousKeys: previous?.liveKeys,
-                previousFirstUserSHA: previous?.firstUserSHA)
+                previousFirstUserSHA: previous?.firstUserSHA,
+                previousPromptChars: previous?.promptChars)
         }
     }
 
