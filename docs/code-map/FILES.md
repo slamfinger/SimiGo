@@ -2,7 +2,7 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 **快照**：SimiGo2Experimental 段＝`refactor/experimental-clean` @ 2026-12-06 现树；其余段＝main `648778e5`（schema v51）· 2026-11-23。
-**口径**：产品源码 145 个 Swift 文件 / 85,644 行（排除 `*Tests*` 与 3 个 Package.swift）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 145 个 Swift 文件 / 85,643 行（排除 `*Tests*` 与 3 个 Package.swift）；行数按 `wc -l` 实测。按模块分节。
 **范围**：`SimiGo/` 与 `Packages/*/Sources`；同包独立导出 target 的 `main.swift` 计入采集模块。
 
 
@@ -70,12 +70,12 @@
 - **RuntimeBackendContract.swift**（67）— 运行时后端契约。
 - **ChatRoundText.swift**（31）— 会话轮文本小件。
 
-## SimiGo2Experimental（23 文件 / 5,505 行）— MLX 载体（执行状态／分段引擎／前缀池／探针）
+## SimiGo2Experimental（23 文件 / 5,504 行）— MLX 载体（执行状态／分段引擎／前缀池／探针）
 
-- **PrefixSnapshotStore.swift**（750）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
+- **PrefixSnapshotStore.swift**（752）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
 - **ExecutionStatePrefixPool.swift**（493）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
-- **OversizedSegmentedEngine.swift**（824）— 面向应用的分段引擎：超大上下文推理（常驻/MLX 缓存双 <16 GiB 预算）。
-- **O6ExecutionStateOversized.swift**（163）— O6 超大模型执行状态后端：releaseRepresentation 即分段释放，逻辑记录存活。
+- **OversizedSegmentedEngine.swift**（826）— 面向应用的分段引擎：超大上下文推理（常驻/MLX 缓存双 <16 GiB 预算）。
+- **O6ExecutionStateOversized.swift**（162）— O6 超大模型执行状态后端：releaseRepresentation 即分段释放，逻辑记录存活。
 - **ExecutionContinuityCoordinator.swift**（271）— 续接协调器：E1 生命周期语义＋后端表示绑定。
 - **ExecutionBindingRegistry.swift**（158）— 表示绑定登记：Gate A/B 契约的运行时类型（RepresentationRef＋绑定量具，零 MLX）。
 - **ExecutionResidencyPlanner.swift**（51）— 驻留规划（纯函数层，不加载张量、不触 MLX）。
