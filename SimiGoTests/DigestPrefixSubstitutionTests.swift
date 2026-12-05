@@ -1821,14 +1821,15 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let a = DigestPrefixCompaction.brief(digests, budgetChars: 500)
         let b = DigestPrefixCompaction.brief(digests, budgetChars: 500)
         XCTAssertEqual(a, b, "deterministic")
-        XCTAssertLessThanOrEqual(a.count, 501, "budget + ellipsis")
-        XCTAssertTrue(a.hasSuffix("…"))
+        XCTAssertEqual(a.count, 500, "the budget is the whole text, ellipsis included")
+        XCTAssertTrue(a.contains("…"), "the elision is marked")
+        XCTAssertTrue(a.hasSuffix("x"), "the tail survives: the newest turn is the one opened")
         XCTAssertEqual(
             DigestPrefixCompaction.brief([(1, "short")], budgetChars: 500),
             "t1: short", "short input untouched")
     }
 
-    func testCompactionPreservesWholeSourceCarriers() {
+    func testCompactionPreservesWholeSourceCarriers() throws {
         let source = """
         [L3 source records t2]
         source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306
@@ -1858,8 +1859,18 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             DigestPrefixCompaction.briefPreservingSources(
                 digests, sourceBlocks: [source], budgetChars: source.count),
             source, "an exact budget keeps only the complete carrier")
-        XCTAssertNil(DigestPrefixCompaction.briefPreservingSources(
-            digests, sourceBlocks: [source], budgetChars: source.count - 1))
+        // Below one carrier the brief must still exist: refusing it handed the
+        // longest sessions back to the per-turn chain. What is given up is the
+        // middle of the quote, not the whole index — and the anchor line keeps
+        // the facts either way.
+        let tight = DigestPrefixCompaction.briefPreservingSources(
+            digests, sourceBlocks: [source], budgetChars: source.count - 1)
+        let tightText = try XCTUnwrap(tight)
+        XCTAssertLessThanOrEqual(tightText.count, source.count - 1)
+        XCTAssertTrue(tightText.hasPrefix("[L3 source records t2]"),
+                      "the opening of the carrier survives")
+        XCTAssertTrue(tightText.hasSuffix("t2]"),
+                      "the closing marker sits at the tail and survives")
     }
 
     /// KEY-ANCHORED brief (owner 2026-11-23): when truncation would drop later
@@ -1878,15 +1889,16 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         for key in ["C45", "155℃", "98%", "5.5%", "850", "X-9942", "JL-3105"] {
             XCTAssertTrue(brief.contains(key), "late-turn fact \(key) must survive truncation")
         }
-        XCTAssertLessThanOrEqual(brief.count, 301, "prefix bound holds (budget + ellipsis)")
+        XCTAssertLessThanOrEqual(brief.count, 301, "prefix bound holds")
         XCTAssertEqual(brief, DigestPrefixCompaction.brief(digests, budgetChars: 300),
                        "deterministic")
-        // No facts ⇒ anchor empty ⇒ behaves as the old narrative prefix cap.
+        // No facts ⇒ anchor empty ⇒ the narrative is trimmed at both ends.
         let prose = DigestPrefixCompaction.brief(
             (1...10).map { (turnIndex: $0, digest: String(repeating: "x", count: 100)) },
             budgetChars: 200)
         XCTAssertFalse(prose.hasPrefix("事实锚点"), "no fact tokens ⇒ no anchor line")
-        XCTAssertTrue(prose.hasSuffix("…"))
+        XCTAssertTrue(prose.contains("…"))
+        XCTAssertEqual(prose.count, 200)
     }
 
     func testCompactionBriefKeepsRelationsAtomicAndDeduplicated() {
@@ -1897,7 +1909,13 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         ]
         let brief = DigestPrefixCompaction.brief(digests, budgetChars: 500)
         XCTAssertTrue(brief.hasPrefix("事实锚点（逐字保留）：\(facts)\n"))
-        XCTAssertEqual(brief.components(separatedBy: "4–20 mA").count - 1, 1)
+        // The anchor is the dedupe authority: every relation is listed there once.
+        // The narrative now keeps both ends, so the newest turn's own prose — which
+        // says 4–20 mA twice — may repeat a fact the anchor already carries. That is
+        // quoted text, not a second index entry, so the assertion is scoped to the
+        // anchor line instead of the whole brief.
+        let anchorLine = brief.components(separatedBy: "\n")[0]
+        XCTAssertEqual(anchorLine.components(separatedBy: "4–20 mA").count - 1, 1)
     }
 
     func testCompactionBriefGeneralizesEngineeringUnits() {

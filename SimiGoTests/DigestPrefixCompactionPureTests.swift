@@ -42,4 +42,59 @@ final class DigestPrefixCompactionPureTests: XCTestCase {
         XCTAssertEqual(brief.components(separatedBy: long).count - 1, 2)
         XCTAssertFalse(brief.hasSuffix("…"))
     }
+
+    /// A round that adds nothing new must not spend the group budget twice.
+    func testCompactionBriefDoesNotRepeatARoundThatSaidNothingNew() {
+        let same = "已发完，等回复"
+        let entries: [(turnIndex: Int, digest: String, group: String?)] = [
+            (1, same, "a"), (2, same, "a"), (3, "换了方向：改 brief", "a"),
+        ]
+        let brief = DigestPrefixCompaction.brief(entries, budgetChars: 800)
+        XCTAssertEqual(brief.components(separatedBy: same).count - 1, 1)
+        XCTAssertTrue(brief.contains("改 brief"), "the round that did say something stays")
+    }
+
+    /// Trimming keeps both ends: the conclusion of a round sits at its tail, and
+    /// a head-only cut drops the sentence the next round cites.
+    func testCompactionBriefKeepsBothEndsWhenATurnOverflowsItsShare() {
+        let opening = "开头：先看 release_manifest"
+        let closing = "结论：把两处都登记"
+        let entries: [(turnIndex: Int, digest: String, group: String?)] = [
+            (1, opening + String(repeating: "中", count: 600) + closing, "a"),
+            (2, "第二轮", "a"),
+        ]
+        let brief = DigestPrefixCompaction.brief(entries, budgetChars: 300)
+        XCTAssertTrue(brief.contains(opening))
+        XCTAssertTrue(brief.contains(closing))
+        XCTAssertTrue(brief.contains("…"))
+        XCTAssertLessThanOrEqual(brief.count, 320)
+    }
+
+    /// A carrier larger than the budget must still produce a brief. Refusing it
+    /// sent the longest sessions back to the per-turn chain — off exactly when
+    /// compaction mattered — so what is given up is the middle of the quote.
+    func testCompactionCarrierBriefSurvivesATightBudget() {
+        let source = """
+        [L3 source records t2]
+        source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306
+        version: 2
+        [/L3 source records t2]
+        """
+        let digests = [
+            (turnIndex: 1, digest: "叙述一"),
+            (turnIndex: 2, digest: "叙述二\n" + source),
+        ]
+        XCTAssertEqual(
+            DigestPrefixCompaction.briefPreservingSources(
+                digests, sourceBlocks: [source], budgetChars: source.count),
+            source, "an exact budget keeps only the complete carrier")
+
+        guard let tight = DigestPrefixCompaction.briefPreservingSources(
+            digests, sourceBlocks: [source], budgetChars: source.count - 1)
+        else { return XCTFail("one character short must not drop the brief") }
+        XCTAssertLessThanOrEqual(tight.count, source.count - 1)
+        XCTAssertTrue(tight.hasPrefix("[L3 source records t2]"))
+        XCTAssertTrue(tight.hasSuffix("t2]"), "the closing marker sits at the tail")
+        XCTAssertTrue(tight.contains("…"))
+    }
 }
