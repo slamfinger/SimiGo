@@ -388,8 +388,16 @@ final class GenerationCompletionRealModelE2ETests: XCTestCase {
                        "the served answer is the settlement this turn produced")
         XCTAssertEqual(block["demand_id"] as? String, answer.demandID, repeatTurn.raw)
         XCTAssertEqual(repeatTurn.responseStatus, "completed", repeatTurn.raw)
-        XCTAssertEqual(repeatTurn.servedText, first.servedText,
-                       "the repeat serves the settled text")
+        // The settled value is canonical: the result contract declares
+        // `content` with `normalize: trim`, so what the Information Space stores
+        // (and serves) is the answer without surrounding whitespace. A streamed
+        // delivery may carry the model's trailing newline; that byte is not part
+        // of the answer, and demanding it back would mean settling non-canonical
+        // text. Compare the answer, and the canonical form is the criterion.
+        XCTAssertEqual(
+            repeatTurn.servedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            first.servedText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            "the repeat serves the settled answer")
         XCTAssertNil(repeatTurn.engineLine,
                      "the reuse must not run the model: \(repeatTurn.window)")
         XCTAssertTrue(
