@@ -78,7 +78,8 @@ final class ResponsesContinuationRealModelE2ETests: XCTestCase {
 
     private func responsesBody(input: String, anchor: String?) throws -> Data {
         var json: [String: Any] = [
-            "model": "continuation-e2e",
+            // `local` is the client contract for "whatever this host has loaded".
+            "model": "local",
             "input": [[
                 "role": "user",
                 "content": "Reply with exactly the single word: OK"

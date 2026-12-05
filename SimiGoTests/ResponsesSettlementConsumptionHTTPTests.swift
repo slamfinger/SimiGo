@@ -354,7 +354,12 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
 
         let unknown = try await dispatch(body: consumptionBody(settlementID: "no-such-settlement"))
         XCTAssertEqual(unknown.status, 422, String(decoding: unknown.raw, as: UTF8.self))
-        XCTAssertEqual(errorInfo(unknown)?["reason_code"] as? String, "contract_undeclared")
+        // The ownership check runs before the contract lookup on purpose: an
+        // unknown id must be refused the same way a foreign one is, so the
+        // refusal cannot tell a caller whether a declaration exists
+        // (SettlementConsumptionTests.testMissingTamperedOrInvalidSourceIsRefused).
+        XCTAssertEqual(
+            errorInfo(unknown)?["reason_code"] as? String, "source_ownership_mismatch")
         XCTAssertEqual(unknown.generate, 0)
     }
 
