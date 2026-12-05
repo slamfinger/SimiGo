@@ -1206,6 +1206,28 @@ extension HTTPServer {
         producedToolCalls: Bool = false
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The client's compaction round trip is not a conversation turn on this
+        // wire either: simigo answers it from IS, so there is no generation to
+        // settle and the answer must not become a ledger row (it would be the
+        // "question" of the resumed turn and a digest of compaction noise).
+        if HTTPServer.isClientCompactionRequest(turn.query) {
+            do {
+                _ = try turn.db.commitChatTurn(
+                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                    assistantText: text, model: turn.modelID, createdAt: Date(),
+                    eligibility: turn.eligibility, requestID: turn.requestID)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[CHAT_COMMIT_REJECT] wire=responses reason=\"\(error)\" "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
+                throw error
+            }
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=responses reason=compaction_call "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return nil
+        }
         guard !text.isEmpty else {
             // A leg that only asked for a tool answers the SAME question with a
             // tool request; the round's answer arrives in a later leg. It is not
@@ -1961,6 +1983,27 @@ extension HTTPServer {
                 close: false
             ) else { return .failed("stream_head_refused") }
 
+            // The client's compaction request is answered from IS, not forwarded:
+            // the client substitutes this text for its whole history, and the
+            // settled digests already hold what the prompt was about to
+            // summarise. Serving it locally removes the 14–46 s / 128–152K-token
+            // summarisation call and installs the rebuild block at the same fork
+            // the caller would otherwise have to replace prose in.
+            if HTTPServer.compactAnswerEnabled,
+                !parsed.sessionId.isEmpty,
+                HTTPServer.isClientCompactionRequest(
+                    Self.lastUserText(parsed.canonicalMessages) ?? ""),
+                let turn = sink.turn,
+                let block = compactionAnswerBlock(
+                    db: turn.db, sessionID: parsed.sessionId,
+                    messages: parsed.canonicalMessages)
+            {
+                emitCompactionAnswer(block, parsed: parsed, json: json, context: context)
+                sink.settle(block, .complete, false)
+                closeStream(context)
+                return TurnOutcome(success: true, reason: nil)
+            }
+
             guard var request = try? Self.passthroughRequest(
                 json: json, profile: route.profile, apiKey: route.apiKey)
             else {
@@ -2046,6 +2089,51 @@ extension HTTPServer {
         context.connection.send(
             content: payload, isComplete: false,
             completion: .contentProcessed { _ in })
+    }
+
+    /// A complete Responses stream for text simigo composed itself: created,
+    /// in_progress, the assistant message through `ResponsesStreamState`, then
+    /// completed. It reuses the same state machine the ordinary streaming path
+    /// uses, so the event order is the one the client already parses. The item
+    /// is the part that matters: a client reads the assistant message from
+    /// `output_item.done` and treats deltas as display only, so a stream
+    /// carrying deltas alone would arrive as an empty answer.
+    func emitCompactionAnswer(
+        _ text: String, parsed: ResponsesParsedRequest, json: [String: Any],
+        context: ConnectionContext
+    ) {
+        let created = Int(Date().timeIntervalSince1970)
+        let state = ResponsesStreamState()
+        let initial = makeInProgressResponse(
+            responseId: parsed.responseId, created: created, json: json)
+        var events: [[String: Any]] = [
+            [
+                "type": "response.created",
+                "sequence_number": state.nextSequence(),
+                "response": initial,
+            ],
+            [
+                "type": "response.in_progress",
+                "sequence_number": state.nextSequence(),
+                "response": initial,
+            ],
+        ]
+        events += state.appendAssistantText(text)
+        events += state.closeAssistantMessage()
+        var response = makeResponseObject(
+            responseId: parsed.responseId, created: created, json: json,
+            output: state.snapshotOutputItems(), usage: nil, completion: .complete)
+        // A locally composed answer is not a model response; it must not enter
+        // response history as one.
+        response["store"] = false
+        events.append([
+            "type": "response.completed",
+            "sequence_number": state.nextSequence(),
+            "response": response,
+        ])
+        enqueueResponsesEvents(context: context, events: events, close: false)
+        RuntimeTraceLogger.shared.trace(
+            "[COMPACT_ANSWER] wire=responses sent=1 chars=\(text.count) model_calls=0")
     }
 
     func handleResponsesStreaming(

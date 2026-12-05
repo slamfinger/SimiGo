@@ -19,12 +19,43 @@ final class ForkRebuildTests: XCTestCase {
     func testHeaderCountsAndOldestFirst() {
         let report = ESISDatabase.renderForkRebuild(rows(3), maxChars: 4000)
         let lines = report!.block.split(separator: "\n").map(String.init)
-        XCTAssertTrue(lines[0].hasPrefix("[IS rebuild · settled t1–t3 · 3 turns]"))
+        XCTAssertEqual(lines[0], ESISDatabase.forkRebuildHeader)
         XCTAssertTrue(lines[1].hasPrefix("t1 "))
         XCTAssertTrue(lines[3].hasPrefix("t3 "))
         XCTAssertEqual(report!.turns, 3)
         XCTAssertEqual(report!.firstTurn, 1)
         XCTAssertEqual(report!.lastTurn, 3)
+    }
+
+    /// 头一行是常量：增量时要原样接在旧块后面，任何随轮次变化的首行都会在
+    /// 块内部打断前缀。
+    func testHeaderIsConstantAcrossBuilds() {
+        let first = ESISDatabase.renderForkRebuild(rows(2), maxChars: 4000)!
+        let later = ESISDatabase.renderForkRebuild(rows(5), maxChars: 4000)!
+        XCTAssertEqual(
+            first.block.split(separator: "\n").first,
+            later.block.split(separator: "\n").first)
+    }
+
+    /// 状态头（cwd／上一步／在跑）紧跟常量头，是数组尾部即将丢掉的那部分。
+    func testStateHeadRidesUnderHeader() {
+        let report = ESISDatabase.renderForkRebuild(
+            rows(2), maxChars: 4000,
+            stateHead: ["cwd=/tmp/x", "在跑：exec_command"], coveredThrough: 9)!
+        let lines = report.block.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines[0], ESISDatabase.forkRebuildHeader)
+        XCTAssertEqual(lines[1], "cwd=/tmp/x")
+        XCTAssertEqual(lines[2], "在跑：exec_command")
+        XCTAssertTrue(lines[3].hasPrefix("t1 "))
+        XCTAssertEqual(report.coveredThrough, 9)
+    }
+
+    /// 只有状态头、没有已结算轮时，块仍然成立：fork 至少要把活的操作事实带上。
+    func testStateOnlyBlockIsValid() {
+        let report = ESISDatabase.renderForkRebuild(
+            [], maxChars: 4000, stateHead: ["cwd=/tmp/x"])!
+        XCTAssertEqual(report.block, ESISDatabase.forkRebuildHeader + "\ncwd=/tmp/x")
+        XCTAssertEqual(report.turns, 0)
     }
 
     func testBudgetDropsOldestKeepsNewest() {

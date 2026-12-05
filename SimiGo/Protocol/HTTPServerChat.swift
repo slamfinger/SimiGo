@@ -579,13 +579,14 @@ extension HTTPServer {
         // byte-identical at a stable mid-chain index; the envelope stays
         // un-augmented and the prefix holds.
         // See docs/decisions/ADR_IS_RENDERING_KV_DECOUPLING_20261121.md.
-        let userIndices = messages.indices.filter {
-            messages[$0].object?["role"]?.string == "user"
-        }
-        let needIndex = userIndices.last { index in
-            !InformationLoop.envelopeStripped(
-                messages[index].object?["content"]?.questionText ?? "").isEmpty
-        }
+        // The client's compaction summary is appended AFTER the in-flight
+        // question, so it is the last user message but it is not a demand: it
+        // carries the history the client just dropped. Settling onto it would
+        // record the summary as this turn's question (and the next turn's
+        // question too), while the real question one slot earlier loses its
+        // answer. The genuine question is the last user message that is neither
+        // an envelope nor that summary.
+        let needIndex = Self.lastGenuineQuestionIndex(in: messages)
         let lastUser = needIndex.flatMap {
             messages[$0].object?["content"]?.questionText
         }
@@ -643,7 +644,9 @@ extension HTTPServer {
 
         let eligibility = Self.turnEligibility(from: json, headers: headers)
         if MessageSignatureDiagnostics.enabled, let diagnosticRequestID {
-            let envelopeIndices = userIndices.filter { index in
+            let envelopeIndices = messages.indices.filter { index in
+                messages[index].object?["role"]?.string == "user"
+                    &&
                 InformationLoop.envelopeStripped(
                     messages[index].object?["content"]?.messageText ?? "").isEmpty
             }
@@ -1668,37 +1671,29 @@ extension HTTPServer {
         if Self.forkRebuildEnabled {
             let vanished = (observation.previousKeys ?? []).subtracting(liveKeys).count
             let forked = vanished > 0 && !observation.firstUserChanged
-            // Rebuild rhythm is simigo's own, not the client's (owner 2026-12-06):
-            // the trigger is the render size of the request the client just
-            // replaced, ~200K tokens. The client compacts on its own history — a
-            // different ruler — at 45–97% of this window today; following it
-            // would rebuild nine times a day to keep a prompt that is nowhere
-            // near the wall. Below the trigger the client's prose stays: it is
-            // one short element, not a reason for a cold structural rebuild.
             let forkTokens = (observation.previousPromptChars ?? 0) / 2
-            let rebuildDue = forkTokens >= Self.rebuildTriggerTokens
+            // One clock, the client's (owner 2026-12-06): a rebuild is needed
+            // only where the array already broke, because that is the one place
+            // a prefix is going to be re-read anyway. Everywhere else the
+            // in-place fold is what keeps the prefix stable, and rebuilding on a
+            // size threshold of our own would break a prefix that never broke.
             if let applied = Self.rebuildCompactedSummary(
                 db: db, sessionID: sessionID, original: original,
                 messages: &messages, needIndex: needIndex,
-                forked: forked && rebuildDue)
+                forked: forked)
             {
                 rebuiltElement = true
                 RuntimeTraceLogger.shared.trace(
                     "[REBUILD] session=\(RuntimeTraceLogger.short(sessionID))"
                         + " vanished=\(vanished) index=\(applied.index)"
                         + " chars=\(applied.chars) replay=\(applied.replay ? 1 : 0)"
-                        + " action=replace fork_tokens=\(forkTokens)"
-                        + " trigger=\(Self.rebuildTriggerTokens)")
-            } else if forked, !rebuildDue {
-                RuntimeTraceLogger.shared.trace(
-                    "[REBUILD_SKIP] session=\(RuntimeTraceLogger.short(sessionID))"
-                        + " reason=below_window fork_tokens=\(forkTokens)"
-                        + " trigger=\(Self.rebuildTriggerTokens) action=keep_client_prose")
+                        + " action=\(applied.replay ? "replay" : "replace")"
+                        + " fork_tokens=\(forkTokens)")
             } else if forked {
                 RuntimeTraceLogger.shared.trace(
                     "[REBUILD_SKIP] session=\(RuntimeTraceLogger.short(sessionID))"
                         + " reason=no_candidate fork_tokens=\(forkTokens)"
-                        + " action=keep_client_prose")
+                        + " action=keep_client_bytes")
             }
         }
         // Each assistant/tool element carries one mechanical summary, one ledger row.
@@ -2291,6 +2286,32 @@ extension HTTPServer {
         toolCallArguments: [String] = []
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The client's own compaction round trip is not a conversation turn: the
+        // "question" is the compactor's instruction and the "answer" is the
+        // summary that replaces the history. Serving it completes the request;
+        // it must take no turn number and write no digest, or every compaction
+        // lands two phantom turns in the ledger (13 of 36 on session 01a24438).
+        // Commit the transcript row so the pending turn does not terminalize as
+        // failed — same rule the tool-leg path below applies.
+        if Self.isClientCompactionRequest(turn.query) {
+            do {
+                _ = try turn.db.commitChatTurn(
+                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                    assistantText: text, model: turn.modelID,
+                    createdAt: Date(),
+                    eligibility: turn.eligibility, requestID: turn.requestID)
+            } catch {
+                RuntimeTraceLogger.shared.trace(
+                    "[CHAT_COMMIT_REJECT] wire=chat reason=\"\(error)\" "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
+                throw error
+            }
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=chat reason=compaction_call "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return nil
+        }
         // A leg's text can be its own tool-argument JSON. qoder's first leg on
         // 0e124ca9 wrote {"title":"更新 SimiGo 代码图谱"} as content plus a tool
         // call, and that JSON was booked as a turn, a digest and a settlement
@@ -2718,17 +2739,11 @@ extension HTTPServer {
         ProcessInfo.processInfo.environment["SIMIGO_FORK_REBUILD"] != "0"
     }
 
-    /// Rebuild rhythm, in the ruler simigo renders on (owner 2026-12-06): the
-    /// request the client just replaced, measured in prompt tokens (chars / 2,
-    /// the same reading `[DIGEST_BOUNDARY] pct` uses). The client compacts on its
-    /// own history and did so at 45–97% of this window on 2026-12-05; mirroring
-    /// that clock rebuilt nine times a day to keep a prompt far from the wall.
-    /// `SIMIGO_REBUILD_TRIGGER_TOKENS=0` restores "rebuild at every fork".
-    static var rebuildTriggerTokens: Int {
-        guard let raw = ProcessInfo.processInfo.environment["SIMIGO_REBUILD_TRIGGER_TOKENS"],
-            let value = Int(raw), value >= 0
-        else { return 200_000 }
-        return value
+    /// Answer the client's compaction request from IS instead of calling a model.
+    /// On by default; `SIMIGO_COMPACT_ANSWER=0` restores forwarding the prompt
+    /// upstream (and then the fork replaces the prose it comes back with).
+    static var compactAnswerEnabled: Bool {
+        ProcessInfo.processInfo.environment["SIMIGO_COMPACT_ANSWER"] != "0"
     }
 
     /// Replace the client's own compaction prose with the rebuilt history.
@@ -2750,14 +2765,22 @@ extension HTTPServer {
         db: ESISDatabase, sessionID: String, original: [JSONValue],
         messages: inout [JSONValue], needIndex: Int, forked: Bool
     ) -> (index: Int, chars: Int, replay: Bool)? {
-        guard needIndex >= 0, original.indices.contains(needIndex) else { return nil }
+        guard needIndex >= 0, !original.isEmpty else { return nil }
         let scope = "is-rebuild:" + sessionID
-        for index in stride(from: needIndex, through: 0, by: -1) {
+        // The summary rides AFTER the genuine question, so at the fork it sits
+        // past needIndex. Scan the whole array, keyed by the preamble; a real
+        // question never carries it.
+        for index in stride(from: original.count - 1, through: 0, by: -1) {
             guard original.indices.contains(index),
                 original[index].object?["role"]?.string == "user"
             else { continue }
             let raw = original[index].object?["content"]?.questionText ?? ""
-            guard raw.count >= 500, Self.isClientCompactionSummary(raw) else { continue }
+            // Our own block, written by the compaction answer: those bytes are
+            // already what the engine committed, so the fork keeps them. A size
+            // floor would drop a block that is only a state head, which is the
+            // one case where the fork has nothing else to carry.
+            if Self.isRebuildBlock(raw) { return nil }
+            guard Self.isClientCompactionSummary(raw) else { continue }
             let sha = TurnDigestText.sourceSHA256(raw)
             if let hit = try? db.loadRenderSnapshot(
                 scope: scope, index: index, userTextSHA256: sha)
@@ -2767,25 +2790,193 @@ extension HTTPServer {
                 }
                 return nil
             }
-            guard forked,
-                let rebuild = try? db.forkRebuildBlock(sessionID: sessionID)
+            guard forked else { continue }
+            // First compaction: the whole settled history in one block. Later
+            // ones: the previous block's bytes, untouched, plus the turns it did
+            // not cover. Rewriting the earlier bytes would break the block's own
+            // prefix, which is the only stability a rebuild can offer.
+            let previous = try? db.latestRenderSnapshot(scope: scope)
+            let after = previous.flatMap { Self.coveredThrough(in: $0.resolutionJSON) } ?? 0
+            guard let step = try? db.forkRebuildBlock(
+                sessionID: sessionID, afterTurn: after, maxChars: Self.forkRebuildMaxChars)
             else { continue }
+            let block =
+                after > 0 ? previous.map { $0.block + "\n" + Self.withoutHeader(step.block) }
+                    ?? step.block : step.block
+            guard !block.isEmpty else { continue }
             _ = try? db.saveRenderSnapshot(
                 scope: scope, index: index, userTextSHA256: sha,
-                block: rebuild.block, resolutionJSON: "{}")
-            if replaceContent(of: &messages, at: index, with: rebuild.block) {
-                return (index, rebuild.block.count, false)
+                block: block,
+                resolutionJSON: "{\"covered_through\":\(step.coveredThrough)}")
+            if replaceContent(of: &messages, at: index, with: block) {
+                return (index, block.count, false)
             }
             return nil
         }
         return nil
     }
 
+    static let forkRebuildMaxChars = 6000
+
+    /// The watermark the previous block was built against. A missing or older
+    /// row reads as zero, which rebuilds in full rather than appending twice.
+    static func coveredThrough(in resolutionJSON: String) -> Int {
+        guard
+            let data = resolutionJSON.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let value = object["covered_through"] as? Int
+        else { return 0 }
+        return max(0, value)
+    }
+
+    /// A delta block keeps the fixed header so it can stand alone if it is the
+    /// first one written for a scope; as an appendix the header is dropped.
+    static func withoutHeader(_ block: String) -> String {
+        guard block.hasPrefix(ESISDatabase.forkRebuildHeader) else { return block }
+        return String(block.dropFirst(ESISDatabase.forkRebuildHeader.count))
+            .trimmingCharacters(in: .newlines)
+    }
+
+    /// Our own rebuild block, as the client now carries it. Same scan as the
+    /// client's prose: a user message that opens with this line is a carrier,
+    /// never a question.
+    static func isRebuildBlock(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .hasPrefix(ESISDatabase.forkRebuildHeader)
+    }
+
+    /// Where the compaction answer's own block is filed. It is not a client array
+    /// position yet (the client decides that), so it cannot carry one: a negative
+    /// index keeps it out of every per-position lookup while still letting the
+    /// next answer read its watermark.
+    static let compactionAnswerIndex = -1
+
+    /// Past this size the block is built again from the settled tail instead of
+    /// appended to. The block is carried on every request, so unbounded growth is
+    /// a permanent per-turn cost, not a one-off.
+    static let forkRebuildRebaseChars = 8000
+
+    /// The answer to one client compaction request, composed from IS only.
+    ///
+    /// The client substitutes this text for its whole history, so it is the same
+    /// carrier the fork would install — and the model call that used to write
+    /// 4.5K of prose (14–46 s, 128–152K in tokens, nine times a day) disappears.
+    /// Nothing here generates: digests are already settled, and the state head is
+    /// read off the request's own tail.
+    func compactionAnswerBlock(
+        db: ESISDatabase, sessionID: String, messages: [JSONValue]
+    ) -> String? {
+        let scope = "is-rebuild:" + sessionID
+        let state = Self.compactionStateLines(from: messages)
+        let previous = try? db.latestRenderSnapshot(scope: scope)
+        var after = previous.flatMap { Self.coveredThrough(in: $0.resolutionJSON) } ?? 0
+        if let previous, previous.block.count >= Self.forkRebuildRebaseChars { after = 0 }
+        let step = try? db.forkRebuildBlock(
+            sessionID: sessionID, afterTurn: after,
+            maxChars: Self.forkRebuildMaxChars,
+            stateHead: after == 0 ? state : [])
+        let block: String?
+        switch (after, previous, step) {
+        case (0, _, let step?):
+            block = step.block
+        case (_, let previous?, let step?):
+            let delta = Self.withoutHeader(step.block)
+            block = ([previous.block, delta] + state.map { "状态: " + $0 })
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+        case (_, let previous?, nil):
+            block = previous.block + state.map { "\n状态: " + $0 }.joined()
+        default:
+            block = nil
+        }
+        guard let block, !block.isEmpty else { return nil }
+        let covered =
+            step?.coveredThrough
+            ?? previous.flatMap { Self.coveredThrough(in: $0.resolutionJSON) } ?? 0
+        _ = try? db.saveRenderSnapshot(
+            scope: scope, index: Self.compactionAnswerIndex,
+            userTextSHA256: TurnDigestText.sourceSHA256(block), block: block,
+            resolutionJSON: "{\"covered_through\":\(covered),\"kind\":\"compact_answer\"}")
+        RuntimeTraceLogger.shared.trace(
+            "[COMPACT_ANSWER] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " chars=\(block.count) covered=t\(covered) after=t\(after)"
+                + " state=\(state.count) model_calls=0")
+        return block
+    }
+
+    /// The live facts the array tail is about to lose: where this window runs,
+    /// what it did last, and which tool is in flight. Everything older is in the
+    /// block's turn lines; these three are the only things IS does not hold.
+    static func compactionStateLines(from messages: [JSONValue]) -> [String] {
+        var lines: [String] = []
+        if let cwd = messages.lazy.reversed()
+            .compactMap({ tag("cwd", in: $0.object?["content"]?.messageText ?? "") }).first
+        {
+            lines.append("cwd=" + cwd)
+        }
+        if let last = messages.last(where: {
+            $0.object?["role"]?.string == "assistant"
+        })?.object?["content"]?.messageText, !last.isEmpty {
+            lines.append("上一步：" + clip(last, 200))
+        }
+        var names: [String] = []
+        for message in messages.suffix(8) {
+            guard let object = message.object else { continue }
+            for call in object["tool_calls"]?.array ?? [] {
+                if let name = call.object?["function"]?.object?["name"]?.string {
+                    names.append(name)
+                }
+            }
+            if object["type"]?.string == "function_call", let name = object["name"]?.string {
+                names.append(name)
+            }
+        }
+        if !names.isEmpty {
+            lines.append("在跑：" + Array(names.suffix(3)).joined(separator: ","))
+        }
+        return Array(lines.prefix(4))
+    }
+
+    static func tag(_ name: String, in text: String) -> String? {
+        guard let open = text.range(of: "<\(name)>"),
+            let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex)
+        else { return nil }
+        let value = text[open.upperBound..<close.lowerBound]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    static func clip(_ text: String, _ limit: Int) -> String {
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return flat.count <= limit ? flat : String(flat.prefix(limit)) + "…"
+    }
+
+
     /// The client's own compaction preamble. Stable across all nine compactions
     /// observed on 2026-12-05 (04:55–15:10 UTC): a user message that opens with
     /// this sentence is the carrier the fork must replace, never a real question.
     static func isClientCompactionSummary(_ text: String) -> Bool {
         text.hasPrefix("Another language model started to solve this problem")
+    }
+
+    /// The client's own compaction request. It is served like any completion,
+    /// but it is not a conversation turn: its "question" is the compactor's
+    /// instruction and its "answer" is the summary that replaces the history.
+    static func isClientCompactionRequest(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .hasPrefix("You are performing a CONTEXT CHECKPOINT COMPACTION")
+    }
+
+    /// Last user message that is a real demand: not an envelope-only block and
+    /// not the client's compaction summary riding behind the question.
+    static func lastGenuineQuestionIndex(in messages: [JSONValue]) -> Int? {
+        messages.indices.last { index in
+            guard messages[index].object?["role"]?.string == "user" else { return false }
+            let text = messages[index].object?["content"]?.questionText ?? ""
+            return !InformationLoop.envelopeStripped(text).isEmpty
+                && !isClientCompactionSummary(text)
+                && !isRebuildBlock(text)
+        }
     }
 
     /// Characters of the client's array, counted the same way the

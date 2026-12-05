@@ -33,14 +33,10 @@ final class ForkRebuildReplacementTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: homeURL, withIntermediateDirectories: true)
         setenv("SIMIGO_HOME", homeURL.path, 1)
-        // These cases exercise the replacement itself; the 200K rhythm has its
-        // own two cases below.
-        setenv("SIMIGO_REBUILD_TRIGGER_TOKENS", "0", 1)
         VolatileElementSessions.reset()
     }
 
     override func tearDownWithError() throws {
-        unsetenv("SIMIGO_REBUILD_TRIGGER_TOKENS")
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)
         } else {
@@ -89,7 +85,7 @@ final class ForkRebuildReplacementTests: XCTestCase {
     /// The real fork shape: [first question, instructions, in-flight question,
     /// summary]. The summary is at needIndex and must be replaced; the
     /// instructions block just before it must survive untouched.
-    func testSummaryAtNeedIndexIsReplacedAndInstructionsSurvive() throws {
+    func testSummaryBehindTheQuestionIsReplacedAndInstructionsSurvive() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
@@ -139,15 +135,18 @@ final class ForkRebuildReplacementTests: XCTestCase {
             user(question),
             user(Self.summary),
         ]
+        // needIndex is the genuine question (index 2); the summary rides behind
+        // it at index 3, exactly as the client appends it.
         let forked = try XCTUnwrap(try server.digestSubstitutedMessages(
             db: db, sessionID: session, original: compacted, messages: compacted,
-            needIndex: 3))
+            needIndex: 2))
         XCTAssertEqual(forked.count, compacted.count, "shape is preserved")
         XCTAssertEqual(forked[0], compacted[0], "first question untouched")
         XCTAssertEqual(forked[1], compacted[1], "instructions must not be overwritten")
         XCTAssertEqual(forked[2], compacted[2], "in-flight question untouched")
         let rebuilt = try XCTUnwrap(forked[3].object?["content"]?.string)
-        XCTAssertTrue(rebuilt.hasPrefix("[IS rebuild"), "summary is replaced by the rebuild")
+        XCTAssertTrue(rebuilt.hasPrefix(ESISDatabase.forkRebuildHeader),
+                      "summary is replaced by the rebuild")
         XCTAssertFalse(rebuilt.contains("Another language model"), "client prose is gone")
         XCTAssertTrue(rebuilt.contains("问一") || rebuilt.contains("t1"),
                       "the rebuild carries settled turns")
@@ -218,6 +217,31 @@ final class ForkRebuildReplacementTests: XCTestCase {
             "no snapshot for a real question")
     }
 
+    /// The summary trailing the question is not a demand: the genuine question
+    /// is the one before it, so the turn settles (and retrieves) on the right
+    /// text instead of on 4.4K characters of summary.
+    func testSummaryIsNotMistakenForTheQuestion() {
+        let messages: [JSONValue] = [
+            user("读is"),
+            user("客户端有压缩指令，监控压缩发生了什么。"),
+            user(Self.summary),
+        ]
+        XCTAssertEqual(HTTPServer.lastGenuineQuestionIndex(in: messages), 1)
+        XCTAssertEqual(
+            HTTPServer.lastGenuineQuestionIndex(in: [user("读is"), user(Self.summary)]), 0)
+        XCTAssertNil(HTTPServer.lastGenuineQuestionIndex(in: [user(Self.summary)]),
+                     "a summary alone is not a question")
+    }
+
+    /// The compaction request is recognised by its own opening words, so it can
+    /// be served without taking a turn number.
+    func testCompactionRequestIsRecognised() {
+        XCTAssertTrue(HTTPServer.isClientCompactionRequest(
+            "You are performing a CONTEXT CHECKPOINT COMPACTION. Please generate..."))
+        XCTAssertFalse(HTTPServer.isClientCompactionRequest("继续"))
+        XCTAssertFalse(HTTPServer.isClientCompactionRequest(Self.summary))
+    }
+
     /// Compaction round trips settle into the ledger; they must not enter the
     /// rebuild. On 01a24438 they were 13/36 turns and 66% of digest bytes.
     func testCompactionArtifactsAreNotRendered() throws {
@@ -247,74 +271,19 @@ final class ForkRebuildReplacementTests: XCTestCase {
         XCTAssertEqual(rebuild.lastTurn, 4)
     }
 
-    /// Below the window the fork keeps the client's prose: rebuilding a prompt
-    /// that is nowhere near the wall is structural work for no reason. Measured
-    /// 2026-12-05: client compactions landed at 45–97% of the 200K window.
-    func testBelowWindowForkKeepsClientProse() throws {
-        setenv("SIMIGO_REBUILD_TRIGGER_TOKENS", "200000", 1)
+    /// The fork does not depend on a size clock of simigo's own: the client's
+    /// compaction is the only place the array breaks, so it is the only place a
+    /// block is built. A small array still gets one — that fork is the free
+    /// window; skipping it only means paying for the same break later.
+    func testEveryForkRebuildsRegardlessOfWindow() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
-        let session = "fork-below-\(UUID().uuidString)"
+        let session = "fork-small-\(UUID().uuidString)"
         try db.recordTurnDigest(
             sessionID: session, turnIndex: 1,
             digest: "问题：问一。回答要点：答一。", keywords: "")
 
-        let before: [JSONValue] = [
-            user("问一"),
-            .object([
-                "role": .string("assistant"),
-                "content": .string(""),
-                "tool_calls": .array([
-                    .object([
-                        "id": .string("call_1"),
-                        "function": .object([
-                            "name": .string("read_file"),
-                            "arguments": .string("{}"),
-                        ]),
-                    ]),
-                ]),
-            ]),
-            .object([
-                "role": .string("tool"),
-                "tool_call_id": .string("call_1"),
-                "content": .string(String(repeating: "读数。\n", count: 100)),
-            ]),
-            user("问二"),
-        ]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session, original: before, messages: before,
-            needIndex: 3)
-
-        let compacted: [JSONValue] = [
-            user("问一"),
-            user(Self.instructions),
-            user("继续"),
-            user(Self.summary),
-        ]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session, original: compacted, messages: compacted,
-            needIndex: 3)
-        XCTAssertNil(try? db.loadRenderSnapshot(
-            scope: "is-rebuild:" + session, index: 3,
-            userTextSHA256: TurnDigestText.sourceSHA256(Self.summary)),
-            "below the window nothing is built")
-    }
-
-    /// At ~200K tokens of simigo's own prompt the fork rebuilds — even though the
-    /// client's array has just shrunk to a few thousand characters.
-    func testForkAtWindowIsRebuilt() throws {
-        setenv("SIMIGO_REBUILD_TRIGGER_TOKENS", "200000", 1)
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "fork-window-\(UUID().uuidString)"
-        try db.recordTurnDigest(
-            sessionID: session, turnIndex: 1,
-            digest: "问题：问一。回答要点：答一。", keywords: "")
-
-        // Previous request ≈ 400K chars = 200K tokens by the same chars/2 ruler
-        // the [DIGEST_BOUNDARY] pct uses.
         var before: [JSONValue] = [user("问一")]
         before.append(.object([
             "role": .string("assistant"),
@@ -332,14 +301,12 @@ final class ForkRebuildReplacementTests: XCTestCase {
         before.append(.object([
             "role": .string("tool"),
             "tool_call_id": .string("call_1"),
-            "content": .string(String(repeating: "读数行。\n", count: 1000)),
+            "content": .string("读数。"),
         ]))
-        for _ in 0..<200 {
-            before.append(user(String(repeating: "过程记录。\n", count: 334)))
-        }
+        before.append(user("问二"))
         _ = try server.digestSubstitutedMessages(
             db: db, sessionID: session, original: before, messages: before,
-            needIndex: before.count - 1)
+            needIndex: 3)
 
         let compacted: [JSONValue] = [
             user("问一"),
@@ -350,7 +317,154 @@ final class ForkRebuildReplacementTests: XCTestCase {
         let out = try XCTUnwrap(try server.digestSubstitutedMessages(
             db: db, sessionID: session, original: compacted, messages: compacted,
             needIndex: 3))
-        XCTAssertTrue(out[3].object?["content"]?.string?.hasPrefix("[IS rebuild") == true,
-                      "at the window the summary is rebuilt")
+        XCTAssertTrue(
+            out[3].object?["content"]?.string?.hasPrefix(ESISDatabase.forkRebuildHeader) == true,
+            "a ~1K-character array still installs the block at its fork")
+    }
+
+    /// A compaction answered from IS puts our block into the client's history.
+    /// The next fork must keep those bytes: replacing them again would rewrite
+    /// the one text the engine already committed.
+    func testOurOwnBlockIsKeptNotReplaced() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "fork-own-\(UUID().uuidString)"
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 1,
+            digest: "问题：问一。回答要点：答一。", keywords: "")
+        let own = ESISDatabase.forkRebuildHeader + "\nt1 问题：问一。回答要点：答一。"
+
+        var before: [JSONValue] = [user("问一")]
+        before.append(.object([
+            "role": .string("assistant"),
+            "content": .string(""),
+            "tool_calls": .array([
+                .object([
+                    "id": .string("call_1"),
+                    "function": .object([
+                        "name": .string("read_file"),
+                        "arguments": .string("{}"),
+                    ]),
+                ]),
+            ]),
+        ]))
+        before.append(.object([
+            "role": .string("tool"),
+            "tool_call_id": .string("call_1"),
+            "content": .string("读数。"),
+        ]))
+        before.append(user("问二"))
+        _ = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: before, messages: before,
+            needIndex: 3)
+
+        let compacted: [JSONValue] = [
+            user("问一"),
+            user("继续"),
+            user(own),
+        ]
+        // Nil is the "nothing replaced, keep the client's bytes" answer.
+        let out = try server.digestSubstitutedMessages(
+            db: db, sessionID: session, original: compacted, messages: compacted,
+            needIndex: 1) ?? compacted
+        XCTAssertEqual(out[2].object?["content"]?.string, own, "our bytes are the committed bytes")
+        XCTAssertNil(try? db.loadRenderSnapshot(
+            scope: "is-rebuild:" + session, index: 2,
+            userTextSHA256: TurnDigestText.sourceSHA256(own)),
+            "no second snapshot at the client's position")
+    }
+
+    /// The compaction answer is composed from IS, so the tens of seconds and the
+    /// 128–152K input tokens of the summarisation call are not spent at all. The
+    /// second answer appends: the first answer's bytes are a prefix of the second.
+    func testCompactionAnswerIsBuiltAndThenAppended() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "answer-\(UUID().uuidString)"
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 1,
+            digest: "问题：问一。回答要点：答一。", keywords: "")
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 2,
+            digest: "问题：问二。回答要点：答二。", keywords: "")
+
+        let tail: [JSONValue] = [
+            user("问二"),
+            .object([
+                "role": .string("assistant"),
+                "content": .string("改完再验。"),
+                "tool_calls": .array([
+                    .object([
+                        "id": .string("call_9"),
+                        "function": .object([
+                            "name": .string("exec_command"),
+                            "arguments": .string("{}"),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            user("<environment_context><cwd>/Users/x/repo</cwd></environment_context>"),
+        ]
+        let first = try XCTUnwrap(
+            server.compactionAnswerBlock(db: db, sessionID: session, messages: tail))
+        XCTAssertTrue(first.hasPrefix(ESISDatabase.forkRebuildHeader))
+        XCTAssertTrue(first.contains("cwd=/Users/x/repo"), "state head rides the block")
+        XCTAssertTrue(first.contains("在跑：exec_command"), "in-flight tool is named")
+        XCTAssertTrue(first.contains("t1 ") && first.contains("t2 "))
+
+        let stored = try XCTUnwrap(try db.latestRenderSnapshot(scope: "is-rebuild:" + session))
+        XCTAssertEqual(stored.block, first)
+        XCTAssertEqual(HTTPServer.coveredThrough(in: stored.resolutionJSON), 2)
+
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 3,
+            digest: "问题：问三。回答要点：答三。", keywords: "")
+        let second = try XCTUnwrap(
+            server.compactionAnswerBlock(db: db, sessionID: session, messages: tail))
+        XCTAssertTrue(second.hasPrefix(first), "the earlier bytes never move")
+        XCTAssertTrue(second.contains("t3 "), "only the new turn is appended")
+        XCTAssertEqual(HTTPServer.coveredThrough(
+            in: try XCTUnwrap(try db.latestRenderSnapshot(scope: "is-rebuild:" + session)).resolutionJSON), 3)
+    }
+
+    /// No new settled turn: the second answer must be the first answer byte for
+    /// byte, or the block's own prefix moves for nothing.
+    func testCompactionAnswerWithoutNewTurnsRepeatsBytes() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "answer-idem-\(UUID().uuidString)"
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 1,
+            digest: "问题：问一。回答要点：答一。", keywords: "")
+        let tail: [JSONValue] = [user("问一")]
+        let first = try XCTUnwrap(
+            server.compactionAnswerBlock(db: db, sessionID: session, messages: tail))
+        let second = try XCTUnwrap(
+            server.compactionAnswerBlock(db: db, sessionID: session, messages: tail))
+        XCTAssertEqual(first, second)
+    }
+
+    /// The client reads the assistant message from `output_item.done`, not from
+    /// the deltas: a stream that only streams text would arrive as an empty
+    /// summary and wipe the client's context. The locally composed answer rides
+    /// the same state machine the ordinary streaming path uses.
+    func testCompactionAnswerStreamEndsWithADoneItemCarryingTheBlock() {
+        let state = ResponsesStreamState()
+        var events: [[String: Any]] = [["type": "response.created"]]
+        events += state.appendAssistantText(ESISDatabase.forkRebuildHeader + "\nt1 行")
+        events += state.closeAssistantMessage()
+        events.append(["type": "response.completed"])
+
+        let done = events.first { $0["type"] as? String == "response.output_item.done" }
+        let item = done?["item"] as? [String: Any]
+        XCTAssertEqual(item?["type"] as? String, "message")
+        XCTAssertEqual(item?["role"] as? String, "assistant")
+        let content = (item?["content"] as? [[String: Any]])?.first
+        XCTAssertEqual(
+            content?["text"] as? String, ESISDatabase.forkRebuildHeader + "\nt1 行")
+        XCTAssertEqual(events.last?["type"] as? String, "response.completed")
     }
 }
