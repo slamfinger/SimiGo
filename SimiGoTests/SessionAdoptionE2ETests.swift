@@ -154,7 +154,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
         maxTokens: Int = 8
     ) async throws -> (text: String, seconds: Double) {
         var body: [String: Any] = [
-            "model": "daily",
+            // `local` is the client contract for "whatever this host has loaded".
+            "model": "local",
             "messages": messages,
             "max_tokens": maxTokens,
             "stream": false,
@@ -195,7 +196,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
         messages: [[String: Any]], maxTokens: Int
     ) async throws -> (task: Task<Int, Never>, streamed: ByteCounter) {
         let body: [String: Any] = [
-            "model": "daily",
+            // `local` is the client contract for "whatever this host has loaded".
+            "model": "local",
             "messages": messages,
             "max_tokens": maxTokens,
             "stream": true,

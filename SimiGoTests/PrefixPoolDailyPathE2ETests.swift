@@ -135,7 +135,8 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
         sessionId: String, messages: [[String: Any]], maxTokens: Int = 8
     ) async throws -> (text: String, seconds: Double) {
         let body = try JSONSerialization.data(withJSONObject: [
-            "model": "daily",
+            // `local` is the client contract for "whatever this host has loaded".
+            "model": "local",
             "messages": messages,
             "max_tokens": maxTokens,
             "stream": false,

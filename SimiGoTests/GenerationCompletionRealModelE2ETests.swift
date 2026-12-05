@@ -172,7 +172,8 @@ final class GenerationCompletionRealModelE2ETests: XCTestCase {
     ) async throws -> Outcome {
         let offset = traceSize()
         let body = try JSONSerialization.data(withJSONObject: [
-            "model": "t1-completion-e2e",
+            // `local` is the client contract for "whatever this host has loaded".
+            "model": "local",
             "input": query,
             "session_id": session,
             "stream": false,

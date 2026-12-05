@@ -131,10 +131,13 @@ final class StaleAdmissionCacheEvictionTests: XCTestCase {
         XCTAssertNil(artifact(pool), "genuine failure on the live artifact must still evict")
     }
 
-    /// Documents the hazard the fix closes, as a direct contrast at the pool
-    /// boundary: artifact-matched remove is a no-op on a stale handle, while
-    /// content-only remove would drop the replaced entry.
-    func testArtifactMatchedRemoveSparesReplacementWhileContentOnlyWouldNot() throws {
+    /// A stale handle never drops the entry that replaced it — not even through
+    /// the content-only door. `PrefixPoolEntry` carries a per-export
+    /// `registrationID`, and `remove(_:)` requires it, so a handle from the old
+    /// export stops matching the moment the same content is re-exported. The
+    /// earlier contrast (content-only remove scored a hit here) no longer holds;
+    /// keeping the assertion records that the stale handle is harmless either way.
+    func testStaleHandleNeverEvictsTheReplacement() throws {
         let (pool, _) = makePoolAndStore()
         let a = DiskPrefixArtifact(
             snapshotURL: URL(fileURLWithPath: "/slice4-absent/a.safetensors"),
@@ -150,8 +153,9 @@ final class StaleAdmissionCacheEvictionTests: XCTestCase {
         XCTAssertFalse(pool.remove(staleA.entry, artifact: a),
                        "artifact-matched remove must not match the replaced entry B")
         XCTAssertEqual(artifact(pool), b)
-        XCTAssertTrue(pool.remove(staleA.entry),
-                      "content equality alone matches (and would evict) the replaced entry")
-        XCTAssertNil(artifact(pool), "records why content-only cleanup is unsafe")
+        XCTAssertFalse(pool.remove(staleA.entry),
+                       "a stale handle must not evict the replacement: same content, "
+                           + "different registrationID")
+        XCTAssertEqual(artifact(pool), b, "B survives both removal attempts")
     }
 }

@@ -386,8 +386,13 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             ])
         let unknownModelText = String(
             decoding: unknownModelResponse ?? Data(), as: UTF8.self)
+        // #438 replaced the generic 400 with an explicit admission refusal:
+        // 404 + "Unknown model …" (a name nobody lists is never served on the
+        // local engine — issue E72A5898). Assert the refusal itself, not a code
+        // that happened to be 400 when the handler did the refusing.
         XCTAssertTrue(
-            unknownModelText.contains("400"),
+            unknownModelText.contains("404")
+                && unknownModelText.contains("Unknown model"),
             "an unknown explicit model is refused at admission: \(unknownModelText)")
         XCTAssertFalse(
             unknownModelText.contains("\"choices\""),
@@ -834,7 +839,10 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
         let digest = try XCTUnwrap(declaredJSON["canonical_digest"] as? String)
         XCTAssertFalse(digest.isEmpty)
         XCTAssertEqual(
-            try rawText(dbURL, "SELECT COUNT(*) FROM settlement_reuse_contracts;"),
+            try rawText(
+                dbURL,
+                "SELECT COUNT(*) FROM settlement_reuse_contracts"
+                    + " WHERE settlement_id='\(settlementID)';"),
             "1")
 
         // The same terms through the MCP tool are idempotent: same basis, and
@@ -844,7 +852,10 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             arguments: terms)
         XCTAssertEqual(viaTool["canonical_digest"] as? String, digest)
         XCTAssertEqual(
-            try rawText(dbURL, "SELECT COUNT(*) FROM settlement_reuse_contracts;"),
+            try rawText(
+                dbURL,
+                "SELECT COUNT(*) FROM settlement_reuse_contracts"
+                    + " WHERE settlement_id='\(settlementID)';"),
             "1")
 
         // Changed terms are refused, and the refusal leaves the committed row.
