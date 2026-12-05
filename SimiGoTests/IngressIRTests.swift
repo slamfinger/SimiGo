@@ -426,6 +426,30 @@ final class IngressIRTests: XCTestCase {
             try ResponsesIngressAdapter().adapt(input: .array([item, item])))
     }
 
+    /// An output item with no `output` key keeps its slot as empty output. Codex
+    /// sends these in real traffic; failing the whole turn would drop a tool leg
+    /// the client already ran.
+    func testResponsesAdapterReadsMissingToolOutputAsEmpty() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([
+                .object([
+                    "type": .string("function_call"),
+                    "call_id": .string("call_a"),
+                    "name": .string("read_file"),
+                    "arguments": .string("{}"),
+                ]),
+                .object([
+                    "type": .string("function_call_output"),
+                    "call_id": .string("call_a"),
+                ]),
+            ]))
+
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[1].role, .tool)
+        XCTAssertEqual(conversation.messages[1].content, [.text("")])
+        XCTAssertEqual(conversation.messages[1].toolCallID, "call_a")
+    }
+
     /// The rendered wire form is the chat-form array the parser used to build by
     /// hand: string content, empty content for tool-call turns, tool id preserved.
     func testResponsesRenderMatchesWireShape() throws {
