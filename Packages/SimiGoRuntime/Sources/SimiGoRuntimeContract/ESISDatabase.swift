@@ -234,7 +234,6 @@ public final class ESISDatabase {
             defer { lock.unlock() }
             verifiedAt[path] = now
         }
-
     }
 
     private static let openIntegrityMemo = OpenIntegrityMemo()

@@ -379,8 +379,7 @@ public enum GroupExecutionTraceProbe {
         // Generation may stop at EOS before maxTokens, so the pass count is a
         // measured quantity, not an assumption; stability requires the two
         // instrumented streams to agree exactly.
-        let stabilityPass =
-            tracesStable(instrumentedWarmTrace, trace)
+        let stabilityPass = tracesStable(instrumentedWarmTrace, trace)
             && instrumentedWarmText == instrumentedText
             && eventsPerPass == installed.count
             && observedPassCount >= 1

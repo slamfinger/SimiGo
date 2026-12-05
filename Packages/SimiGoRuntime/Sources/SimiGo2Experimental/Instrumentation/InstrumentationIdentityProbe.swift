@@ -461,8 +461,7 @@ public struct InstrumentationIdentityProbe {
                 )
             }
 
-            let identityPass =
-                outputComparison.exactlyEqual
+            let identityPass = outputComparison.exactlyEqual
                 && captured.count == instrumentedModules.count
                 && !observedValues.isEmpty
             let captureMilliseconds = milliseconds(start: captureStart)

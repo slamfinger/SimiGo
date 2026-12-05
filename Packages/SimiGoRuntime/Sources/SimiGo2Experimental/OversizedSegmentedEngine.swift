@@ -277,8 +277,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         })
 
         let configObject = try JSONSerialization.jsonObject(with: configData) as? [String: Any]
-        let totalLayers =
-            (configObject?["num_hidden_layers"] as? Int)
+        let totalLayers = (configObject?["num_hidden_layers"] as? Int)
             ?? ((configObject?["text_config"] as? [String: Any])?["num_hidden_layers"] as? Int)
             ?? 48
         self.totalLayers = totalLayers

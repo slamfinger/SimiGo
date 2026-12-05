@@ -8,6 +8,11 @@ Protocol: G1.9-O6.EXECSTATE.V1 (`simigo2ctl o6-execstate`)
 Model: Qwen3-Coder-Next-4bit (41.76 GiB, 48 layers, seg8 = 6×8-layer
 segments) on 32.0 GiB physical.
 
+> Product status (2026-12-06): the segmented core and the representation-consuming
+> executor below are experiment-only and now live in the research repo. The product
+> keeps `OversizedSegmentedStateBackend` plus `OversizedSegmentedEngine`, which owns
+> the segment machinery.
+
 ## Design (layering — who owns what)
 
 ```text
