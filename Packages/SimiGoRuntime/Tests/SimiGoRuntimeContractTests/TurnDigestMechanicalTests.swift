@@ -59,6 +59,41 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(out.digest.contains("只有问题的轮次"))
     }
 
+    func testPointersRankIdentifierOverPathAndKeepSourceOrderWithinKind() {
+        let a = "见 /Users/a/doc/plan.md，裁定 c7687e1d 与 8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA。"
+        let pointers = TurnDigestText.evidencePointers(in: a)
+        XCTAssertEqual(pointers.first, "8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA")
+        XCTAssertTrue(pointers.contains("c7687e1d"))
+        XCTAssertTrue(pointers.contains("/Users/a/doc/plan.md"))
+        XCTAssertEqual(Array(pointers.prefix(2)).count, 2)
+        XCTAssertEqual(pointers[0], "8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA",
+                       "UUID 先于 sha/路径，与正文出现顺序无关")
+    }
+
+    func testPointersDoNotSplitUUIDIntoShaFragments() {
+        let a = "只给一个 id：8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA。"
+        XCTAssertEqual(
+            TurnDigestText.evidencePointers(in: a),
+            ["8C3A8BD9-51CA-47AB-99C7-6E9E8FD1CAEA"])
+    }
+
+    func testPointersBoundedToFour() {
+        let a = "a1b2c3d a2b3c4d a3b4c5d a4b5c6d a5b6c7d"
+        let pointers = TurnDigestText.evidencePointers(in: a)
+        XCTAssertEqual(pointers.count, 4)
+        XCTAssertEqual(pointers, ["a1b2c3d", "a2b3c4d", "a3b4c5d", "a4b5c6d"])
+    }
+
+    func testDigestCarriesPointersAndNoBraceWhenAbsent() {
+        let with = TurnDigestText.mechanical(
+            question: "合并了吗", answer: "已合并 63fed90，见 /Users/a/Settings.swift。")
+        XCTAssertTrue(with.digest.contains("{63fed90 /Users/a/Settings.swift}"),
+                      with.digest)
+        let without = TurnDigestText.mechanical(
+            question: "结论如何", answer: "成立，先上。")
+        XCTAssertFalse(without.digest.contains("{"))
+    }
+
     /// 元素摘要：短元素恒等（不做无收益改写），长元素有界，同输入恒同输出。
     /// 这三条是「元素键账本」按构造成立的前提：账 = 元素数，前缀字节稳定。
     func testElementDigestIdentityForShortText() {

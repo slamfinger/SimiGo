@@ -829,6 +829,74 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return model.isEmpty ? nil : model
     }
 
+    /// A prefix rebuilt from settled turns, for the request where the client
+    /// compacted its own array (elements it showed last request vanished between
+    /// two requests).
+    ///
+    /// Only immutable, already-settled rows enter: the stored turn digests, one
+    /// line each, newest kept when the budget is tight. A line is "question +
+    /// conclusion + up to four pointers"; the pointers are what let a later
+    /// reader resolve a claim instead of trusting the prose. The block is built
+    /// from storage and never rewrites a row.
+    public struct ForkRebuild: Equatable, Sendable {
+        public let block: String
+        public let turns: Int
+        public let firstTurn: Int
+        public let lastTurn: Int
+
+        public init(block: String, turns: Int, firstTurn: Int, lastTurn: Int) {
+            self.block = block
+            self.turns = turns
+            self.firstTurn = firstTurn
+            self.lastTurn = lastTurn
+        }
+    }
+
+    public func forkRebuildBlock(
+        sessionID: String, maxTurns: Int = 60, maxChars: Int = 6000
+    ) throws -> ForkRebuild? {
+        guard maxTurns > 0, maxChars > 0 else { return nil }
+        let stmt = try prepare("""
+        SELECT turn_index, digest FROM turn_digests
+         WHERE session_id=? ORDER BY turn_index DESC LIMIT ?;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        try bind(stmt, 2, Int64(maxTurns))
+        var rows: [(turn: Int, digest: String)] = []
+        while try stepRowOrDone(stmt) {
+            let turn = Int(sqlite3_column_int64(stmt, 0))
+            let digest = (sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !digest.isEmpty { rows.append((turn, digest)) }
+        }
+        rows.sort { $0.turn < $1.turn }
+        return Self.renderForkRebuild(rows, maxChars: maxChars)
+    }
+
+    /// Pure renderer: header + one line per turn, oldest first, trimmed from the
+    /// oldest end so the newest turns always survive the budget.
+    static func renderForkRebuild(
+        _ rows: [(turn: Int, digest: String)], maxChars: Int
+    ) -> ForkRebuild? {
+        guard let first = rows.first, let last = rows.last else { return nil }
+        let header =
+            "[IS rebuild · settled t\(first.turn)–t\(last.turn) · \(rows.count) turns]"
+        var kept: [String] = []
+        var used = header.count
+        for row in rows.reversed() {
+            let line = "t\(row.turn) \(row.digest)"
+            guard used + line.count + 1 <= maxChars || kept.isEmpty else { break }
+            kept.append(line)
+            used += line.count + 1
+        }
+        guard !kept.isEmpty else { return nil }
+        let block = ([header] + kept.reversed()).joined(separator: "\n")
+        return ForkRebuild(
+            block: block, turns: kept.count,
+            firstTurn: first.turn, lastTurn: last.turn)
+    }
+
     /// Folded reuse turns (identical Q+A source) are one round seen twice; the
     /// coverage gate still requires a digest ROW per constituent ledger turn.
     /// A reuse turn has no generation leg to warm-digest, so its row is copied

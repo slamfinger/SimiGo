@@ -1650,9 +1650,36 @@ extension HTTPServer {
         // Mismatch = another conversation, table void; match reclaims by presence.
         // No window ID: the window is ours, the first question is the client's.
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
+        let liveKeys = Self.elementKeys(in: original)
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
-            liveKeys: Self.elementKeys(in: original))
+            liveKeys: liveKeys)
+        // The client compacted its own array: elements it showed last request are
+        // gone, and its own prose summary is the only thing that carried them.
+        // IS still holds the settled turns, so rebuild that history here and hang
+        // it on the current question. Only the question's own message changes, so
+        // the trunk before it stays byte-identical and costs no cold prefill. The
+        // client's summary is kept, not replaced: it carries running state
+        // (paths, worktrees) that no per-turn digest owns.
+        if Self.forkRebuildEnabled, needIndex < messages.count {
+            let vanished = (observation.previousKeys ?? []).subtracting(liveKeys).count
+            if vanished > 0, !observation.firstUserChanged,
+                let rebuild = try? db.forkRebuildBlock(sessionID: sessionID)
+            {
+                var out = messages
+                if var object = out[needIndex].object, let content = object["content"] {
+                    object["content"] = .string(
+                        content.messageText + "\n\n" + rebuild.block)
+                    out[needIndex] = .object(object)
+                }
+                RuntimeTraceLogger.shared.trace(
+                    "[REBUILD] session=\(RuntimeTraceLogger.short(sessionID))"
+                        + " vanished=\(vanished) turns=\(rebuild.turns)"
+                        + " t\(rebuild.firstTurn)–t\(rebuild.lastTurn)"
+                        + " chars=\(rebuild.block.count) action=attach")
+                return out
+            }
+        }
         // Each assistant/tool element carries one mechanical summary, one ledger row.
         // It depends only on this request's array, not on whether history can fold, so
         // it runs before the anchorable-history check. A single-question session
@@ -2655,6 +2682,15 @@ extension HTTPServer {
     /// pending the key-anchored-brief quality gate.
     static var digestPrefixSubstitutionEnabled: Bool {
         ProcessInfo.processInfo.environment["SIMIGO_DIGEST_PREFIX_SUBSTITUTION"] != "0"
+    }
+
+    /// Rebuild the vanished history from IS at the fork the client creates when
+    /// it compacts its own array. On by default; `SIMIGO_FORK_REBUILD=0` turns it
+    /// off for an A/B on one session. The attach touches only the current
+    /// question, so the statement is: the trunk never moves, the rebuilt lines
+    /// ride the increment.
+    static var forkRebuildEnabled: Bool {
+        ProcessInfo.processInfo.environment["SIMIGO_FORK_REBUILD"] != "0"
     }
 
     /// The gate lives in the loop so every entry point shares one fail-closed
