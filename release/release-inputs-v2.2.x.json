@@ -1265,6 +1265,10 @@
       "output": "SimiGo/Protocol/HTTPServerResponses.swift"
     },
     {
+      "path": "SimiGo/Protocol/HTTPServerWireRelay.swift",
+      "output": "SimiGo/Protocol/HTTPServerWireRelay.swift"
+    },
+    {
       "path": "SimiGo/Protocol/InformationTurnProducer.swift",
       "output": "SimiGo/Protocol/InformationTurnProducer.swift"
     },
@@ -1363,6 +1367,10 @@
     {
       "path": "SimiGoTests/ChatAnswerReuseHTTPTests.swift",
       "output": "SimiGoTests/ChatAnswerReuseHTTPTests.swift"
+    },
+    {
+      "path": "SimiGoTests/ChatPassthroughTests.swift",
+      "output": "SimiGoTests/ChatPassthroughTests.swift"
     },
     {
       "path": "SimiGoTests/CheckpointReconciliationEquivalenceTests.swift",
