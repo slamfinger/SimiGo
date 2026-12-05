@@ -3603,6 +3603,20 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     + " candidates=\(candidates.count) eligible=\(eligible)"
                     + " reasons=\(reasons)"
             )
+            // A reason code says only WHICH candidate lost, never at which message
+            // or in what way — and "notPrefix" is exactly the verdict that needs a
+            // content-level diff (representation drift vs a genuinely different
+            // transcript). Diagnostics only; nothing below changes a decision.
+            if let divergence = table.lazy.compactMap({ item -> (Int, Chat.Message, Chat.Message)? in
+                guard let index = Self.firstPrefixMismatch(item.history, of: incoming),
+                      index < item.history.count, index < incoming.count
+                else { return nil }
+                return (index, item.history[index], incoming[index])
+            }).first {
+                traceLogger.trace(
+                    Self.prefixDiffLine(
+                        index: divergence.0, stored: divergence.1, incoming: divergence.2))
+            }
             return nil
         }
         let claimed: ManagedSession? = state.withLock { state in
