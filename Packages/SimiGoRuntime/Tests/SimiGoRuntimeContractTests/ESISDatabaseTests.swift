@@ -1700,6 +1700,30 @@ extension ESISDatabaseTests {
         try rawExec(url, "UPDATE execution_states SET prefix_json='[\"complete-prefix\"]', checkpoint_ids_json='' WHERE state_id='empty-json-state';")
         XCTAssertThrowsError(try db.readGraph(), "empty checkpoint_ids_json must be corruption")
     }
+
+    /// A prefix-less upsert of an existing state must not reset the stored
+    /// prefix to `[]`: the prefix is authoritative state that this API cannot
+    /// supply. It applies the fields it was given and leaves the prefix alone.
+    func testUpsertWithoutPrefixKeepsTheStoredPrefix() throws {
+        let (url, db) = try open("prefix-kept")
+        defer { db.close(); cleanup(url) }
+        try db.recordExecutionState(
+            id: "resumed-state", parentID: nil, modelIdentity: "test-model",
+            position: 1, continuationID: "C-1", anchor: "a1",
+            lifecycle: "active", createdAt: Date())
+        try rawExec(url, #"UPDATE execution_states SET prefix_json='["p"]' WHERE state_id='resumed-state';"#)
+        try db.recordExecutionState(
+            id: "resumed-state", parentID: nil, modelIdentity: "test-model",
+            position: 2, continuationID: "C-2", anchor: "a2",
+            lifecycle: "active", createdAt: Date())
+        XCTAssertEqual(
+            try rawText(url, "SELECT position FROM execution_states WHERE state_id='resumed-state';"),
+            "2", "the upsert still applies the fields it was given")
+        XCTAssertEqual(
+            try rawText(url, "SELECT prefix_json FROM execution_states WHERE state_id='resumed-state';"),
+            #"["p"]"#)
+    }
+
     func testInformationDemandCacheIdentityIncludesResultLimit() throws {
         let databaseURL = tempURL("demand-limit")
         let rootURL = FileManager.default.temporaryDirectory

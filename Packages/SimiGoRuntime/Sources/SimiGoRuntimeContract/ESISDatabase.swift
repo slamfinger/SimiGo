@@ -4252,7 +4252,9 @@ try apply(stmt)
     /// the conflict update leaves any existing value (including NULL) untouched.
     /// `checkpoint_ids_json` follows the same rule, but always serializes: a
     /// state this writer creates owns an explicit empty list, never SQL NULL, and
-    /// an existing list is left to the graph writer that owns it.
+    /// an existing list is left to the graph writer that owns it. `prefix_json`
+    /// always serializes too, and an upsert that passes no prefix keeps the
+    /// stored one.
     private func insertExecutionStateRow(id: String, parentID: String?, modelIdentity: String,
                                          tokenizerIdentity: String? = nil,
                                          graphManaged: Bool = true,
@@ -4282,7 +4284,7 @@ try apply(stmt)
             continuation_id=excluded.continuation_id, anchor=excluded.anchor, lifecycle=excluded.lifecycle,
             created_at=excluded.created_at,
             next_input=COALESCE(excluded.next_input, next_input),
-            prefix_json=COALESCE(excluded.prefix_json, prefix_json),
+            prefix_json=COALESCE(?, prefix_json),
             idempotency_key=COALESCE(excluded.idempotency_key, idempotency_key),
             graph_managed=excluded.graph_managed,
             continuity_id=COALESCE(continuity_id, excluded.continuity_id),
@@ -4310,6 +4312,8 @@ try apply(stmt)
             try bind(stmt, 15, continuityID)
             try bind(stmt, 16, clientIdentityID ?? Self.ownerNamespace)
             try bind(stmt, 17, effectiveBranchID)
+            // Conflict update only; NULL keeps the stored prefix.
+            try bind(stmt, 18, prefixJSON)
         }
         guard changed == 1 else {
             let existingNamespace = try executionStateClientIdentityID(id) ?? "unknown"
