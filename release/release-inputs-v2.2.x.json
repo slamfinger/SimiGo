@@ -1605,6 +1605,10 @@
       "output": "SimiGoTests/MessagesConversionEquivalenceTests.swift"
     },
     {
+      "path": "SimiGoTests/ModelContextWindowTests.swift",
+      "output": "SimiGoTests/ModelContextWindowTests.swift"
+    },
+    {
       "path": "SimiGoTests/ModelHubCatalogRootsTests.swift",
       "output": "SimiGoTests/ModelHubCatalogRootsTests.swift"
     },

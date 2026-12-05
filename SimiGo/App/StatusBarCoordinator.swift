@@ -89,11 +89,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             StatusBarCoordinator.shared.showWizardIfMissingMarker()
         }
         StatusBarCoordinator.shared.startInformationSpaceHostIfIdle()
-        // Autonomous, idempotent bootstrap off the main thread: the graph/
-        // schema layer first, then the FULL generation environment (managed
-        // tree, llama.cpp, hf, blank-database guarantee, LOCALB state).
-        // Every step is idempotent, an installed binary short-circuits, and
-        // an existing database is never reset.
+        // Autonomous, idempotent bootstrap: the graph/schema layer first, then
+        // the FULL generation environment (managed tree, llama.cpp, hf,
+        // blank-database guarantee, LOCALB state). Every step is idempotent, an
+        // installed binary short-circuits, and an existing database is never
+        // reset.
+        //
+        // This is NOT off the main actor: `EnvManager` is `@MainActor`, so the
+        // environment bootstrap runs there even from `Task.detached`; only the
+        // synchronous runner is off-main. Moving the bootstrap itself is
+        // separate work — it mutates main-actor state between awaits.
         Task.detached(priority: .utility) {
             _ = BootstrapRunner.launchIfNeeded(launchedAt: processLaunchStartedAt)
             _ = await EnvManager.shared.bootstrapGenerationEnvironment(workRoot: nil)
