@@ -41,4 +41,23 @@ final class ForkRebuildTests: XCTestCase {
         XCTAssertEqual(report?.turns, 1)
         XCTAssertTrue(report!.block.contains("t1 "))
     }
+
+    // 客户端压缩的往返会被结算成 ledger 轮（压缩调用本身、以及把摘要当提问的续跑轮）。
+    // 实测会话 01a24438：36 轮里 13 轮、66% 的 digest 字节是这类产物。重建只渲染
+    // 真实用户轮，否则 6,000 字预算会被压缩噪音吃光。
+    func testCompactionArtifactsAreNotRendered() {
+        let rows: [(turn: Int, digest: String)] = [
+            (1, "问题：问一。回答要点：答一。"),
+            (2, "问题：You are performing a CONTEXT CHECKPOINT COMPACTION。回答要点：# 交接。"),
+            (3, "问题：Another language model started to solve this problem。回答要点：续。"),
+            (4, "问题：问二。回答要点：答二。"),
+        ]
+        let report = ESISDatabase.renderForkRebuild(rows, maxChars: 6000)!
+        XCTAssertFalse(report.block.contains("CONTEXT CHECKPOINT"))
+        XCTAssertFalse(report.block.contains("Another language model"))
+        XCTAssertTrue(report.block.contains("问一") && report.block.contains("问二"))
+        XCTAssertEqual(report.turns, 2)
+        XCTAssertEqual(report.firstTurn, 1)
+        XCTAssertEqual(report.lastTurn, 4)
+    }
 }

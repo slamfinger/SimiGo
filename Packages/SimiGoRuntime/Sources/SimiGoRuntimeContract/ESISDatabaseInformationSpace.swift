@@ -879,6 +879,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     static func renderForkRebuild(
         _ rows: [(turn: Int, digest: String)], maxChars: Int
     ) -> ForkRebuild? {
+        // The client's compaction round trip is not a conversation turn: simigo
+        // serves the compactor prompt ("You are performing a CONTEXT CHECKPOINT
+        // COMPACTION") and then the resumed turn whose question is the summary
+        // itself. Both settle into the ledger. Measured on session 01a24438:
+        // 13 of 36 turns and 66% of the digest bytes were this artifact. Rendering
+        // it would fill the rebuild budget with compaction noise.
+        let rows = rows.filter { !isCompactionArtifact($0.digest) }
         guard let first = rows.first, let last = rows.last else { return nil }
         let header =
             "[IS rebuild · settled t\(first.turn)–t\(last.turn) · \(rows.count) turns]"
@@ -895,6 +902,14 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return ForkRebuild(
             block: block, turns: kept.count,
             firstTurn: first.turn, lastTurn: last.turn)
+    }
+
+    /// A digest carved from the client's own compaction machinery, not from a
+    /// user turn. Mechanical digests start with "问题：" followed by the question,
+    /// so the two client prompts are recognised by their opening words.
+    static func isCompactionArtifact(_ digest: String) -> Bool {
+        digest.hasPrefix("问题：You are performing a CONTEXT CHECKPOINT COMPACTION")
+            || digest.hasPrefix("问题：Another language model started to solve this problem")
     }
 
     /// Folded reuse turns (identical Q+A source) are one round seen twice; the

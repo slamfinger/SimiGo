@@ -1662,6 +1662,7 @@ extension HTTPServer {
         // re-renders, byte-identical because it is frozen at the fork that built
         // it. One build per compaction, carried on every request after it.
         var messages = messages
+        var rebuiltElement = false
         if Self.forkRebuildEnabled {
             let vanished = (observation.previousKeys ?? []).subtracting(liveKeys).count
             let forked = vanished > 0 && !observation.firstUserChanged
@@ -1669,6 +1670,7 @@ extension HTTPServer {
                 db: db, sessionID: sessionID, original: original,
                 messages: &messages, needIndex: needIndex, forked: forked)
             {
+                rebuiltElement = true
                 RuntimeTraceLogger.shared.trace(
                     "[REBUILD] session=\(RuntimeTraceLogger.short(sessionID))"
                         + " vanished=\(vanished) index=\(applied.index)"
@@ -1694,6 +1696,9 @@ extension HTTPServer {
         // No replaceable element here: leg registration, reclamation and probes are
         // done by the call above (including replaced); only history rendering decides.
         guard trunkEnd < needIndex else {
+            // The rebuild is the one sanctioned change to the client's shape; a
+            // history path with nothing to anchor must not discard it.
+            if rebuiltElement { return messages }
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
                 needIndex: needIndex, reason: "no_anchorable_client_history")
@@ -1703,8 +1708,8 @@ extension HTTPServer {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                     + "gate=0 reason=\(reason) ledger=\(ledger.highest) "
-                    + "action=keep_original")
-            return nil
+                    + (rebuiltElement ? "action=keep_rebuild" : "action=keep_original"))
+            return rebuiltElement ? messages : nil
         }
         guard ledger.highest > 0 else { return gateFail("empty_ledger") }
         guard ledger.missing.isEmpty else { return gateFail("ledger_gap") }
@@ -2692,25 +2697,31 @@ extension HTTPServer {
 
     /// Replace the client's own compaction prose with the rebuilt history.
     ///
-    /// The client's summary is the only long user message in the array that is
-    /// not a settled question: every question it kept is on the ledger by hash.
-    /// At the fork that message is rebuilt from IS and frozen; on every later
-    /// request the same occurrence (scope, index, text sha) replays those exact
-    /// bytes, so the prefix the engine committed never moves. A real long
-    /// question is never replaced — its hash is on the ledger.
+    /// The client's compaction summary is recognised by its own fixed preamble
+    /// ("Another language model started to solve this problem…"), not by a
+    /// ledger lookup. The ledger is the wrong oracle: the summary is recorded as
+    /// a turn (its sha is the answer of the compaction call and, on the resumed
+    /// turn, the question), so "not settled" would skip it while a 1,000-character
+    /// AGENTS.md instruction block — never a question — would be the first
+    /// candidate and get overwritten instead (measured on session 01a24438,
+    /// 2026-12-06 23:10 CST).
+    ///
+    /// Position: the client appends the summary AFTER the in-flight question, so
+    /// at the fork it IS the last user message (index == needIndex). Later turns
+    /// append behind it and the same occurrence (scope, index, text sha) replays
+    /// the frozen bytes, so the prefix the engine committed never moves.
     private static func rebuildCompactedSummary(
         db: ESISDatabase, sessionID: String, original: [JSONValue],
         messages: inout [JSONValue], needIndex: Int, forked: Bool
     ) -> (index: Int, chars: Int, replay: Bool)? {
-        guard needIndex > 0 else { return nil }
+        guard needIndex >= 0, original.indices.contains(needIndex) else { return nil }
         let scope = "is-rebuild:" + sessionID
-        var settled: Set<String>?
-        for index in stride(from: needIndex - 1, through: 0, by: -1) {
+        for index in stride(from: needIndex, through: 0, by: -1) {
             guard original.indices.contains(index),
                 original[index].object?["role"]?.string == "user"
             else { continue }
             let raw = original[index].object?["content"]?.questionText ?? ""
-            guard raw.count >= 500 else { continue }
+            guard raw.count >= 500, Self.isClientCompactionSummary(raw) else { continue }
             let sha = TurnDigestText.sourceSHA256(raw)
             if let hit = try? db.loadRenderSnapshot(
                 scope: scope, index: index, userTextSHA256: sha)
@@ -2720,19 +2731,7 @@ extension HTTPServer {
                 }
                 return nil
             }
-            guard forked else { continue }
-            if settled == nil, let hashes = try? db.turnSourceHashes(sessionID: sessionID) {
-                settled = Set(hashes.map { $0.value.question })
-            }
-            // A settled question must never be replaced, and the ledger may have
-            // hashed either the envelope-stripped or the raw form: test every
-            // reading before calling this message "not a question".
-            let readings = [
-                raw, raw.trimmingCharacters(in: .whitespacesAndNewlines),
-                original[index].object?["content"]?.messageText ?? "",
-            ].map(TurnDigestText.sourceSHA256)
-            guard let settledHashes = settled,
-                readings.allSatisfy({ !settledHashes.contains($0) }),
+            guard forked,
                 let rebuild = try? db.forkRebuildBlock(sessionID: sessionID)
             else { continue }
             _ = try? db.saveRenderSnapshot(
@@ -2744,6 +2743,13 @@ extension HTTPServer {
             return nil
         }
         return nil
+    }
+
+    /// The client's own compaction preamble. Stable across all nine compactions
+    /// observed on 2026-12-05 (04:55–15:10 UTC): a user message that opens with
+    /// this sentence is the carrier the fork must replace, never a real question.
+    static func isClientCompactionSummary(_ text: String) -> Bool {
+        text.hasPrefix("Another language model started to solve this problem")
     }
 
     private static func replaceContent(
