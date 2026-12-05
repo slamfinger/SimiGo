@@ -373,4 +373,219 @@ final class IngressIRTests: XCTestCase {
         XCTAssertTrue(line.contains("\"ok\":false"), line)
         XCTAssertTrue(line.contains("\"face\":\"responses\""), line)
     }
+
+    // MARK: - Responses wire parity
+
+    /// A freeform tool leg is folded exactly as the wire parser folds it: the call
+    /// becomes a function call whose arguments are `{"input": …}`, and its output
+    /// becomes a tool message.
+    func testResponsesAdapterFoldsFreeformToolLeg() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([
+                .object([
+                    "type": .string("custom_tool_call"),
+                    "call_id": .string("c1"),
+                    "name": .string("apply_patch"),
+                    "input": .string("*** Begin Patch"),
+                ]),
+                .object([
+                    "type": .string("custom_tool_call_output"),
+                    "call_id": .string("c1"),
+                    "output": .string("Done"),
+                ]),
+            ]))
+
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[0].role, .assistant)
+        XCTAssertEqual(conversation.messages[0].toolCalls?.first?.name, "apply_patch")
+        XCTAssertEqual(
+            conversation.messages[0].toolCalls?.first?.argumentsJSON,
+            "{\"input\":\"*** Begin Patch\"}")
+        XCTAssertEqual(conversation.messages[1].role, .tool)
+        XCTAssertEqual(conversation.messages[1].content, [.text("Done")])
+        XCTAssertEqual(conversation.messages[1].toolCallID, "c1")
+    }
+
+    /// The Responses wire has always read a message without `role` as user input.
+    func testResponsesMessageWithoutRoleIsUser() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([.object(["content": .string("hello")])]))
+        XCTAssertEqual(conversation.messages.first?.role, .user)
+        XCTAssertEqual(conversation.messages.first?.content, [.text("hello")])
+    }
+
+    /// A repeated call id is a malformed request on the wire, not a second element.
+    func testResponsesAdapterRejectsDuplicateCall() {
+        let item = JSONValue.object([
+            "type": .string("function_call"),
+            "call_id": .string("call_a"),
+            "name": .string("read_file"),
+            "arguments": .string("{}"),
+        ])
+        XCTAssertThrowsError(
+            try ResponsesIngressAdapter().adapt(input: .array([item, item])))
+    }
+
+    /// An output item with no `output` key keeps its slot as empty output;
+    /// failing the whole turn would drop a tool leg the client already ran.
+    func testResponsesAdapterReadsMissingToolOutputAsEmpty() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([
+                .object([
+                    "type": .string("function_call"),
+                    "call_id": .string("call_a"),
+                    "name": .string("read_file"),
+                    "arguments": .string("{}"),
+                ]),
+                .object([
+                    "type": .string("function_call_output"),
+                    "call_id": .string("call_a"),
+                ]),
+            ]))
+
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[1].role, .tool)
+        XCTAssertEqual(conversation.messages[1].content, [.text("")])
+        XCTAssertEqual(conversation.messages[1].toolCallID, "call_a")
+    }
+
+    /// Structured MCP results arrive as content parts, not a string; the parts'
+    /// text joins into one tool message so the leg stays readable downstream.
+    func testResponsesAdapterReadsContentPartsOutput() throws {
+        let conversation = try ResponsesIngressAdapter().adapt(
+            input: .array([
+                .object([
+                    "type": .string("function_call"),
+                    "call_id": .string("call_a"),
+                    "name": .string("simigo_is_search"),
+                    "arguments": .string("{}"),
+                ]),
+                .object([
+                    "type": .string("function_call_output"),
+                    "call_id": .string("call_a"),
+                    "output": .array([
+                        .object([
+                            "type": .string("input_text"),
+                            "text": .string("Wall time: 0.02 seconds\nOutput:"),
+                        ]),
+                        .object([
+                            "type": .string("input_text"),
+                            "text": .string("{\"items\":[]}"),
+                        ]),
+                    ]),
+                ]),
+            ]))
+
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[1].role, .tool)
+        XCTAssertEqual(
+            conversation.messages[1].content,
+            [.text("Wall time: 0.02 seconds\nOutput:{\"items\":[]}")])
+        XCTAssertEqual(conversation.messages[1].toolCallID, "call_a")
+    }
+
+    /// The rendered wire form is the chat-form array the parser used to build by
+    /// hand: string content, empty content for tool-call turns, tool id preserved.
+    func testResponsesRenderMatchesWireShape() throws {
+        let conversation = try Self.responsesConversation()
+        let rendered = conversation.renderResponsesChatMessages()
+
+        XCTAssertEqual(rendered, [
+            .object(["role": .string("system"), "content": .string("你是仓库助理。")]),
+            .object(["role": .string("user"), "content": .string("读 build 目录")]),
+            .object([
+                "role": .string("assistant"),
+                "content": .string(""),
+                "tool_calls": .array([.object([
+                    "id": .string("call_a"),
+                    "type": .string("function"),
+                    "function": .object([
+                        "name": .string("read_file"),
+                        "arguments": .string("{\"path\":\"build\"}"),
+                    ]),
+                ])]),
+            ]),
+            .object([
+                "role": .string("tool"),
+                "tool_call_id": .string("call_a"),
+                "content": .string("3 files"),
+            ]),
+            .object(["role": .string("user"), "content": .string("总结一下")]),
+        ])
+    }
+
+    // MARK: - Anthropic adapter
+
+    /// One Anthropic turn: the tool result rides inside a user message, but IR
+    /// keeps it as its own tool message so all three wires share one shape.
+    func testAnthropicAdapterFoldsToolUseAndResult() throws {
+        let conversation = try AnthropicMessagesIngressAdapter().adapt(
+            system: .string("你是仓库助理。"),
+            messages: [
+                .object([
+                    "role": .string("user"),
+                    "content": .array([
+                        .object(["type": .string("text"), "text": .string("读 build 目录")]),
+                    ]),
+                ]),
+                .object([
+                    "role": .string("assistant"),
+                    "content": .array([
+                        .object([
+                            "type": .string("tool_use"),
+                            "id": .string("toolu_1"),
+                            "name": .string("read_file"),
+                            "input": .object(["path": .string("build")]),
+                        ]),
+                    ]),
+                ]),
+                .object([
+                    "role": .string("user"),
+                    "content": .array([
+                        .object([
+                            "type": .string("tool_result"),
+                            "tool_use_id": .string("toolu_1"),
+                            "content": .string("3 files"),
+                        ]),
+                    ]),
+                ]),
+                .object([
+                    "role": .string("assistant"),
+                    "content": .string("完成"),
+                ]),
+            ],
+            tools: [.object([
+                "name": .string("read_file"),
+                "description": .string("读一个文件"),
+                "input_schema": .object(["type": .string("object")]),
+            ])])
+
+        XCTAssertEqual(conversation.messages.map(\.role), [
+            .system, .user, .assistant, .tool, .assistant,
+        ])
+        XCTAssertEqual(conversation.messages[2].toolCalls?.first?.callID, "toolu_1")
+        XCTAssertEqual(
+            conversation.messages[2].toolCalls?.first?.argumentsJSON, "{\"path\":\"build\"}")
+        XCTAssertEqual(conversation.messages[3].toolCallID, "toolu_1")
+        XCTAssertEqual(conversation.messages[3].content, [.text("3 files")])
+        XCTAssertEqual(conversation.tools.first?.name, "read_file")
+        XCTAssertEqual(conversation.tools.first?.parametersJSON, "{\"type\":\"object\"}")
+    }
+
+    /// An image-only message has no text surface; it keeps its slot as opaque
+    /// rather than shifting every later element index.
+    func testAnthropicAdapterKeepsImageOnlyMessageAsOpaque() throws {
+        let conversation = try AnthropicMessagesIngressAdapter().adapt(
+            system: nil,
+            messages: [.object([
+                "role": .string("user"),
+                "content": .array([
+                    .object([
+                        "type": .string("image"),
+                        "source": .object(["type": .string("base64")]),
+                    ]),
+                ]),
+            ])])
+        XCTAssertEqual(conversation.messages.map(\.role), [.opaque])
+    }
 }

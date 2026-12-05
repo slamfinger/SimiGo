@@ -1299,6 +1299,12 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
         guard
             let parsed = parseResponsesParams(
                 json,
@@ -1314,6 +1320,35 @@ extension HTTPServer {
                 on: context.connection,
                 context: context
             )
+            return
+        }
+
+        // A same-wire upstream answers the whole body itself; the client's own
+        // request goes up and the provider's own body comes back byte for byte.
+        if let route = passthroughProfileProvider?(
+            parsed.config.requestedModelID ?? modelId) {
+            guard route.profile.wire == .responses else {
+                let endpoint: String =
+                    route.profile.wire == .anthropic
+                    ? "/v1/messages" : "/v1/chat/completions"
+                sendError(
+                    "Model \"\(parsed.config.requestedModelID ?? modelId)\" is "
+                        + "served by an \(route.profile.wire.rawValue) upstream; "
+                        + "use \(endpoint)",
+                    status: 400,
+                    on: context.connection,
+                    context: context)
+                return
+            }
+            await withTurn(
+                json: json, headers: headers, parsed: parsed,
+                endpoint: "responses", context: context
+            ) { sink in
+                await forwardWholeBody(
+                    json: json, route: route,
+                    summarize: ResponsesPassthrough.summarizeResponsesBody,
+                    style: .responses, context: context, sink: sink)
+            }
             return
         }
 
@@ -1936,12 +1971,35 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
+        if let refusal = await resolveRequestedModel(json) {
+            sendError(
+                refusal, status: 404,
+                on: context.connection, context: context)
+            return
+        }
 
         // A same-wire upstream receives the client's own request and returns its own
         // events. SimiGo writes those bytes through untouched and reads only what the
         // ledger needs, so no field can be lost by decoding it into another shape.
-        if let requested = json["model"] as? String,
+        // The resolved id, not the raw field: `cloud:` prefixed names and the
+        // `local` alias reach the route table under their normalized form.
+        if let requested = requestedModelID(from: json),
            let route = passthroughProfileProvider?(requested) {
+            // The body speaks Responses; an Anthropic upstream cannot read it.
+            // Refusing here is the difference between a wrong-body forward and a
+            // 400 that names the right endpoint.
+            guard route.profile.wire == .responses else {
+                let endpoint: String =
+                    route.profile.wire == .anthropic
+                    ? "/v1/messages" : "/v1/chat/completions"
+                sendError(
+                    "Model \"\(requested)\" is served by an "
+                        + "\(route.profile.wire.rawValue) upstream; use \(endpoint)",
+                    status: 400,
+                    on: context.connection,
+                    context: context)
+                return
+            }
             await handleResponsesPassthrough(
                 json,
                 route: route,
@@ -2650,13 +2708,12 @@ extension HTTPServer {
 
     // MARK: - Responses Parameters
 
-    /// Fields SimiGo actually reads or maps. This is NOT an admission list:
+    /// Fields the *local* path reads or maps. This is NOT an admission list:
     /// anything outside it is traced and ignored (see `parseResponsesParams`),
-    /// never refused. SimiGo forwards to a Chat Completions upstream
-    /// (`CloudAPIRuntime.makeRequest`), so a Responses-only field like `text`
-    /// has nowhere to go — dropping it is correct, dropping it silently is not.
-    /// A hard 400 "Unsupported Responses fields: text" kills a real codex turn,
-    /// so the field is traced instead of refused.
+    /// never refused. A cloud profile on the Responses wire never reaches this
+    /// code — its body is relayed verbatim. On the local path a Responses-only
+    /// field like `text` has nowhere to go, so dropping it is correct and
+    /// dropping it silently is not; a hard 400 kills a real codex turn.
     private static let supportedResponsesFields: Set<String> = [
         "model", "input", "instructions", "previous_response_id",
         "tools", "tool_choice", "parallel_tool_calls", "store", "stream",
@@ -2864,9 +2921,9 @@ extension HTTPServer {
         }
 
         // Guardrail, not gate: unknown fields are reported, then ignored—not a 400.
-        // Outbound is Chat Completions; CloudAPIRuntime.makeRequest rebuilds the body,
-        // so Responses-only `text` has no slot to forward and ignoring it is correct;
-        // it must still be logged; otherwise it is silent parameter loss.
+        // This path renders the local chat form, so a Responses-only field like
+        // `text` has no slot to forward and ignoring it is correct; it must still
+        // be logged, otherwise it is silent parameter loss.
         let extraFields = Self.unsupportedResponsesFields(in: json)
         if !extraFields.isEmpty {
             RuntimeTraceLogger.shared.trace(
@@ -2880,194 +2937,33 @@ extension HTTPServer {
         let rawInput =
             json["input"]
 
-        // Responses IR convergence: one form, three surfaces; fail-open accounting.
-        IngressIRTrace.emit("responses", Result {
-            try ResponsesIngressAdapter().adapt(
+        // IR is the parse of record for the Responses surface: the wire form is
+        // produced from it, so there is one reading of a request, not two.
+        let conversation: IRConversation
+        do {
+            conversation = try ResponsesIngressAdapter().adapt(
                 input: rawInput.map { JSONValue.any($0) } ?? .null,
                 instructions: json["instructions"] as? String,
                 tools: (json["tools"] as? [Any]).map { $0.map { JSONValue.any($0) } })
-        })
-
-        var messages: [[String: Any]] = []
-
-        if let instructions =
-            json["instructions"] as? String,
-           !instructions.isEmpty {
-
-            messages.append([
-                "role": "system",
-                "content": instructions
-            ])
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] responses_ir_rejected error=\(error) route=\(selectedModelID)")
+            return nil
         }
-
-        if let inputText =
-            rawInput as? String {
-
-            messages.append([
-                "role": "user",
-                "content": inputText
-            ])
-
-        } else if let inputItems =
-                    rawInput as? [[String: Any]] {
-
-            var seenCallInputs =
-                Set<String>()
-
-            var seenCallOutputs =
-                Set<String>()
-
-            for sourceItem in inputItems {
-                var item = sourceItem
-
-                var type: String?
-                if item.keys.contains("type") {
-                    guard let value = item["type"] as? String else {
-                        return nil
-                    }
-                    type = value
-                } else {
-                    type = nil
-                }
-
-                // `reasoning` items are the provider's own opaque trace; SimiGo
-                // rebuilds the upstream array from messages, so they carry
-                // nothing it can send, and refusing them rejects every turn that
-                // includes one. `custom_tool_call(_output)` is a free-form tool
-                // leg — same shape as function_call, with `input` in place of
-                // `arguments` — and folds into the same message.
-                if type == "reasoning" { continue }
-                if type == "custom_tool_call" {
-                    let raw = item["input"] as? String
-                        ?? (item["input"]).map {
-                            String(data: (try? JSONSerialization.data(
-                                withJSONObject: $0)) ?? Data(), encoding: .utf8) ?? ""
-                        } ?? ""
-                    let isObject = (raw.data(using: .utf8)).flatMap {
-                        (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any]
-                    } != nil
-                    item["arguments"] = isObject
-                        ? raw
-                        : (String(data: (try? JSONSerialization.data(
-                            withJSONObject: ["input": raw])) ?? Data(),
-                            encoding: .utf8) ?? "{}")
-                    item["type"] = "function_call"
-                    type = "function_call"
-                }
-                if type == "custom_tool_call_output" {
-                    item["type"] = "function_call_output"
-                    type = "function_call_output"
-                }
-
-                if type == "function_call_output" {
-                    guard let callId = item["call_id"] as? String,
-                          !callId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          item.keys.contains("output"),
-                          !seenCallOutputs.contains(callId) else {
-                        return nil
-                    }
-
-                    seenCallOutputs.insert(callId)
-                    messages.append([
-                        "role": "tool",
-                        "tool_call_id": callId,
-                        "content": Self.stringifyResponsesOutput(item["output"])
-                    ])
-                    continue
-                }
-
-                if type == "function_call" {
-                    guard let callId = item["call_id"] as? String,
-                          !callId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          let name = item["name"] as? String,
-                          !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                          let arguments = item["arguments"] as? String,
-                          let argumentsData = arguments.data(using: .utf8),
-                          let argumentsObject = (try? JSONSerialization.jsonObject(
-                              with: argumentsData)) as? [String: Any],
-                          !seenCallInputs.contains(callId) else {
-                        return nil
-                    }
-                    // Validate the wire value as a JSON object, while preserving
-                    // the exact argument string for the downstream ToolCall decoder.
-                    _ = argumentsObject
-                    seenCallInputs.insert(callId)
-
-                    messages.append([
-                        "role": "assistant",
-                        "content": "",
-                        "tool_calls": [[
-                            "id": callId,
-                            "type": "function",
-                            "function": [
-                                "name": name,
-                                "arguments": arguments
-                            ]
-                        ]]
-                    ])
-                    continue
-                }
-
-                guard type == nil || type == "message" else {
-                    RuntimeTraceLogger.shared.trace(
-                        "[PROTOCOL] responses_item unsupported=\(type ?? "-")")
-                    return nil
-                }
-
-                let role: String
-                if item.keys.contains("role") {
-                    guard let value = item["role"] as? String else {
-                        return nil
-                    }
-                    role = value
-                } else {
-                    role = "user"
-                }
-
-                guard let contentText = Self.stringifyResponsesContent(
-                    item["content"]
-                ) else {
-                    return nil
-                }
-
-                var message: [String: Any] = [
-                    "role": role,
-                    "content": contentText
-                ]
-
-                if let calls =
-                    item["tool_calls"] as? [[String: Any]],
-                   !calls.isEmpty {
-
-                    message["tool_calls"] = calls
-
-                } else if let calls =
-                            item["calls"] as? [[String: Any]],
-                          !calls.isEmpty {
-
-                    message["tool_calls"] = calls
-                }
-
-                messages.append(message)
-            }
-
-        } else {
+        IngressIRTrace.emit("responses", .success(conversation))
+        let currentInputMessages = conversation.renderResponsesChatMessages()
+        guard !currentInputMessages.isEmpty else {
             return nil
         }
 
-        guard !messages.isEmpty else {
-            return nil
-        }
-
-        let tools: [JSONValue]?
-        if json.keys.contains("tools"), !(json["tools"] is NSNull) {
-            guard let parsedTools = parseResponsesTools(json) else {
-                return nil
-            }
-            tools = parsedTools
-        } else {
-            tools = nil
-        }
+        // One reader: the IR above already read `tools`, keeping codex's
+        // namespace groups, `custom` tools and host tools as opaque specs. A
+        // second reader here used to drop every non-function declaration — most
+        // of what codex sends — so the engine saw a turn with almost no tools.
+        let tools: [JSONValue]? =
+            json.keys.contains("tools") && !(json["tools"] is NSNull)
+            ? conversation.renderChatTools()
+            : nil
 
         guard let toolChoice = ToolChoiceSelection.parse(json["tool_choice"]),
               isToolChoiceSelectionValid(toolChoice, tools: tools) else {
@@ -3076,7 +2972,7 @@ extension HTTPServer {
         var config = extractConfig(from: json)
         config.reasoningEffort = nil
         if let effort = Self.responsesReasoningEffort(in: json) {
-            if !ModelRouteID.isCloud(selectedModelID) {
+            if !isCloudModel(selectedModelID) {
                 config.disableThinking = true
                 Self.traceResponsesReasoning(
                     requested: effort,
@@ -3110,20 +3006,7 @@ extension HTTPServer {
             return nil
         }
 
-        let currentInputMessages =
-            messages.map { message in
-                JSONValue.object(
-                    message.mapValues {
-                        JSONValue.any($0)
-                    }
-                )
-            }
-
-        guard let ingress = IngressNormalization.responses(
-            chatFormMessages: currentInputMessages, tools: tools)
-        else {
-            return nil
-        }
+        let ingress = IngressNormalization(surface: .responses, conversation: conversation)
 
         let split =
             splitResponsesEnvelope(
@@ -3173,7 +3056,7 @@ extension HTTPServer {
             "branch=\(identity.logicalBranchId) " +
             "source=\(identity.source) " +
             "previous=\(identity.parentResponseId ?? "-") " +
-            "input=\(messages.count) " +
+            "input=\(currentInputMessages.count) " +
             "parentHistory=\(parentHistoryCount) " +
             "canonical=\(canonicalMessages.count)"
         )
@@ -3285,110 +3168,6 @@ extension HTTPServer {
         } catch {
             return .refused(.resultContractInvalid(detail: "CONTRACT_UNREADABLE"))
         }
-    }
-
-    func parseResponsesTools(
-        _ json: [String: Any]
-    ) -> [JSONValue]? {
-
-        guard
-            let rawTools =
-                json["tools"] as? [[String: Any]]
-        else {
-            return nil
-        }
-
-        var mapped: [[String: Any]] = []
-        mapped.reserveCapacity(rawTools.count)
-
-        for tool in rawTools {
-            let toolType: String
-            if tool.keys.contains("type") {
-                guard let value = tool["type"] as? String else {
-                    return nil
-                }
-                toolType = value
-            } else {
-                toolType = "function"
-            }
-            // A non-function tool (codex's `namespace:<mcp>` groups, `web_search`)
-            // has no chat-style counterpart. Dropping it narrows what the
-            // upstream model can call; refusing the whole request narrows it to
-            // nothing, so a turn that declares namespace groups is accepted.
-            guard toolType == "function" else {
-                RuntimeTraceLogger.shared.trace(
-                    "[PROTOCOL] responses_tool skipped type=\(toolType) "
-                        + "name=\((tool["name"] as? String) ?? "-")")
-                continue
-            }
-
-            let function: [String: Any]
-            if tool.keys.contains("function") {
-                guard let nested = tool["function"] as? [String: Any] else {
-                    return nil
-                }
-                function = nested
-            } else {
-                function = tool
-            }
-
-            guard
-                let name =
-                    function["name"] as? String,
-                !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else {
-                return nil
-            }
-
-            if function.keys.contains("description") {
-                guard function["description"] is String else {
-                    return nil
-                }
-            }
-            if function.keys.contains("parameters") {
-                guard function["parameters"] is [String: Any] else {
-                    return nil
-                }
-            }
-
-            var functionBody: [String: Any] = [
-                "name": name,
-                "description":
-                    (function["description"] as? String)
-                    ?? "",
-                "parameters":
-                    (function["parameters"]
-                        as? [String: Any])
-                    ?? [:]
-            ]
-
-            if function.keys.contains("strict") {
-                guard let strict = function["strict"] as? Bool else {
-                    return nil
-                }
-                functionBody["strict"] = strict
-            }
-
-            mapped.append([
-                "type": "function",
-                "function": functionBody
-            ])
-        }
-
-        guard
-            let data =
-                try? JSONSerialization.data(
-                    withJSONObject: mapped
-                )
-        else {
-            return nil
-        }
-
-        return try? JSONDecoder()
-            .decode(
-                [JSONValue].self,
-                from: data
-            )
     }
 
     // MARK: - Responses Identity

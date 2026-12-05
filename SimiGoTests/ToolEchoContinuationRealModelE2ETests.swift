@@ -35,6 +35,9 @@ import SimiGoRuntimeContract
 final class ToolEchoContinuationRealModelE2ETests: XCTestCase {
     private let port = 18_483
     private var host: LOCALBAuthorizedE2E.Host!
+    /// The id the runtime actually serves. A request naming anything else is
+    /// refused, so the client here asks for the served id like a real one does.
+    private var servedModelID = ""
 
     /// 110 KB of filler ≈ 27k rendered tokens with the chat template — the
     /// same shape the real-machine fork was measured on.
@@ -136,6 +139,9 @@ final class ToolEchoContinuationRealModelE2ETests: XCTestCase {
                 trustedCheckpoint: host.checkpointProvider
             )
         )
+        // The runtime names itself `modelName(from:)` of the weights it loaded
+        // (NativeMLX.start), and that is the only id it serves.
+        servedModelID = modelName(from: modelPath)
         return runtime
     }
 
@@ -146,7 +152,7 @@ final class ToolEchoContinuationRealModelE2ETests: XCTestCase {
         // Deliberately NO session_id: real clients of this wire do not send
         // one, and the fork was measured on that path.
         let body: [String: Any] = [
-            "model": "tool-echo-e2e",
+            "model": servedModelID,
             "messages": messages,
             "tools": tools,
             "max_tokens": maxTokens,

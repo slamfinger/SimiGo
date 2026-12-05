@@ -83,6 +83,69 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNil(server.parseChatParams(malformed))
     }
 
+    /// A name this host never routed is not answered under the serving model's
+    /// name: the caller probes providers, and a name nobody lists is refused.
+    func testUnknownModelIsProbedWithItsNormalizedName() async {
+        let recorder = ProbeRecorder(answers: ["probe-me": true])
+        let server = makeServer(unknownModelProbe: { await recorder.probe($0) })
+
+        let refusal = await server.resolveRequestedModel(
+            ["model": "  cloud:probe-me ", "messages": []])
+
+        XCTAssertNil(refusal)
+        XCTAssertEqual(recorder.seen, ["probe-me"])
+    }
+
+    func testUnknownModelNoProviderListsIsRefusedUnderItsOwnName() async {
+        ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
+        defer { ModelArbitration.forget() }
+        let server = makeServer(unknownModelProbe: { _ in false })
+
+        let refusal = await server.resolveRequestedModel(
+            ["model": "gpt-unknown", "messages": []])
+
+        let message = try? XCTUnwrap(refusal)
+        XCTAssertTrue(message?.contains("gpt-unknown") == true)
+        XCTAssertFalse(
+            message?.contains("org/serving") == true,
+            "答不上来的名字不能被钉到正在服务的本地模型上")
+    }
+
+    /// No probe wired (a host with no cloud side at all) is the same refusal, not
+    /// a fallback to whatever is serving.
+    func testUnknownModelWithoutProbeIsRefused() async {
+        let server = makeServer()
+        let refusal = await server.resolveRequestedModel(["model": "not-registered"])
+        XCTAssertNotNil(refusal)
+    }
+
+    /// Known ids and the `local` alias never reach the provider list.
+    func testKnownModelAndLocalAliasSkipProbing() async {
+        let recorder = ProbeRecorder(answers: [:])
+        let server = makeServer(
+            additionalModels: { [["id": "reasoning-model", "object": "model"]] },
+            unknownModelProbe: { await recorder.probe($0) })
+
+        let known = await server.resolveRequestedModel(["model": "reasoning-model"])
+        XCTAssertNil(known)
+        let alias = await server.resolveRequestedModel(["model": "local"])
+        XCTAssertNil(alias)
+        XCTAssertEqual(recorder.seen, [])
+    }
+
+    func testMalformedModelFieldIsRefusedBeforeProbing() async {
+        let recorder = ProbeRecorder(answers: [:])
+        let server = makeServer(unknownModelProbe: { await recorder.probe($0) })
+
+        let number = await server.resolveRequestedModel(["model": 42])
+        XCTAssertEqual(number, "model must be a string")
+        let blank = await server.resolveRequestedModel(["model": "   "])
+        XCTAssertEqual(blank, "model must be a non-empty string")
+        let absent = await server.resolveRequestedModel(["messages": []])
+        XCTAssertNil(absent)
+        XCTAssertEqual(recorder.seen, [])
+    }
+
     func testResponsesModelSelectorUsesCloudRouteButRejectsLocalContinuation() {
         let server = makeServer(additionalModels: {
             [["id": "reasoning-model", "object": "model"]]
@@ -822,25 +885,28 @@ final class HTTPChatParamsTests: XCTestCase {
         }
     }
 
-    /// A non-function tool has no chat-style counterpart. Dropping it narrows
-    /// what the upstream model can call; refusing the request narrows it to
-    /// nothing — and a real codex turn declares 10 namespace groups, so the
-    /// strict reading rejected every turn (measured 2026-12-01). It is skipped
-    /// and named in the trace, and the rest of the request still goes through.
-    func testResponsesNonFunctionToolsAreSkippedNotFatal() throws {
+    /// codex declares its MCP tools in namespace groups, plus `custom` and host
+    /// tools. None carries a chat-style function body, so a second reader that
+    /// kept only `type: function` left the engine with almost no tools. They all
+    /// reach the engine as declarations under the names the client gave them.
+    func testResponsesNonFunctionToolsAreForwardedNotDropped() throws {
         let server = makeServer()
-        let tolerated: [[String: Any]] = [
+        let declared: [[String: Any]] = [
             ["type": "web_search"],
             ["type": "namespace", "name": "multi_agent_v1", "description": "agents"],
             ["type": "custom", "name": "apply_patch", "format": ["type": "grammar"]],
         ]
 
-        for tool in tolerated {
+        for tool in declared {
             let parsed = try XCTUnwrap(server.parseResponsesParams([
                 "input": "hello",
                 "tools": [tool],
             ]))
-            XCTAssertEqual(parsed.tools?.count, 0)
+            XCTAssertEqual(parsed.tools?.count, 1)
+            let function = parsed.tools?.first?.object?["function"]?.object
+            XCTAssertEqual(
+                function?["name"]?.string,
+                (tool["name"] as? String) ?? "web_search")
         }
     }
 
@@ -1081,6 +1147,7 @@ final class HTTPChatParamsTests: XCTestCase {
     private func makeServer(
         port: Int = 0,
         additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },
+        unknownModelProbe: (@Sendable (String) async -> Bool)? = nil,
         onGenerate: @escaping @Sendable () -> Void = {}
     ) -> HTTPServer {
         HTTPServer(
@@ -1106,7 +1173,32 @@ final class HTTPChatParamsTests: XCTestCase {
             },
             listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
             checkHealthHandler: { true },
-            additionalModelEntriesProvider: additionalModels
+            additionalModelEntriesProvider: additionalModels,
+            unknownModelProbe: unknownModelProbe
         )
+    }
+}
+
+/// Records the ids a probe was asked about, and answers from a fixed table.
+private final class ProbeRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private let answers: [String: Bool]
+    private var ids: [String] = []
+
+    init(answers: [String: Bool]) {
+        self.answers = answers
+    }
+
+    var seen: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return ids
+    }
+
+    func probe(_ modelID: String) async -> Bool {
+        lock.lock()
+        ids.append(modelID)
+        lock.unlock()
+        return answers[modelID] ?? false
     }
 }

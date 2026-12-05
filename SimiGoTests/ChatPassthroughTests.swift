@@ -1,0 +1,92 @@
+import Foundation
+import XCTest
+
+@testable import SimiGo
+
+/// A chat-wire upstream is relayed, not translated: these tests pin that the
+/// relay reads only the facts the ledger needs and forwards the rest untouched.
+final class ChatPassthroughTests: XCTestCase {
+    private var session: URLSession!
+
+    override func setUp() {
+        super.setUp()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PassthroughStubURLProtocol.self]
+        session = URLSession(configuration: config)
+    }
+
+    override func tearDown() {
+        PassthroughStubURLProtocol.responder = nil
+        session = nil
+        super.tearDown()
+    }
+
+    func testRelayReadsChatEventsAndForwardsBytesVerbatim() async throws {
+        let body = """
+            data:{"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+            data:{"id":"c1","choices":[{"index":0,"delta":{"content":"he"},"finish_reason":null}]}
+
+            data:{"id":"c1","choices":[{"index":0,"delta":{"content":"llo"},"finish_reason":null}]}
+
+            data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\\"cmd\\":"}}]},"finish_reason":null}]}
+
+            data:{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"pwd\\"}"}}]},"finish_reason":null}]}
+
+            data:{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+            data:[DONE]
+
+            """
+        PassthroughStubURLProtocol.responder = { _ in (200, Data(body.utf8)) }
+
+        let forwarded = Locked(Data())
+        let deltas = Locked<[String]>([])
+        var seen: ParsedToolCall?
+        let summary = try await ResponsesPassthrough.relay(
+            request: URLRequest(url: URL(string: "https://example.test/v1/chat/completions")!),
+            session: session,
+            dialect: .chat,
+            forward: { chunk in forwarded.mutate { $0.append(chunk) } },
+            onTextDelta: { delta in deltas.mutate { $0.append(delta) } },
+            onToolCall: { seen = $0 })
+
+        XCTAssertEqual(summary.text, "hello")
+        XCTAssertTrue(summary.finished)
+        XCTAssertEqual(summary.toolCalls.count, 1)
+        XCTAssertEqual(seen?.id, "call_1")
+        XCTAssertEqual(seen?.name, "bash")
+        XCTAssertEqual(seen?.arguments["cmd"], .string("pwd"))
+        XCTAssertEqual(String(decoding: forwarded.value, as: UTF8.self), body)
+        XCTAssertEqual(deltas.value, ["he", "llo"])
+    }
+
+    func testRelayWithoutDoneOrFinishStaysUnfinished() async throws {
+        let body = """
+            data:{"id":"c2","choices":[{"index":0,"delta":{"content":"half"},"finish_reason":null}]}
+
+            """
+        PassthroughStubURLProtocol.responder = { _ in (200, Data(body.utf8)) }
+        let summary = try await ResponsesPassthrough.relay(
+            request: URLRequest(url: URL(string: "https://example.test/v1/chat/completions")!),
+            session: session,
+            dialect: .chat,
+            forward: { _ in })
+        XCTAssertEqual(summary.text, "half")
+        XCTAssertFalse(summary.finished)
+    }
+
+    func testNonStreamingChatBodySummary() {
+        let data = Data("""
+            {"id":"c3","choices":[{"index":0,"finish_reason":"tool_calls",
+              "message":{"role":"assistant","content":"ok",
+                "tool_calls":[{"id":"call_9","type":"function",
+                  "function":{"name":"grep","arguments":"{\\"q\\":\\"x\\"}"}}]}}]}
+            """.utf8)
+        let summary = ResponsesPassthrough.summarizeChatBody(data)
+        XCTAssertEqual(summary.text, "ok")
+        XCTAssertTrue(summary.finished)
+        XCTAssertEqual(summary.toolCalls.first?.name, "grep")
+        XCTAssertEqual(summary.toolCalls.first?.arguments["q"], .string("x"))
+    }
+}

@@ -11,16 +11,10 @@ nonisolated struct ProbedCloudModel: Sendable, Equatable {
     var contextWindow: Int?
 }
 
-/// OpenAI-compatible streaming client used by CloudAPIRuntime. It deliberately
-/// performs one upstream request per SimiGo generation: retries are left to the
-/// Agent because a lost response may still have incurred provider-side work.
+/// The provider's model list, read with the Key SimiGo itself holds. Inference
+/// no longer goes through this type: every declared wire is relayed verbatim by
+/// the HTTP layer, so there is no request to rebuild and no stream to re-encode.
 nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
-    private struct ToolDraft {
-        var id = ""
-        var name = ""
-        var arguments = ""
-    }
-
     enum Failure: LocalizedError, Sendable {
         case nonHTTPResponse
         case upstreamStatus(Int)
@@ -36,141 +30,6 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
                 return "Cloud API reported an error inside the event stream"
             }
         }
-    }
-
-    private let profile: CloudAPIProfile
-    private let apiKey: String
-    private let endpoint: URL
-    private let session: URLSession
-    private let tasks = Mutex<[String: Task<GenerationResult, Error>]>([:])
-
-    var activeRequestCount: Int { tasks.withLock { $0.count } }
-
-    init(profile: CloudAPIProfile, apiKey: String, session: URLSession? = nil) throws {
-        try profile.validate()
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else {
-            throw CloudAPIProfileError.missingRequiredField
-        }
-        self.profile = profile
-        self.apiKey = trimmedKey
-        endpoint = try profile.chatCompletionsURL()
-
-        if let session {
-            self.session = session
-        } else {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.httpCookieStorage = nil
-            configuration.urlCache = nil
-            configuration.httpShouldSetCookies = false
-            configuration.timeoutIntervalForRequest = 3600
-            configuration.timeoutIntervalForResource = 24 * 60 * 60
-            self.session = URLSession(configuration: configuration)
-        }
-    }
-
-    func generate(
-        requestId: String,
-        messages: [JSONValue],
-        tools: [JSONValue]?,
-        config: ModelConfig,
-        onChunk: @escaping @Sendable (String) -> Void,
-        onToolCall: @escaping @Sendable (ParsedToolCall) -> Void,
-        onReasoning: @escaping @Sendable (String) -> Void
-    ) async throws -> GenerationResult {
-        let task = Task<GenerationResult, Error> {
-            try await self.stream(
-                messages: messages,
-                tools: tools,
-                config: config,
-                onChunk: onChunk,
-                onToolCall: onToolCall,
-                onReasoning: onReasoning)
-        }
-        tasks.withLock { $0[requestId] = task }
-        defer { tasks.withLock { $0[requestId] = nil } }
-
-        do {
-            return try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                task.cancel()
-            }
-        } catch let error as URLError where error.code == .cancelled {
-            throw CancellationError()
-        }
-    }
-
-    func cancel(requestId: String) {
-        let task = tasks.withLock { $0.removeValue(forKey: requestId) }
-        task?.cancel()
-    }
-
-    func cancelAll() {
-        let running = tasks.withLock { state -> [Task<GenerationResult, Error>] in
-            let values = Array(state.values)
-            state.removeAll()
-            return values
-        }
-        running.forEach { $0.cancel() }
-    }
-
-    static func makeRequest(
-        profile: CloudAPIProfile,
-        apiKey: String,
-        messages: [JSONValue],
-        tools: [JSONValue]?,
-        config: ModelConfig
-    ) throws -> URLRequest {
-        try profile.validate()
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw CloudAPIProfileError.missingRequiredField }
-
-        var body: [String: Any] = [
-            "model": profile.model,
-            "messages": messages.map { $0.toAny() },
-            "stream": true,
-            "stream_options": ["include_usage": true],
-            "temperature": config.temperature,
-            "top_p": config.topP,
-            "presence_penalty": config.presencePenalty,
-        ]
-        // Forward a token limit only when the client set one: `config.maxTokens`
-        // is a local inference parameter (default 4096), so sending it to a cloud
-        // provider would set that provider's budget and truncate the reply to
-        // incomplete/`max_output_tokens`. Omit the field; the provider defaults.
-        if let requested = config.requestedMaxTokens {
-            body["max_tokens"] = requested
-        }
-        if let effort = config.reasoningEffort {
-            body["reasoning_effort"] = effort
-        }
-        if let tools, !tools.isEmpty {
-            body["tools"] = tools.map { $0.toAny() }
-        }
-        if let choice = config.toolChoice {
-            switch choice.mode {
-            case .auto, .none, .required:
-                body["tool_choice"] = choice.mode.rawValue
-            case .function:
-                if let name = choice.functionName, !name.isEmpty {
-                    body["tool_choice"] = [
-                        "type": "function",
-                        "function": ["name": name],
-                    ]
-                }
-            }
-        }
-
-        var request = URLRequest(url: try profile.chatCompletionsURL())
-        request.httpMethod = "POST"
-        request.timeoutInterval = 3600
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(
-            withJSONObject: body, options: [.sortedKeys])
-        return request
     }
 
     /// Asks the provider which models it has, using the Key SimiGo itself holds.
@@ -276,184 +135,7 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         parseModels(data).map(\.id)
     }
 
-    private func stream(
-        messages: [JSONValue],
-        tools: [JSONValue]?,
-        config: ModelConfig,
-        onChunk: @escaping @Sendable (String) -> Void,
-        onToolCall: @escaping @Sendable (ParsedToolCall) -> Void,
-        onReasoning: @escaping @Sendable (String) -> Void
-    ) async throws -> GenerationResult {
-        let request = try Self.makeRequest(
-            profile: profile, apiKey: apiKey,
-            messages: messages, tools: tools, config: config)
-        // Outbound budget fact: `-` means none sent (provider default). The log
-        // alone shows whether the limit was the client's; SimiGo must not set it.
-        RuntimeTraceLogger.shared.trace(
-            "[CLOUD_REQ] model=\(profile.model)"
-                + " max_tokens=\(config.requestedMaxTokens.map(String.init) ?? "-")"
-                + " effort=\(config.reasoningEffort ?? "-")")
-
-        let startedAt = Date()
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw Failure.nonHTTPResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            if let effort = config.reasoningEffort {
-                HTTPServer.traceResponsesReasoning(
-                    requested: effort,
-                    applied: "reasoning_effort=\(effort)",
-                    disposition: .failed,
-                    route: profile.model)
-            }
-            throw Failure.upstreamStatus(http.statusCode)
-        }
-
-        var lineBuffer = Data()
-        var text = ""
-        var finishReason: String?
-        var usage: (prompt: Int, generation: Int, cached: Int?)?
-        var drafts: [Int: ToolDraft] = [:]
-        var firstTokenAt: Date?
-        var streamFinished = false
-
-        func consumeLine(_ data: Data) throws {
-            let line = String(decoding: data, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard line.hasPrefix("data:") else { return }
-            let payload = line.dropFirst("data:".count)
-                .trimmingCharacters(in: .whitespaces)
-            if payload.isEmpty { return }
-            if payload == "[DONE]" {
-                streamFinished = true
-                return
-            }
-            guard let eventData = payload.data(using: .utf8),
-                  let event = try? JSONSerialization.jsonObject(with: eventData)
-                    as? [String: Any]
-            else { return }
-
-            if event["error"] != nil { throw Failure.providerStreamError }
-
-            if let rawUsage = event["usage"] as? [String: Any],
-               let prompt = (rawUsage["prompt_tokens"] as? NSNumber)?.intValue,
-               let generation = (rawUsage["completion_tokens"] as? NSNumber)?.intValue {
-                let details = rawUsage["prompt_tokens_details"] as? [String: Any]
-                let cached = (details?["cached_tokens"] as? NSNumber)?.intValue
-                usage = (prompt, generation, cached)
-            }
-
-            guard let choice = (event["choices"] as? [[String: Any]])?.first else {
-                return
-            }
-            if let delta = choice["delta"] as? [String: Any] {
-                if let content = delta["content"] as? String, !content.isEmpty {
-                    if firstTokenAt == nil { firstTokenAt = Date() }
-                    text += content
-                    onChunk(content)
-                }
-                if let reasoning = delta["reasoning_content"] as? String,
-                   !reasoning.isEmpty {
-                    onReasoning(reasoning)
-                }
-                if let calls = delta["tool_calls"] as? [[String: Any]] {
-                    for call in calls {
-                        let index = (call["index"] as? NSNumber)?.intValue ?? 0
-                        var draft = drafts[index] ?? ToolDraft()
-                        if let id = call["id"] as? String, !id.isEmpty {
-                            draft.id = id
-                        }
-                        if let function = call["function"] as? [String: Any] {
-                            if let name = function["name"] as? String, !name.isEmpty {
-                                draft.name += name
-                            }
-                            if let arguments = function["arguments"] as? String {
-                                draft.arguments += arguments
-                            }
-                        }
-                        drafts[index] = draft
-                    }
-                }
-            }
-            if let reason = choice["finish_reason"] as? String {
-                finishReason = reason
-            }
-        }
-
-        for try await byte in bytes {
-            if Task.isCancelled { throw CancellationError() }
-            if byte == UInt8(ascii: "\n") {
-                try consumeLine(lineBuffer)
-                lineBuffer.removeAll(keepingCapacity: true)
-                if streamFinished { break }
-            } else if byte != UInt8(ascii: "\r") {
-                lineBuffer.append(byte)
-            }
-        }
-        if !streamFinished, !lineBuffer.isEmpty { try consumeLine(lineBuffer) }
-        if Task.isCancelled { throw CancellationError() }
-
-        for (_, draft) in drafts.sorted(by: { $0.key < $1.key })
-        where !draft.name.isEmpty {
-            onToolCall(ParsedToolCall(
-                id: draft.id.isEmpty ? UUID().uuidString : draft.id,
-                name: draft.name,
-                arguments: Self.arguments(from: draft.arguments)))
-        }
-
-        let finishedAt = Date()
-        let delivered = !text.isEmpty || !drafts.isEmpty
-        let completion: GenerationCompletion
-        switch finishReason {
-        case "stop", "tool_calls":
-            completion = .complete
-        case "length":
-            completion = .capped
-        default:
-            // The provider sent `[DONE]` itself: that is its own declaration that
-            // the turn is over. A missing finish_reason here is its omission, not a
-            // truncated stream — reading it as unconfirmed voids the client's whole
-            // turn and discards every tool leg already spent on it.
-            // No `[DONE]` means truncation, still unconfirmed: silence is not success.
-            if streamFinished, delivered {
-                RuntimeTraceLogger.shared.trace(
-                    "[CLOUD_STREAM] finish_reason=absent done=1"
-                        + " chars=\(text.count) tools=\(drafts.count) → complete")
-                completion = .complete
-            } else {
-                RuntimeTraceLogger.shared.trace(
-                    "[CLOUD_STREAM] finish_reason=absent done=\(streamFinished ? 1 : 0)"
-                        + " chars=\(text.count) tools=\(drafts.count) → unconfirmed")
-                completion = .unconfirmed
-            }
-        }
-
-        let usageReport: GenerationUsageReport? = usage.map { value in
-            let ttft = firstTokenAt.map { $0.timeIntervalSince(startedAt) }
-            let decodeSeconds = max(0.001, finishedAt.timeIntervalSince(
-                firstTokenAt ?? startedAt))
-            return GenerationUsageReport(
-                promptTokens: value.prompt,
-                generationTokens: value.generation,
-                cachedPromptTokens: value.cached,
-                cacheEfficiency: value.cached.map { Double($0) / Double(max(1, value.prompt)) },
-                ttftSeconds: ttft,
-                tokensPerSecond: Double(value.generation) / decodeSeconds)
-        }
-        return GenerationResult(text: text, usage: usageReport, completion: completion)
-    }
-
-    private static func arguments(from raw: String) -> [String: JSONValue] {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let data = trimmed.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return [:] }
-        return object.mapValues { JSONValue.any($0) }
-    }
 }
-
 
 /// A configured Cloud API generation target. The Agent-facing ID is the
 /// provider's model name itself — no `cloud:` prefix. It cannot collide with
@@ -465,8 +147,6 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     let profile: CloudAPIProfile
     let routeModelID: String
     let providerModelID: String
-    private let client: OpenAICompatibleClient
-
     /// An empty `model` uses the one filled in by hand in the profile; every entry
     /// in the probed list becomes its own provider, routed by its original id.
     init(
@@ -474,9 +154,9 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         apiKey: String,
         model: String? = nil,
         displayName: String? = nil,
-        contextWindow: Int? = nil,
-        session: URLSession? = nil
+        contextWindow: Int? = nil
     ) throws {
+        _ = apiKey
         let trimmedModel = (model ?? profile.model)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedModel.isEmpty else {
@@ -494,14 +174,14 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         self.providerModelID = trimmedModel
         self.displayName = displayName
         self.contextWindow = contextWindow
-        self.client = try OpenAICompatibleClient(
-            profile: normalized, apiKey: apiKey, session: session)
     }
 
     private let displayName: String?
     private let contextWindow: Int?
 
-    var activeRequestCount: Int { client.activeRequestCount }
+    /// Nothing is in flight here: generation is relayed by the HTTP layer, so
+    /// this count is reported by that relay, not by a client owned here.
+    var activeRequestCount: Int { 0 }
 
     var modelEntry: [String: Any] {
         var simigo: [String: Any] = [
@@ -525,6 +205,10 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         ]
     }
 
+    /// A cloud model is answered on the wire it declares; a caller that reached
+    /// the generation callback instead (the legacy text-completions endpoint had
+    /// no passthrough) is told which endpoint carries it rather than being
+    /// re-encoded into Chat Completions behind its back.
     func generate(
         requestId: String,
         messages: [JSONValue],
@@ -534,18 +218,14 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         onToolCall: @escaping @Sendable (ParsedToolCall) -> Void,
         onReasoning: @escaping @Sendable (String) -> Void
     ) async throws -> GenerationResult {
-        try await client.generate(
-            requestId: requestId,
-            messages: messages,
-            tools: tools,
-            config: config,
-            onChunk: onChunk,
-            onToolCall: onToolCall,
-            onReasoning: onReasoning)
+        throw ServiceError.backendNotAvailable(
+            "Cloud model \(routeModelID) is served by its declared "
+                + "\(profile.wire.rawValue) wire; use /v1/chat/completions, "
+                + "/v1/responses or /v1/messages")
     }
 
-    func cancel(requestId: String) { client.cancel(requestId: requestId) }
-    func cancelAll() { client.cancelAll() }
+    func cancel(requestId: String) {}
+    func cancelAll() {}
 }
 
 /// One upstream SimiGo can forward to verbatim: the declared wire plus the key to
@@ -573,6 +253,18 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     }
 
     private let state = Mutex(State())
+
+    /// Where to look when a request names a model no route covers. The table
+    /// holds only what each profile listed at startup, so a model the provider
+    /// added since then has no route until it is probed again.
+    var configuredProfiles: @Sendable () -> [CloudAPIProfile] = { [] }
+
+    private let probes = Mutex<[String: Task<Bool, Never>]>([:])
+
+    /// A name nobody listed is remembered briefly: a client retrying a typo must
+    /// not turn every turn into a fresh round of provider probes.
+    private let refused = Mutex<[String: Date]>([:])
+    private let refusalLifetime: TimeInterval = 60
 
     public init() {}
 
@@ -616,16 +308,59 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
         state.withLock { $0.providers[modelID] != nil }
     }
 
-    /// A same-wire upstream: the provider declared a protocol SimiGo can forward
-    /// verbatim instead of decoding to Chat Completions and re-encoding. Nil for
-    /// `chat`, which stays on the translating path.
-    func passthroughRoute(modelID: String) -> PassthroughRoute? {
-        let profile = state.withLock { current -> CloudAPIProfile? in
-            guard let provider = current.providers[modelID],
-                  provider.profile.wire != .chat
-            else { return nil }
-            return provider.profile
+    /// Admits a name no configured list carried at startup. Only a provider's own
+    /// `/models` answer turns it into a route: a name nobody lists stays unknown,
+    /// so a typo is refused rather than answered under another model's name.
+    /// Concurrent requests for the same new name share one probe.
+    func probe(modelID: String) async -> Bool {
+        if contains(modelID: modelID) { return true }
+        let recentlyRefused = refused.withLock { table -> Bool in
+            guard let at = table[modelID] else { return false }
+            if Date().timeIntervalSince(at) < refusalLifetime { return true }
+            table[modelID] = nil
+            return false
         }
+        if recentlyRefused { return false }
+        let task = probes.withLock { table -> Task<Bool, Never> in
+            if let running = table[modelID] { return running }
+            let task = Task { [self] in await probeAndInstall(modelID) }
+            table[modelID] = task
+            return task
+        }
+        let found = await task.value
+        probes.withLock { $0[modelID] = nil }
+        // Remember the miss for a while; after the window the next request probes
+        // again, so a provider that was temporarily unreachable recovers on its own.
+        if !found { refused.withLock { $0[modelID] = Date() } }
+        return found
+    }
+
+    private func probeAndInstall(_ modelID: String) async -> Bool {
+        for profile in configuredProfiles() {
+            guard (try? profile.validate()) != nil,
+                  let apiKey = try? CloudAPIKeychainStore.shared.read(
+                      credentialID: profile.credentialID),
+                  let listed = try? await OpenAICompatibleClient.probeModels(
+                      profile: profile, apiKey: apiKey),
+                  let model = listed.first(where: { $0.id == modelID }),
+                  let provider = try? CloudAPIGenerationProvider(
+                      profile: profile, apiKey: apiKey, model: model.id,
+                      displayName: model.displayName,
+                      contextWindow: model.contextWindow)
+            else { continue }
+            state.withLock { $0.providers[modelID] = provider }
+            RuntimeTraceLogger.shared.trace(
+                "[CLOUD_ROUTE] probed id=\(modelID) provider=\(profile.name)")
+            return true
+        }
+        return false
+    }
+
+    /// A same-wire upstream: the provider declared a protocol SimiGo can forward
+    /// verbatim instead of decoding to Chat Completions and re-encoding. Every
+    /// declared wire qualifies; nil means "not a cloud route".
+    func passthroughRoute(modelID: String) -> PassthroughRoute? {
+        let profile = state.withLock { $0.providers[modelID]?.profile }
         guard let profile else { return nil }
         guard let key = try? CloudAPIKeychainStore.shared.read(
             credentialID: profile.credentialID)
@@ -703,119 +438,4 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
         }
         providers.forEach { $0.cancelAll() }
     }
-}
-
-/// Remote provider runtime. It owns the product HTTPServer just like the local
-/// runtimes, so every caller still passes through SimiGo's identity, IS,
-/// Digest-substitution, settlement, and answer-reuse path before generation.
-final class CloudAPIRuntime: Runtime, @unchecked Sendable {
-    private struct State: @unchecked Sendable {
-        var server: HTTPServer?
-        var client: OpenAICompatibleClient?
-        var running = false
-    }
-
-    private let profile: CloudAPIProfile
-    private let apiKey: String
-    private let state = Mutex(State())
-
-    init(profile: CloudAPIProfile, apiKey: String) {
-        self.profile = profile
-        self.apiKey = apiKey
-    }
-
-    var isRunning: Bool { state.withLock { $0.running } }
-    var isGenerating: Bool { state.withLock { $0.client?.activeRequestCount ?? 0 > 0 } }
-    var isInProcess: Bool { false }
-
-    func start(_ info: ModelInfo, port: Int) async throws {
-        try await start(port: port)
-    }
-
-    func start(port: Int) async throws {
-        let node = await MainActor.run {
-            InferenceNodeConfiguration.shared.snapshot()
-        }
-        let client = try OpenAICompatibleClient(profile: profile, apiKey: apiKey)
-        let server = await MainActor.run {
-            HTTPServer(
-                port: port,
-                modelId: profile.model,
-                bindHost: node.bindHost,
-                bonjourEnabled: node.bonjourEnabled,
-                // Digest compaction defaults ON for the Cloud API backend:
-                // it is rendering-layer prompt compression, independent of KV
-                // cache. Fewer prompt tokens directly mean lower provider cost
-                // and shorter prefill, so "no local KV to inspect" is not a
-                // reason to keep it off.
-                digestCompactionDefaultKeep: 2,
-                generateHandler: { requestId, _, _, _, messages, tools, config,
-                    onChunk, onToolCall, onReasoning in
-                    try await client.generate(
-                        requestId: requestId,
-                        messages: messages,
-                        tools: tools,
-                        config: config,
-                        onChunk: onChunk,
-                        onToolCall: onToolCall,
-                        onReasoning: onReasoning)
-                },
-                forkBranchHandler: { _, _, _, _ in
-                    throw RuntError.generationFailed(
-                        "Cloud API backend does not expose local KV branch snapshots")
-                },
-                deleteBranchHandler: { _, _, _, _ in
-                    throw RuntError.generationFailed(
-                        "Cloud API backend does not expose local KV branch snapshots")
-                },
-                listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
-                checkHealthHandler: { [weak self] in
-                    await self?.checkHealth() ?? false
-                },
-                cancelGenerationHandler: { requestId in
-                    client.cancel(requestId: requestId)
-                },
-                baseConfigProvider: { ModelConfig() },
-                // A provider-managed KV cache is not a representation that
-                // SimiGo can export, inspect, or restore as a local branch.
-                kvRepresentationAvailable: .unsupported
-            )
-        }
-
-        try LOCALBHostRuntime.applyDefault(
-            to: server,
-            bindHost: node.bindHost,
-            hostDirectory: nil,
-            plaintextCompatibilityPort: node.localCompatibilityPort)
-        do {
-            try await server.startAndWaitUntilReady()
-        } catch {
-            client.cancelAll()
-            await MainActor.run { server.stop() }
-            throw error
-        }
-        state.withLock {
-            $0.server = server
-            $0.client = client
-            $0.running = true
-        }
-    }
-
-    func stop() async {
-        let (server, client) = state.withLock { current -> (HTTPServer?, OpenAICompatibleClient?) in
-            let snapshot = (current.server, current.client)
-            current.server = nil
-            current.client = nil
-            current.running = false
-            return snapshot
-        }
-        client?.cancelAll()
-        if let server {
-            await MainActor.run { server.stop() }
-        }
-    }
-
-    /// This is a local runtime-liveness check only. It intentionally does not
-    /// issue provider probes, which could consume quota or create hidden calls.
-    func checkHealth() async -> Bool { isRunning }
 }
