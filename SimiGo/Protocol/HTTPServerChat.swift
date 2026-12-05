@@ -972,6 +972,8 @@ extension HTTPServer {
                     RuntimeTraceLogger.shared.trace(
                         "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
                             + "substituted=1 messages=\(substituted.count)")
+                    Self.traceRenderedShape(
+                        sessionID: infoSession, rendered: substituted, emit: true)
                     if diagnosticsEnabled {
                         substitutionReturned = true
                         substitutionChanged = substituted != augmented
@@ -1032,6 +1034,11 @@ extension HTTPServer {
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_REFRESH] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                 + "messages=\(fallback.count)->\(refreshed.count)")
+        // A refresh is the same request rendered again: record what it produced
+        // (that is what gets sent) but do not emit a second reading for one
+        // request. A refresh that moved bytes shows up as `diverged` next turn.
+        Self.traceRenderedShape(
+            sessionID: turn.sessionID, rendered: refreshed, emit: false)
         if turn.consumptionContractV0Requested {
             let needSuffixCount = presub.augmented.count - presub.needIndex
             let renderedNeedIndex = refreshed.count - needSuffixCount
@@ -1039,6 +1046,57 @@ extension HTTPServer {
                 refreshed, needIndex: renderedNeedIndex)
         }
         return refreshed
+    }
+
+    /// Did this render keep the previous one's bytes and only append a tail?
+    ///
+    /// `[ELEMENT_SPAN]` answers a different question. Its prefix segment is the
+    /// bytes before the fold interval, so once the interval starts at the first
+    /// message (start=0) that segment is empty and its hash is the empty-string
+    /// hash on every request. The span hash then changes both when a turn is
+    /// folded in and when the whole array is rewritten, which cannot tell the
+    /// two apart.
+    ///
+    /// This compares per-message shas of the array the engine actually receives:
+    /// `lcp` is the longest common prefix with the previous render, so
+    /// `lcp == prev` is an append and anything shorter names the first index
+    /// that moved. `head` is self-contained and survives a restart (where the
+    /// previous render is unknown): two consecutive lines with the same head and
+    /// a growing `cur` are the same reading.
+    static func traceRenderedShape(
+        sessionID: String, rendered: [JSONValue], emit: Bool
+    ) {
+        let shas = rendered.map {
+            String(
+                TurnDigestText.sourceSHA256(
+                    $0.object?["content"]?.messageText ?? "").prefix(8))
+        }
+        let previous = VolatileElementSessions.renderedSHAs(session: sessionID)
+        VolatileElementSessions.recordRenderedSHAs(session: sessionID, shas: shas)
+        guard emit else { return }
+        let shape = Self.renderedShape(previous: previous, current: shas)
+        let head = String(
+            TurnDigestText.sourceSHA256(
+                shas.prefix(32).joined(separator: "\u{1e}")).prefix(16))
+        RuntimeTraceLogger.shared.trace(
+            "[RENDER_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
+                + " prev=\(previous?.count ?? 0) cur=\(shas.count)"
+                + " lcp=\(shape.lcp) head=\(head) action=\(shape.action)")
+    }
+
+    /// Longest common prefix of two rendered-sha arrays, and the verdict it
+    /// supports: `append` only when every previous message kept its bytes and
+    /// the array did not shrink.
+    static func renderedShape(
+        previous: [String]?, current: [String]
+    ) -> (lcp: Int, action: String) {
+        guard let previous else { return (0, "first") }
+        var lcp = 0
+        while lcp < min(previous.count, current.count), previous[lcp] == current[lcp] {
+            lcp += 1
+        }
+        return (lcp, lcp == previous.count && current.count >= previous.count
+            ? "append" : "diverged")
     }
 
     /// Build the machine transcript from IS rather than trusting the Agent's
@@ -1582,7 +1640,8 @@ extension HTTPServer {
         // same history must share its sha — a change means replacement is unstable.
         // An empty prefix is not a broken prefix: when the interval starts at 0 the
         // whole array is body, and the empty-string sha would read as a failure.
-        // fold_start/fold_end say which case this line is.
+        // fold_start/fold_end say which case this line is. Append vs rewrite is
+        // `[RENDER_SHAPE]`, which compares the rendered array.
         guard start > 0 || end > 0 else { return out }
         let prefixTexts = out[..<start].compactMap { $0.object?["content"]?.messageText }
         let bodyTexts = out[start..<end].compactMap { $0.object?["content"]?.messageText }

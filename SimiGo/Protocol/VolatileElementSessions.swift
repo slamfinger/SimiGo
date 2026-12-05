@@ -19,6 +19,10 @@ enum VolatileElementSessions {
         /// needs the size of the request the compaction replaced — not the
         /// client's history, which is a different ruler.
         let promptChars: Int
+        /// Per-message shas of the array this request actually rendered, in
+        /// index order. `prompt_shapes` keeps the client's array; this keeps the
+        /// bytes the engine gets, which is where a rewrite would show.
+        var renderedSHAs: [String]?
     }
 
     struct Observation {
@@ -29,6 +33,8 @@ enum VolatileElementSessions {
         let previousFirstUserSHA: String?
         /// Previous request's prompt size in characters; nil on first sight.
         let previousPromptChars: Int?
+        /// Previous request's rendered shas; nil on first sight.
+        let previousRenderedSHAs: [String]?
     }
 
     /// FIFO cap: this is memory, not a database; evict the oldest entry when exceeded.
@@ -53,11 +59,13 @@ enum VolatileElementSessions {
                     firstUserChanged: false,
                     previousKeys: previous?.liveKeys,
                     previousFirstUserSHA: previous?.firstUserSHA,
-                    previousPromptChars: previous?.promptChars)
+                    previousPromptChars: previous?.promptChars,
+                    previousRenderedSHAs: previous?.renderedSHAs)
             }
             state[session] = State(
                 firstUserSHA: firstUserSHA, liveKeys: liveKeys,
-                promptChars: promptChars)
+                promptChars: promptChars,
+                renderedSHAs: previous?.renderedSHAs)
             order.withLock { order in
                 order.removeAll { $0 == session }
                 order.append(session)
@@ -70,7 +78,25 @@ enum VolatileElementSessions {
                 firstUserChanged: previous.map { $0.firstUserSHA != firstUserSHA } ?? false,
                 previousKeys: previous?.liveKeys,
                 previousFirstUserSHA: previous?.firstUserSHA,
-                previousPromptChars: previous?.promptChars)
+                previousPromptChars: previous?.promptChars,
+                previousRenderedSHAs: previous?.renderedSHAs)
+        }
+    }
+
+    /// Per-message shas of the last rendered array for this session.
+    static func renderedSHAs(session: String) -> [String]? {
+        lock.withLock { $0[session]?.renderedSHAs }
+    }
+
+    /// Remember the array this request rendered, for the next comparison. A
+    /// session with no volatile record is not measured: the reading follows the
+    /// render path, and inventing a record would change what retention sees.
+    static func recordRenderedSHAs(session: String, shas: [String]) {
+        lock.withLock { state in
+            guard let existing = state[session] else { return }
+            state[session] = State(
+                firstUserSHA: existing.firstUserSHA, liveKeys: existing.liveKeys,
+                promptChars: existing.promptChars, renderedSHAs: shas)
         }
     }
 
