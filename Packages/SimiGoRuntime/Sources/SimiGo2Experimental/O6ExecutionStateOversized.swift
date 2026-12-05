@@ -37,26 +37,6 @@ public struct OversizedPrefixPayload: ExecutionRepresentationPayload, Equatable,
 
 // MARK: - Segmented physical core
 
-/// Cooperative generation cancellation. The check runs only after a complete
-/// greedy token; a segment is never split by cancellation.
-public struct O6GenerationCancellationToken: Sendable {
-  private let check: @Sendable (_ generatedTokenCount: Int) -> Bool
-
-  public static let none = O6GenerationCancellationToken { _ in false }
-
-  public init(check: @escaping @Sendable (_ generatedTokenCount: Int) -> Bool) {
-    self.check = check
-  }
-
-  public func shouldCancel(afterGeneratedCount count: Int) -> Bool {
-    check(count)
-  }
-}
-
-public struct O6ExecutionCancelled: Error, Equatable, Sendable {
-  public let generatedTokenIDs: [Int]
-}
-
 final class O6SegmentedCore: @unchecked Sendable {
   let segments: [ClosedRange<Int>]
   let peakCapacityMiB: Int64 = 30 * 1024
@@ -223,15 +203,11 @@ final class O6SegmentedCore: @unchecked Sendable {
   /// segments materialized/executed/released in order.
   func greedy(
     prefix: [Int],
-    maxTokens: Int,
-    cancellationToken: O6GenerationCancellationToken = .none
+    maxTokens: Int
   ) throws -> [Int] {
     var ids = prefix
     var generated: [Int] = []
     for _ in 0..<maxTokens {
-      if cancellationToken.shouldCancel(afterGeneratedCount: generated.count) {
-        throw O6ExecutionCancelled(generatedTokenIDs: generated)
-      }
       var hidden = model.embedInputs(MLXArray(ids, [1, ids.count]))
       eval(hidden)
       for segment in segments {
@@ -430,15 +406,13 @@ public final class OversizedSegmentedExecutor: @unchecked Sendable {
   public func continueExecution(
     _ state: ExecutionStateHandle,
     nextInputTokens: [Int],
-    maxTokens: Int,
-    cancellationToken: O6GenerationCancellationToken = .none
+    maxTokens: Int
   ) async throws -> ExecutionContinuationResult {
     let bound = try backend.boundPrefix(for: state)
     let inputTokens = bound.prefix + nextInputTokens
     let generated = try core.greedy(
       prefix: inputTokens,
-      maxTokens: maxTokens,
-      cancellationToken: cancellationToken
+      maxTokens: maxTokens
     )
     backend.consumeBinding(for: state)
     let text: String = tokenizer.decode(tokens: generated, skipSpecialTokens: true)
