@@ -11,7 +11,7 @@
 ## Evidence
 
 - docs/lessons/incident-app-crash-and-server-hang-2026-09-19.md
-- docs/experiments/V17_RUNTIME_MATRIX/ 的复现与最小补丁回归证据
+- ES-IS-research:docs/experiments/V17_RUNTIME_MATRIX/ 的复现与最小补丁回归证据
 
 ## Architectural implication
 

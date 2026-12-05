@@ -6,7 +6,7 @@
 
 ### V4.5 Stable Foundation
 - [Baseline decision](../decisions/V4_5_STABLE_FOUNDATION_BASELINE.md)
-- [Evolution track](../experiments/EVOLUTION_TRACK.md)
+- [Evolution track](https://github.com/slamfinger/ES-IS-research/blob/main/docs/research/experiments/EVOLUTION_TRACK.md)
 
 V4.5 是历史稳定基础；其 99 条历史铁律不自动延续为当前规则。仍成立的原则由后续基线重新收敛。
 

@@ -10,7 +10,7 @@
 
 ## Evidence
 
-- docs/experiments/FIELD_OBSERVATION_20260913_LONG_CONTEXT_TASK.md
+- ES-IS-research:docs/research/experiments/FIELD_OBSERVATION_20260913_LONG_CONTEXT_TASK.md
 - 完整任务 trace 与官方 cache telemetry
 
 ## Boundary

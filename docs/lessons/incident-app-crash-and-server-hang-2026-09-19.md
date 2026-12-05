@@ -37,7 +37,7 @@
 
 ## 关联
 
-- V1.7-0 harness 冒烟：`docs/experiments/V17_RUNTIME_MATRIX/`
+- V1.7-0 harness 冒烟：`ES-IS-research:docs/experiments/V17_RUNTIME_MATRIX/`
 - 事件期间 harness/样本均已保全，无数据丢失
 
 ## 复现确认（2026-09-19 06:07，2/2 同签名）

@@ -1,7 +1,7 @@
 > **状态：已废弃（SUPERSEDED，2026-09-12）。** 本文是 v4.5 Stable Foundation
 > 时代的唯一权威架构指引（原 README.md，914 行，铁律 1–99 全集），
 > 由 v5.0《核心架构白皮书》（现 `docs/history/CORE_ARCHITECTURE_BASELINE_V5_20260912.md`，原 `README_base.md`）取代：99 条铁律收敛为 12 条核心不变量，
-> 演进轨道拆分至 docs/experiments/EVOLUTION_TRACK.md，迁移踩坑记录在 docs/lessons/。
+> 演进轨道拆分至 ES-IS-research:docs/research/experiments/EVOLUTION_TRACK.md，迁移踩坑记录在 docs/lessons/。
 > 重要语义变化：Physical KV 的 Token 账本、前缀匹配与资源边界已交由官方 ChatSession
 > 承担（README_base §5.1.1 / §6.1）。本文仅作历史架构记录保留——
 > 其中仍然成立的原则以 v5.0 白皮书为准；与现状冲突的细节（自研 Revision 池、

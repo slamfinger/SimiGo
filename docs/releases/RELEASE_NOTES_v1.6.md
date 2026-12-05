@@ -89,7 +89,7 @@ v1.5 回答了"Conditional Restore 能否成为稳定的 Runtime 行为"；v1.6 
 - 成功路径新增日志中 `[EXEC] checkpoint`、`[MLX] session=`、`[EXEC] end`
   均为 0 条
 - 证据：
-  `docs/experiments/V17_RUNTIME_MATRIX/results_release_minimal_rootfix_regression.json`
+  `ES-IS-research:docs/research/experiments/v17-runtime-matrix-20260919/results_release_minimal_rootfix_regression.json`
 
 ### 发布物
 
