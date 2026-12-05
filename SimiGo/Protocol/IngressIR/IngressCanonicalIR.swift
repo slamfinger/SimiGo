@@ -50,19 +50,38 @@ nonisolated public struct IRToolSpec: Codable, Equatable, Sendable {
     public let parametersJSON: String?
     /// Structured output enforcement requested by the caller, when supplied.
     public let strict: Bool?
+    /// The Responses namespace group this tool was declared in, when it came
+    /// from one. A call has to echo it back or the client resolves the name
+    /// under the default namespace and finds nothing.
+    public let namespace: String?
 
     public init(
-        name: String, description: String?, parametersJSON: String?, strict: Bool? = nil
+        name: String, description: String?, parametersJSON: String?, strict: Bool? = nil,
+        namespace: String? = nil
     ) {
         self.name = name
         self.description = description
         self.parametersJSON = parametersJSON
         self.strict = strict
+        self.namespace = namespace
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, description, strict
+        case name, description, strict, namespace
         case parametersJSON = "parameters_json"
+    }
+
+    /// The member's own name, qualified by the group it was declared in. The
+    /// client joins the same way (`ToolName` display = namespace + name), so a
+    /// flat chat tool table and the client's registry agree on one spelling.
+    func qualified(by namespace: String) -> IRToolSpec {
+        guard !name.hasPrefix(namespace + "_") else { return self }
+        return IRToolSpec(
+            name: namespace + "_" + name,
+            description: description,
+            parametersJSON: parametersJSON,
+            strict: strict,
+            namespace: namespace)
     }
 }
 
@@ -101,6 +120,17 @@ nonisolated public struct IRConversation: Codable, Equatable, Sendable {
     public init(messages: [IRMessage], tools: [IRToolSpec] = []) {
         self.messages = messages
         self.tools = tools
+    }
+
+    /// Flat tool name → the namespace group it was declared in. A tool call the
+    /// engine makes has to be answered with that same group name, or the client
+    /// looks it up under the default namespace and finds nothing.
+    public var toolNamespaces: [String: String] {
+        tools.reduce(into: [:]) { table, spec in
+            if let namespace = spec.namespace {
+                table[spec.name] = namespace
+            }
+        }
     }
 
     /// Byte-stable: the same conversation always yields the same byte string (sortedKeys

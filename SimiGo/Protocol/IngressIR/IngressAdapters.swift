@@ -432,74 +432,90 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
     }
 
     private func adaptToolList(_ value: [JSONValue]) throws -> [IRToolSpec] {
-        try value.map { tool in
-            guard let object = tool.object else {
-                throw IngressAdapterError.malformedMessage("tools entry is not an object")
+        try value.flatMap { try adaptTool($0) }
+    }
+
+    /// One declaration → the specs an engine can actually call. A namespace
+    /// group is the only declaration that expands: its members are flattened
+    /// out and carry the group name, because a chat tool table has no groups,
+    /// and a call to the group itself names something nobody registered.
+    private func adaptTool(_ tool: JSONValue, namespace: String? = nil) throws -> [IRToolSpec] {
+        let specs = try adaptDeclaredTool(tool)
+        guard let namespace else { return specs }
+        return specs.map { $0.qualified(by: namespace) }
+    }
+
+    private func adaptDeclaredTool(_ tool: JSONValue) throws -> [IRToolSpec] {
+        guard let object = tool.object else {
+            throw IngressAdapterError.malformedMessage("tools entry is not an object")
+        }
+        // `type` is a tag, not free text: a non-string here is a malformed
+        // declaration, and reading it as "function" would hand the engine a
+        // schema-less tool nobody asked for.
+        if object.keys.contains("type"), object["type"]?.string == nil {
+            throw IngressAdapterError.malformedMessage("tools.type is not a string")
+        }
+        let type = object["type"]?.string ?? "function"
+        switch type {
+        case "function":
+            // The Responses wire accepts both the flattened declaration and the
+            // chat-style nested `function` object; read whichever is present.
+            let function = object["function"]?.object ?? object
+            guard let name = function["name"]?.string,
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw IngressAdapterError.missingField("tools.name")
             }
-            // `type` is a tag, not free text: a non-string here is a malformed
-            // declaration, and reading it as "function" would hand the engine a
-            // schema-less tool nobody asked for.
-            if object.keys.contains("type"), object["type"]?.string == nil {
-                throw IngressAdapterError.malformedMessage("tools.type is not a string")
+            if let parameters = function["parameters"],
+               parameters != .null, parameters.object == nil {
+                throw IngressAdapterError.malformedMessage(
+                    "tools.parameters is not an object")
             }
-            let type = object["type"]?.string ?? "function"
-            switch type {
-            case "function":
-                // The Responses wire accepts both the flattened declaration and the
-                // chat-style nested `function` object; read whichever is present.
-                let function = object["function"]?.object ?? object
-                guard let name = function["name"]?.string,
-                      !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                else {
-                    throw IngressAdapterError.missingField("tools.name")
-                }
-                if let parameters = function["parameters"],
-                   parameters != .null, parameters.object == nil {
-                    throw IngressAdapterError.malformedMessage(
-                        "tools.parameters is not an object")
-                }
-                if let description = function["description"], description != .null,
-                   description.string == nil {
-                    throw IngressAdapterError.malformedMessage(
-                        "tools.description is not a string")
-                }
-                return IRToolSpec(
-                    name: name,
-                    description: function["description"]?.string,
-                    parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
-                        function["parameters"]),
-                    strict: try strictFlag(function["strict"], field: "tools.strict"))
-            case "custom":
-                // codex apply_patch is a custom tool: name/description plus a
-                // format grammar, no JSON schema. Recorded as-is: the format's
-                // canonical JSON goes into parametersJSON, not posing as a schema.
-                guard let name = object["name"]?.string else {
-                    throw IngressAdapterError.missingField("tools.name")
-                }
-                return IRToolSpec(
-                    name: name,
-                    description: object["description"]?.string,
-                    parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
-                        object["format"]))
-            case "web_search":
-                // Host built-in tool with no schema; the name itself is the shape to record.
-                return IRToolSpec(
-                    name: object["name"]?.string ?? "web_search",
-                    description: object["description"]?.string,
-                    parametersJSON: nil)
-            case "namespace":
-                // codex declares MCP tools in groups: type=namespace, group name,
-                // description, and a list of tools in the group. The list's field
-                // names are unverified on real payloads — the codex binary exposes
-                // only tool_namespace / namespace_description / tool_name, not the
-                // array's key. So no guessing: everything left after removing
-                // type/name/description goes into parametersJSON as canonical JSON,
-                // structure as found; nil when nothing remains.
-                return opaqueToolSpec(object, type: type)
-            default:
-                // Unrecognized types are accepted verbatim, not rejected; see opaqueToolSpec.
-                return opaqueToolSpec(object, type: type)
+            if let description = function["description"], description != .null,
+               description.string == nil {
+                throw IngressAdapterError.malformedMessage(
+                    "tools.description is not a string")
             }
+            return [IRToolSpec(
+                name: name,
+                description: function["description"]?.string,
+                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                    function["parameters"]),
+                strict: try strictFlag(function["strict"], field: "tools.strict"))]
+        case "custom":
+            // codex apply_patch is a custom tool: name/description plus a
+            // format grammar, no JSON schema. Recorded as-is: the format's
+            // canonical JSON goes into parametersJSON, not posing as a schema.
+            guard let name = object["name"]?.string else {
+                throw IngressAdapterError.missingField("tools.name")
+            }
+            return [IRToolSpec(
+                name: name,
+                description: object["description"]?.string,
+                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                    object["format"]))]
+        case "web_search":
+            // Host built-in tool with no schema; the name itself is the shape to record.
+            return [IRToolSpec(
+                name: object["name"]?.string ?? "web_search",
+                description: object["description"]?.string,
+                parametersJSON: nil)]
+        case "namespace":
+            // codex declares MCP tools in groups: type=namespace, group name,
+            // description, and `tools` — the group's members, each with the
+            // same function/custom shape as a top-level tool. The key is read
+            // from codex's own `ResponsesApiNamespace` (`tools`); a payload
+            // without that array falls back to the opaque record rather than
+            // pretending to know where the members are.
+            guard let groupName = object["name"]?.string,
+                  let members = object["tools"]?.array
+            else {
+                return [opaqueToolSpec(object, type: type)]
+            }
+            return try members.flatMap { try adaptTool($0, namespace: groupName) }
+        default:
+            // Unrecognized types are accepted verbatim, not rejected; see opaqueToolSpec.
+            return [opaqueToolSpec(object, type: type)]
         }
     }
 }

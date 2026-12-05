@@ -270,8 +270,10 @@ final class IngressIRTests: XCTestCase {
     }
 
     /// codex 一次真实请求的工具面：1 个 custom（apply_patch）+ 10 个 namespace
-    /// 组（MCP 工具按组声明）+ 1 个 web_search。以前 custom 这一条就 throw，
-    /// 整面 IR 记 ok=false；只修 custom 的话下一行会变成 namespace 再 throw。
+    /// 组（MCP 工具按组声明）+ 1 个 web_search。组必须摊平到组内每个工具：
+    /// 组本身不是可调用工具，引擎把组名当函数名调用时，客户端按默认命名空间
+    /// 查找，找不到任何东西。组内成员的平铺名 = 组名 + "_" + 成员名（codex 的
+    /// ToolName 就是这么拼的），并带上组名，回程 function_call 要原样带回。
     /// 全库实测：namespace 10 812 次、custom 1 130 次、web_search 1 117 次。
     func testResponsesAdapterAcceptsCodexNamespaceGroups() throws {
         var tools: [JSONValue] = [
@@ -304,17 +306,32 @@ final class IngressIRTests: XCTestCase {
 
         XCTAssertEqual(
             conversation.tools.map(\.name),
-            ["apply_patch", "mcp__simigo", "mcp__codex_app", "mcp__node_repl", "web_search"])
-        let group = conversation.tools[1]
-        // 组内清单的字段名没有在真实 payload 上验到，所以不猜字段：去掉
-        // type/name/description 之后的剩余结构原样收进 parametersJSON。
+            [
+                "apply_patch", "mcp__simigo_search", "mcp__codex_app_search",
+                "mcp__node_repl_search", "web_search",
+            ])
+        let member = conversation.tools[1]
+        XCTAssertEqual(member.namespace, "mcp__simigo")
+        XCTAssertEqual(member.description, "search the space")
+        XCTAssertNil(member.parametersJSON, "成员没有 schema 就不造 schema")
+        XCTAssertNil(conversation.tools[0].namespace, "顶层工具不属于任何组")
         XCTAssertEqual(
-            group.parametersJSON,
-            "{\"tools\":[{\"description\":\"search the space\",\"name\":\"search\"}]}")
-        XCTAssertEqual(group.description, "MCP tools for mcp__simigo")
+            conversation.toolNamespaces,
+            [
+                "mcp__simigo_search": "mcp__simigo",
+                "mcp__codex_app_search": "mcp__codex_app",
+                "mcp__node_repl_search": "mcp__node_repl",
+            ])
+
+        // 引擎收到的表里没有组，只有成员；形状是 chat 的嵌套 function。
+        let rendered = conversation.renderChatTools()
+        XCTAssertEqual(rendered.count, 5)
+        XCTAssertEqual(
+            rendered[1].object?["function"]?.object?["name"]?.string, "mcp__simigo_search")
     }
 
-    /// 什么都不剩的 namespace 组（只有 type 与 name）记 nil，不造假结构。
+    /// 没有 `tools` 数组的 namespace 组退回原样记录：成员在哪不知道，就不猜。
+    /// 这是摊平的兜底分支，不是主路径。
     func testResponsesAdapterNamespaceWithoutBodyHasNoSchema() throws {
         let conversation = try ResponsesIngressAdapter().adapt(
             input: .string("q"),
@@ -323,6 +340,7 @@ final class IngressIRTests: XCTestCase {
             ])])
         XCTAssertEqual(conversation.tools.map(\.name), ["mcp__simigo"])
         XCTAssertNil(conversation.tools[0].parametersJSON)
+        XCTAssertNil(conversation.tools[0].namespace, "兜底记录没有组名可带")
     }
 
     // MARK: - parameters schema 的 canonical 键序
