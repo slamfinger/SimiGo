@@ -2018,6 +2018,12 @@ extension HTTPServer {
                     replacements: replacements,
                     needIndex: needIndex, messages: messages)
             }
+            if RuntimeTuning.digestHoldPreCheckpointEnabled {
+                RuntimeTraceLogger.shared.trace(
+                    "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
+                        + " hold=1 reason=pre_checkpoint covered=\(covered) keep=\(keep)")
+                return messages
+            }
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
         for turn in 1...covered {
