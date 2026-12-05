@@ -1473,6 +1473,10 @@
       "output": "SimiGoTests/ExternalTurnSinkTests.swift"
     },
     {
+      "path": "SimiGoTests/ForkRebuildTests.swift",
+      "output": "SimiGoTests/ForkRebuildTests.swift"
+    },
+    {
       "path": "SimiGoTests/G1G3HeadlessEntryTests.swift",
       "output": "SimiGoTests/G1G3HeadlessEntryTests.swift"
     },
