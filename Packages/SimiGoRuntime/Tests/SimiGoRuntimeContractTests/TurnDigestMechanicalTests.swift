@@ -185,4 +185,37 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertFalse(out.digest.contains("简报未注入"))
         XCTAssertTrue(out.digest.contains("真正的回答"))
     }
+
+    // MARK: - 2026-12-06 首次真压缩暴露：答案是标题时摘要没有结论
+
+    /// 真压缩块里的每行曾是「问题：已安装。回答要点：## 结论。」——问题在、
+    /// 结论不在。标题是结构不是散文，第一句要从标题后的正文取。
+    func testAnswerHeadingIsNotTheConclusion() {
+        let out = TurnDigestText.mechanical(
+            question: "装机了吗",
+            answer: "## 结论\n\n已安装版本已核对通过；本地应答已跑通。\n\n| 项 | 读数 |")
+        XCTAssertFalse(out.digest.contains("## 结论"), out.digest)
+        XCTAssertTrue(
+            out.digest.contains("已安装版本已核对通过；本地应答已跑通"), out.digest)
+        XCTAssertFalse(out.digest.contains("\n"), "摘要必须是一行：\(out.digest)")
+        XCTAssertTrue(out.digest.hasSuffix("。"), out.digest)
+    }
+
+    /// 表头、表格线、代码围栏都不是句子；跳过它们取第一条正文。
+    func testStructuralLinesAreSkipped() {
+        let out = TurnDigestText.mechanical(
+            question: "读数",
+            answer: "| 项 | 读数 |\n|---|---|\n\n结论是装载通过。")
+        XCTAssertTrue(out.digest.contains("结论是装载通过"), out.digest)
+        let fenced = TurnDigestText.mechanical(
+            question: "命令", answer: "```\nswift test\n```\n测试全绿。")
+        XCTAssertTrue(fenced.digest.contains("测试全绿"), fenced.digest)
+    }
+
+    /// 只有结构行时退回原文，不能把答案整段丢掉。
+    func testStructureOnlyAnswerFallsBackToText() {
+        let out = TurnDigestText.mechanical(
+            question: "表", answer: "| 甲 | 乙 |\n|---|---|")
+        XCTAssertTrue(out.digest.contains("甲"), out.digest)
+    }
 }
