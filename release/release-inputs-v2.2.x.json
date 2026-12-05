@@ -317,14 +317,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXExecutionStateBackend.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXExecutionStateBackend.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXPrefixRecomputeExecutor.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/MLXPrefixRecomputeExecutor.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift"
     },

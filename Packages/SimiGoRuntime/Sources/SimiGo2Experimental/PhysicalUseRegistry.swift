@@ -1,7 +1,6 @@
 import Foundation
 
-/// PhysicalUseRegistry (F3 Coordinator Skeleton, IMPLEMENTATION_PLANNING
-/// Q1) — transient in-flight physical-operation protection.
+/// Transient in-flight physical-operation protection, keyed by artifact path.
 ///
 /// D-I4: this counts PHYSICAL OPERATIONS in flight, never Execution
 /// Bindings (BindingCount ≠ PhysicalUseCount). D-C2: a deletion request
@@ -28,8 +27,7 @@ public final class PhysicalUseRegistry: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Release one physical use. When the count reaches zero, any
-    /// deferred deletion fires.
+    /// Release one physical use. When the count reaches zero, any deferred deletion fires.
     public func release(_ key: String) {
         lock.lock()
         let remaining = (counts[key] ?? 1) - 1

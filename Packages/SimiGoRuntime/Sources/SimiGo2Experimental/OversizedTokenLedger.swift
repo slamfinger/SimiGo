@@ -14,8 +14,8 @@ import SimiGoRuntimeContract
 /// usage, NOT a position source, NOT a transcript.
 ///
 /// Invariants:
-///   I-L1 committed-only — entries exist only for committed transitions
-///        (bootstrap + successful turns); failed turns append nothing
+///   I-L1 committed-only — only committed transitions (bootstrap plus
+///        successful turns) are ever validated; a failed turn records nothing
 ///   I-L2 strictly increasing position within an Execution State
 ///   I-L3 entry prefixLength == backend bound-prefix length at that
 ///        position — ENFORCED at append: every entry is cross-checked

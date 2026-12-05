@@ -55,9 +55,7 @@ public final class ResidencyController: @unchecked Sendable {
         self.planner = ExecutionResidencyPlanner(inventory: inventory)
         self.materializer = materializer
         let core = Set(inventory.groups.filter(\.alwaysResident).map(\.id))
-        let initial = ResidencyBookkeeping(
-            residentGroupIDs: initialResidentGroupIDs ?? core
-        )
+        let initial = ResidencyBookkeeping(residentGroupIDs: initialResidentGroupIDs ?? core)
         self.initialBookkeeping = initial
         self.machine = ResidencyStateMachine(initialBookkeeping: initial)
     }

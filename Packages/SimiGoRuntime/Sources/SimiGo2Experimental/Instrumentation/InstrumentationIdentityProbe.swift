@@ -127,9 +127,7 @@ final class InstrumentedQuantizedLinear: Linear {
 
     init(cloning source: QuantizedLinear, captureBox: InstrumentationCaptureBox) {
         self.captureBox = captureBox
-        let values = Dictionary(
-            uniqueKeysWithValues: source.parameters().flattened()
-        )
+        let values = Dictionary(uniqueKeysWithValues: source.parameters().flattened())
         guard let weight = values["weight"] else {
             fatalError("QuantizedLinear without weight parameter")
         }
@@ -289,9 +287,7 @@ public struct InstrumentationIdentityProbe {
 
             if let quantizedSource = module as? QuantizedSwitchLinear {
                 let sourceParameters = quantizedSource.parameters()
-                let values = Dictionary(
-                    uniqueKeysWithValues: sourceParameters.flattened()
-                )
+                let values = Dictionary(uniqueKeysWithValues: sourceParameters.flattened())
                 guard let weight = values["weight"],
                     let scales = values["scales"]
                 else {
@@ -438,9 +434,7 @@ public struct InstrumentationIdentityProbe {
             let instrumentedStart = ContinuousClock.now
             let instrumentedOutput = context.model(input, cache: nil)
             eval(instrumentedOutput)
-            let instrumentedForwardMilliseconds = milliseconds(
-                start: instrumentedStart
-            )
+            let instrumentedForwardMilliseconds = milliseconds(start: instrumentedStart)
             let instrumentedMemory = Memory.snapshot()
 
             let captureStart = ContinuousClock.now

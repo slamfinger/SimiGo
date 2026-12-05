@@ -1,12 +1,10 @@
 import Foundation
 
-// FORK-3 structural implementation (SIMIGO17_FORK3_STRUCTURAL_CONTRACT,
-// step 8 first cut): the Gate A/B contracts become real runtime types.
-// Zero-MLX. The registry API takes NO artifact/store parameters — a
-// fork is O(binding metadata) by construction (zero-checkpoint-copy is
-// structural, not tested-in).
-// Execution identity and runtime address stay opaque strings: callers must not parse
-// or order them, and RepresentationRef embeds no execution identity.
+// The Gate A/B contracts as real runtime types. Zero-MLX. The registry API
+// takes NO artifact/store parameters — a fork is O(binding metadata) by
+// construction (zero-checkpoint-copy is structural, not tested-in).
+// Execution identity and runtime address stay opaque strings: callers must not
+// parse or order them, and RepresentationRef embeds no execution identity.
 
 /// Gate A — content/physical identity of one Representation
 /// (immutable; deterministic; no Execution identity inside, R-I3).

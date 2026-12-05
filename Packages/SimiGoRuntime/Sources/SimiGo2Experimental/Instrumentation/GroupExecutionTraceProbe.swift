@@ -97,9 +97,7 @@ final class TracedQuantizedLinear: Linear {
         self.box = box
         self.path = path
         self.layer = layer
-        let values = Dictionary(
-            uniqueKeysWithValues: source.parameters().flattened()
-        )
+        let values = Dictionary(uniqueKeysWithValues: source.parameters().flattened())
         guard let weight = values["weight"] else {
             fatalError("QuantizedLinear without weight parameter")
         }
@@ -440,9 +438,7 @@ public enum GroupExecutionTraceProbe {
             let layer = decoderLayer(fromPath: path)
 
             if let source = module as? QuantizedSwitchLinear {
-                let values = Dictionary(
-                    uniqueKeysWithValues: source.parameters().flattened()
-                )
+                let values = Dictionary(uniqueKeysWithValues: source.parameters().flattened())
                 guard let weight = values["weight"], let scales = values["scales"] else {
                     throw InstrumentationIdentityProbeError
                         .observationPathIsNotInstrumentable(path)
@@ -470,9 +466,7 @@ public enum GroupExecutionTraceProbe {
                 )
             } else if let source = module as? SwitchLinear {
                 let parameters = source.parameters()
-                let values = Dictionary(
-                    uniqueKeysWithValues: parameters.flattened()
-                )
+                let values = Dictionary(uniqueKeysWithValues: parameters.flattened())
                 guard let weight = values["weight"] else {
                     throw InstrumentationIdentityProbeError
                         .observationPathIsNotInstrumentable(path)

@@ -263,8 +263,7 @@ public enum ExecutionTracePilot {
 
         let memoryBeforeInstrumented = Memory.snapshot()
 
-        // Install trace modules once; replacement persists across perform
-        // blocks.
+        // Install trace modules once; replacement persists across perform blocks.
         let box = ExecutionTraceEventBox()
         let installed = try await container.perform {
             (context: ModelContext) async throws -> [String] in
@@ -328,9 +327,7 @@ public enum ExecutionTracePilot {
                 instrumentedText = outcome.text
                 let events = box.snapshot()
                 box.clear()
-                passCountsPerRep.append(
-                    GroupExecutionTraceProbe.passCount(events: events)
-                )
+                passCountsPerRep.append(GroupExecutionTraceProbe.passCount(events: events))
                 traces.append(
                     measuredTrace(
                         traceID: "TRACE/\(promptCase.id)/rep\(rep)",

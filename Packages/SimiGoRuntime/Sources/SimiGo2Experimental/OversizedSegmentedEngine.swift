@@ -422,9 +422,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             },
             purge: { Memory.clearCache() }
         )
-        let residency = ResidencyController(
-            inventory: inventory, materializer: materializer
-        )
+        let residency = ResidencyController(inventory: inventory, materializer: materializer)
         self.residency = residency
 
         // Admit the persistent floor through the controller (logged loads).
@@ -557,9 +555,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             eval(hidden)
 
             if residentLayers > 0 {
-                hidden = model.forwardLayerRange(
-                    hidden, layerRange: 0..<residentLayers, cache: nil
-                )
+                hidden = model.forwardLayerRange(hidden, layerRange: 0..<residentLayers, cache: nil)
                 eval(hidden)
             }
 
@@ -637,9 +633,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         // (consumeBinding -> logical advance -> bind) left a window where a
         // bind failure produced "logical advanced / representation missing".
         let advancedPosition = ExecutionPosition(state.position.value + 1)
-        backend.bind(
-            executionID: state.id, position: advancedPosition, prefix: ids
-        )
+        backend.bind(executionID: state.id, position: advancedPosition, prefix: ids)
         let advanced = try await coordinator!.continueExecution(
             state,
             continuation: ExecutionContinuation(
@@ -817,8 +811,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         sessionInfo = nil
     }
 
-    /// The oversized eviction: release every streamed layer's weights
-    /// (persistent floor stays).
+    /// The oversized eviction: release every streamed layer's weights (persistent floor stays).
     public func releaseAllSegments() throws {
         guard let model else { throw OversizedEngineError.notLoaded }
         var placeholders: [String: MLXArray] = [:]

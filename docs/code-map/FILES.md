@@ -1,8 +1,8 @@
 # SimiGo 代码文件说明（FILES）
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
-**快照**：main `648778e5`（schema v51）· 2026-11-23。
-**口径**：产品源码 192 个 Swift 文件 / 101,764 行（排除 `*Tests*` 与 3 个 Package.swift）；行数按 `wc -l` 实测。按模块分节。
+**快照**：SimiGo2Experimental 段＝`refactor/experimental-clean` @ 2026-12-06 现树；其余段＝main `648778e5`（schema v51）· 2026-11-23。
+**口径**：产品源码 145 个 Swift 文件 / 85,644 行（排除 `*Tests*` 与 3 个 Package.swift）；行数按 `wc -l` 实测。按模块分节。
 **范围**：`SimiGo/` 与 `Packages/*/Sources`；同包独立导出 target 的 `main.swift` 计入采集模块。
 
 
@@ -70,78 +70,31 @@
 - **RuntimeBackendContract.swift**（67）— 运行时后端契约。
 - **ChatRoundText.swift**（31）— 会话轮文本小件。
 
-## SimiGo2Experimental（70 文件 / 21,625 行）— MLX 载体＋证据机器（探针/实验/测量）
+## SimiGo2Experimental（23 文件 / 5,505 行）— MLX 载体（执行状态／分段引擎／前缀池／探针）
 
-- **PrefixSnapshotStore.swift**（752）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
-- **ExecutionStatePrefixPool.swift**（501）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
-- **ExecutionBindingRegistry.swift**（218）— 表示绑定登记：RepresentationRef（key 含 contentDigest，无默认）＋绑定量具。
-- **ExecutionContinuityCoordinator.swift**（280）— 续接协调器（experimental 侧协调面）。
-- **ExecutionResidencyPlanner.swift**（158）— 驻留规划器。
-- **ExecutionState.swift**（52）— 执行状态标签（workload label，非 ES handle）。
-- **ExecutionStateMaterializationExperiment.swift**（60）— 物化实验入口。
-- **MaterializationCoordinator.swift**（119）— 物化协调器（磁盘 artifact 域）。
-- **MLXExecutionStateBackend.swift**（130）— MLX 执行状态后端（嵌套 BackendError 为零引用死代码，P1 待授权裁）。
-- **MLXExecutionStateCostProfile.swift**（1,179）— MLX 成本画像测量。
-- **MLXResidencyBackend.swift**（52）— MLX 驻留后端（RuntimeResidencyBackend 实现）。
-- **LLAMAServerExecutionStateBackend.swift**（106）— llama.cpp 执行状态后端。
-- **LLAMAServerExecutionStateAdapter.swift**（294）— llama.cpp 适配器。
-- **LLAMAServerExecutionStateAB.swift**（215）— llama.cpp A/B 对比实验。
-- **LLAMAServerExecutionStateCancellation.swift**（436）— llama.cpp 取消路径。
-- **LLAMAServerExecutionStateExecutor.swift**（125）— llama.cpp 执行器。
-- **LLAMAServerExecutionStateForkRestore.swift**（298）— llama.cpp fork 恢复。
-- **O6ExecutionStateOversized.swift**（949）— 超大上下文执行状态（分段 O6 主实现）。
-- **OversizedSegmentedEngine.swift**（906）— 分段引擎（超大上下文推理）。
-- **OversizedSegmentMaterializer.swift**（43）— 分段物化器。
-- **OversizedTokenLedger.swift**（183）— 超大上下文 token 台账。
-- **PerTensorSafetensorsReader.swift**（141）— 逐张量 safetensors 读取。
-- **SafetensorsGroupMaterializer.swift**（152）— safetensors 组物化。
-- **SafetensorsInventory.swift**（222）— safetensors 清单。
-- **UIBranchSessions.swift**（3,228）— UI 分支会话（experimental 侧产品缺口 backlog，14 TODO）。
-- **MLXGroupGate.swift**（97）— 组门。
-- **MLXGroupInferenceGate.swift**（186）— 组推理门。
-- **MLXGroupLifecycleExperiment.swift**（169）— 组生命周期实验。
-- **MLXGroupResidencyBenchmark.swift**（449）— 组驻留基准。
-- **MLXParameterSwapGate.swift**（113）— 参数交换门。
-- **MLXPrefixRecomputeExecutor.swift**（116）— 前缀重算执行器。
-- **AsyncLock.swift**（53）— 异步锁原语。
-- **UnsafeSendableBox.swift**（8）— Sendable 装箱小件。
-- **TaskRunOutcomeClassification.swift**（28）— 任务结果分类（纯函数）。
-- **ExperimentSchema.swift**（163）— 实验记录 schema。
-- **LayerGroup.swift**（93）— 层分组。
-- **LayerPolicy.swift**（78）— 层策略。
-- **LayerResidencyEngine.swift**（127）— 层驻留引擎。
-- **LayerDemandCSV.swift**（82）— 层需求 CSV 导出。
-- **LayerDemandExperimentRunner.swift**（87）— 层需求实验跑器。
-- **PlannerBudgetSweep.swift**（143）— 规划预算扫描。
-- **StateSequenceSweep.swift**（77）— 状态序列扫描。
-- **ResidencyBenchmark.swift**（43）— 驻留基准。
-- **ResidencyContractStateMachine.swift**（200）— 驻留契约状态机。
-- **ResidencyController.swift**（333）— 驻留控制器。
-- **ResidencyPolicyKind.swift**（146）— 驻留策略种类。
-- **RepresentationCapture*.swift**（100）— 表示捕获记录。
-- **WorkloadTrace.swift**（420）— 工作负载 trace。
-- **E5ExecutionStateScenario.swift**（450）— E5 场景实验。
-- **L4Identity.swift**（285）— L4 身份实验。
-- **L4Reconciliation.swift**（276）— L4 对账实验。
-- **NamedSourceConformanceProfile.swift**（266）— 具名源 conformance 画像。
-- **ChatTemplateGeneration.swift**（104）— 聊天模板生成。
-- **CrossBackendLogitProbe.swift**（457）— 跨后端 logit 探针。
-- **CrossBackendMarginProbe.swift**（630）— 跨后端 margin 探针。
-- **CrossBackendTokenProbe.swift**（385）— 跨后端 token 探针。
-- **O2BaselineProbe.swift**（324）— O2 基线探针。
-- **O3CSegmentWiseProbe.swift**（336）— O3C 分段探针。
-- **O3CStreamingForward.swift**（366）— O3C 流式前向。
-- **O3SkeletonProbe.swift**（275）— O3 骨架探针。
-- **O4GenerationProbe.swift**（439）— O4 生成探针。
-- **O4OversizedGenerationProbe.swift**（355）— O4 超大生成探针。
-- **O6CancellationAB.swift**（433）— O6 取消 A/B。
-- **O6FixedPrefixPhaseStudy.swift**（75）— O6 固定前缀相位研究。
-- **O6SegmentPhaseProfiler.swift**（169）— O6 分段相位画像。
-- **Instrumentation/GroupExecutionTraceProbe.swift**（594）— 组执行 trace 探针。
-- **Instrumentation/InstrumentationIdentityProbe.swift**（532）— 仪器身份探针。
-- **Instrumentation/MeasuredExecutionTracePilot.swift**（442）— 实测 trace 试点。
-- **Instrumentation/MeasuredTraceCollection.swift**（270）— 实测 trace 集合。
-- **ModelInventoryReference.swift**（52）— 模型库存引用。
+- **PrefixSnapshotStore.swift**（750）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
+- **ExecutionStatePrefixPool.swift**（493）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
+- **OversizedSegmentedEngine.swift**（824）— 面向应用的分段引擎：超大上下文推理（常驻/MLX 缓存双 <16 GiB 预算）。
+- **O6ExecutionStateOversized.swift**（163）— O6 超大模型执行状态后端：releaseRepresentation 即分段释放，逻辑记录存活。
+- **ExecutionContinuityCoordinator.swift**（271）— 续接协调器：E1 生命周期语义＋后端表示绑定。
+- **ExecutionBindingRegistry.swift**（158）— 表示绑定登记：Gate A/B 契约的运行时类型（RepresentationRef＋绑定量具，零 MLX）。
+- **ExecutionResidencyPlanner.swift**（51）— 驻留规划（纯函数层，不加载张量、不触 MLX）。
+- **ExecutionState.swift**（40）— 执行状态的工作负载标签（非 ES handle）。
+- **ForkPointAddress.swift**（39）— fork 点内容寻址原语：digest 链尾内容哈希，无身份入参。
+- **LayerGroup.swift**（85）— 层分组模型。
+- **ResidencyController.swift**（228）— 驻留控制器：只依赖 Runtime Contract，经 ResidencyMaterializer 边界，不含 MLX。
+- **ResidencyContractStateMachine.swift**（157）— 驻留契约的纯状态/事件模型（仅验证骨架，不执行物化）。
+- **OversizedSegmentMaterializer.swift**（43）— 分段物化器：控制器 groupID ↔ 引擎逐单位 materialize/release。
+- **OversizedTokenLedger.swift**（100）— token 台账：逐条核对后端绑定记录与位置序，不存副本。
+- **PerTensorSafetensorsReader.swift**（139）— 逐张量 safetensors 读取：每分片头只索引一次。
+- **SafetensorsInventory.swift**（222）— safetensors 清单与层分组目录。
+- **PhysicalUseRegistry.swift**（54）— 在飞物理操作计数＋计数归零时执行延迟删除。
+- **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
+- **ChatTemplateGeneration.swift**（104）— 用 checkpoint 自带 chat 模板（tokenizer_config / chat_template.jinja）构造生成提示。
+- **UnsafeSendableBox.swift**（8）— Sendable 装箱小件：MLX 已求值结果一次一个跨边界。
+- **Instrumentation/GroupExecutionTraceProbe.swift**（555）— 组执行轨迹探针：层进入等观测事件（只断言观测，不产生需求）。
+- **Instrumentation/InstrumentationIdentityProbe.swift**（526）— 装置身份探针：层体身份与参数指纹比对。
+- **Instrumentation/MeasuredExecutionTracePilot.swift**（439）— G1.9-A 实测试飞：可行性/身份/稳定性报告，headless tracepilot 驱动。
 
 ## SimiGo/App（13 文件 / 6,183 行）— macOS UI 壳
 
