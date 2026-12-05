@@ -2862,8 +2862,14 @@ public final class HTTPServer: @unchecked Sendable {
         let normalized = ModelRouteID.normalize(trimmed)
         // Resolve `local` at entry to the serving model: downstream attribution,
         // summary, and branch checks see real ids; the alias never reaches the ledger.
+        // `loaded` is the arbitration's view and can be nil in a runtime that was
+        // started directly (tests, LOCALB); `modelId` is this server's own model and
+        // is the honest fallback — falling back to the alias itself leaked `local`
+        // into every downstream comparison (a `local` + `previous_es_state_id`
+        // request was refused as a cloud-style mix, which is the opposite of what
+        // the alias means).
         let requested = normalized == ModelRouteID.localAlias
-            ? (ModelArbitration.current.loaded ?? normalized)
+            ? (ModelArbitration.current.loaded ?? modelId)
             : normalized
         guard !requested.isEmpty else { return nil }
         if availableModelIDs.contains(requested) {
@@ -2932,7 +2938,14 @@ public final class HTTPServer: @unchecked Sendable {
         _ json: [String: Any],
         requestedModelID: String
     ) -> Bool {
-        guard requestedModelID != modelId else { return false }
+        // Only a CLOUD route is the hazard named above. `isCloud` alone cannot
+        // answer it (a bare name is "cloud" by shape), so the serving model is
+        // exempted first — that is what kept a test harness whose `modelId` is a
+        // bare name working — and a local `org/name` is local by the same
+        // criterion the router uses.
+        guard requestedModelID != modelId,
+              isCloudModel(requestedModelID)
+        else { return false }
         let fields = [
             "fork_from_branch", "previous_es_state_id",
             "accept_invalidated_dependency", "continuation_settle",
