@@ -662,7 +662,15 @@ enum TurnDigestScheduler {
             // teardown then cannot tell a stalled queue from a working one — and the
             // pass it never starts is a pass the durable ledger re-issues. Requeue,
             // free the worker, and probe again shortly.
-            guard isInferenceIdle() else {
+            // The local engine is the only resource a sweep pass spends. A cloud turn
+            // does not touch it, so asking the global admission window would starve
+            // the sweep for as long as any agent keeps a cloud loop running — which
+            // is most of the time. Ask the local-only probe instead: it is true only
+            // while a local request is in flight or a local request is waiting.
+            let localBusy = RuntimeStateReporter.shared.isLocalInferenceBusy
+            guard !localBusy else {
+                RuntimeTraceLogger.shared.trace(
+                    "[TOPIC_GAP] yield local_busy=1 model=\(job.model ?? "-")")
                 topicState.sync {
                     topicPending.append(job)
                     topicWorking = false
@@ -694,29 +702,33 @@ enum TurnDigestScheduler {
     /// memory and a sweep cut short by a human turn resumes where it stopped.
     private static func enqueueNextTopicGap() -> Bool {
         let maySweep: Bool = topicState.sync { !topicGapBlocked }
-        guard maySweep,
-              // Alias resolves only while a local model is serving; a sweep with no
-              // engine behind it would refuse one turn per pass for nothing.
-              let local = ModelHubCatalog.resolveAlias(ModelRouteID.localAlias)
-        else { return false }
+        // Alias resolves only while a local model is serving; a sweep with no engine
+        // behind it would refuse one turn per pass for nothing.
+        guard maySweep, let local = ModelHubCatalog.resolveAlias(ModelRouteID.localAlias)
+        else {
+            RuntimeTraceLogger.shared.trace(
+                "[TOPIC_GAP] stop reason=\(maySweep ? "no_local_model" : "failed_earlier")")
+            return false
+        }
         guard let db = try? ESISDatabase(
                 url: ManagedPaths.databaseURL, createIfNeeded: false),
               let gap = try? db.turnsNeedingTopicSemantics(limit: 1).first
-        else { return false }
+        else {
+            RuntimeTraceLogger.shared.trace("[TOPIC_GAP] stop reason=no_gap")
+            return false
+        }
         db.close()
         let accepted: Bool = topicState.sync {
             guard topicQueued.insert(gap.sessionID).inserted else { return false }
             topicPending.append((gap.sessionID, local))
             return true
         }
+        if !accepted {
+            RuntimeTraceLogger.shared.trace(
+                "[TOPIC_GAP] stop reason=already_queued session="
+                    + "\(RuntimeTraceLogger.short(gap.sessionID))")
+        }
         return accepted
-    }
-
-    /// One non-blocking probe: is the engine free right now?
-    private static func isInferenceIdle() -> Bool {
-        let live = admissionLiveness()
-        return live.active == 0 && live.waiting == 0
-            && !RuntimeStateReporter.shared.isLocalInferenceBusy
     }
 
     /// Re-enter the queue after a short delay. Detached and unowned: the durable
