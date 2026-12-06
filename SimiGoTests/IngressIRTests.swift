@@ -2,12 +2,12 @@ import XCTest
 
 @testable import SimiGo
 
-/// L35：三 ingress 形状 → canonical IR 的单测与「同输入同输出」字节稳定性自测。
-/// 夹具取自三客户端真实形状（00142793 采样证据；DB 只存 user/assistant、
-/// tool 结构只在 wire 面，codex 线走 responses items＋developer role）。
+/// L35: unit tests for three ingress shapes → canonical IR, plus a "same input, same output"
+/// byte-stability self-test. Fixtures come from real client shapes (00142793 sample evidence;
+/// DB keeps user/assistant only, tools are wire-only; codex uses responses items + developer role).
 final class IngressIRTests: XCTestCase {
 
-    // MARK: - 夹具
+    // MARK: - Fixtures
 
     private static let chatWireJSON = """
     {
@@ -26,7 +26,7 @@ final class IngressIRTests: XCTestCase {
     }
     """
 
-    /// 与 chatWireJSON **同一会话**的 Responses 形态：instructions＋items。
+    /// Responses shape **of the same session** as chatWireJSON: instructions + items.
     private static let responsesWireJSON = """
     {
       "instructions": "你是仓库助理。",
@@ -104,8 +104,8 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(conversation.tools[0].name, "read_file")
     }
 
-    /// 跨 adapter 等价：同一会话的 chat 形与 responses 形归一后**字节全同**。
-    /// 这是 canonical IR「语义相同 ⇒ 字节相同」的正控制。
+    /// Cross-adapter: one session's chat and responses forms normalise to the **same bytes**.
+    /// This is the positive control for canonical IR "same semantics ⇒ same bytes".
     func testCrossAdapterCanonicalEquivalence() throws {
         let chat = try Self.chatConversation()
         let responses = try Self.responsesConversation()
@@ -130,7 +130,7 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(result.content, [.text("2 hits")])
     }
 
-    // MARK: - 字节稳定性（同输入同输出）
+    // MARK: - Byte stability (same input, same output)
 
     func testCanonicalBytesAreStableAcrossRuns() throws {
         let conversation = try Self.chatConversation()
@@ -138,13 +138,13 @@ final class IngressIRTests: XCTestCase {
         for _ in 0..<3 {
             XCTAssertEqual(try conversation.canonicalBytes(), first)
         }
-        // 字节面是合法 UTF-8 JSON 且顶层键序确定（sortedKeys）。
+        // Byte surface is valid UTF-8 JSON with deterministic top-level key order (sortedKeys).
         let text = String(data: first, encoding: .utf8) ?? ""
         XCTAssertTrue(text.hasPrefix("{\"messages\":["))
         XCTAssertEqual(try JSONSerialization.jsonObject(with: first, options: [.fragmentsAllowed]) as? [String: Any] != nil, true)
     }
 
-    /// 同一会话、wire 键插入序不同——canonical 输出必须逐字节同。
+    /// Same session, different key insertion order — canonical output must match byte for byte.
     func testCanonicalBytesIgnoreWireKeyOrder() throws {
         let reordered = """
         {
@@ -168,7 +168,7 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(try conversation.canonicalBytes(), try Self.chatConversation().canonicalBytes())
     }
 
-    // MARK: - fail-closed 拒绝面
+    // MARK: - fail-closed rejection surface
 
     func testChatAdapterRejectsOutOfRangeShapes() {
         let adapter = ChatCompletionsIngressAdapter()
@@ -197,8 +197,8 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(conversation.messages[0].name, "reasoning")
     }
 
-    /// 没见过的工具类型不再让整面 IR 失明。IR 只回答「这个请求声明了什么」，
-    /// 认不出的类型按结构原样入 digest，名字取 name → function.name → 类型名。
+    /// Unseen tool types no longer blind the whole IR. IR only answers "what did this request
+    /// declare"; unknown types enter the digest as-is, name from name → function.name → type name.
     func testResponsesAdapterPassesThroughUnknownToolTypes() throws {
         let conversation = try ResponsesIngressAdapter().adapt(
             input: .string("q"),
@@ -213,14 +213,14 @@ final class IngressIRTests: XCTestCase {
             ])
         XCTAssertEqual(conversation.tools.map(\.name), ["local_shell", "run"])
         XCTAssertNil(conversation.tools[0].parametersJSON, "只有 type 的类型没有正文可收")
-        // canonicalJSON 走 JSONEncoder 默认，`/` 会被转义成 `\/`。
+        // canonicalJSON uses JSONEncoder defaults, so `/` is escaped as `\/`.
         XCTAssertEqual(
             conversation.tools[1].parametersJSON,
             "{\"env\":{\"cwd\":\"\\/tmp\"}}")
         XCTAssertEqual(conversation.tools[1].description, "run a command")
     }
 
-    /// chat 面同一套：非 function 的 chat 工具也照原样收，不再 throw。
+    /// Same on the chat side: non-function chat tools are also taken as-is, no longer thrown.
     func testChatAdapterPassesThroughUnknownToolTypes() throws {
         let conversation = try ChatCompletionsIngressAdapter().adapt(
             messages: [.object(["role": .string("user"), "content": .string("q")])],
@@ -234,16 +234,16 @@ final class IngressIRTests: XCTestCase {
             ])
         XCTAssertEqual(conversation.tools.map(\.name), ["web_search", "apply_patch"])
         XCTAssertNil(conversation.tools[0].parametersJSON)
-        // 只剥 type/name/description；`function` 壳不是这三个键之一，照原样留着。
+        // Strip only type/name/description; the `function` shell is none of them, keep it as-is.
         XCTAssertEqual(
             conversation.tools[1].parametersJSON,
             "{\"format\":{\"syntax\":\"lark\"},\"function\":{\"name\":\"apply_patch\"}}")
     }
 
-    /// codex 实际发的两种非 function 工具：custom（apply_patch，带 format、
-    /// 没有 schema）与内置 web_search。以前这两种让整面 IR 记 ok=false，
-    /// 观测点等于没接上（2026-12-04 实测每个请求都是
-    /// `unsupported tool type: custom`）。
+    /// The two non-function tools codex actually sends: custom (apply_patch, with format, no
+    /// schema) and built-in web_search. These used to make the whole IR record ok=false, so the
+    /// observation point was effectively unwired (measured 2026-12-04 on every request:
+    /// `unsupported tool type: custom`).
     func testResponsesAdapterAcceptsCustomAndBuiltinTools() throws {
         let conversation = try ResponsesIngressAdapter().adapt(
             input: .string("q"),
@@ -269,12 +269,12 @@ final class IngressIRTests: XCTestCase {
         XCTAssertNil(conversation.tools[1].parametersJSON, "内置工具没有 schema")
     }
 
-    /// codex 一次真实请求的工具面：1 个 custom（apply_patch）+ 10 个 namespace
-    /// 组（MCP 工具按组声明）+ 1 个 web_search。组必须摊平到组内每个工具：
-    /// 组本身不是可调用工具，引擎把组名当函数名调用时，客户端按默认命名空间
-    /// 查找，找不到任何东西。组内成员的平铺名 = 组名 + "_" + 成员名（codex 的
-    /// ToolName 就是这么拼的），并带上组名，回程 function_call 要原样带回。
-    /// 全库实测：namespace 10 812 次、custom 1 130 次、web_search 1 117 次。
+    /// Tool surface of one real codex request: 1 custom (apply_patch) + 10 namespace groups
+    /// (MCP tools declared by group) + 1 web_search. Groups must be flattened into each member:
+    /// a group is not a callable tool, and when the engine calls the group name as a function the
+    /// client looks it up in the default namespace, finding nothing. The flattened member name =
+    /// group name + "_" + member name (that is how codex's ToolName is built), carrying the group
+    /// name too, since the return function_call must carry it back. DB-wide: 10 812, 1 130, 1 117.
     func testResponsesAdapterAcceptsCodexNamespaceGroups() throws {
         var tools: [JSONValue] = [
             .object([
@@ -326,7 +326,7 @@ final class IngressIRTests: XCTestCase {
                     namespace: "mcp__node_repl", name: "search"),
             ])
 
-        // 引擎收到的表里没有组，只有成员；形状是 chat 的嵌套 function。
+        // The table the engine gets has no groups, only members; shape is chat's nested function.
         let rendered = conversation.renderChatTools()
         XCTAssertEqual(rendered.count, 5)
         XCTAssertEqual(
@@ -378,8 +378,8 @@ final class IngressIRTests: XCTestCase {
         XCTAssertEqual(item?["input"] as? String, "*** Begin Patch")
     }
 
-    /// 没有 `tools` 数组的 namespace 组退回原样记录：成员在哪不知道，就不猜。
-    /// 这是摊平的兜底分支，不是主路径。
+    /// A namespace group without a `tools` array falls back to being recorded as-is: we do not
+    /// guess where its members are. This is the flattening fallback, not the main path.
     func testResponsesAdapterNamespaceWithoutBodyHasNoSchema() throws {
         let conversation = try ResponsesIngressAdapter().adapt(
             input: .string("q"),
@@ -391,8 +391,8 @@ final class IngressIRTests: XCTestCase {
         XCTAssertNil(conversation.tools[0].namespace, "兜底记录没有组名可带")
     }
 
-    /// 回放一条带 namespace 的 function_call：平铺表里它是「组_成员」，
-    /// 历史里也必须同名，否则模型看到自己调过不存在的工具。
+    /// Replaying a namespace function_call: in the flat table it is "group_member", and in
+    /// history it must be named the same, or the model sees itself calling a nonexistent tool.
     func testFunctionCallWithNamespaceReplaysUnderItsFlatName() throws {
         let conversation = try ResponsesIngressAdapter().adapt(
             input: .array([.object([
@@ -407,7 +407,7 @@ final class IngressIRTests: XCTestCase {
             conversation.messages.last?.toolCalls?.first?.name, "mcp__simigo_search")
     }
 
-    // MARK: - parameters schema 的 canonical 键序
+    // MARK: - canonical key order for parameters schema
 
     func testParametersJSONIsCanonical() {
         let a = ChatCompletionsIngressAdapter.canonicalJSON(
@@ -418,9 +418,9 @@ final class IngressIRTests: XCTestCase {
         XCTAssertTrue(a?.hasPrefix("{\"properties\":") == true)
     }
 
-    // MARK: - L41 三面入口的观测面（fail-open，只记账）
+    // MARK: - L41 observation surface of the three faces (fail-open, accounting only)
 
-    /// 记账成功路径：一条 `[INGRESS_IR]` 行，带 face、ok、16 位 ir sha 与消息/工具计数。
+    /// Accounting success path: one `[INGRESS_IR]` line with face, ok, 16-char ir sha and counts.
     func testIngressIRTraceRecordsConvergedRequest() throws {
         var lines: [String] = []
         IngressIRTrace.sink = { lines.append($0) }

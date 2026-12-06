@@ -21,8 +21,8 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(cloud?.5.requestedModelID, "reasoning-model")
     }
 
-    /// 旧配置里还写着 `cloud:<模型名>` 的，入口剥掉前缀照常路由——老配置不因
-    /// 一次改名就整轮打回。判路由看的是 id 里有没有 `/`，不是前缀。
+    /// Old `cloud:<model>` configs get the prefix stripped at the entry and route as usual — an
+    /// old config must not bounce on a rename. Routing looks for "/" in the id, not the prefix.
     func testLegacyCloudPrefixIsNormalizedAndRouteFollowsTheIDShape() {
         let server = makeServer(additionalModels: {
             [["id": "reasoning-model", "object": "model"]]
@@ -53,8 +53,8 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(ModelRouteID.normalize("org/name"), "org/name")
     }
 
-    /// 代称在入口就换成真实 id：下游的归属、摘要、分支判据看到的都不是
-    /// `local`，账本里不会多出一种不属于任何一侧的模型名。
+    /// Aliases are swapped for the real id at the entry: downstream ownership, digest and branch
+    /// criteria never see `local`, so the ledger gains no model name belonging to no side.
     func testLocalAliasResolvesToTheServingModel() {
         ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
         defer { ModelArbitration.forget() }
@@ -68,8 +68,8 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.5.requestedModelID, "org/serving")
     }
 
-    /// 本地模型名只是标签：硬件只有一个引擎，客户端写什么名字都落到
-    /// 真实在服务的那个模型。云端名仍按配置路由，不是本地标签。
+    /// A local model name is only a label: the hardware has one engine, so whatever name the client
+    /// writes lands on the model actually serving. Cloud names route by config, not local labels.
     func testUnknownLocalLabelPinsToTheServingModel() {
         ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
         defer { ModelArbitration.forget() }
@@ -294,8 +294,8 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNil(parsed?.4)
     }
 
-    /// #8 回归：messages 从 data→JSONDecoder 往返改为 JSONValue.any 逐元素
-    /// 转换。锁类型保真——布尔/数字/嵌套数组/arguments 字符串形态逐值一致。
+    /// #8 regression: messages went from a data→JSONDecoder round trip to JSONValue.any element
+    /// conversion. Lock in type fidelity — bool/number/nested array/arguments strings, all kept.
     func testMessagesConversionPreservesTypesAndStructure() {
         let server = makeServer()
 
@@ -339,7 +339,7 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(tool["tool_call_id"], .string("call-1"))
     }
 
-    /// #8 回归：退化输入与旧解码路径行为一致。
+    /// #8 regression: degenerate inputs behave as the old decode path did.
     func testMessagesDegenerateInputsPreserveOldBehavior() {
         let server = makeServer()
 
@@ -348,13 +348,13 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNil(server.parseChatParams(["messages": []]))
         XCTAssertNil(server.parseChatParams([:]))
 
-        // 非 object 元素仍被接受并转为对应 JSONValue（旧解码路径同行为）
+        // Non-object elements are still accepted and turned into the matching JSONValue (as before)
         let parsed = server.parseChatParams(["messages": ["plain"]])
         XCTAssertEqual(parsed?.3, [.string("plain")])
     }
 
-    /// 名单外字段（logprobs/stop/future_option…）不再拒收：SimiGo 只转发，
-    /// 认不出的字段留痕后忽略。旧判据是 XCTAssertNil(parse)，那是门。
+    /// Off-list fields (logprobs/stop/future_option…) are no longer rejected: SimiGo only forwards,
+    /// unknown fields are logged then ignored. The old criterion, XCTAssertNil(parse), was a gate.
     func testUnsupportedChatFieldsAreIgnoredNotRejected() {
         let server = makeServer()
         let messages: [String: Any] = [
@@ -525,13 +525,13 @@ final class HTTPChatParamsTests: XCTestCase {
 
         XCTAssertNotNil(parsed)
         XCTAssertEqual(parsed?.5.maxTokens, 16)
-        // 客户端写过上限才算「请求给了」：云端转发据此决定带不带 max_tokens。
+        // Only a client-set cap counts as "given"; cloud forwarding keys max_tokens off that.
         XCTAssertEqual(parsed?.5.requestedMaxTokens, 16)
         XCTAssertEqual(parsed?.5.temperature, 0)
         XCTAssertEqual(parsed?.5.topK, 20)
     }
 
-    /// 请求没写上限时，本地兜底值留在 maxTokens，但不得标记成「请求给了」。
+    /// With no request cap the local fallback stays in maxTokens but is not marked "given".
     func testMissingMaxTokensLeavesNoRequestedBudget() {
         let server = makeServer()
         let parsed = server.parseChatParams([
@@ -613,8 +613,8 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(multipart?.3.count, 1)
     }
 
-    /// 端到端：chat wire 上带名单外字段的两轮（非流式/流式）都要走到生成，
-    /// 不再是 400。旧判据 400 + counter==0 + 报文含 "logprobs, top_logprobs"。
+    /// End to end: two chat-wire turns with off-list fields (non-stream and stream) must reach
+    /// generation, not 400. Old: 400 + counter==0 + body containing "logprobs, top_logprobs".
     func testChatUnknownFieldsReachGenerationInsteadOf400() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
@@ -794,11 +794,11 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.currentInputMessages.count, 2)
     }
 
-    /// 未知字段：报出稳定顺序（留痕用），但不再因此拒收整轮。
-    /// 旧判据是 `XCTAssertNil(server.parseResponsesParams(request))`，那正是
-    /// 2026-12-02 17:24:51 把一轮真 codex 请求 400 掉的那条门
-    /// （"Unsupported Responses fields: text"，route=cloud:deepseek-v4.1-flash-1017，
-    /// 那是去前缀之前的 route 写法）。
+    /// Unknown fields: report a stable order (for logging) but never reject the turn for them.
+    /// The old criterion was `XCTAssertNil(server.parseResponsesParams(request))` — the gate
+    /// that 400'd a real codex request at 2026-12-02 17:24:51
+    /// ("Unsupported Responses fields: text", route=cloud:deepseek-v4.1-flash-1017,
+    /// the route spelling from before prefix stripping).
     func testResponsesUnknownFieldsAreTracedAndIgnoredNotRefused() {
         let server = makeServer()
         let request: [String: Any] = [
@@ -814,9 +814,9 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertNotNil(server.parseResponsesParams(request))
     }
 
-    /// 真机形状回归：codex 带 Responses 标准的 `text`（verbosity/format），
-    /// 出向是 Chat Completions，`text` 无对应位可转发 → 忽略并留痕，不 400。
-    /// 非 function 工具（custom:apply_patch）按既有判据跳过而非拒收。
+    /// Real-machine shape regression: codex sends the Responses-standard `text` (verbosity/format);
+    /// the outbound is Chat Completions, where `text` has no slot → ignore and log, no 400.
+    /// Non-function tools (custom:apply_patch) are skipped by the existing rule, not rejected.
     func testResponsesCodexTextFieldOnCloudRouteIsNotRefused() {
         let server = makeServer(additionalModels: {
             [["id": "reasoning-model", "object": "model"]]
@@ -1004,8 +1004,8 @@ final class HTTPChatParamsTests: XCTestCase {
         ]))
     }
 
-    /// 端到端：名单外字段（含 codex 真机每轮都发的 Responses 标准 `text`）
-    /// 走到生成；真正读不懂的形状仍在生成前 400——那一半留着。
+    /// End to end: off-list fields (including the Responses `text` codex sends every turn) reach
+    /// generation; truly unreadable shapes still 400 before generation — that half stays.
     func testResponsesUnknownFieldsReachGenerationAndUnreadableShapesDoNot() async throws {
         let counter = GenerationCounter()
         let port = Int.random(in: 42000...58000)
@@ -1047,8 +1047,8 @@ final class HTTPChatParamsTests: XCTestCase {
         }
         XCTAssertEqual(counter.value, 0)
 
-        // 2026-12-02 17:24:51 真机形状：`text` 曾把整轮 400 掉
-        // ("Unsupported Responses fields: text")。现在忽略并留痕，照常生成。
+        // 2026-12-02 17:24:51 real-machine shape: `text` once 400'd the whole turn
+        // ("Unsupported Responses fields: text"). Now ignored and logged, generation proceeds.
         let unknownFields = try JSONSerialization.data(withJSONObject: [
             "input": "codex unknown fields \(UUID().uuidString)",
             "stream": true,

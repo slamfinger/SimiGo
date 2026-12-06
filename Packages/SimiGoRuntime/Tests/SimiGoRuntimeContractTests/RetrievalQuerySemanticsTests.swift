@@ -3,7 +3,7 @@ import SQLite3
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// L65：查询侧短语化 + 事实本体可检索 + 回声排除 + 空结果可解释。
+/// L65: query-side phrasing + retrievable fact bodies + echo exclusion + explained empty results.
 final class RetrievalQuerySemanticsTests: XCTestCase {
 
     private var scratch: [URL] = []
@@ -113,7 +113,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             includeChat: true, chatSessionIDs: sessions, limit: 20))
     }
 
-    // MARK: - 五条探针
+    // MARK: - Five probes
 
     func testFiveProbesHitFactBodyAcrossSpacesAndPunctuation() throws {
         let (url, db) = try open()
@@ -158,14 +158,14 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
         }
     }
 
-    // MARK: - 回声排除
+    // MARK: - Echo exclusion
 
     func testSameQuestionChatEchoIsExcludedFromCandidates() throws {
         let (_, db) = try open()
         defer { db.close() }
         _ = try seedFact(db, session: "s-fact")
 
-        // 本轮提问自身已落库：它必须被排除；事实本体必须仍然在结果里。
+        // This turn's question is stored: exclude it; the fact body must still be in the results.
         let echoUserID = try db.appendChatMessage(
             sessionID: "s-echo", role: "user", content: question,
             model: nil, createdAt: Date())
@@ -174,7 +174,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             assistantText: "先前的回答", model: nil, createdAt: Date())
 
         let loop = InformationLoop(database: db)
-        // 本轮检索挂在与提问落库相同的 session 上：这才是“本轮回声”。
+        // This turn's retrieval shares the stored question's session: that is "this turn's echo".
         let resolution = try loop.resolve(.init(
             sessionID: "s-echo", clientIdentityID: nil, query: question,
             rootIDs: [], includeRoots: false, includeChat: true,
@@ -187,7 +187,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
         XCTAssertTrue(resolution.hits.contains { $0.kind == "object" })
     }
 
-    /// 换 session 检索旧会话里的同题面记录，是资料而不是本轮回声。
+    /// Retrieving the same question text from another session is material, not this turn's echo.
     func testSameQuestionInAnotherSessionRemainsRetrievable() throws {
         let (_, db) = try open()
         defer { db.close() }
@@ -198,7 +198,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             sessionID: "s-old", userMessageID: userID,
             assistantText: "旧会话的回答", model: nil, createdAt: Date())
 
-        // 本轮 session 是 s-new，检索范围覆盖全部旧会话（空 = 全部）。
+        // This turn's session is s-new; the retrieval range covers all old sessions (empty = all).
         let resolution = try InformationLoop(database: db).resolve(.init(
             sessionID: "s-new", clientIdentityID: nil, query: question,
             rootIDs: [], includeRoots: false, includeChat: true,
@@ -272,10 +272,10 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
         }
     }
 
-    /// 2026-12-01：判断写进去、检索读不回来。两件事一起守：
-    /// ① 一个 kind 只报最新的那一条，历史不占位；
-    /// ② 多词查询不会把判断挤出结果——判断是「项目已经定下的事」，
-    ///    不是可以被高频事实挤掉的一条普通候选。
+    /// 2026-12-01: a judgement goes in but cannot be read back. Two things guarded together:
+    /// ① one kind reports only its latest entry; history takes no slot;
+    /// ② a multi-word query must not push the judgement out of the results — a judgement is
+    ///    "something the project settled", not a candidate that frequent facts displace.
     func testJudgementSurvivesMultiKeywordQueryAndOnlyLatestPerKind() throws {
         let (_, db) = try open()
         defer { db.close() }
@@ -290,7 +290,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             kind: "digest",
             claim: "动态交接 · Item 007 segment code 滚动摘录，不得当现值。")
 
-        // 多词查询：加进去的每个词都高频，判断不能被挤掉。
+        // Multi-word query: all words added are frequent; the judgement must not be displaced.
         let resolution = try InformationLoop(database: db).resolve(.init(
             sessionID: "s-reader",
             clientIdentityID: ESISDatabase.ownerNamespace,
@@ -356,8 +356,8 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             stored: stored, evaluated: Array(stored.dropLast())))
     }
 
-    /// 结算载荷/chat 索引的 `{...}` JSON 包装也是 is_search_indexed 里的对象，
-    /// 但它不是事实正文；注入它会等于把题面回声换成 object 身份再放回来。
+    /// The `{...}` JSON wrapper of settlement payloads/chat index is also an object in
+    /// is_search_indexed, but not fact body; injecting it returns the echo under object identity.
     func testJSONEnvelopeObjectsAreNotInjectedAsFacts() throws {
         let (url, db) = try open()
         defer { db.close() }
@@ -379,7 +379,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
         }, "JSON 包装不得作为事实注入")
     }
 
-    // MARK: - 空结果原因
+    // MARK: - Empty-result reasons
 
     func testEmptyDatabaseExplainsNoIndex() throws {
         let (_, db) = try open()
@@ -425,7 +425,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             "below_score_threshold")
     }
 
-    // MARK: - is_objects 事实本体进检索投影
+    // MARK: - is_objects fact bodies enter the retrieval projection
 
     func testBackfillRegistersPlainFactObjectBehindSettlementPayload() throws {
         let (url, db) = try open()
@@ -435,7 +435,7 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             withJSONObject: ["content": fact], options: [.sortedKeys])
         let payloadID = try db.ensureObject(payload)
 
-        // 模拟既有的“只有 JSON 包装在投影里、事实正文不在”的库。
+        // Simulate a DB where "only the JSON wrapper is projected, not the fact body".
         try rawExec(url, """
         INSERT INTO settlements(
             settlement_id, state_id, schema_version, payload, payload_digest,
@@ -456,8 +456,8 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             try scalar(url,
                 "SELECT COUNT(*) FROM is_search_indexed WHERE object_id='\(factID)';"),
             1, "事实正文对象必须进入检索投影")
-        // 包装（payload）与事实正文都含这段文本，命中数是 2；关键读数
-        // 是事实正文那一行自己也进了 FTS。
+        // Both the wrapper (payload) and the fact body contain this text; hit count is 2; the key
+        // reading is that the fact-body row entered FTS itself.
         XCTAssertEqual(
             try scalar(url, """
             SELECT COUNT(*) FROM is_objects o
@@ -469,9 +469,9 @@ final class RetrievalQuerySemanticsTests: XCTestCase {
             1, "登记后事实正文由 trigram 索引直接命中")
     }
 
-    /// 否定性结算只是排在**肯定性事实**之后，不能沉到会话摘要下面：
-    /// 问题真的没有答案时，「未提供」本身就是权威结论，压到 turn/chat
-    /// 之下等于把正确答案埋掉。
+    /// A negative settlement only ranks **after positive facts**, never below session digests:
+    /// when the question has no answer, "not provided" is itself the authoritative conclusion,
+    /// and pushing it under turn/chat buries the right answer.
     func testNegativeSettlementStillLeadsTurnsAndChatEchoes() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("retrieval-\(UUID().uuidString)")

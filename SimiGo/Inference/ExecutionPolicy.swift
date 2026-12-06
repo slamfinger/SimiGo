@@ -32,7 +32,7 @@ import Foundation
 enum ExecutionPolicy {
 
     /// Conditional Restore config: single carrier for the three flags.
-    /// （rollforwardEnabled / conditionalRestoreEnabled /
+    /// (rollforwardEnabled / conditionalRestoreEnabled /
     /// conditionalRestoreMaxDeltaTokens). The default is the production value.
     /// `current()` is the only entry point that reads RuntimeTuning; generate
     /// builds one snapshot per request, and decisions consume only that snapshot:

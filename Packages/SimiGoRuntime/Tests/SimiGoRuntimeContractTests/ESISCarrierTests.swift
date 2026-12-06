@@ -88,8 +88,8 @@ final class ESISCarrierTests: XCTestCase {
         }
     }
 
-    /// 读一列一行。`space_turns` 与 `chat_turn_ledger.source_time` 都是归属账，
-    /// 生产接口只写不读；要看结果就在测试里直接问库。
+    /// Read one column, one row. `space_turns` and `chat_turn_ledger.source_time` are both
+    /// ownership ledgers; production only writes them; to see results, query the DB here.
     private func firstValue(_ url: URL, _ sql: String) throws -> String? {
         var handle: OpaquePointer?
         guard sqlite3_open(url.path, &handle) == SQLITE_OK else {
@@ -447,8 +447,8 @@ final class ESISCarrierTests: XCTestCase {
         let entry = try XCTUnwrap(db.resolveIndexIdentity("demand:\(first.demandID)"))
         let resultData = try db.readObject(entry.objectID)
         XCTAssertEqual(NativeSHA256.hexDigest(resultData), first.resultSHA256)
-        // 候选不写依赖表：一条 demand 的 canonical input 是整个根的文件清单
-        // （实测约 700 条），把它们写进依赖边，184k 条里 99% 都是候选清单。
+        // Candidates do not write dependency rows: one demand's canonical input is the root's
+        // whole file list (~700 measured); as edges, 99% of 184k rows would be candidate lists.
         XCTAssertNil(
             try db.currentDependency("demand:\(first.demandID) -> file:work/doc.md"))
 
@@ -745,8 +745,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertTrue(try db.integrityCheck())
     }
 
-    /// v29：一次性清掉 demand-input 候选行，其他 reason 保留，append-only
-    /// 触发器装回去——清理是一次显式维护，不是把保护拆掉。
+    /// v29: wipe demand-input candidate rows once, keep other reasons, reinstall the
+    /// append-only trigger — cleanup is explicit maintenance, not removing protection.
     func testMigrationTwentyNineDropsOnlyDemandInputCandidates() throws {
         let (url, db) = try open("v29-drop-candidates")
         defer { cleanup(url) }
@@ -778,8 +778,8 @@ final class ESISCarrierTests: XCTestCase {
                              "清理之后 append-only 触发器必须还在")
     }
 
-    /// v30：query 列只存问题开头（200 字），全文留在摘要对象里。
-    /// 落盘的行变短，读回来的仍是完整问题。
+    /// v30: the query column stores only the question's opening (200 chars); the full text
+    /// lives in the digest object. Rows on disk get shorter; reads still return the full question.
     func testLongSummaryQueryIsShortenedOnDiskAndRestoredOnRead() throws {
         let (url, db) = try open("v30-query-excerpt")
         defer { db.close(); cleanup(url) }
@@ -799,7 +799,7 @@ final class ESISCarrierTests: XCTestCase {
             summaryQuery: longQuery,
             actions: ["chat.completion"])
 
-        // 落盘：200 字 + 截断标记。
+        // On disk: 200 chars + a truncation marker.
         XCTAssertEqual(
             try rawText(url, "SELECT LENGTH(query) FROM settlement_summaries;"), "200")
         XCTAssertEqual(
@@ -808,7 +808,7 @@ final class ESISCarrierTests: XCTestCase {
             try rawText(url, "SELECT substr(query,1,200) FROM settlement_summaries;"),
             String(longQuery.prefix(SettlementSummaryPolicy.queryExcerptCharacters)))
 
-        // 读回：全文，且两条读路径一致。
+        // Read back: full text, and both read paths agree.
         let summary = try XCTUnwrap(
             try db.settlementSummary(settlementID: turn.settlementID))
         XCTAssertEqual(summary.query, longQuery)
@@ -817,7 +817,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(cited.first?.query, longQuery)
     }
 
-    /// v30 迁移：已有的长 query 被截短并标记，短的逐字不动。
+    /// v30 migration: existing long queries get truncated and marked; short ones untouched.
     func testMigrationThirtyShortensExistingQueryRows() throws {
         let (url, db) = try open("v30-migrate")
         defer { cleanup(url) }
@@ -859,8 +859,8 @@ final class ESISCarrierTests: XCTestCase {
             "0")
     }
 
-    /// v31：一轮摘要落一行摘要 + 一组词；同一轮重写是覆盖，不是写第二行；
-    /// 有轮号没摘要的轮次一眼能数出来。
+    /// v31: one turn's digest writes one digest row + one word set; rewriting the same turn
+    /// overwrites rather than adds; turns with a number but no digest are easy to count.
     func testRecordTurnDigestKeepsOneRowPerTurn() throws {
         let (url, db) = try open("turn-digest")
         defer { db.close(); cleanup(url) }
@@ -906,8 +906,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.count("keywords"), 2)
         XCTAssertEqual(try db.count("turn_keywords"), 2)
 
-        // 同一轮重写：覆盖那一行；这一轮只挂当前的词，旧词解绑，词表本身
-        // 全库共用、不删。
+        // Rewriting the same turn: overwrite that row; this turn carries only current words,
+        // old words unbind; the word table is shared DB-wide and never deleted.
         try db.recordTurnDigest(
             sessionID: "s", turnIndex: 1,
             questionMessageID: questionID, answerMessageID: answerID,
@@ -930,8 +930,8 @@ final class ESISCarrierTests: XCTestCase {
             "空摘要不许落库")
     }
 
-    /// v31 迁移：三张辅助表建起来；已有标题的行标成 filename，
-    /// 没标题的行不标（占位标题和真标题要分得开）。
+    /// v31 migration: build the three helper tables; rows with a title are marked filename,
+    /// rows without a title are not (placeholder and real titles must stay distinguishable).
     func testMigrationThirtyOneCreatesTurnDigestTables() throws {
         let (url, db) = try open("v31-migrate")
         defer { cleanup(url) }
@@ -964,8 +964,8 @@ final class ESISCarrierTests: XCTestCase {
             "-", "没标题的行不该被标成 filename")
     }
 
-    /// v32：同一份字节挂在两个空间下结算，边的地址必须相同，只有标签不同。
-    /// 这条断言就是「依赖的是信息，不是来源」在代码里的样子。
+    /// v32: the same bytes settled under two spaces must have identical edge addresses, only
+    /// labels differ. This assertion is "we depend on information, not on source" in code.
     func testSpaceNeverEntersDependencyAddress() throws {
         let (url, db) = try open("space-address")
         let rootA = try makeWorkRoot()
@@ -999,8 +999,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.space(forRoot: "rootA")?.title, "项目甲")
     }
 
-    /// 房间的占用账：目录、轮次、会话三本分账。删除只对总数为 0 的房间开放，
-    /// 非空时抛错并把占用数带回来——删房间不该被理解成删内容。
+    /// Room occupancy ledger: directory, turns, sessions — three sub-ledgers. Delete is only
+    /// allowed at total 0; else throw with the counts — deleting a room is not deleting content.
     func testSpaceOccupancyGatesDeletionOnAllThreeLedgers() throws {
         let (url, db) = try open("space-occupancy")
         let root = try makeWorkRoot()
@@ -1039,14 +1039,14 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertNotNil(try db.space(id: room.spaceID), "拒绝之后房间必须还在")
     }
 
-    /// 空房间可以删；删的是归属记录，不碰轮次、对象与结算。
+    /// Empty rooms can go: only ownership records are deleted, not turns, objects, settlements.
     func testDeleteEmptySpaceLeavesContentUntouched() throws {
         let (url, db) = try open("space-delete")
         defer { db.close(); cleanup(url) }
 
         let room = try db.createSpace(title: "空的", kind: "session", titleSource: "human")
-        // 新库上没有 space_turns（由 tools/assign_turn_spaces.py 建）。这里补一张
-        // 空表，才能证明「删空房间不动轮次归属」这句话。
+        // A new DB has no space_turns (created by tools/assign_turn_spaces.py). Add an empty
+        // table here so "deleting an empty room leaves turn ownership alone" can be proven.
         try rawExec(url, """
         CREATE TABLE IF NOT EXISTS space_turns(
             session_id TEXT NOT NULL,
@@ -1065,8 +1065,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.count("space_turns"), turnsBefore)
     }
 
-    /// 合并＝把归属搬过去再删掉空掉的源房间。同一轮次本来就在目标房间里时
-    /// 不撞主键（INSERT OR IGNORE），不算进搬运数，只记在 absorbed 里。
+    /// Merge = move ownership across, then delete the emptied source. Turns already in the
+    /// target do not hit the PK (INSERT OR IGNORE); not moved, only listed in absorbed.
     func testMergeSpaceMovesMembershipAndAbsorbsSharedTurns() throws {
         let (url, db) = try open("space-merge")
         let root = try makeWorkRoot()
@@ -1105,8 +1105,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.spaceOccupancy(source.spaceID).total, 0)
     }
 
-    /// 改名只动 `spaces.title`：归属、轮次、对象一个都不碰；来源标成 human，
-    /// 免得以后自动命名再把它盖掉。失败不留半截。
+    /// Rename touches only `spaces.title`: ownership, turns, objects untouched; source marked
+    /// human so later auto-naming will not overwrite it. Failure leaves nothing half-done.
     func testRenameSpaceKeepsMembershipAndMarksHuman() throws {
         let (url, db) = try open("space-rename")
         let root = try makeWorkRoot()
@@ -1136,8 +1136,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.space(id: room.spaceID)?.title, "新名", "失败不能改掉已有的名字")
     }
 
-    /// 删名前找接管：同轴优先，其次「其他」，再次名单里靠前的；一个都不剩
-    /// 就返回 nil——界面据此提示「新建」或「改名保留」，不让归属悬空。
+    /// Before delete, find a taker: same axis first, then "Other", then earlier in the list;
+    /// none left ⇒ nil — the UI offers "create" or "rename and keep", nothing left dangling.
     func testSpaceDeletionTargetPrefersAxisThenOther() throws {
         let (url, db) = try open("space-delete-target")
         defer { db.close(); cleanup(url) }
@@ -1148,7 +1148,7 @@ final class ESISCarrierTests: XCTestCase {
         let dropped = try db.createSpace(title: "待删", kind: "session")
         XCTAssertEqual(try db.spaceDeletionTarget(for: dropped.spaceID)?.spaceID, only.spaceID)
 
-        // axis 是外部归类工具加的列。补上这一列后，同轴要压过「其他」。
+        // axis is a column an external classifier adds. With it, same-axis must beat "Other".
         try rawExec(url, "ALTER TABLE spaces ADD COLUMN axis TEXT;")
         try rawExec(url, """
         UPDATE spaces SET axis='project' WHERE space_id='\(dropped.spaceID)';
@@ -1160,14 +1160,14 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.spaceDeletionTarget(for: dropped.spaceID)?.spaceID,
                        sameAxis.spaceID, "同轴的房间优先")
 
-        // 没有同轴可归时，落到「其他」。
+        // With no same-axis room to go to, fall back to "Other".
         try rawExec(url, "UPDATE spaces SET axis='nature' WHERE space_id='\(dropped.spaceID)';")
         XCTAssertEqual(try db.spaceDeletionTarget(for: dropped.spaceID)?.spaceID,
                        "space-room-other")
     }
 
-    /// 轮次进房间按**内容**判：判据命中的轴进对应房间，两轴都没命中的落「其他」。
-    /// 归属只在 `space_turns` 里多一行，轮次与对象一个不动。
+    /// Turns enter rooms by **content**: the matching axis goes to its room; neither → "Other".
+    /// Ownership adds one row in `space_turns`; turns and objects stay untouched.
     func testAssignTurnSpacesRoutesByKeywordContent() throws {
         let (url, db) = try open("space-assign")
         defer { db.close(); cleanup(url) }
@@ -1201,13 +1201,13 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try room(3), "space-room-other")
         XCTAssertEqual(try db.count("turn_digests"), digestsBefore, "归属不动摘要")
 
-        // 再来一遍：先清空再按同一判断重写，结果不该翻倍。
+        // Run again: clear first, rewrite by the same verdict; the result must not double.
         let again = try db.assignTurnSpaces()
         XCTAssertEqual(again.rowsWritten, 3)
         XCTAssertEqual(try db.count("space_turns"), 3)
     }
 
-    /// 增量与全量使用同一多数门槛：一次偶然命中不能把整段会话吸进房间。
+    /// Incremental and full share one threshold: a single chance hit must not pull a session in.
     func testAssignTurnSpaceUsesFullRebuildMajorityThreshold() throws {
         let (url, db) = try open("space-incremental-threshold")
         defer { db.close(); cleanup(url) }
@@ -1283,18 +1283,18 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(afterRebuild, "space-room-other")
     }
 
-    /// 每轴每轮只留一个房间：重跑时这一轮先清空，再按本次判断重写。
-    /// 上一次判断落下的行（哪怕在别的房间）不能和新判断并排留着——
-    /// `assigned_by` 只记这一行怎么来的，不是需要保护的长期权威。
+    /// One room per axis per turn: on re-run this turn is cleared first, then rewritten.
+    /// Rows from the last verdict (even in another room) must not sit beside the new verdict —
+    /// `assigned_by` records only how this row came about, not long-term authority to protect.
     func testRoomAssignmentReplacesStaleRowsOnEveryAxis() throws {
         let (url, db) = try open("space-replace")
         defer { db.close(); cleanup(url) }
-        // 建 space_turns 与 spaces.axis。
+        // Create space_turns and spaces.axis.
         _ = try db.assignTurnSpaces(dryRun: true)
 
         _ = try db.recordTurnDigest(
             sessionID: "s1", turnIndex: 1, digest: "d1", keywords: "simigo 检索")
-        // 上一次判断留下的两行：项目轴落在「其他」、性质轴落在「本地推理」。
+        // Two rows from the last verdict: project axis → "Other", nature axis → "本地推理".
         try rawExec(url, """
         INSERT INTO space_turns(session_id, turn_index, space_id, assigned_by, assigned_at)
         VALUES('s1', 1, 'space-room-other', 'other', '2026-11-13T00:00:00Z'),
@@ -1395,8 +1395,8 @@ final class ESISCarrierTests: XCTestCase {
             "1", "the post-rebuild incremental turn remains assigned")
     }
 
-    /// 合并房间要把判据词一起交给目标：源并进目标之后，下一次判断不能照源的
-    /// 原判据再把它造出来，命中源词的轮次要落到目标。
+    /// Room merge must hand the criteria words to the target: once the source is absorbed,
+    /// the next verdict must not rebuild it; turns hitting source words go to the target.
     func testMergedRoomKeepsItsWordsOnTheTarget() throws {
         let (url, db) = try open("space-merge-alias")
         defer { db.close(); cleanup(url) }
@@ -1409,18 +1409,18 @@ final class ESISCarrierTests: XCTestCase {
 
         let report = try db.mergeSpace(
             source: "space-room-is", into: "space-room-simigo")
-        // 这一轮已经在 SimiGo 有一行，搬过去是「吸收」而不是新增。
+        // This turn already has a row in SimiGo; moving it over is "absorb", not a new row.
         XCTAssertEqual(report.absorbedTurns, 1)
         XCTAssertNil(try db.space(id: "space-room-is"), "源房间行删掉了")
 
-        // 只命中源判据词的一轮：落到目标，而不是把源再造回来。
+        // A turn that hits only source criteria words: lands in the target, not a recreated source.
         _ = try db.recordTurnDigest(sessionID: "s2", turnIndex: 1, digest: "d2",
                                     keywords: "拓扑 结算")
         let picked = try db.assignTurnSpace(sessionID: "s2", turnIndex: 1)
         XCTAssertEqual(picked["nature"], "space-room-simigo")
         XCTAssertNil(try db.space(id: "space-room-is"), "判据没有把房间造回来")
 
-        // 全量同口径；原来那轮并过去后不能在同一轮留两行。
+        // Full pass, same rule; the merged turn must not end up with two rows.
         let full = try db.assignTurnSpaces()
         XCTAssertNil(full.byRoom["信息空间"])
         XCTAssertEqual(full.rowsWritten, 2, "同一轮两条轴同房只算一行")
@@ -1431,7 +1431,7 @@ final class ESISCarrierTests: XCTestCase {
             """),
             "1")
 
-        // 再合一次（链）：别名要跟着转，不能指向已经不存在的房间。
+        // Merge again (chained): aliases must follow, never point at a room that no longer exists.
         _ = try db.mergeSpace(
             source: "space-room-simigo", into: "space-room-local-inference")
         let again = try db.assignTurnSpace(sessionID: "s2", turnIndex: 1)
@@ -1440,7 +1440,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertNil(try db.space(id: "space-room-simigo"))
     }
 
-    /// 来源时间只写 `source_time`：能从 id 认出来的按 id，认不出的按 Core Data 兜底。
+    /// Source time fills `source_time`: id-recognisable rows use id, else fall back to Core Data.
     func testBackfillSourceTimesFromSessionIdentity() throws {
         let (url, db) = try open("source-time")
         defer { db.close(); cleanup(url) }
@@ -1526,7 +1526,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.carrierReport().turnsWithoutDigest, 0)
     }
 
-    /// 缺口计数是按钮的入口：数出来的每一项都得对应一次补录，补完归零。
+    /// The gap count drives the button: each counted item maps to one backfill; done, it is zero.
     func testTurnGapCountsCountsOnlyWhatCanBeFixed() throws {
         let (url, db) = try open("turn-gaps")
         defer { db.close(); cleanup(url) }
@@ -1559,8 +1559,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(after.keywords, 0)
     }
 
-    /// 「修关键词」的计数版与挑选版必须同口径：计数只读 keywords 列，
-    /// 挑选还要 join 正文，但两者判定边界要一致，否则按钮上的数字会撒谎。
+    /// The "fix keywords" count and pick versions must agree: count reads only the keywords
+    /// column, pick joins the body too, but both boundaries must match or the button number lies.
     func testThinKeywordCountMatchesTheRepairSelector() throws {
         let (url, db) = try open("thin-keywords")
         defer { db.close(); cleanup(url) }
@@ -1584,7 +1584,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.turnsWithThinKeywords().first?.turnIndex, 2)
     }
 
-    /// v32 迁移：现有每个 root 补一个空间，标题取路径最后一段，标成占位。
+    /// v32 migration: one space per existing root; title = last path segment, marked placeholder.
     func testMigrationThirtyTwoBackfillsOneSpacePerRoot() throws {
         let (url, db) = try open("v32-migrate")
         defer { cleanup(url) }
@@ -1610,7 +1610,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(space.kind, "directory")
     }
 
-    /// 甲：加目录这个人的动作定空间身份，标题默认是文件夹名。
+    /// A: whoever adds the directory fixes the space identity; title defaults to folder name.
     func testImportDirectoryNamesCreatesSpaceFromFolderName() throws {
         let (url, db) = try open("space-import")
         let root = try makeWorkRoot()
@@ -1626,14 +1626,14 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(space.titleSource, "filename")
         XCTAssertEqual(space.kind, "directory")
 
-        // 再导入一次：不新建空间，也不动已有标题。
+        // Import again: no new space, and existing titles untouched.
         _ = try db.importDirectoryNames(rootID: "work-import", rootURL: root)
         XCTAssertEqual(try db.count("spaces"), 1)
         XCTAssertEqual(try db.space(forRoot: "work-import")?.spaceID, space.spaceID)
     }
 
-    /// 同一个路径换了目录（挂载被替换 / bind mount / 换卷）：看不见文件
-    /// 不是删除。不许清账、不许标 missing、不许作废结算。
+    /// The same path swapped directories (mount replaced / bind mount / volume changed): files
+    /// not visible is not deletion. No ledger wipe, no missing mark, no settlement voiding.
     func testReplacedDirectoryDoesNotInvalidateSources() throws {
         let (url, db) = try open("locator-inode")
         let root = try makeWorkRoot()
@@ -1646,7 +1646,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(first.settled, 1)
         XCTAssertFalse(first.locatorIdentityChanged)
 
-        // 整个目录换掉：同一个路径，另一个 inode。
+        // The whole directory replaced: same path, different inode.
         try FileManager.default.removeItem(at: root)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try write("beta", to: root, name: "b.md")
@@ -1660,15 +1660,15 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.count("settlement_validity_events"), 0,
                        "不许因此作废任何结算")
 
-        // 人确认「还是同一个目录，只是换了挂载」之后，接上。
+        // After a human confirms "same directory, just a different mount", reconnect.
         try db.adoptRootLocatorIdentity(rootID: "w")
         let third = try db.settleWorkRootContents(rootID: "w", rootURL: root)
         XCTAssertFalse(third.locatorIdentityChanged)
         XCTAssertEqual(third.removed, 0, "认了之后重新基线：缺席也不是删除")
     }
 
-    /// v34：一条依赖两个时钟。valid_from 是这一版的诞生（文件自己的时间），
-    /// valid_to 是下一版的诞生；known_from / known_to 才是 ES 的执行时间。
+    /// v34: a dependency has two clocks. valid_from is this version's birth (the file's own
+    /// time), valid_to the next version's birth; known_from / known_to are ES execution time.
     func testDependencyIntervalsSeparateWorldClockFromRecordClock() throws {
         let (url, db) = try open("dependency-intervals")
         let root = try makeWorkRoot()
@@ -1700,7 +1700,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(intervals[0].validTo, intervals[1].validFrom,
                        "世界时间是连续区间：下一版的诞生就是上一版的终点")
 
-        // 世界时间查询：那一刻为真的是哪一版。
+        // World-time query: which version was true at that moment.
         XCTAssertEqual(
             try db.dependencyAddress(
                 dependencyID: dependencyID, validAt: birth1.addingTimeInterval(60)),
@@ -1715,7 +1715,7 @@ final class ESISCarrierTests: XCTestCase {
             "还没出生那一刻，没有记录在案的版本")
     }
 
-    /// 状态面板读的数要对：区间的开/闭/断点、摘要覆盖，都是面板上直接给人看的。
+    /// Status panel numbers must be right: interval open/closed/breakpoints, digest coverage.
     func testCarrierReportCountsIntervalsAndDigestCoverage() throws {
         let (url, db) = try open("carrier-report-v34")
         let root = try makeWorkRoot()
@@ -1746,8 +1746,8 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.carrierReport().turnDigests, 1)
     }
 
-    /// VACUUM 失败必须留痕：写在库同目录的 simigo.maintenance.json，
-    /// carrierReport 把它带出来，成功回收后文件消失。
+    /// VACUUM failure must leave a trace: written to simigo.maintenance.json next to the DB;
+    /// carrierReport surfaces it, and the file disappears after a successful reclaim.
     func testVacuumFailureIsRecordedNextToStore() throws {
         let (url, db) = try open("vacuum-failure-note")
         defer { db.close(); cleanup(url) }
@@ -1774,9 +1774,9 @@ final class ESISCarrierTests: XCTestCase {
             "状态接口要和文件说同一句话")
     }
 
-    /// 产品连接带 NOFOLLOW，而该系统 SQLite 上 NOFOLLOW 连接的 VACUUM 必返
-    /// CANTOPEN(14)：回收必须走不带 NOFOLLOW 的维护连接，否则 freelist 永不
-    /// 回收、每次 open 留一条失败判词。readOnly open 既不回收也不留痕。
+    /// Product connections use NOFOLLOW, and on this system's SQLite VACUUM always returns
+    /// CANTOPEN(14) on a NOFOLLOW connection: reclaim must use a maintenance connection
+    /// without NOFOLLOW, else freelist never reclaimed; readOnly open neither reclaims nor logs.
     func testStartupVacuumReclaimsViaMaintenanceConnection() throws {
         let (url, db) = try open("vacuum-nofollow-reclaim")
         defer { cleanup(url) }
@@ -1797,7 +1797,7 @@ final class ESISCarrierTests: XCTestCase {
             return sqlite3_column_int64(stmt, 0)
         }
 
-        // 造 >400 页 freelist：大写 claim 再整表删除（project_notes 非保护表）。
+        // Build a >400-page freelist: claim big, drop the table (project_notes is unprotected).
         let claim = String(repeating: "x", count: 4096)
         for i in 0..<600 {
             _ = try db.recordProjectNote(kind: "vacuum-probe-\(i)", claim: claim)
@@ -1811,7 +1811,7 @@ final class ESISCarrierTests: XCTestCase {
         db.close()
         XCTAssertGreaterThan(try freelist(), 400, "fixture 必须跨过回收门槛")
 
-        // readOnly 诊断 open：不回收、不留痕。
+        // readOnly diagnostic open: no reclaim, no trace.
         let ro = try ESISDatabase(url: url, createIfNeeded: false, readOnly: true)
         try ro.runMigrations()
         XCTAssertNil(ro.lastVacuumFailure, "诊断 open 不该写维护判词")
@@ -1819,7 +1819,7 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertGreaterThan(try freelist(), 400, "readOnly 不该动库")
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
 
-        // 可写 open：维护连接回收成功，freelist 归零、无失败判词。
+        // Writable open: maintenance connection reclaims; freelist zero, no failure note.
         let rw = try ESISDatabase(url: url, createIfNeeded: false)
         try rw.runMigrations()
         XCTAssertNil(rw.lastVacuumFailure, "NOFOLLOW 产品连接的回收应已成功")

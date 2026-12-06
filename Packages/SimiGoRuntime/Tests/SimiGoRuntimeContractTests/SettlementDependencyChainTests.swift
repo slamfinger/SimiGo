@@ -2,12 +2,12 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 多级派生结算的失效传播。审核把这一项列为「待验证」：递归闭包和依赖边
-/// 都能在代码里读到，但没有一条测试真的搭过 A → B → C 再动最上游。
+/// Invalidation propagation in multi-level derived settlements. Review listed this as "to verify":
+/// recursive closure and edges are readable in code, but no test built A → B → C to touch the top.
 ///
-/// 这里把两种失效分开测，因为它们的语义不同：
-///   * 改源文件：整条链（含中间的派生结算）一起失效，无关结算不动；
-///   * 只废中间那层派生结算：下游跟着失效，上游仍然有效。
+/// Here the two kinds of invalidation are tested separately because their semantics differ:
+///   * change the source: the whole chain (intermediate settlements too) invalidates; others stay;
+///   * invalidate only the middle derived settlement: downstream follows, upstream stays valid.
 final class SettlementDependencyChainTests: XCTestCase {
 
     private let identity = SettlementIdentityBinding.Identity(
@@ -39,7 +39,7 @@ final class SettlementDependencyChainTests: XCTestCase {
         try? FileManager.default.removeItem(at: fixture.directory)
     }
 
-    /// 一个模型产出的结算。`linkFile` 为真时它直接绑定在源文件上，是链的根。
+    /// A model-produced settlement. `linkFile` true binds it to the source file; it is the root.
     @discardableResult
     private func makeSource(_ f: Fixture, linkFile: Bool, state: String) throws -> String {
         try f.db.recordExecutionState(
@@ -71,7 +71,7 @@ final class SettlementDependencyChainTests: XCTestCase {
             extractField: SettlementConsumption.Contract.defaultExtractField)
     }
 
-    /// 零模型调用地消费上游，返回派生结算的 id（下游依赖边由此建立）。
+    /// Consume upstream with zero model calls, return the derived settlement id (downstream edges).
     private func consume(_ f: Fixture, source: String, state: String) throws -> String {
         let outcome = try SettlementConsumption.consume(db: f.db, request: .init(
             sourceSettlementID: source,
@@ -87,7 +87,7 @@ final class SettlementDependencyChainTests: XCTestCase {
         return value.consumerSettlementID
     }
 
-    /// A 绑在文件上，B 消费 A，C 消费 B。改文件 → 三层全废，无关结算不动。
+    /// A binds to the file, B consumes A, C consumes B. Change file → all three invalid; rest stay.
     func testSourceChangeInvalidatesEveryDerivedLevel() throws {
         let f = try makeFixture("source")
         defer { cleanup(f) }
@@ -109,12 +109,12 @@ final class SettlementDependencyChainTests: XCTestCase {
         XCTAssertEqual(try f.db.settlementValidity(c), "invalid")
         XCTAssertEqual(try f.db.settlementValidity(unrelated), "valid")
 
-        // 失效只翻状态账，依赖图本身还在。
+        // Invalidation only flips the state ledger; the dependency graph itself remains.
         XCTAssertTrue(Set(try f.db.upstreamDependencyClosure(ofSettlement: c))
             .isSuperset(of: [a, b]))
     }
 
-    /// 只废中间那层：下游跟着失效，上游仍是有效历史。
+    /// Invalidate only the middle layer: downstream follows, upstream stays valid history.
     func testInvalidatingMiddleDerivedSettlementLeavesUpstreamValid() throws {
         let f = try makeFixture("middle")
         defer { cleanup(f) }

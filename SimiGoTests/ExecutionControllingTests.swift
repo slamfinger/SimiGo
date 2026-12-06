@@ -1,9 +1,9 @@
 import XCTest
 @testable import SimiGo
 
-/// S4 验收：ExecutionControlling 五动作薄封装——
-/// 未加载模型时各动作必须透传底层错误（notLoaded/no live session），
-/// 证明协议面是纯委托、零第二套执行语义（外审八轮红线）。
+/// S4 acceptance: ExecutionControlling's five-action thin wrapper —
+/// with no model loaded, every action must pass through the underlying error (notLoaded/no live
+/// session): protocol surface is pure delegation, no second execution semantics (review r8).
 final class ExecutionControllingTests: XCTestCase {
     private func freshRuntime() -> NativeMLX {
         NativeMLX(
@@ -24,7 +24,7 @@ final class ExecutionControllingTests: XCTestCase {
             XCTFail("未加载模型时 execute 应抛错")
         } catch let error as RuntError {
             if case .notLoaded = error {
-                // 预期：底层 notLoaded 透传
+                // Expect: underlying notLoaded passed through
             } else {
                 XCTFail("意外 RuntError: \(error)")
             }
@@ -45,7 +45,7 @@ final class ExecutionControllingTests: XCTestCase {
             XCTFail("未加载模型时 continue 应抛错")
         } catch let error as RuntError {
             if case .notLoaded = error {
-                // 预期：底层 notLoaded 透传
+                // Expect: underlying notLoaded passed through
             } else {
                 XCTFail("意外 RuntError: \(error)")
             }
@@ -64,9 +64,9 @@ final class ExecutionControllingTests: XCTestCase {
             identity, sourceBranch: "main", targetBranch: "s4fork", in: nil))
     }
 
-    /// 协议面调度验证：经 `any ExecutionControlling` existential 调用，
-    /// 证明 协议定义→conformance→existential→调用 全链可用（外审九轮
-    /// P2 测试增强：静态类型 NativeMLX 直调只证明了 extension 存在）。
+    /// Protocol-surface dispatch check: called through an `any ExecutionControlling` existential,
+    /// proving protocol def → conformance → existential → call works end to end (review round nine
+    /// P2 test strengthening: a static NativeMLX call only proved the extension exists).
     func testProtocolExistentialDispatch() async {
         let controller: any ExecutionControlling = freshRuntime()
         do {
@@ -78,7 +78,7 @@ final class ExecutionControllingTests: XCTestCase {
             XCTFail("未加载模型时协议面 execute 应抛错")
         } catch let error as RuntError {
             if case .notLoaded = error {
-                // 预期：底层 notLoaded 透传
+                // Expect: underlying notLoaded passed through
             } else {
                 XCTFail("意外 RuntError: \(error)")
             }
@@ -87,9 +87,9 @@ final class ExecutionControllingTests: XCTestCase {
         }
     }
 
-    /// S4 红线钉子（2026-10-16 收敛补）：ExecutionID ↔ AgentExecutionKey
-    /// 三元组直映射——协议面不得发明第二套身份语义。字段逐一直等，
-    /// storageKey 拼接形态同时钉死（UI 投影的标签推导依赖此形态）。
+    /// S4 red-line pin (2026-10-16 convergence supplement): ExecutionID ↔ AgentExecutionKey
+    /// triple maps directly — the protocol surface must not invent a second identity semantics.
+    /// Each field checked directly; the storageKey concat shape is pinned too (UI labels use it).
     func testExecutionIdentityDirectMapping() throws {
         let id = ExecutionID(agentId: "agent-a", sessionId: "es-idmap", logicalBranchId: "b1")
         let key = try AgentExecutionKey.resolve(
@@ -102,9 +102,9 @@ final class ExecutionControllingTests: XCTestCase {
         XCTAssertEqual(key.storageKey, "agent-a/es-idmap/b1")
     }
 
-    /// 投影标签惯例（2026-10-16 收敛补）：compactLabel 必须镜像
-    /// traceKey 语义（default agent 省略、session 折叠末段 ≤6 位），
-    /// client-split 分片后缀原样保留——双客户端分片在 UI 必须可区分。
+    /// Projection label convention (2026-10-16 convergence supplement): compactLabel must mirror
+    /// traceKey semantics (default agent omitted, session folds the last segment to ≤6 chars),
+    /// client-split shard suffix kept — two client shards must be distinguishable in the UI.
     func testCompactLabelMirrorsTraceKeyConvention() throws {
         let key = try AgentExecutionKey.resolve(
             agentId: nil, sessionId: "01a13e47-9dc810ab", logicalBranchId: "main")
@@ -118,15 +118,15 @@ final class ExecutionControllingTests: XCTestCase {
         XCTAssertEqual(
             EngineExecutionStateSnapshot.compactLabel(mapKey: "agent-x/01a13e47-9dc810ab/main"),
             "agent-x/c810ab/main")
-        // 非标准 storageKey 形态（退化路径）：末 12 字符 + 分片后缀。
+        // Non-standard storageKey shape (degraded path): last 12 chars + shard suffix.
         XCTAssertEqual(
             EngineExecutionStateSnapshot.compactLabel(mapKey: "irregular#abc"),
             "irregular#abc")
     }
 
-    /// F1 回归钉（2026-10-16 外审）：展示标签经有损压缩可碰撞——两个
-    /// 原始键不同、压缩后标签相同的会话，列表身份（mapKey）必须不同。
-    /// ForEach 不得用 label 作 id。
+    /// F1 regression pin (2026-10-16 review): display labels can collide after lossy compression —
+    /// two sessions with different raw keys but the same compressed label need different mapKeys.
+    /// ForEach must not use label as the id.
     func testCollidingLabelsKeepDistinctIdentities() {
         let first = "default/s-aaaa111111/main"
         let second = "default/s-bbbb111111/main"
@@ -136,9 +136,9 @@ final class ExecutionControllingTests: XCTestCase {
         XCTAssertNotEqual(first, second, "身份必须以完整 mapKey 区分，不受标签碰撞影响")
     }
 
-    /// F4 收紧（2026-10-16 外审）：生产标签路径是 label(mapKey:executionKey:)
-    /// ——executionKey 在场时用 traceKey + storageKey 前缀差还原分片后缀，
-    /// 该分支的碰撞/保留语义须单独钉住（compactLabel 测试覆盖不到它）。
+    /// F4 tightening (2026-10-16 review): the production label path is label(mapKey:executionKey:)
+    /// — with executionKey it restores the shard suffix from the traceKey+storageKey prefix diff,
+    /// so that branch needs its own collision/preservation pin (compactLabel tests miss it).
     func testProductionLabelBranchKeepsShardSuffix() throws {
         let key = try AgentExecutionKey.resolve(
             agentId: nil, sessionId: "01a13e47-9dc810ab", logicalBranchId: "main")
@@ -155,9 +155,9 @@ final class ExecutionControllingTests: XCTestCase {
             key.traceKey)
     }
 
-    /// F2 残余收口回归（2026-10-16 复审）：紧凑标签碰撞时（同 agent/
-    /// session 尾段/branch），fork 展示标识仍必须可区分——摘要位由
-    /// 完整 storageKey 决定。同时钉稳定性：同键同标识。
+    /// F2 residual closure regression (2026-10-16 re-review): on compact-label collision (same
+    /// agent/session tail/branch) the fork display id must still be distinguishable — the digest
+    /// slot comes from the full storageKey. Also pins stability: same key, same id.
     func testForkProvenanceLabelsDistinctUnderLabelCollision() {
         let first = "default/s-aaaa111111/main"
         let second = "default/s-bbbb111111/main"
@@ -179,10 +179,10 @@ final class ExecutionControllingTests: XCTestCase {
             "展示标识 = 紧凑标签 + 摘要后缀的组成形态")
     }
 
-    /// F4 收紧（2026-10-16 外审）：身份直映射必须钉住**生产调用路径**。
-    /// execute → generate 的身份透传经 lineage 可观察（admission 失败也
-    /// 是 failed execution，记录原始三元组）——协议面若误传/换序字段，
-    /// 此处即红。免重构：不需要为测试开新接缝。
+    /// F4 tightening (2026-10-16 review): identity direct mapping must be pinned on the **prod
+    /// call path**. execute → generate identity passthrough is observable via lineage (an admission
+    /// failure is also a failed execution, recording the original triple) — a wrong or reordered
+    /// field on the protocol surface turns red here. No refactor: no new seam for the test.
     func testExecuteIdentityPassthroughPinnedByLineage() async {
         let runtime = freshRuntime()
         let id = ExecutionID(agentId: "agent-pin", sessionId: "es-pin", logicalBranchId: "bp")
@@ -194,7 +194,7 @@ final class ExecutionControllingTests: XCTestCase {
                 config: ModelConfig()))
             XCTFail("未加载模型时 execute 应抛错")
         } catch {
-            // 预期：notLoaded
+            // Expect: notLoaded
         }
         let records = runtime.lineage.snapshot.records
         XCTAssertEqual(records.count, 1)
@@ -205,8 +205,8 @@ final class ExecutionControllingTests: XCTestCase {
         XCTAssertEqual(records.first?.status, .failed)
     }
 
-    /// 投影只读性（2026-10-16 收敛补）：未加载模型的 runtime 投影必须
-    /// 可得且零副作用——不抛错、不改变 isGenerating/isRunning。
+    /// Projection read-only-ness (2026-10-16 suppl.): an unloaded runtime projection
+    /// must be available with zero side effects — no throw, no change to isGenerating/isRunning.
     func testExecutionStateSnapshotWithoutModel() {
         let runtime = freshRuntime()
         let snapshot = runtime.executionStateSnapshot()
@@ -219,8 +219,8 @@ final class ExecutionControllingTests: XCTestCase {
     }
 }
 
-/// S4 P2-1 收紧（外审九轮）：异步路径的"底层错误透传证明"必须断言
-/// 精确错误类型——任意 error 即过无法区分委托透传与实现错误。
+/// S4 P2-1 tightening (review round nine): "proof of underlying-error passthrough" on the async
+/// path must assert the exact error type — any error passing hides delegation vs impl bug.
 func XCTAssertThrowsNotLoadedAsync(
     _ expression: @autoclosure () async throws -> some Any
 ) async {
@@ -229,7 +229,7 @@ func XCTAssertThrowsNotLoadedAsync(
         XCTFail("预期抛 RuntError.notLoaded，实际成功返回")
     } catch let error as RuntError {
         if case .notLoaded = error {
-            // 预期
+            // Expected
         } else {
             XCTFail("意外 RuntError: \(error)")
         }

@@ -1,7 +1,7 @@
 import XCTest
 @testable import SimiGo
 
-/// LC 状态机契约测试：合法迁移表边界（SimiGo架构收敛.md §3 + 实测补充边）。
+/// LC state machine contract test: legal transition boundaries (SimiGo架构收敛.md §3 + measured edges).
 final class RuntimeTransitionRuleTests: XCTestCase {
     func testNormalLadderIsLegal() {
         XCTAssertTrue(RuntimeTransitionRule.isValid(from: .created, to: .queued))
@@ -12,8 +12,8 @@ final class RuntimeTransitionRuleTests: XCTestCase {
         XCTAssertTrue(RuntimeTransitionRule.isValid(from: .releasing, to: .released))
     }
 
-    /// 2026-09-12 断链修复：协议层 QUEUED 补位缺失的入口，请求持有 generation gate
-    /// 即事实 RUNNING——表必须承认，否则每个请求死于 INVALID→cancelled_internally。
+    /// 2026-09-12 broken-chain fix: protocol-layer QUEUED fills the missing entrance; holding the
+    /// generation gate is RUNNING; without this edge requests die INVALID→cancelled_internally.
     func testCreatedToRunningIsLegal() {
         XCTAssertTrue(RuntimeTransitionRule.isValid(from: .created, to: .running))
     }
@@ -22,10 +22,10 @@ final class RuntimeTransitionRuleTests: XCTestCase {
         XCTAssertTrue(RuntimeTransitionRule.isValid(from: .created, to: .completing))
     }
 
-    /// 2026-10-30 实测：GGUF 后端从不置 RUNNING，每个跑满引擎的成功请求都以
-    /// `finish(from: QUEUED)` 收尾 → FORCE_RELEASED 32 次。真实生成路径已在
-    /// ManagedGGUFRuntime 收口置位；不占引擎窗口的完成路径（IS 复用 /
-    /// 工具轮跳过结算）仍从 QUEUED 收口，表必须承认这条边，否则异常信号被稀释。
+    /// 2026-10-30 measured: the GGUF backend never sets RUNNING; each success that fills the
+    /// engine ends `finish(from: QUEUED)` → FORCE_RELEASED 32 times. The real path sets it
+    /// at ManagedGGUFRuntime; completion paths that take no engine window (IS reuse / tool-turn
+    /// settlement skip) still finish from QUEUED; the table must admit this edge, or signals blur.
     func testQueuedToCompletingIsLegal() {
         XCTAssertTrue(RuntimeTransitionRule.isValid(from: .queued, to: .completing))
         XCTAssertFalse(RuntimeTransitionRule.isValid(from: .queued, to: .releasing))
@@ -42,16 +42,16 @@ final class RuntimeTransitionRuleTests: XCTestCase {
     }
 
     func testTableShortcutsAndTerminalStickiness() {
-        // 非流式请求没有 STREAMING 阶段
+        // Non-streaming requests have no STREAMING phase
         XCTAssertFalse(RuntimeTransitionRule.isValid(from: .created, to: .streaming))
-        // 终态不可逆
+        // Terminal states are irreversible
         for to in RuntimeState.allCases where to != .released {
             XCTAssertFalse(
                 RuntimeTransitionRule.isValid(from: .released, to: to),
                 "RELEASED 不可迁移到 \(to.rawValue)"
             )
         }
-        // 账本不可回退
+        // The ledger cannot roll back
         XCTAssertFalse(RuntimeTransitionRule.isValid(from: .running, to: .queued))
         XCTAssertFalse(RuntimeTransitionRule.isValid(from: .completed, to: .running))
     }

@@ -864,9 +864,9 @@ final class ESISDatabaseTests: XCTestCase {
             "\(ESISDatabase.currentSchemaVersion - 17)")
     }
 
-    /// v23 把结算行上的 validity 三列拆进只追加的事件账本。已经在 v22 库里
-    /// 失效过的行必须带着原因迁过去，而不是被当成“从未失效”；行上也不再
-    /// 保留第二份 validity。
+    /// v23 split the three validity columns on settlement rows into an append-only ledger. Rows
+    /// invalidated in a v22 DB must migrate with their reason, not as "never invalidated"; rows no
+    /// longer keep a second copy of validity.
     func testV23MovesRowValidityIntoAppendOnlyLedger() throws {
         let url = tempURL("v23-validity-ledger")
         defer { cleanup(url) }
@@ -880,7 +880,7 @@ final class ESISDatabaseTests: XCTestCase {
         """)
         db.close()
 
-        // 回到 v22 的形状：三列在行上，账本不存在。
+        // Back to the v22 shape: three columns on the row, no ledger.
         try rawExec(url, """
         DROP VIEW settlement_current_validity;
         DROP TABLE settlement_validity_events;
@@ -2117,9 +2117,9 @@ extension ESISDatabaseTests {
         XCTAssertEqual(hits.first?.lineNo, 1)
     }
 
-    /// 超过 `fileByteCap` 的文件只读尾部窗口，整文件 UTF-8 判定因此从不执行；
-    /// 头部嗅探是那条路径上唯一能证成"非文本"的东西。真实案例：两个 work root
-    /// 里六个约 90MB 的 PDF 被结算成文本源，每轮重读重扫。
+    /// Files over `fileByteCap` read only the tail window, so whole-file UTF-8 checking never runs;
+    /// header sniffing is all that can prove "not text" there. Real case: two work roots
+    /// held six ~90MB PDFs settled as text sources, re-read and re-scanned every round.
     func testRootSettlementTreatsTailWindowWithBinaryHeadAsNonText() throws {
         let databaseURL = tempURL("binary-tail-head")
         let rootURL = FileManager.default.temporaryDirectory

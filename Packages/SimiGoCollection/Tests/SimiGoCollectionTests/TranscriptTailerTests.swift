@@ -194,8 +194,8 @@ final class TranscriptTailerTests: XCTestCase {
         XCTAssertEqual(cursor(tailer)?.offset, Int64(try Data(contentsOf: file).count))
     }
 
-    /// 采集桥语义：`readExisting` 把启用前就存在的会话从头读进来，而不是
-    /// 在 EOF 立一个空基线。默认策略的对照在上面那条测试里。
+    /// Collection-bridge semantics: `readExisting` reads pre-enable sessions from the start, rather
+    /// than planting an empty baseline at EOF. The default-policy contrast is in the test above.
     func testReadExistingPolicyBackfillsExistingFileFromStart() throws {
         let file = mainFile()
         try Fixture.writeLines(
@@ -218,14 +218,14 @@ final class TranscriptTailerTests: XCTestCase {
         XCTAssertEqual(turns.first?.answerText, "first answer")
         XCTAssertGreaterThan(result.report.readBytes, 0)
 
-        // 第二轮不再回填：游标已存在，只走增量。
+        // Second round no refill: the cursor exists, only increment.
         let second = poll(tailer)
         XCTAssertTrue(second.events.isEmpty)
         XCTAssertEqual(second.report.backfilledFiles, 0)
     }
 
-    /// 采集桥是**后来**打开的：先前的 `skip_existing` 已在 EOF 立了游标，
-    /// 换成 `read_existing` 必须把那段既有会话读出来，而不是继承旧位置。
+    /// The bridge was opened **later**: the earlier `skip_existing` planted a cursor at EOF,
+    /// switching to `read_existing` must read that existing session, not inherit the old position.
     func testSwitchingPolicyRetiresCursorsMadeAtEndOfFile() throws {
         let file = mainFile()
         try Fixture.writeLines(
@@ -246,7 +246,7 @@ final class TranscriptTailerTests: XCTestCase {
         XCTAssertEqual(result.report.baselinedFiles, 0)
         XCTAssertEqual(reader.cursorState.policy, BaselinePolicy.readExisting.rawValue)
 
-        // 策略稳定后不再重复回填。
+        // Once the policy is stable there is no refill.
         let second = poll(reader)
         XCTAssertTrue(second.events.isEmpty)
     }

@@ -4,8 +4,8 @@ import XCTest
 @testable import SimiGo
 
 final class CloudAPIRuntimeTests: XCTestCase {
-    /// 云端路由 id 就是供应商的模型名本身（owner 2026-12-02 去掉 `cloud:` 前缀）。
-    /// 不与本地 id 撞车靠的是形状：本地一律是 HF 的 `org/name`，必带 `/`。
+    /// A cloud route id is the vendor's model name (owner 2026-12-02 removed the `cloud:` prefix).
+    /// Local ids avoid collision by shape: always HF `org/name`, always with a `/`.
     func testCloudRouteRegistryPublishesAndRemovesBareModelName() throws {
         let profile = CloudAPIProfile(
             name: "OpenAI-compatible",

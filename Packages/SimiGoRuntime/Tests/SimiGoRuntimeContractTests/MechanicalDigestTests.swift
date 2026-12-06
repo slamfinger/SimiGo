@@ -1,10 +1,10 @@
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 机械摘要 v2 的不变式：纯函数、幂等、引用可对账、有界、允许为空。
+/// Mechanical digest v2 invariants: pure, idempotent, citations reconcile, bounded, may be empty.
 final class MechanicalDigestTests: XCTestCase {
 
-    // MARK: - 夹具
+    // MARK: - Fixtures
 
     private func buildLog() -> String {
         var lines: [String] = []
@@ -37,7 +37,7 @@ final class MechanicalDigestTests: XCTestCase {
             .joined(separator: "\n")
     }
 
-    // MARK: - 解析
+    // MARK: - Parsing
 
     private struct Entry {
         let kind: String
@@ -68,7 +68,7 @@ final class MechanicalDigestTests: XCTestCase {
         return out
     }
 
-    // MARK: - 不变式
+    // MARK: - Invariants
 
     func testDeterministic() {
         let log = buildLog()
@@ -87,8 +87,8 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertEqual(MechanicalDigest.toolDigest(short), short)
     }
 
-    /// 每条坐标都必须落在原文行号内，且正文能在原文该行里找到。
-    /// 这条决定「引用」是真坐标还是装饰。
+    /// Every coordinate must land inside a source line, and the body must be findable on that line.
+    /// This decides whether a "citation" is a real coordinate or decoration.
     func testCitationsAreRealCoordinates() {
         let log = buildLog()
         let source = log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -119,7 +119,7 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertTrue(digest.contains("BUILD FAILED"), digest)
     }
 
-    /// 纯重复输出：2000 行同形目录条目应折成一条，并说明重复规模。
+    /// Pure repetition: 2000 same-shaped directory entries fold into one, stating the repeat scale.
     func testRepeatedLinesCollapse() {
         let digest = MechanicalDigest.toolDigest(dirListing())
         XCTAssertLessThan(digest.count, 400, digest)
@@ -127,15 +127,15 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertTrue(digest.contains("×2000"), digest)
     }
 
-    /// 只有进度输出的腿：允许为空。不占前缀的一千字。
+    /// A progress-only leg: empty allowed. A thousand characters that take no prefix.
     func testProgressOnlyBecomesEmpty() {
         let digest = MechanicalDigest.toolDigest(progressLog())
         XCTAssertLessThan(digest.count, 120, digest)
         XCTAssertTrue(digest.contains("无结论"), digest)
     }
 
-    /// 散文/文档不是日志：没有重复、没有括号前缀、没有行首 path:line。
-    /// 这种形状必须走头尾兜底——把一篇文档压成三行「完成/通过」是误导。
+    /// Prose/docs are not logs: no repeats, no bracketed prefixes, no leading path:line.
+    /// This shape must use the head/tail fallback; a doc squeezed into "done" lines misleads.
     func testProseFallsBackToHeadTail() {
         let topics = ["延迟", "内存", "复用", "压实", "锚定", "结算", "依赖", "回退"]
         var lines = [String]()
@@ -167,9 +167,9 @@ final class MechanicalDigestTests: XCTestCase {
         }
     }
 
-    // MARK: - 形状专用抽取
+    // MARK: - Shape-specific extraction
 
-    /// 夹具都造得比兜底线（1260 字）长：短腿本来就恒等返回，测不出抽取。
+    /// Fixtures exceed the fallback length (1260 chars): short legs just return identity.
     private func diffText() -> String {
         var lines = ["diff --git a/Foo.swift b/Foo.swift",
                      "index 1a2b3c4..5d6e7f8 100644",
@@ -186,7 +186,7 @@ final class MechanicalDigestTests: XCTestCase {
         return lines.joined(separator: "\n")
     }
 
-    /// diff 只报规模、文件标记和 hunk 头，不贴正文。
+    /// diff reports only scale, file markers and hunk headers, never body text.
     func testDiffKeepsScaleAndHunks() {
         let text = diffText()
         let digest = MechanicalDigest.toolDigest(text)
@@ -207,7 +207,7 @@ final class MechanicalDigestTests: XCTestCase {
         return lines.joined(separator: "\n")
     }
 
-    /// 搜索命中：每条保留原文行，每文件最多两条，先给规模。
+    /// Search hits: keep the source line for each, at most two per file, scale first.
     func testSearchHitsKeepOriginalLines() {
         let text = searchText()
         let digest = MechanicalDigest.toolDigest(text)
@@ -226,7 +226,7 @@ final class MechanicalDigestTests: XCTestCase {
         return lines.joined(separator: "\n")
     }
 
-    /// 读文件：结构行取原文行号；函数体里的赋值不是结构行；两端定位。
+    /// Read file: structure lines keep source numbers; body assignments are not structure lines.
     func testCodeWindowKeepsBoundariesAndOriginalNumbers() {
         let text = codeWindow()
         let digest = MechanicalDigest.toolDigest(text)
@@ -237,7 +237,7 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertLessThan(digest.count, 400, digest)
     }
 
-    /// 带行号的 Markdown：判成文档而不是代码，给目录 + 每节第一行。
+    /// Numbered Markdown: judged a doc, not code; gives contents + each section's first line.
     func testMarkdownKeepsOutlineAndFirstBodyLine() {
         var lines = ["1\t# 标题", "2\t这一段是引言，讲清楚为什么要写这份文档以及它覆盖的范围，长度要够，否则短腿会原样返回。"]
         for i in 1...5 {
@@ -255,7 +255,7 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertTrue(digest.contains("6 个标题"), digest)
     }
 
-    /// 行号前缀：`123:` 要跟空格，时间戳不能被吃成行号。
+    /// Line numbers: `123:` needs a trailing space; a timestamp must not be eaten as one.
     func testSplitLineNumberRejectsTimestamp() {
         XCTAssertNil(MechanicalDigest.splitLineNumber("05:07:16 开始构建"))
         XCTAssertNil(MechanicalDigest.splitLineNumber("2026-12-03T05:07:16Z"))
@@ -264,7 +264,7 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertEqual(MechanicalDigest.splitLineNumber("  123|   body")?.1, "   body")
     }
 
-    /// `#include` / `#import` / `#!/` 不是 Markdown 标题。
+    /// `#include` / `#import` / `#!/` are not Markdown headings.
     func testHashDirectivesAreNotHeadings() {
         XCTAssertFalse(MechanicalDigest.isHeading("#include <stdio.h>"))
         XCTAssertFalse(MechanicalDigest.isHeading("#import Foundation"))

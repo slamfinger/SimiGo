@@ -7,10 +7,10 @@ import Foundation
 /// are fixed per session, independent of context length, from `config.json` geometry.
 ///
 /// Matches the real arrays byte-for-byte (40 layers = 10 full + 30 linear):
-/// `~/.simigo/prefix-pool/44eaa202ce92e06d/e4890e3f1b45e353-12.safetensors`，
+/// `~/.simigo/prefix-pool/44eaa202ce92e06d/e4890e3f1b45e353-12.safetensors`,
 /// T = 10 102, tensor total 271 278 080 B, byte-for-byte equal to the per-term sum:
 /// - Attention: `20 × (1, 2, T, 256) bf16` (one K and one V per layer) ⇒
-///   `10×2×2×256×2 = 20 480 B/token`；
+///   `10×2×2×256×2 = 20 480 B/token`;
 /// - Conv state: `30 × (1, 3, 8192) bf16 = 30 × 49 152 = 1 474 560 B`;
 /// - Recurrent state: `30 × (1, 32, 128, 128) f32 = 30 × 2 097 152 = 62 914 560 B`;
 ///   the two sum to `64 389 120 B`, the fixed per-session amount.

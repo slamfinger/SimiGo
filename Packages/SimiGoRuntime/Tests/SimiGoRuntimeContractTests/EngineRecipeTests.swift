@@ -92,7 +92,7 @@ final class EngineRecipeTests: XCTestCase {
         XCTAssertFalse(toRemove.contains("bin"), "installed binary directory must be retained")
     }
 
-    /// Enforce "构建完成后删除缓存只保留二进制" end-to-end on disk: after a build the
+    /// Enforce "drop the cache after a build, keep only the binary" on disk: after a build the
     /// produced binary is relocated under bin/<id>/ and the source/build/staging
     /// caches are removed. An incomplete build (no binary) prunes NOTHING.
     func testPruneCacheKeepingBinaryRunsAndIsFailSafe() throws {

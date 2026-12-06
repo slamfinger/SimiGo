@@ -79,9 +79,9 @@ final class EngineIdentityLedgerRealMachineTests: XCTestCase {
         let rows = try readRows()
         XCTAssertEqual(rows.count, before + 1, "one launch, one row")
         let row = try XCTUnwrap(rows.last)
-        // 读数留档：`tearDown` 会删掉账本、隔离根随后也被清掉，所以把真机那一行的
-        // 原文打进测试日志（evidence dir 的 log 会留下）。否则「真机那行长什么样」
-        // 这句主张跑完即蒸发，只剩一个 passed，无从复核。
+        // Record the reading: `tearDown` deletes the ledger; isolation root is cleaned after, so
+        // the real-machine line is logged verbatim (kept in the evidence dir log). Otherwise "what
+        // that line looks like" evaporates after the run, leaving only a pass and nothing to check.
         let rawLast = try XCTUnwrap(
             try String(contentsOf: EngineIdentityLedger.ledgerURL, encoding: .utf8)
                 .split(separator: "\n").filter { !$0.isEmpty }.last.map(String.init))
@@ -93,8 +93,8 @@ final class EngineIdentityLedgerRealMachineTests: XCTestCase {
         XCTAssertNotNil(row.versionRaw, "the real engine answers --version")
         XCTAssertNotNil(row.launchArgsSha256)
 
-        // 核心主张：入口不是引擎。49,984 B 的薄壳不可能自己承载 /slots 的实现，
-        // 所以库里最大的那枚必须比入口大——否则账本记的还是启动器的身份。
+        // Core claim: the entry point is not the engine. A 49,984 B shell cannot implement /slots,
+        // so the largest binary in the library must exceed it; else the ledger records a launcher.
         let entry = try XCTUnwrap(row.entry)
         XCTAssertFalse(row.libs.isEmpty, "a thin-shell engine must record its library set")
         let largest = try XCTUnwrap(row.libs.map(\.size).max())

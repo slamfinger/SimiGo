@@ -2,13 +2,13 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 目录导入（复核）：图形界面里选一个目录 = 把这个目录的文件按（目录，文件名）落进 IS。
+/// Directory import (reconcile): a GUI dir pick drops its files into the IS keyed by (dir, name).
 ///
-/// 量的是四件事：
-/// 1. 二进制文件也有一行（只落档，内容为空）——这是 v1.5 记的那个缺口；
-/// 2. 再导入一次是幂等的，不新增行；
-/// 3. 磁盘上没了就标 missing，**不删**；改名就是旧行 missing + 新行新增；
-/// 4. 人改过的标题，重新导入不覆盖。
+/// Four things are measured:
+/// 1. Binary files also get a row (archived only, empty content) — this is the v1.5 gap;
+/// 2. Re-importing is idempotent, no new rows;
+/// 3. Gone from disk → mark missing, **do not delete**; rename = old row missing + new row added;
+/// 4. A human-edited title is not overwritten on re-import.
 final class ESISDirectoryNameImportTests: XCTestCase {
 
     private var scratch: [URL] = []
@@ -59,7 +59,7 @@ final class ESISDirectoryNameImportTests: XCTestCase {
         let db = try open()
         let root = try makeRoot()
         try touch(root, ["合同法.docx", "台账.xlsx", "说明.txt", "第四季度/附件1：报表.docx"])
-        // 二进制样子的文件：内容不是 UTF-8 文本
+        // A binary-looking file: content is not UTF-8 text
         try Data([0xFF, 0xFE, 0x00, 0x01, 0x02]).write(
             to: root.appendingPathComponent("扫描件.pdf"))
 

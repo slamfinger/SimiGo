@@ -634,7 +634,7 @@ final class LOCALBPairingCoordinatorTests: XCTestCase {
     /// The original enum shipped five cases; a legacy journal carrying all
     /// five original permissions (srsWrite included) must decode with the
     /// set preserved in full — no permission dropped, none renamed. This is
-    /// the acceptance shape for "旧的五权限 journal 仍能解码" and it is kept
+    /// the acceptance shape for "an old five-permission journal still decodes" and it is kept
     /// separate from both the four-permission shape above and the six-
     /// permission (post-branchControl) shape below.
     func testLegacyFivePermissionJournalStillDecodes() throws {

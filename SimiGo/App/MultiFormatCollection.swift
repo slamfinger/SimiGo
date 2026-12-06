@@ -3,7 +3,7 @@ import SimiGoCollection
 import SimiGoRuntimeContract
 
 /// "External Ingestion": detects format by document shape and imports finished sessions.
-/// Information Space。
+/// Information Space.
 ///
 /// Detection ignores file extensions: real exports often lack one, while adjacent
 /// attachments carry misleading ones (per `SnapshotTranscriptSource.recognizes`).

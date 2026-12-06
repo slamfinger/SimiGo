@@ -35,7 +35,7 @@ final class ManagedContinuationTests: XCTestCase {
         return (db, url)
     }
 
-    /// 执行一条 SQL，返回受影响的行数；失败即抛错，不吞掉原因。
+    /// Run one SQL, return affected rows; throw on failure, do not swallow the reason.
     @discardableResult
     private func exec(_ handle: OpaquePointer, _ sql: String) throws -> Int32 {
         var error: UnsafeMutablePointer<CChar>?
@@ -47,9 +47,9 @@ final class ManagedContinuationTests: XCTestCase {
         return sqlite3_changes(handle)
     }
 
-    /// 模拟磁盘级损坏：把已存对象的字节改坏，使内容与地址不再相符。
-    /// 源对象表是 write-once（触发器 ABORT），先摘触发器再改字节，
-    /// 与真实损坏绕开 SQL 层的行为一致。字节数与原来等长，CHECK 约束仍通过。
+    /// Simulate disk corruption: corrupt stored object bytes so content no longer matches address.
+    /// The source object table is write-once (ABORT trigger): drop the trigger, change bytes,
+    /// matching real corruption bypassing SQL. Byte count stays the same, CHECK still passes.
     private func corruptObject(_ objectID: String, at url: URL) throws {
         var handle: OpaquePointer?
         let openRC = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE, nil)
@@ -64,8 +64,8 @@ final class ManagedContinuationTests: XCTestCase {
         guard changed == 1 else { throw TestError.corruptObject }
     }
 
-    /// 注入一次失效：往裁定台账追加一条 invalid 事件，由视图取最新一条生效。
-    /// 台账 append-only，不做反向改写。
+    /// Inject invalidation: append an invalid event to the verdict ledger; the view takes latest.
+    /// The ledger is append-only; no reverse rewrite.
     private func invalidateSettlement(_ settlementID: String, at url: URL) throws {
         var handle: OpaquePointer?
         let openRC = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE, nil)

@@ -142,7 +142,7 @@ final class LOCALBManagementEntryTests: XCTestCase {
         XCTAssertEqual(
             payload["to"] as? [String], ["P-BRANCH-CONTROL", "P-INFERENCE"]
         )
-        // T7 前半：dry-run 之后 journal 事件数不变。
+        // T7 first half: journal event count unchanged after dry-run.
         XCTAssertEqual(
             try currentAnchorSequence(env), env.pairedCheckpoint.sequence,
             "dry-run must not append a journal event"
@@ -171,7 +171,7 @@ final class LOCALBManagementEntryTests: XCTestCase {
         XCTAssertEqual(
             payload["to"] as? [String], ["P-BRANCH-CONTROL", "P-INFERENCE"]
         )
-        // T7 后半：sequence 精确 +1、head hash 改变、重启等价重载确认持久化。
+        // T7 second half: sequence exactly +1, head hash changed, reload confirms persistence.
         let writtenSequence = try XCTUnwrap(payload["sequence"] as? UInt64)
         XCTAssertEqual(writtenSequence, beforeSequence + 1)
         let writtenHead = try XCTUnwrap(payload["head_hash_hex"] as? String)

@@ -271,7 +271,7 @@ final class MCPInformationSpaceTests: XCTestCase {
     }
 
     func testInformationSearchQueryParametersRejectMalformedFilters() throws {
-        // 表单编码把空格写成 `+`；不当作空格就会变成一个含 `+` 的假查询词。
+        // Form encoding writes space as `+`; left undecoded it becomes a fake term with `+`.
         let plusSpaced = try HTTPServer.informationSearchArguments(
             body: Data(), requestTarget: "/v1/simigo/search?query=007+segment")
         XCTAssertEqual(plusSpaced["query"] as? String, "007 segment")
@@ -356,9 +356,9 @@ final class MCPInformationSpaceTests: XCTestCase {
 
     /// Material captured after the judgement is handed over with it, so a
     /// client that never heard of a hook still learns what landed after the
-    /// brief was written. 不限 kind：裁定与状态同样是材料，只带窗口留档的那版让
-    /// 读简报的窗口继续拿着已失效的「仍未关」清单走。滚动摘要每五分钟自动刷一
-    /// 版，是过程噪声，不入交接清单。Listing it must not rewrite the brief:
+    /// brief was written. Not limited by kind: rulings and status are material; only the version
+    /// carrying the window archive leaves a brief reader holding a stale "still open" list.
+    /// Digest refreshes every 5 min — noise, not handover. Listing must not rewrite the brief:
     /// what the material changes is still the reader's decision.
     func testProjectBriefHandsOverMaterialRecordedAfterIt() throws {
         _ = try HTTPServer.runMCPTool(
@@ -534,7 +534,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertTrue(text.contains("本 SimiGo ES/IS 命名空间：\(identity.digest)"))
     }
 
-    /// L55：分页读单节与全量逐字一致——各节 textRange 依序拼接＝claim 原文。
+    /// L55: paged single-section read equals full read byte for byte — ordered textRanges = claim.
     func testBriefSectionPaginationReturnsVerbatimText() throws {
         let identity = try HTTPServer.issueClientCredential(databaseURL: dbURL)
         let claim = "开头追加段，序区正文。\n"
@@ -544,7 +544,7 @@ final class MCPInformationSpaceTests: XCTestCase {
             name: "simigo_project_note", arguments: ["kind": "brief", "claim": claim],
             databaseURL: dbURL, clientIdentityID: identity.digest)
 
-        // 中文节号取单节，text 含节头行、逐字一致。
+        // A Chinese section number takes one section; text includes its header line exactly.
         let one = try HTTPServer.runMCPTool(
             name: "simigo_project_brief", arguments: ["section": "一"],
             databaseURL: dbURL, clientIdentityID: identity.digest)
@@ -555,7 +555,7 @@ final class MCPInformationSpaceTests: XCTestCase {
             sections[0]["text"] as? String,
             "════════ 一、甲节 ════════\n甲节正文 keyword-A。\n")
 
-        // 阿拉伯区间取多节；关键词取命中节。
+        // A numeric range takes several sections; a keyword takes the matching section.
         let span = try HTTPServer.runMCPTool(
             name: "simigo_project_brief", arguments: ["section": "1-12"],
             databaseURL: dbURL, clientIdentityID: identity.digest)
@@ -569,8 +569,8 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertEqual(sections.count, 1)
         XCTAssertEqual(sections[0]["label"] as? String, "十二")
 
-        // 全量逐字一致：区间 "-1-999"（序到尾，前导负号）一次取全部节，
-        // 依序拼接＝库里存的 claim（写入会 trim 尾部空白，基准取无参全量读）。
+        // Full read matches byte for byte: "-1-999" (first to last, leading minus) takes it all,
+        // in order = the DB claim (writes trim trailing space; baseline is the no-arg full read).
         let stored = try HTTPServer.runMCPTool(
             name: "simigo_project_brief", arguments: [:],
             databaseURL: dbURL, clientIdentityID: identity.digest)
@@ -583,7 +583,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         let joined = allSections.compactMap { $0["text"] as? String }.joined()
         XCTAssertEqual(joined, storedClaim)
 
-        // 不存在的节号报错，不静默回全量。
+        // A missing section number errors, never silently returns the whole thing.
         XCTAssertThrowsError(try HTTPServer.runMCPTool(
             name: "simigo_project_brief", arguments: ["section": "九十九"],
             databaseURL: dbURL, clientIdentityID: identity.digest))
@@ -1948,7 +1948,7 @@ final class MCPInformationSpaceTests: XCTestCase {
             "another session is another question: \(other)")
     }
 
-    // MARK: - Cross-path source identity (裁定 2)
+    // MARK: - Cross-path source identity (ruling 2)
     //
     // A retry, a second entry point, and a genuine update all reach the same
     // entrance. The declared source identity decides which one this call is:
@@ -3058,12 +3058,12 @@ final class MCPInformationSpaceTests: XCTestCase {
                 db: db, sessionID: "mcp-correct-q", requestID: "t1"))
     }
 
-    /// 回环不授予权威，凭证才授予权威。
+    /// Loopback grants no authority; a credential grants authority.
     ///
-    /// 本机进程（转发桥、外部 agent 的本地入口）也能走 127.0.0.1。只要它带
-    /// 着一张 Client 令牌，就只能是那个 Client；把「来自本机」当成 owner 等于
-    /// 让本机任意进程借道拿到 owner 权限。不带凭证的回环仍是 owner——那是
-    /// 应用自身的 HTTP 面与本地工具。
+    /// Local processes (forwarding bridges, agent entry points) can also use 127.0.0.1.
+    /// As long as such a process carries a Client token it can only be that Client; treating "from
+    /// localhost" as owner would let any local process borrow owner rights. Loopback without a
+    /// credential is still owner — that is the app's own HTTP face and local tools.
     func testClientCredentialIsIssuedOutsideMCPAndLoopbackDoesNotUpgradeAuthority() throws {
         let credential = try HTTPServer.issueClientCredential(databaseURL: dbURL)
         XCTAssertEqual(credential.token.count, 43)

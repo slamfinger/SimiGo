@@ -3,8 +3,8 @@ import XCTest
 
 @testable import SimiGo
 
-/// Key 只在 SimiGo 里；供应商有哪些模型由 SimiGo 问。这里管的是「问回来的
-/// 那张清单怎么读」，以及「一条声明读出多条模型时，路由表是不是真的多了几条」。
+/// The key stays inside SimiGo; SimiGo asks the vendor which models exist. This file covers "how to
+/// read it" and "when one declaration yields several models, does the routing table gain rows".
 final class CloudAPIModelProbeTests: XCTestCase {
     func testParsesOpenAICompatibleModelList() {
         let data = Data("""
@@ -37,7 +37,7 @@ final class CloudAPIModelProbeTests: XCTestCase {
         XCTAssertEqual(OpenAICompatibleClient.parseModelIDs(Data("null".utf8)), [])
     }
 
-    /// 上下文长度只转述供应商报的值；没报就是 nil，不是 128k 兜底。
+    /// Context length only repeats the vendor's value; unreported means nil, not a 128k fallback.
     func testParsesReportedModelFactsAndLeavesMissingOnesEmpty() {
         let data = Data("""
             {"data":[
@@ -108,7 +108,7 @@ final class CloudAPIModelProbeTests: XCTestCase {
         XCTAssertNoThrow(try profile.validate())
     }
 
-    /// 一条声明探测出两个模型，`/v1/models` 就该多出两条，且不挤掉另一条声明。
+    /// One declaration probing two models adds two `/v1/models` rows, displacing nothing else.
     func testOneDeclarationWithSeveralProbedModelsPublishesEachAsItsOwnRoute() throws {
         let profile = CloudAPIProfile(
             name: "Provider A",
@@ -137,7 +137,7 @@ final class CloudAPIModelProbeTests: XCTestCase {
         XCTAssertTrue(routes.contains(modelID: "model-b"))
     }
 
-    /// 探测成功时不能因为 profile 里没填模型就起不来；`model` 只是兜底。
+    /// A successful probe must not fail just because the profile has no model; `model` is fallback.
     func testProbedModelBuildsProviderEvenWithEmptyProfileModel() throws {
         let profile = CloudAPIProfile(
             name: "Provider A",

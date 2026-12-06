@@ -8,9 +8,9 @@ import SimiGoRuntimeContract
 
 // MARK: - Controller (pure decision logic)
 
-/// W4/A 判定核心：事实 → 决策这一层必须可以在没有模型、没有 HTTP 的情况下
-/// 逐条核对。owner 验收 (2) 要求冷/热分桶、样本不足与估算失败有可观测行为、
-/// 且不得伪造读数——这里直接断言 `RequestBudgetVerdict` 的每个出口。
+/// W4/A decision core: the facts → decision layer must be checkable line by line with no model,
+/// no HTTP. Owner acceptance (2) requires cold/hot buckets, observable behavior for too few samples
+/// estimate failure, no fabricated readings — every `RequestBudgetVerdict` exit is asserted.
 ///
 /// Runs only with the three isolated roots injected, for the same reason as the
 /// HTTP suites: the controller persists calibration records under
@@ -534,10 +534,10 @@ final class RequestBudgetControllerTests: XCTestCase {
 
 // MARK: - HTTP gate
 
-/// W4/A 验收 (3)(4)(5) 的历史契约：门发生在「IS 注入之后、任何 SSE 流头与
-/// 模型生成启动之前」。ADR 2026-10-30 撤销了这条路线：判定位置与输入不变，
-/// 但拒绝出口不再执行（503 不再出现），因此本套件断言的是「判定仍被取得、
-/// 请求照常准入」。
+/// W4/A acceptance (3)(4)(5) historical contract: the gate sat "after IS injection, before any SSE
+/// headers and before model generation starts". ADR 2026-10-30 retired that route: decision site
+/// and inputs unchanged, but the rejection exit no longer runs (503 gone), so this suite asserts
+/// "the decision is still taken, the request is admitted as usual".
 ///
 /// The budget handler is injected: this suite proves the protocol-layer contract
 /// (where the verdict is taken, that enforcement is off, what the turn looks
@@ -788,7 +788,7 @@ final class RequestBudgetGateHTTPTests: XCTestCase {
         ]
     }
 
-    // MARK: Observation only, no gate (owner 2026-12-01: 预算门没有意义)
+    // MARK: Observation only, no gate (owner 2026-12-01: the budget gate is meaningless)
 
     // The verdict is still taken at the same place (after IS injection, before
     // any SSE head or model work) with the same inputs, but nothing consults

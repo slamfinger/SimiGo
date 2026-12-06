@@ -2,10 +2,10 @@ import XCTest
 import SimiGoRuntimeContract
 @testable import SimiGo
 
-/// env-bootstrap 入口与数据库接口的单测：
-/// - evaluate 的 fail-closed 语义（env 门控、workroot 绝对路径要求）；
-/// - 空白数据库创建 + 工作目录注册的 round-trip（新库 → upsertRoot → 重开读回）；
-/// - stableRootID 跨运行稳定。
+/// Unit tests for the env-bootstrap entry and the database interface:
+/// - fail-closed semantics of evaluate (env gating, absolute workroot requirement);
+/// - blank DB creation + work-root registration round-trip (new DB → upsertRoot → reopen);
+/// - stableRootID is stable across runs.
 final class EnvBootstrapEntryTests: XCTestCase {
 
     // MARK: - evaluate
@@ -65,7 +65,7 @@ final class EnvBootstrapEntryTests: XCTestCase {
         XCTAssertTrue(try after.listRoots().contains { $0.rootID == rootID })
     }
 
-    /// 重装语义：已经在的数据库只能被打开，不能被换成空库。
+    /// Reinstall: an existing database can only be opened, never replaced with an empty one.
     @MainActor
     func testReinstallOpensTheExistingDatabaseInsteadOfReplacingIt() throws {
         let dir = FileManager.default.temporaryDirectory
@@ -74,7 +74,7 @@ final class EnvBootstrapEntryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let dbURL = dir.appendingPathComponent("simigo.sqlite3")
 
-        // 先造一份"老安装"：一个已注册的 work root。
+        // First build an "old install": one registered work root.
         do {
             let seed = try ESISDatabase(url: dbURL, createIfNeeded: true)
             try seed.runMigrations()
@@ -87,7 +87,7 @@ final class EnvBootstrapEntryTests: XCTestCase {
             (try FileManager.default.attributesOfItem(atPath: dbURL.path))[.systemFileNumber]
                 as? NSNumber)
 
-        // 重装路径（首启向导第 3 步）在同一个路径上再自举一次。
+        // The reinstall path (first-run wizard step 3) bootstraps again at the same path.
         let report = EnvManager.shared.bootstrapFreshDatabase(workRoot: nil, url: dbURL)
         XCTAssertEqual(report["status"] as? String, "existing", "\(report)")
         XCTAssertEqual(report["database_replaced"] as? Bool, false, "\(report)")

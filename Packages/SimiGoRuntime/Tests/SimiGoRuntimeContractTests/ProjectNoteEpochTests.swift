@@ -3,18 +3,18 @@ import SQLite3
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// `project_notes.recorded_at` 的纪元归一（defect FDC884A7 / BFC75162）。
+/// Epoch normalisation of `project_notes.recorded_at` (defect FDC884A7 / BFC75162).
 ///
-/// 2026-11-27 有九行绕过产品写路径、用 Unix 秒落库。账本 append-only，那九行
-/// 是证据，不改；产品在读侧归一。这里用产品自己的写路径造出同形的行——
-/// `stamp()` 忠实写入传入的 `Date`，所以一个参考日秒大于 1e9 的 `Date`
-/// 落库后与那九行逐字节同形——再断言：原件不动、读数归一、跨纪元比较与
-/// 排序按真实时刻成立。
+/// On 2026-11-27 nine rows bypassed the write path and landed as Unix seconds. The ledger is
+/// append-only and those nine are evidence, not rewritten; the product normalises on the read side.
+/// Here we forge same-shaped rows through the product's own write path — `stamp()` writes
+/// the `Date` given, so a `Date` with reference-day seconds above 1e9 lands byte-identical
+/// to those nine — then assert: originals untouched, readings normalised, ordered by instant.
 final class ProjectNoteEpochTests: XCTestCase {
 
-    /// 与生产那九行同形的存量值：Unix 秒，整数，10 字符。
+    /// Stock value in the same shape as production's nine rows: Unix seconds, integer, 10 chars.
     private let unixShapedStored = "1795784239"
-    /// 同一时刻的参考日秒（= Unix 秒 − 978307200）。
+    /// Reference-day seconds for the same instant (= Unix seconds − 978307200).
     private let referenceShaped = "817477039"
 
     private func tempURL(_ name: String) -> URL {
@@ -46,8 +46,8 @@ final class ProjectNoteEpochTests: XCTestCase {
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    /// 归一只对越界值动手：合法行必须逐字节原样回来，否则每次读都在悄悄改写
-    /// 账本的读数，那比缺陷本身更糟。
+    /// Normalisation touches only out-of-range values: legal rows must come back byte-identical, or
+    /// every read quietly rewrites the ledger's readings — worse than the defect itself.
     func testWellFormedStampIsReturnedByteIdentical() throws {
         let url = tempURL("well-formed")
         defer { cleanup(url) }
@@ -67,7 +67,7 @@ final class ProjectNoteEpochTests: XCTestCase {
             try db.currentProjectNote(kind: "brief@owner")?.recordedAt, stamp)
     }
 
-    /// 九行的形状：存量保持 Unix 秒（原件不改），读数归一为参考日秒。
+    /// Nine-row shape: stock stays Unix seconds (untouched); readings become reference-day seconds.
     func testUnixShapedRowReadsNormalizedAndStaysUnrewritten() throws {
         let url = tempURL("unix-shaped")
         defer { cleanup(url) }
@@ -92,8 +92,8 @@ final class ProjectNoteEpochTests: XCTestCase {
             "历史视图走同一个解码口")
     }
 
-    /// 真正的后果面：Unix 秒行恒大于任何合法行，于是它永远「更新」，
-    /// `stale` 恒 true、`newer_notes` 永久被污染；排序也把它甩到最后。
+    /// The real damage: a Unix-seconds row beats any legal row, so it is forever "newer";
+    /// `stale` stays true and `newer_notes` is permanently polluted; sorting throws it last too.
     func testNewerNotesAreOrderedByTrueInstantAcrossMixedEpochs() throws {
         let url = tempURL("mixed-epochs")
         defer { cleanup(url) }
@@ -134,9 +134,9 @@ final class ProjectNoteEpochTests: XCTestCase {
         }
     }
 
-    /// 判据取自时钟而非常量：一条记录不可能落在远未来，所以只有越过
-    /// 「现在＋一天」的数值才当 Unix 秒。常量 1e9 看着更简单，但参考日秒
-    /// 2032-09 就过 1e9，从那天起每条合法行都会被静默移回 31 年。
+    /// The rule comes from the clock, not a constant: records cannot land far ahead, so only
+    /// a value past "now + one day" is treated as Unix seconds. A constant 1e9 looks simpler, but
+    /// reference-day seconds pass 1e9 in 2032-09; from then every legal row shifts back 31 years.
     func testRuleIsReadOffTheClockAndIdempotent() {
         let now = Date(timeIntervalSinceReferenceDate: 817_484_534)
         let threshold = ProjectNoteEpoch.threshold(now)
@@ -166,8 +166,8 @@ final class ProjectNoteEpochTests: XCTestCase {
             "2026-11-27T15:30:40Z", "旧 ISO 行不归 `Double` 管")
     }
 
-    /// 2032-09 之后参考日秒本身就超过 1e9：常量判据从那天起误伤合法行，
-    /// 时钟判据仍能分开两者。这条是选择时钟判据的理由，不是装饰。
+    /// After 2032-09 reference-day seconds pass 1e9: the constant rule hurts legal rows
+    /// from then on; the clock rule still separates them. That is why the clock, not decoration.
     func testRuleStillSeparatesEpochsAfterReferenceSecondsPassOneBillion() {
         let threshold = ProjectNoteEpoch.threshold(
             Date(timeIntervalSinceReferenceDate: 1_050_000_000))
@@ -180,8 +180,8 @@ final class ProjectNoteEpochTests: XCTestCase {
             "同一时期的 Unix 秒行照样归一")
     }
 
-    /// `WHERE`/`ORDER BY` 用的是 SQL 侧那份归一，读数用的是 Swift 这份；
-    /// 两份规则若走岔，比较与展示就会各自说一套。
+    /// `WHERE`/`ORDER BY` use the SQL-side normalisation, readings use the Swift-side one;
+    /// if the two rules diverge, compare and display each tell their own story.
     func testSQLExpressionAgreesWithSwiftNormalization() throws {
         let url = tempURL("sql-agreement")
         defer { cleanup(url) }

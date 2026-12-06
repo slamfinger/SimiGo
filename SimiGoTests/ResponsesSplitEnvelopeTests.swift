@@ -1,9 +1,9 @@
 import XCTest
 @testable import SimiGo
 
-/// #9 回归：splitResponsesEnvelope 直接在 JSONValue 层读 role，删除
-/// jsonValueDictionary 往返。锁切分语义不变——前导 system/developer 进
-/// preamble，其余（含 role 缺失/非字符串/非 object 消息）进 history。
+/// #9 regression: splitResponsesEnvelope reads role directly at the JSONValue layer, dropping
+/// the jsonValueDictionary round-trip. Pin the split semantics: leading system/developer go to
+/// preamble, the rest (including role-missing/non-string/non-object messages) go to history.
 final class ResponsesSplitEnvelopeTests: XCTestCase {
     private func makeServer() -> HTTPServer {
         HTTPServer(
@@ -194,9 +194,9 @@ final class ResponsesSplitEnvelopeTests: XCTestCase {
         ]))
     }
 
-    /// 回程的 function_call 必须带回声明它的 (namespace, 成员名)：codex 按这一对
-    /// 精确查表（mcp__elicitation + request_input 就是它的测试夹具），
-    /// 只给平铺名会落到默认命名空间，MCP 工具一个也找不到。
+    /// The return function_call must carry its declaring (namespace, member name): codex looks
+    /// up that exact pair (mcp__elicitation + request_input is its test fixture);
+    /// a flat name alone lands in the default namespace and finds no MCP tool.
     func testToolCallEchoesItsNamespaceGroup() {
         let state = ResponsesStreamState(
             toolAddresses: [

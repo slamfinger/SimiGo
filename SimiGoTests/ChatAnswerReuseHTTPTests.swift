@@ -7,7 +7,7 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 「可以复用就不调用模型」 at the OpenAI-compatible CHAT wire, streaming form.
+/// "Reuse when possible, don't call the model" at the OpenAI-compatible CHAT wire, streaming form.
 /// Most agents stream by default, so the short-circuit only being proven on the
 /// non-streaming chat path would leave the zero-model-call behaviour unverified
 /// for the shape those agents actually use.
@@ -277,10 +277,10 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
 
     // MARK: - IS preparation failures
 
-    /// 读不出 IS 不再是门（owner 2026-12-03）。这一条原来钉的是 503：
-    /// 「检索结算写不进去 → 不生成、不落 chat」。真机上这道门把 5 次重连
-    /// 变成整窗终止（会话 01a23851），所以契约改成：**降级转发**——
-    /// 照常生成，只是这一轮没有可注入的块、也不写结算。
+    /// Failing to read the IS is no longer a gate (owner 2026-12-03). This case used to pin 503:
+    /// "Retrieval settlement unwritable → no generation, no chat". On a real machine this gate
+    /// reconnects into whole-window termination (session 01a23851), so the contract changed to:
+    /// **degrade and forward** — generate as usual, with no injectable blocks and no settlement.
     @MainActor
     func testInformationSettlementFailureDegradesToGenerationWithoutSettlement() async throws {
         let session = "is-failure-\(UUID().uuidString)"
@@ -350,9 +350,9 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
 
     @MainActor
     func testNonStreamingChatSettlementFailureReturnsErrorInsteadOfSuccess() async throws {
-        // 这一条验的是非流式：只有头未提交时状态码语义才有意义。
-        // 流式同一失败已由 Responses 的 failed 事件用例覆盖（200 头已发出，
-        // 只能带内报错），所以这里必须真的发 stream: false。
+        // This case checks non-streaming: status semantics only matter before head commit.
+        // Streaming covers the same failure via Responses' failed-event case (the 200 head is out,
+        // so only an in-band error is possible); this request must really send stream: false.
         let session = "chat-settle-failure-\(UUID().uuidString)"
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
@@ -380,7 +380,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertEqual(outcome.generate, 1)
             // The round is recorded now, not whenever a retry happens to arrive:
             // the empty assistant row pairs the question and the ledger advances
-            // (owner 2026-12-01: 无回复轮照旧落账，digest 写空串). What must not
+            // (owner 2026-12-01: no-reply turn still recorded; digest is empty). What must not
             // be there is the generated answer — nothing settled it.
             XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 2,
                            "the user row plus the empty no-reply row, and nothing else")

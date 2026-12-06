@@ -4,27 +4,27 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// W4 §6 隔离校准（owner 2026-10-29 授权：允许构建与隔离根内校准，不安装、
-/// 不写真实用户状态）。
+/// W4 §6 isolation calibration (owner authorised 2026-10-29: build and calibrate inside the
+/// isolation root; no install, no writing real user state).
 ///
-/// ADR 2026-10-30：W4 的时间门控路线已被 owner 裁定撤销，准入拒绝不再执行。
-/// Phase A（8K / 24K / 40K 真实冷预填的 token/秒读数）仍然有效，因为它测的
-/// 是硬件事实，也是 `estMs` 观测的输入。Phase B/C 测的是「拒绝、拒绝缓存、
-/// 取消后重试被拒」——这些行为已不存在，因此默认不跑；只有对仍会拒绝的旧
-/// 二进制做历史复核时，才显式设置 `W4_MEASURE_ENFORCEMENT=1` 运行。
-/// 这些读数不随本文件的变化被重新解释，也不用于关闭 #138（样本污染）。
+/// ADR 2026-10-30: the owner revoked W4's time-gating route; admission refusal is no longer
+/// enforced. Phase A (token/s readings of real 8K / 24K / 40K cold prefill) still holds because
+/// it measures hardware fact and feeds `estMs`. Phase B/C measured "refuse, cache the refusal,
+/// refuse a post-cancel retry" — those behaviours no longer exist, so they do not run by default;
+/// set `W4_MEASURE_ENFORCEMENT=1` only for historical checks on old binaries that still refuse.
+/// They are not reinterpreted when this file changes, nor used to close #138 (pollution).
 ///
-/// 1. 8K / 24K / 40K 三档真实冷预填各 3 次（`promptTokens` / `promptTime`）；
-/// 2. 校准样本就位后，默认 60 s 预算下门是**实际拦截**还是**样本不足放行**；
-/// 3. 同一超预算 payload 连续重放是否命中 TTL 缓存、每次拒绝的墙钟；
-/// 4. 首轮「样本不足放行 → 客户端取消 → 同 payload 重试」是否落到
-///    `reject_prior_attempt`（#121 的服务端保护），而不是再付一次冷预填。
+/// 1. 8K / 24K / 40K real cold prefill, 3 runs each (`promptTokens` / `promptTime`);
+/// 2. with samples in place, does the default-60s gate **block for real** or **pass short**;
+/// 3. replaying the same over-budget payload: TTL-cache hit, and each refusal's wall clock;
+/// 4. "pass short → client cancels → same payload retried": does it land in
+///    `reject_prior_attempt` (#121 server protection), not another cold prefill.
 ///
-/// 门控：`W4_BUDGET_CALIBRATION=1` 且本机存在权重；常规测试跑不会触发。
-/// 请求走回环明文（`LOCALBTransportPolicy`：回环默认 plaintext），因为
-/// LOCALB 授权路由会丢弃未签名的 `X-Simigo-Deadline-Ms`（见
-/// `HTTPServer.requestBudgetDeadlineMS` 注释），而本校准必须用请求头把三档
-/// 测量轮的预算放大，否则门会在 24K 就开始拦，测不到真实预填。
+/// Gating: `W4_BUDGET_CALIBRATION=1` and local weights present; regular runs never trigger it.
+/// Requests go over loopback plaintext (`LOCALBTransportPolicy`: loopback defaults to plaintext),
+/// because the LOCALB authorised route drops an unsigned `X-Simigo-Deadline-Ms` (see the
+/// `HTTPServer.requestBudgetDeadlineMS` comment), and this calibration must enlarge the budget of
+/// the three measurement turns via that header, else it blocks at 24K and misses real prefill.
 final class W4BudgetCalibrationE2ETests: XCTestCase {
 
     private let port = 18_245
@@ -170,16 +170,16 @@ final class W4BudgetCalibrationE2ETests: XCTestCase {
 
     // MARK: - Structured readings (2026-11-06)
     //
-    // 判定与引擎真值都从产品状态读：`RequestBudgetController.verdicts(after:)`
-    // 是判定自己的类型化留档，`runtime.observation.snapshot()` 是引擎侧认可
-    // 的逐轮真值。`native_mlx_trace.log` 只作事后审计证据，不参与判定——日志
-    // 格式一改、行一降噪，校准结论就失效，那是把副作用当状态机。
+    // Verdicts and engine truth both read product state: `RequestBudgetController.verdicts(after:)`
+    // is the verdict's own typed record; `runtime.observation.snapshot()` is the engine-endorsed
+    // per-turn truth. `native_mlx_trace.log` is post-hoc audit only, not judgement — if a log
+    // change or de-noising could void it, a side effect is being treated as state.
 
     private func verdictCursor() -> UInt64 {
         RequestBudgetController.shared.verdictCursor
     }
 
-    /// 游标之后的第一条判定（判定在响应收口前同步登记，这里留短暂容忍）。
+    /// First verdict after the cursor (registered before the response closes; brief tolerance).
     private func verdict(
         since cursor: UInt64, timeout: TimeInterval = 5
     ) -> RequestBudgetController.VerdictRecord? {
@@ -213,7 +213,7 @@ final class W4BudgetCalibrationE2ETests: XCTestCase {
         return reading
     }
 
-    /// 上一轮引擎报的 promptTokens / promptTime（同一份逐轮真值）。
+    /// The previous turn's engine-reported promptTokens / promptTime (the same per-turn truth).
     private func engineReading() -> (tokens: Int?, seconds: Double?) {
         guard let snapshot = runtime?.observation.snapshot() else { return (nil, nil) }
         return (
@@ -222,7 +222,7 @@ final class W4BudgetCalibrationE2ETests: XCTestCase {
         )
     }
 
-    /// 事件计数（取消轮不提交等），读观测面而不是 trace 文本。
+    /// Event counts (cancel turns not committed etc.), read from observation, not trace text.
     private func eventCount(_ name: String) -> Int {
         guard let snapshot = runtime?.observation.snapshot(),
             let events = snapshot["events"] as? [String: Any]
@@ -230,7 +230,7 @@ final class W4BudgetCalibrationE2ETests: XCTestCase {
         return events[name] as? Int ?? 0
     }
 
-    /// 引擎真的开始预填过：观测面记录了本轮预填总量。
+    /// The engine really began prefilling: the observation surface recorded this turn's prefill.
     private func prefillObserved() -> Bool {
         guard let snapshot = runtime?.observation.snapshot() else { return false }
         return snapshot["prefill_tokens_observed"] as? Int != nil

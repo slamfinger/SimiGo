@@ -3,11 +3,11 @@ import SQLite3
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// E3：同一个幂等键只标识「同一次提交」，不标识「这一格可以换成任何正文」。
+/// E3: one idempotency key identifies "the same submission", not "this slot may take any body".
 ///
-/// 事故原型（2026-11-14，真实使用中发生）：t54 的 assistant 正文第一次写成了
-/// 字面量 `$(cat /tmp/reply54.txt)`，用真实正文重提时，旧实现直接返回既有行，
-/// 既没报冲突也没写入新内容。这里把那一次事故固定成回归样本。
+/// Incident archetype (2026-11-14, in real use): t54's assistant body was first written as the
+/// literal `$(cat /tmp/reply54.txt)`; resubmitting the real body, the old code returned the
+/// existing row with no conflict or new content. That incident is pinned as a regression here.
 final class ExternalTurnCorrectionTests: XCTestCase {
 
     private func tempURL(_ name: String) -> URL {
@@ -79,8 +79,8 @@ final class ExternalTurnCorrectionTests: XCTestCase {
                 .first { $0.role == "assistant" }?.messageID)
     }
 
-    /// 测试一 + 测试二：先记错误正文，再用不同正文重提同一幂等键。
-    /// 必须明确冲突；旧行一个字节都不能变，也不能凭空多出更正记录。
+    /// Test one + two: record the wrong body, then resubmit the key with a different body. It must
+    /// conflict explicitly; the old row must not change a byte and no correction row may appear.
     func testDifferentTextOnSameRequestIsRefusedNotSwallowed() throws {
         let (url, db) = try open("conflict")
         defer { db.close(); cleanup(url) }
@@ -117,7 +117,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
             "被拒的提交不是更正，不能留下更正记录")
     }
 
-    /// 同正文重试仍然幂等：返回同一行，也不制造更正。
+    /// Retrying the same body stays idempotent: returns the same row, creates no correction.
     func testSameTextRetryStaysIdempotent() throws {
         let (url, db) = try open("idempotent")
         defer { db.close(); cleanup(url) }
@@ -132,7 +132,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
         XCTAssertEqual(try db.listChatMessages(sessionID: "s-t54").count, 2)
     }
 
-    /// 测试三：更正写入后——原记录可查、更正后的正文可读、两者关系留痕。
+    /// Test three: after correction — original findable, corrected body readable, relation logged.
     func testCorrectionKeepsOriginalAndServesCorrectedText() throws {
         let (url, db) = try open("correct")
         defer { db.close(); cleanup(url) }
@@ -149,7 +149,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
         XCTAssertEqual(correction.previousSHA256, sha(wrongText))
         XCTAssertEqual(correction.correctedSHA256, sha(rightText))
 
-        // 读回的是更正后的正文与摘要。
+        // What reads back is the corrected body and digest.
         let row = try assistantRow(db)
         XCTAssertEqual(row?.content, rightText)
         XCTAssertEqual(row?.contentSHA256, sha(rightText))
@@ -157,7 +157,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
         let provenance = try db.chatTurnProvenance(sessionID: "s-t54", requestID: "t54")
         XCTAssertEqual(provenance.first { $0.role == "assistant" }?.contentSHA256, sha(rightText))
 
-        // 原记录没消失：更正行记着原 digest，而对象库里对象按 digest 命名、不可变。
+        // The original did not vanish: the correction row keeps its digest; objects are immutable.
         let records = try db.chatCorrections(
             sessionID: "s-t54", requestID: "t54", role: "assistant")
         XCTAssertEqual(records.count, 1)
@@ -167,7 +167,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
         XCTAssertEqual(records[0].correctionID, correction.correctionID)
     }
 
-    /// 测试四：同一次更正重试幂等；换正文就是另一次更正，不能冒充同一条。
+    /// Test four: retrying a correction is idempotent; a different body is another correction.
     func testCorrectionRetryIsIdempotentAndNewTextIsAnotherCorrection() throws {
         let (url, db) = try open("retry")
         defer { db.close(); cleanup(url) }
@@ -195,10 +195,10 @@ final class ExternalTurnCorrectionTests: XCTestCase {
         XCTAssertEqual(try assistantRow(db)?.content, rightText + "（再说一遍）")
     }
 
-    /// 更正正文会让这一轮的派生摘要失效。
+    /// Corrected body invalidates this turn's derived digest.
     ///
-    /// t54 的现场读数：正文已经更正为 8,878 B，`turn:…#t54` 仍然端出 604 B 占位符
-    /// 时代的旧摘要，而且它还在候选发现路径里。派生行不是历史，正文换了它就该走。
+    /// The t54 scene: the body was corrected to 8,878 B, yet `turn:…#t54` still serves the old
+    /// 604 B placeholder digest, still on discovery. Derived rows are not history; the body moved.
     func testCorrectionInvalidatesStaleTurnDigest() throws {
         let (url, db) = try open("digest")
         defer { db.close(); cleanup(url) }
@@ -229,7 +229,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
             sha(rightText))
     }
 
-    /// 更正必须有理由与执行者：没有责任人的改写就是覆盖。
+    /// A correction must have a reason and an actor: a rewrite with no owner is an overwrite.
     func testCorrectionRequiresReasonAndActor() throws {
         let (url, db) = try open("reason")
         defer { db.close(); cleanup(url) }
@@ -257,8 +257,8 @@ final class ExternalTurnCorrectionTests: XCTestCase {
         XCTAssertEqual(try assistantRow(db)?.content, wrongText)
     }
 
-    /// 重放同一次更正不是空操作：更正当时若没补算成（本地模型不在），摘要会
-    /// 停在旧正文上；重放是让它再对齐一次的唯一入口。
+    /// Replaying a correction is not a no-op: if recompute did not happen then (no local model),
+    /// digest stops on the old body; replay is the only entry to align it again.
     func testReplayingCorrectionReinvalidatesDerivedDigest() throws {
         let (url, db) = try open("replay-digest")
         defer { db.close(); cleanup(url) }
@@ -340,7 +340,7 @@ final class ExternalTurnCorrectionTests: XCTestCase {
             "更正后正文生成的有效摘要")
     }
 
-    /// 没更正过的行，提交与已存正文相同的文本：什么都不该发生，摘要不能被动。
+    /// On a never-corrected row, submit the stored body: nothing happens, the digest is untouched.
     func testUnchangedTextOnNeverCorrectedRowLeavesDigestAlone() throws {
         let (url, db) = try open("noop")
         defer { db.close(); cleanup(url) }

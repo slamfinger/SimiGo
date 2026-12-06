@@ -5,9 +5,9 @@ import SimiGoRuntimeContract
 @testable import SimiGo
 @testable import SimiGoCollection
 
-/// 采集桥 → IS 的落库后果：一条采集到的云端会话按外部轮次合同入库，
-/// 三档 disposition 分别落到 `committed` / `recorded` / `internal`，
-/// 且重投同一候选不会追加行。
+/// Persistence side of collection bridge → IS: a collected cloud session enters under
+/// the external-turn contract; dispositions land as `committed` / `recorded` / `internal`, and
+/// re-submitting the same candidate appends no rows.
 final class ExternalTurnSinkTests: XCTestCase {
 
     private var dir: URL!
@@ -55,8 +55,8 @@ final class ExternalTurnSinkTests: XCTestCase {
             try text("SELECT count(*) FROM chat_messages WHERE verified_at IS NOT NULL"), "0")
     }
 
-    /// 压缩之后父链断裂，但「这条答案跟在这个问题后面」仍是文件事实：
-    /// 采集的是历史，不该因为缺一条 parent 边就变成死信息。
+    /// After compaction the chain breaks, but "this answer follows this question" still holds:
+    /// what is collected is history; a missing parent edge must not turn it into dead information.
     func testCompactionAttributedTurnIsStillRetrievable() throws {
         let sink = ExternalTurnSink(databaseURL: dbURL)
         try sink.deliver([
@@ -68,8 +68,8 @@ final class ExternalTurnSinkTests: XCTestCase {
             try text("SELECT count(*) FROM chat_messages WHERE turn_state='committed'"), "4")
     }
 
-    /// 排队命令是人写的问题，答案完整 → 可检索；
-    /// agent 自造的「继续」/ 通知 / 回调不是对话 → 只入库。
+    /// A queued command is a human-written question with a complete answer → retrievable;
+    /// agent-generated "continue" / notifications / callbacks are not conversation → record only.
     func testQueuedCommandIsRetrievableButSelfPromptedTurnsAreNot() throws {
         let sink = ExternalTurnSink(databaseURL: dbURL)
         try sink.deliver([
@@ -116,8 +116,8 @@ final class ExternalTurnSinkTests: XCTestCase {
             try text("SELECT count(DISTINCT request_id) FROM chat_messages"), "2")
     }
 
-    /// 采集桥的目的地是 Information Space：另一个会话（本地 agent）检索时，
-    /// 只有 `committed` 的那一轮能被引用，待复核的 `recorded` 轮进不来。
+    /// The bridge targets the Information Space: when a local agent searches from another session,
+    /// only the `committed` turn is citable; `recorded` turns awaiting review do not come through.
     func testCommittedCollectionIsCitableFromAnotherSession() throws {
         let sink = ExternalTurnSink(databaseURL: dbURL)
         try sink.deliver([

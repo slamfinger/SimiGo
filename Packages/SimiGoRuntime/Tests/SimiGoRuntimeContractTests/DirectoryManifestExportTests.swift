@@ -2,12 +2,12 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 目录清单导出：人加目录 → 扫一遍 → 出一份能在 Excel/WPS 里改标题的 CSV。
+/// Directory manifest export: add a dir → one scan → CSV titles editable in Excel/WPS.
 ///
-/// 量和约定的三件事：
-/// 1. 标题默认就是文件名去后缀、去「附件N：」前缀——人整理文件时文件名就是标题；
-/// 2. 只有整份文件是一个附件标签时，才用「主文件名 + 附件标签」，认不出主文件就标 must_fix；
-/// 3. 编码是 UTF-8 with BOM + CRLF，隐藏项、Office 锁文件、软链、输出文件自己都不算。
+/// Three things measured and agreed:
+/// 1. title = name minus extension and 「附件N：」 — the file name is people's title;
+/// 2. only a whole-file attachment label becomes "name + label"; unknown main file → must_fix;
+/// 3. UTF-8 with BOM + CRLF; hidden items, Office locks, symlinks, the output file are excluded.
 final class DirectoryManifestExportTests: XCTestCase {
 
     private var scratch: [URL] = []
@@ -37,7 +37,7 @@ final class DirectoryManifestExportTests: XCTestCase {
         return db
     }
 
-    /// 一个 CSV 单元格拆成数组；只处理本测试用到的引号写法。
+    /// Split a CSV cell into an array; only the quoting this test uses is handled.
     private func rows(_ text: String) -> [[String]] {
         var out: [[String]] = []
         var field = ""
@@ -95,7 +95,7 @@ final class DirectoryManifestExportTests: XCTestCase {
         }
     }
 
-    // MARK: - 标题就是文件名
+    // MARK: - The title is the file name
 
     func testTitleIsFileNameWithoutExtension() throws {
         let db = try open()
@@ -132,7 +132,7 @@ final class DirectoryManifestExportTests: XCTestCase {
         XCTAssertEqual(titles["附件：安全生产责任书.docx"], "安全生产责任书")
     }
 
-    /// 「附件管理办法」是真名词，不是附件标签：没有编号也没有分隔符就不拆。
+    /// The title 「附件管理办法」 is a real noun, not a label: no number and no separator means no split.
     func testOrdinaryWordStartingWithAttachmentIsKeptWhole() throws {
         let db = try open()
         let root = try makeRoot()
@@ -142,7 +142,7 @@ final class DirectoryManifestExportTests: XCTestCase {
         XCTAssertEqual(table.dropFirst().map { $0[3] }, ["附件清单 2026", "附件管理办法"])
     }
 
-    /// 整份文件只是一个附件标签：同目录只有一个不带标签的文件时，用「主文件名 + 附件标签」。
+    /// Whole file is one label: with one unlabelled file in the directory, use "main + label".
     func testBareAttachmentTakesTheMainFileName() throws {
         let db = try open()
         let root = try makeRoot()
@@ -165,7 +165,7 @@ final class DirectoryManifestExportTests: XCTestCase {
         XCTAssertEqual(titles["关于印发《物资管理办法》的通知.pdf"], "关于印发《物资管理办法》的通知")
     }
 
-    /// 认不出主文件（同目录两个都不带标签，或者一个都没有）就不猜，标出来给人补。
+    /// With no main file (two unlabelled, or none) do not guess — flag it for a human.
     func testBareAttachmentWithoutMainFileIsFlagged() throws {
         let db = try open()
         let root = try makeRoot()
@@ -191,9 +191,9 @@ final class DirectoryManifestExportTests: XCTestCase {
         XCTAssertEqual(table[1][3], "草稿")
     }
 
-    // MARK: - 真实样本
+    // MARK: - Real samples
 
-    // MARK: - 扫的是目录，不是字节
+    // MARK: - Scanning directories, not bytes
 
     func testSkipsHiddenLockAndSymlinkAndTheOutputItself() throws {
         let db = try open()
@@ -254,8 +254,8 @@ final class DirectoryManifestExportTests: XCTestCase {
         XCTAssertEqual(all.files, 2)
     }
 
-    /// 隐藏文件出现在列表中间时，不能把它后面的同级文件一起吃掉
-    /// （`skipDescendants` 跳的是"当前目录剩下的部分"，对文件调用等于截断目录）。
+    /// A hidden file in the middle of the list must not swallow the siblings after it
+    /// (`skipDescendants` skips "the rest of the directory"; on a file it truncates the scan).
     func testHiddenFileDoesNotSwallowItsSiblings() throws {
         let db = try open()
         let root = try makeRoot()

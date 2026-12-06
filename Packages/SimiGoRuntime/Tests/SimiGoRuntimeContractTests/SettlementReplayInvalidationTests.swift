@@ -4,11 +4,11 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// P1 回归：幂等重放不得绕过失效校验。
-/// 远端审查（现 main 301bc20 复核）：`settlementReuseOf` 只校依赖地址/边存在，
-/// 不校旧结算 validity／上游闭包／检索一致；复用分支仍写 chat 行并返回 reused。
-/// 修复后复用分支在事务内重校 `validatedSettlementDependencyObjectID`＋检索一致，
-/// 失效或检索不符则拒重放（抛错、回滚、不写 chat 行）。
+/// P1 regression: idempotent replay must not bypass invalidation checks.
+/// External review (rechecking current main 301bc20): `settlementReuseOf` only checks dependency
+/// address/edge existence, not old validity / upstream closure / retrieval match; the reuse
+/// branch still writes chat and returns reused. After the fix the reuse branch rechecks
+/// `validatedSettlementDependencyObjectID` + retrieval match in the transaction, refusing replay
 final class SettlementReplayInvalidationTests: XCTestCase {
 
     private let identity = SettlementIdentityBinding.Identity(
@@ -82,7 +82,7 @@ final class SettlementReplayInvalidationTests: XCTestCase {
                             assistantText: "the answer", model: identity.model, createdAt: Date()))
     }
 
-    /// 源失效后，同身份/键的幂等重放必须被拒，且不提交新的 chat 行。
+    /// After source invalidation, idempotent replay of the same identity/key is refused; no chat.
     func testIdempotentSettlementRetryRejectsInvalidatedRetrieval() throws {
         let f = try makeFixture("invalidated")
         defer { cleanup(f) }
@@ -98,7 +98,7 @@ final class SettlementReplayInvalidationTests: XCTestCase {
         XCTAssertEqual(try f.db.settlementValidity(answer), "valid")
         XCTAssertEqual(try f.db.settlementValidity(retrieval), "valid")
 
-        // 仍有效时的合法重放：返回旧结算并写一条 chat 行。
+        // Legal replay while still valid: return the old settlement and write one chat row.
         let replay = try settleAnswer(
             f, resolution: resolution, state: "S-2", key: "op-1", userText: "needle? valid replay")
         XCTAssertTrue(replay.reused)
@@ -106,8 +106,8 @@ final class SettlementReplayInvalidationTests: XCTestCase {
         let committedBefore = try assistantCount(f)
         XCTAssertEqual(committedBefore, 2)
 
-        // 源文件变更 → 失效检索结算，并沿依赖边级联到答案结算。item 作用域
-        // 绑定不走文件级种子，显式按结算失效（级联其依赖方）。
+        // Source file change → invalidate the retrieval settlement, cascading along edges to the
+        // answer settlement. Item scope skips the file-level seed; invalidate by settlement.
         try Data("needle revision 1 changed".utf8).write(
             to: f.root.appendingPathComponent("a.md"), options: .atomic)
         let invalidated = try f.db.invalidateSettlement(retrieval)
@@ -118,7 +118,7 @@ final class SettlementReplayInvalidationTests: XCTestCase {
         XCTAssertNotEqual(try f.db.settlementValidity(retrieval), "valid")
         XCTAssertNotEqual(try f.db.settlementValidity(answer), "valid")
 
-        // 失效后的幂等重放必须被拒，事务回滚，不写 chat 行。
+        // An idempotent replay after invalidation must be refused: roll back, write no chat row.
         XCTAssertThrowsError(try settleAnswer(
             f, resolution: resolution, state: "S-3", key: "op-1", userText: "needle? stale replay"))
         XCTAssertEqual(try assistantCount(f), committedBefore,
@@ -126,7 +126,7 @@ final class SettlementReplayInvalidationTests: XCTestCase {
         XCTAssertNotEqual(try f.db.settlementValidity(answer), "valid")
     }
 
-    /// 答案结算仍有效，但本次重放声明了不同的检索结算 → 拒（检索一致门）。
+    /// Answer is valid, but this replay declares a different retrieval → refused (consistency).
     func testIdempotentSettlementRetryRejectsMismatchedRetrieval() throws {
         let f = try makeFixture("mismatch")
         defer { cleanup(f) }
@@ -137,7 +137,7 @@ final class SettlementReplayInvalidationTests: XCTestCase {
         let answer = first.settlementID
         XCTAssertEqual(try f.db.settlementValidity(answer), "valid")
 
-        // 另一个仍有效的结算，冒充本次检索结算（同身份/键/答案，检索不符）。
+        // Another still-valid settlement poses as this retrieval (same key/answer, differs).
         try f.db.recordExecutionState(
             id: "R-other", parentID: nil, modelIdentity: identity.model, position: 0,
             continuationID: UUID().uuidString, anchor: "anchor-other",
@@ -165,7 +165,7 @@ final class SettlementReplayInvalidationTests: XCTestCase {
                        "答案本身仍有效，拒的是检索不符")
     }
 
-    /// 正控：仍有效的幂等重放（带 chat 行与 advancement）照常复用并提交 chat。
+    /// Positive control: a still-valid idempotent replay (chat + advancement) reuses and commits.
     func testValidIdempotentReplayWithChatTurnStillReuses() throws {
         let f = try makeFixture("valid")
         defer { cleanup(f) }

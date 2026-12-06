@@ -696,7 +696,7 @@ final class GovernedContinuationKVRestoreRealModelE2ETests: XCTestCase {
         return (state.id, sid, try db.settlementBindings(settlementID: sid))
     }
 
-    /// 缺失结算, done with the product's OWN invalidation API rather than a
+    /// missing settlement, done with the product's OWN invalidation API rather than a
     /// hand-deleted row: mark the settlement Turn 1 just wrote invalid (with its
     /// dependent closure) and leave the pool artifact + identity bindings alone.
     /// The next admission must therefore hit `Refusal.invalidated`, which is the
@@ -739,7 +739,7 @@ final class GovernedContinuationKVRestoreRealModelE2ETests: XCTestCase {
         }
     }
 
-    /// A-12 injection 1 (goal step 4, 「缺失结算」): after a genuinely settled,
+    /// A-12 injection 1 (goal step 4, "missing settlement"): after a genuinely settled,
     /// governed Turn 1, the settlement is invalidated by the product's own
     /// cascade API. Turn 2 must be refused BEFORE any token is produced — the
     /// settled computation is no longer authorized for reuse, even though the
@@ -825,7 +825,7 @@ final class GovernedContinuationKVRestoreRealModelE2ETests: XCTestCase {
         _ = runtime
     }
 
-    /// A-12 injection 2 (goal step 4, 「身份不匹配」): the anchor's settlement is
+    /// A-12 injection 2 (goal step 4, "identity mismatch"): the anchor's settlement is
     /// VALID, its payload digest verifies, and the pooled artifact is intact — the
     /// only defect is that the recorded producer is not this runtime's model. The
     /// governed turn must be refused before generation, and must not silently

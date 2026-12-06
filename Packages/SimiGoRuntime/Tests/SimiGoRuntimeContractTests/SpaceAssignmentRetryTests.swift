@@ -4,15 +4,15 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// #187 / #188 的契约层回归。
+/// Contract-level regression for #187 / #188.
 ///
-/// 三件事各自独立、都要证：
-/// 1 第五项计数认「有摘要、无归属」，也认「房间表还没建」这一段；
-/// 2 归属失败不会没留下东西——待办与摘要同一个事务落库；
-/// 3 重试有次数上限**和**时间退避，放弃的轮能被人按「重放」重新武装。
+/// Three independent things, all to be proven:
+/// 1 the fifth count recognises "has digest, no ownership", and "room table not created yet";
+/// 2 ownership failure leaves something behind — todo and digest commit in the same transaction;
+/// 3 retry has a count cap **and** time backoff; a given-up turn can be re-armed via "replay".
 ///
-/// 强制 SQLITE_BUSY 的手法：第二个裸 sqlite3 连接持住 `BEGIN IMMEDIATE`，
-/// 被测连接用 100ms 的 `busy_timeout`（产品默认 5000 只为测试参数让位）。
+/// Forcing SQLITE_BUSY: a second bare sqlite3 connection holds `BEGIN IMMEDIATE`; the connection
+/// under test uses a 100ms `busy_timeout` (product default 5000 yields to the test parameter).
 final class SpaceAssignmentRetryTests: XCTestCase {
     private func tempURL(_ name: String) -> URL {
         URL(fileURLWithPath: NSTemporaryDirectory())
@@ -33,7 +33,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         return (url, db)
     }
 
-    /// 造一条「有账、有摘要、有词、无归属」的轮。
+    /// Build a turn with "ledger, digest, words, no ownership".
     private func seedTurn(_ db: ESISDatabase, session: String, turn: Int) throws {
         let question = "问：\(session) 第 \(turn) 轮"
         let answer = "答：SimiGo HTTPServer"
@@ -52,7 +52,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
             expectedAnswerSHA256: TurnDigestText.sourceSHA256(answer))
     }
 
-    /// 拿住写锁。返回的句柄要显式 `release`（或 defer close 前先 ROLLBACK）。
+    /// Take the write lock. The handle must be explicitly `release`d (or ROLLBACK before close).
     private func holdWriteLock(_ url: URL) throws -> OpaquePointer {
         var handle: OpaquePointer?
         XCTAssertEqual(sqlite3_open_v2(url.path, &handle,
@@ -69,17 +69,17 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         sqlite3_close_v2(handle)
     }
 
-    // MARK: - #188 第五项
+    // MARK: - #188 fifth item
 
     func testTurnGapCountsRoomsWithoutAssignment() throws {
         let (url, db) = try open("gap-rooms")
         defer { db.close(); cleanup(url) }
-        // 房间表是惰性建的（首次触碰房间函数才建）；dryRun 只立 schema，
-        // 不写行、不清重试队列。
+        // The room table is created lazily (first touch of room functions); dryRun only builds the
+        // schema, writes no rows, clears no retry queue.
         _ = try db.assignTurnSpaces(dryRun: true)
 
         try seedTurn(db, session: "s1", turn: 1)
-        // 既无摘要也无归属的轮：不进 rooms（那归 digests 说话）。
+        // A turn with neither digest nor ownership: not in rooms (that is digests' business).
         try db.recordExternalTurn(
             sessionID: "s1", provider: "local", requestID: "r2",
             userText: "问：还没摘要", model: nil, createdAt: Date())
@@ -99,8 +99,8 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(gaps.rooms, 0, "全量归属之后房间缺口归零")
     }
 
-    /// 房间表还没建出来，不等于「归属都齐了」：每条带摘要的轮都还没有归属。
-    /// 老库第一次数缺口就走这条路，数成 0 会让人以为没事（#188 审核 2026-11-13）。
+    /// No room table yet is not "all ownership present": every turn with a digest has none.
+    /// An old DB's first gap count takes this path; counting 0 looks fine but is not (#188 review).
     func testRoomGapCountsAllDigestsWhenRoomTableMissing() throws {
         let (url, db) = try open("gap-no-room-table")
         defer { db.close(); cleanup(url) }
@@ -112,11 +112,11 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(gaps.rooms, 2, "没有房间表时，两条带摘要的轮都算缺口")
     }
 
-    // MARK: - #187 摘要与待办同生共死
+    // MARK: - #187 digest and todo live and die together
 
-    /// 两路重放可以同时认领同一行：先到的判上并销账，后到的还留在自己的失败
-    /// 分支里。若那一笔照样写回欠账，这一轮就「判上了却挂着欠账」，队列永远
-    /// 清不空。判上之后不许再记欠账，没判上的照旧要记。
+    /// Two replay paths may claim the same row: the first claims and clears the debt; the later
+    /// one stays in its failure branch. If it writes the debt back anyway, the turn is "claimed
+    /// but still owing" and the queue never drains. Claimed: no debt. Unclaimed: still owed.
     func testFailureRecordIsDroppedOnceTheTurnIsAssigned() throws {
         let (url, db) = try open("assigned-no-debt")
         defer { db.close(); cleanup(url) }
@@ -138,8 +138,8 @@ final class SpaceAssignmentRetryTests: XCTestCase {
                        "有摘要但还没判上的轮照旧记欠账")
     }
 
-    /// 撞锁时摘要写不进去，那么待办也不能单独留下——不能出现「有欠账、没摘要」
-    /// 这种一半的状态。放开锁之后同一次调用把两样都写上。
+    /// On lock contention the digest cannot be written, so the todo must not remain alone — no
+    /// half state of "debt, no digest". After the lock frees, the same call writes both.
     func testDigestAndIntentLiveOrDieTogether() throws {
         let (url, db) = try open("intent-atomic", busyTimeoutMS: 100)
         defer { db.close(); cleanup(url) }
@@ -168,10 +168,10 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 1, "摘要落了，待办同时落了")
     }
 
-    // MARK: - #187 退避与恢复
+    // MARK: - #187 backoff and recovery
 
-    /// 锁还被别人拿着的时候，重放可以试、但**不许把额度烧掉**：失败记不下来就
-    /// 不算一次尝试（#187 审核：5 次上限被连续写入快速耗尽是实实在在的风险）。
+    /// While someone else holds the lock, replay may try but **must not burn the quota**: a failure
+    /// not recorded is not an attempt (#187 review: burning the 5-cap quickly is a real risk).
     func testLockHeldDoesNotBurnAttempts() throws {
         let (url, db) = try open("lock-no-burn", busyTimeoutMS: 100)
         defer { db.close(); cleanup(url) }
@@ -190,7 +190,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(blocked.succeeded, 0)
         XCTAssertEqual(blocked.abandoned, 0)
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 1, "行还在")
-        // 记不下来的失败不算数：attempts 仍是 0，额度没动。
+        // An unrecorded failure does not count: attempts stays 0, quota untouched.
         let status = try db.spaceAssignmentRetryStatus()
         XCTAssertEqual(status.abandoned, 0)
         let attempts = try firstValue(url,
@@ -205,7 +205,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.turnGapCounts().rooms, 0)
     }
 
-    /// 记下来的失败才进退避：30 秒内不再试，时间到了再试就成。
+    /// Only a recorded failure backs off: no retry for 30s; once the time passes, a retry works.
     func testRecordedFailureBacksOffThenSucceeds() throws {
         let (url, db) = try open("backoff")
         defer { db.close(); cleanup(url) }
@@ -236,7 +236,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.turnGapCounts().rooms, 0)
     }
 
-    /// 退避是递增的，且有 30 分钟天花板——不是「等 30 秒再来」一直循环。
+    /// Backoff grows, with a 30-minute ceiling — not "wait 30s and loop" forever.
     func testBackoffGrowsAndIsCapped() {
         let delays = (1...8).map { ESISDatabase.assignmentRetryDelay(attempts: $0) }
         XCTAssertEqual(delays.first, 30)
@@ -248,13 +248,13 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         }
     }
 
-    /// 到上限就停手，行不消失；人按「重放」重新武装后还能补上。
+    /// At the cap it stops; the row stays; after a human "replay" re-arms it, it can be filled.
     func testAttemptsCapThenManualRearm() throws {
         let (url, db) = try open("retry-cap")
         defer { db.close(); cleanup(url) }
         try seedTurn(db, session: "s1", turn: 1)
 
-        // 同一轮反复失败只累计 attempts，不积行。
+        // Repeated failure on the same turn only accumulates attempts, not rows.
         for i in 0..<5 {
             try db.recordSpaceAssignmentFailure(
                 sessionID: "s1", turnIndex: 1,
@@ -272,7 +272,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(status.abandoned, 1, "放弃的轮要能在界面上数出来")
         XCTAssertTrue(status.lastError?.contains("模拟 BUSY") == true)
 
-        // 人按「重放」：次数归零、退避清掉，于是真的补上了。
+        // Human "replay": count to zero, backoff cleared, so the backfill finally happens.
         XCTAssertEqual(try db.resetSpaceAssignmentRetries(), 1)
         let retried = try db.retryPendingSpaceAssignments()
         XCTAssertEqual(retried.succeeded, 1)
@@ -280,21 +280,21 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.turnGapCounts().rooms, 0)
     }
 
-    /// 全量重建覆盖每条带摘要的轮，队列一并清空。
+    /// A full rebuild covers every turn with a digest and clears the queue too.
     ///
-    /// 另一半：**队列之外的孤儿**（有摘要、没归属、不在队列里）只重放队列是
-    /// 补不到的，得先补进队列——工具补的摘要、断电丢掉的那一行都是这一类。
+    /// The other half: **orphans outside the queue** (digest, no ownership, not queued) cannot be
+    /// reached by queue replay alone; queue them first (tool digests, power-loss rows).
     func testOrphanDigestIsEnqueuedThenAssigned() throws {
         let (url, db) = try open("orphan")
         defer { db.close(); cleanup(url) }
-        // seedTurn 只写摘要，不写待办：这正是「孤儿」的形状。
+        // seedTurn writes only the digest, no todo: exactly the "orphan" shape.
         try seedTurn(db, session: "s1", turn: 1)
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 0, "队列里本来没有它")
         XCTAssertEqual(try db.turnGapCounts().rooms, 1, "但第五项看得见它")
 
         XCTAssertEqual(try db.enqueueDigestsWithoutRoom(), 1)
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 1)
-        // 幂等：再补一次不会多出第二行。
+        // Idempotent: adding again does not create a second row.
         XCTAssertEqual(try db.enqueueDigestsWithoutRoom(), 0)
 
         let report = try db.retryPendingSpaceAssignments()
@@ -303,8 +303,8 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 0)
     }
 
-    /// LIMIT 必须作用在「尚未入队」的孤儿上，而不是先取前 N 条再冲突忽略。
-    /// 否则队列前 N 条会让每次调用都重复选中同一批记录，后面的孤儿永远进不来。
+    /// LIMIT must apply to orphans "not yet queued", not take the first N then ignore conflicts.
+    /// Otherwise the first N queue rows get re-picked every call and later orphans never get in.
     func testOrphanEnqueueSkipsAlreadyQueuedRowsBeforeLimit() throws {
         let (url, db) = try open("orphan-enqueue-page")
         defer { db.close(); cleanup(url) }
@@ -331,8 +331,8 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 4)
     }
 
-    /// 重试队列可能跨很多轮累积；每次心跳只处理有限批次。
-    /// 已放弃行与尚未到点的行必须在 LIMIT 之前排除，不能挡住后面的到期轮。
+    /// The retry queue can build up across many turns; each heartbeat handles a bounded batch.
+    /// Given-up and not-yet-due rows must be excluded before LIMIT, not block later due turns.
     func testRetryBatchIsBoundedAndMakesProgressPastAbandonedRows() throws {
         let (url, db) = try open("retry-batch")
         defer { db.close(); cleanup(url) }
@@ -617,7 +617,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 0)
     }
 
-    // MARK: - #189 失败原因分类（分类器在契约包，包测试直接断言）
+    // MARK: - #189 failure reason classification (classifier in contract pkg, asserted directly)
 
     func testFailureReasonVocabulary() {
         XCTAssertEqual(
@@ -660,7 +660,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         }
     }
 
-    /// 裸连接读一个字符串值，用来断言测试不该通过产品接口知道的列。
+    /// Read a string over a bare connection to assert columns the test must not know via the API.
     private func firstValue(_ url: URL, _ sql: String) throws -> String? {
         var handle: OpaquePointer?
         XCTAssertEqual(sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
@@ -672,7 +672,7 @@ final class SpaceAssignmentRetryTests: XCTestCase {
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    /// `sqlite_master` 里有没有这张表。用裸连接问，不走被测对象。
+    /// Whether `sqlite_master` has the table. Ask on a bare connection, not the object under test.
     private func tableExists(_ url: URL, _ name: String) -> Bool {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK

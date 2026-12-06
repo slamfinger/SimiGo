@@ -163,7 +163,7 @@ final class BootstrapTests: XCTestCase {
 
     // MARK: external work files are indexed by (root_id, relative_path) with no second physical copy
 
-    /// "导入外部 work 索引 / 不复制第二份物理文件": the DB stores root-relative
+    /// "import an external work index / don't copy a second physical file": the DB stores
     /// index rows and carries settled text in the content-addressed object store;
     /// the physical files stay in the external source and no copies land under the
     /// managed root. Re-runs reconcile without duplicating.
@@ -207,9 +207,9 @@ final class BootstrapTests: XCTestCase {
         XCTAssertEqual(try db.listExternalFiles(rootID: "work-1").count, 3)
     }
 
-    // MARK: mid-run failure is recorded AND the next run recovers (可恢复)
+    // MARK: mid-run failure is recorded AND the next run recovers (recoverable)
 
-    /// "首次初始化可重复执行、中途失败可恢复": a step that fails surfaces as
+    /// "first init is repeatable, mid-run failure is recoverable": a step that fails surfaces as
     /// `issueCount > 0` (never silently swallowed), the run leaves no corrupt half
     /// state, and once the obstruction is cleared a subsequent run completes healthy
     /// on the SAME managed root.

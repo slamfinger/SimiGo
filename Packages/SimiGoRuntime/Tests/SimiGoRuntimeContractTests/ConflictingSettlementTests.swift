@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 互斥的两次结算必须同时留在 IS 里、同时可被检索。IS 只提供身份与出处，
-/// 不在两者之间选一个“正确答案”：这里钉住的是并列，不是最新者胜。
+/// Two settlements that exclude each other must both stay in the IS and both be searchable. The IS
+/// offers only identity and provenance, not a pick: coexistence is pinned, not newest-wins.
 final class ConflictingSettlementTests: XCTestCase {
 
     private var url: URL!
@@ -53,13 +53,13 @@ final class ConflictingSettlementTests: XCTestCase {
         XCTAssertNotEqual(alpha.demandID, beta.demandID)
         XCTAssertNotEqual(alpha.settlementID, beta.settlementID)
 
-        // 四次写入都在（两次检索 + 两次回答）：同一个问题不会合并结算行。
+        // All four writes present (two retrievals + two answers): one question does not merge rows.
         XCTAssertEqual(try db.count("settlements"), 4)
         XCTAssertEqual(try db.citableSettlementSummaries(sessionID: nil).count, 2)
         XCTAssertEqual(try db.settlementValidity(alpha.settlementID), "valid")
         XCTAssertEqual(try db.settlementValidity(beta.settlementID), "valid")
 
-        // 第三方空间检索同时命中两条，各自带 settlement:<id> 身份。
+        // Third-party space search hits both, each with its own settlement:<id> identity.
         let resolution = try loop.resolve(.init(
             sessionID: "s-gamma", query: question, includeChat: false, limit: 10))
         let ids = Set(resolution.itemIDs)
@@ -67,7 +67,7 @@ final class ConflictingSettlementTests: XCTestCase {
         XCTAssertTrue(ids.contains("settlement:\(beta.settlementID)"))
         XCTAssertEqual(resolution.hits.filter { $0.kind == "settlement" }.count, 2)
 
-        // 没有一方被提升为“答案”：s-gamma 自己没有发布过任何结算。
+        // Neither side is promoted to "the answer": s-gamma published no settlement itself.
         XCTAssertNil(try db.answeredDemand(sessionID: "s-gamma", query: question))
     }
 }

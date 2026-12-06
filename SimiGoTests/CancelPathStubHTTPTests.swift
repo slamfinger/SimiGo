@@ -5,8 +5,8 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 二.5 T-A（owner 2026-10-29 授权；2026-10-30 ADR 后语义更新）：四类桩层
-/// 缺口 + 普通结算对照。
+/// II.5 T-A (owner 2026-10-29; post-2026-10-30 ADR semantics): four stub-layer
+/// gaps + plain-settlement contrast.
 ///
 /// Every test first proves the target branch was actually entered — the stub's
 /// generate closure ran (`generateCount == 1` / `started`), and for the
@@ -452,7 +452,7 @@ final class CancelPathStubHTTPTests: XCTestCase {
             file: file, line: line)
     }
 
-    /// 轮询服务端的 detach 结构化快照（不解析 `[DETACH]` 文本）。
+    /// Polls the server's structured detach snapshot (does not parse the `[DETACH]` text).
     private func waitForDetached(
         _ server: HTTPServer,
         timeout: TimeInterval = 10,

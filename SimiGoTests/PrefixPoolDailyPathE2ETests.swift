@@ -69,17 +69,17 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
 
     // MARK: - Structured evidence (2026-11-06)
     //
-    // 池事件与逐轮遥测都从产品状态读：`NativeMLXPrefixPool.events(after:)`
-    // 是池自己的类型化留档，`runtime.observation.snapshot()` 是引擎侧认可
-    // 的逐轮真值。`native_mlx_trace.log` 只作事后审计证据，不参与判定——
-    // 日志格式可以改、可以被降噪，验收结论不能因此失效。
+    // Pool events and per-turn telemetry both come from product state:
+    // `NativeMLXPrefixPool.events(after:)` is the pool's own typed record, and
+    // `runtime.observation.snapshot()` is the engine-endorsed per-turn truth.
+    // `native_mlx_trace.log` is post-hoc audit only; log format may change, verdict must not.
 
     private func poolEventCursor() -> Int {
         NativeMLXPrefixPool.shared.eventCursor()
     }
 
-    /// 轮询等一条指定类型的池事件（池事件在响应收口前同步登记，正常一轮
-    /// 就有；这里留出短暂容忍，避免内存压力下抢在登记之前断言）。
+    /// Poll for one pool event of a given type (pool events register synchronously before the
+    /// response closes; a normal turn has one. Brief tolerance avoids racing the registration).
     private func poolEvent(
         _ kind: NativeMLXPrefixPool.PoolEventKind, since cursor: Int,
         timeout: TimeInterval = 2
@@ -102,10 +102,10 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
         return value
     }
 
-    /// 池的 token 边界按 2048 网格导出（`exportTokenBoundaries`：全量边界 +
-    /// 2048/4096/… 网格）。**被消费的前缀必须落在这张网格上**——这是「跨会话
-    /// 复用真的经过了池」的结构判据，也是 `cacheEff` 达不到 1.00 的原因：
-    /// 网格之上没有边界可用，尾巴只能重算。
+    /// The pool exports token boundaries on a 2048 grid (`exportTokenBoundaries`: all boundaries +
+    /// the 2048/4096/… grid). **A consumed prefix must sit on this grid** — that is the structural
+    /// criterion that cross-session reuse really went through the pool, and why `cacheEff` never
+    /// hits 1.00: there are no boundaries above the grid, so the tail must be recomputed.
     private static let prefixGridStep = 2048
 
     private func engineCacheHit(_ runtime: NativeMLX) -> Int {
@@ -124,13 +124,13 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
         (observation(runtime, "cache_efficiency") as? Double) ?? 0
     }
 
-    /// 引擎报的首 token 时延。时钟（墙钟）在连续加载 30B 的套件里抖动大，
-    /// 判据用引擎自己的分段计时，不用套件墙钟。
+    /// First-token latency as reported by the engine. Wall clock jitters badly in a suite that
+    /// loads 30B repeatedly; judge on the engine's own segment timing, not suite wall clock.
     private func ttft(_ runtime: NativeMLX) -> Double {
         (observation(runtime, "ttft_seconds") as? Double) ?? 0
     }
 
-    /// 某一类池事件的全部 token 主张（导出集 = 全量边界 + 网格点）。
+    /// All token claims of one pool-event kind (export set = all boundaries + grid points).
     private func poolEventTokens(
         _ kind: NativeMLXPrefixPool.PoolEventKind, since cursor: Int
     ) -> [Int] {
@@ -212,14 +212,14 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
             poolEvent(.export, since: logStart),
             "turn 1 exports its boundary: "
                 + "\(NativeMLXPrefixPool.shared.events(after: logStart))")
-        // 导出集 = 全量边界 + 2048 网格点（实测 9927 / 2048 / 4096 / 6144 /
-        // 8192）。网格点是跨会话复用的**唯一**来源，所以判据是「导出集里
-        // 至少有一个网格点」，不是「导出集每一项都在网格上」。
+        // Export set = all boundaries + 2048 grid points (measured 9927 / 2048 / 4096 / 6144 /
+        // 8192). Grid points are the **only** source of cross-session reuse, so the criterion is
+        // "at least one grid point is in the export set", not "every entry is on the grid".
         let exports = poolEventTokens(.tokenExport, since: logStart)
         XCTAssertTrue(
             exports.contains { $0 % Self.prefixGridStep == 0 },
             "turn 1 must export 2048-grid boundaries, got \(exports)")
-        // 冷轮的实际预填量 = 后续 delta 的比较基准（引擎报的值，非请求值）。
+        // Cold turn's real prefill = baseline for later deltas (engine-reported, not requested).
         let coldPromptTokens = engineDelta(runtime)
         XCTAssertGreaterThan(coldPromptTokens, Self.prefixGridStep,
                              "the cold turn must have prefilled the document")
@@ -231,13 +231,13 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
         let (_, warmSeconds) = try await chatCompletion(
             sessionId: "pool-battery-B", messages: messagesB)
 
-        // Registered metric shape（2026-11-06 对齐网格现实）。
+        // Registered metric shape (2026-11-06, aligned with grid reality).
         //
-        // 旧断言要求 `poolBind messages=3` + `mode=restore` + `cacheEff=1.00`，
-        // 那是 message 级 bind 的形状。日常路径实际走的是 token 网格钩子
-        // （`ChatSession.crossSessionPrefixLookup`）：2048/4096/6144/8192 网格点
-        // 命中多少就少预填多少，网格之上没有点，所以 cacheEff 天然到不了 1.00。
-        // 判据改成网格不变式——仍然可证伪，而且更贴近产品行为。
+        // The old assertion wanted `poolBind messages=3` + `mode=restore` + `cacheEff=1.00` —
+        // that is the message-level bind shape. The daily path actually uses the token grid
+        // hook (`ChatSession.crossSessionPrefixLookup`): hit as many of the 2048/4096/6144/8192
+        // grid points as possible, prefill the rest; nothing above, so cacheEff < 1.00.
+        // The criterion becomes a grid invariant — still falsifiable, and closer to the product.
         let hit = engineCacheHit(runtime)
         let delta = engineDelta(runtime)
         XCTAssertNotNil(
@@ -325,21 +325,21 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
     ///       regression after the Child forward (F-I2)
     ///   D5  Parent/Child deterministic
     ///
-    /// 2026-11-06 断言对齐网格现实：池只在 **2048 网格**上导出可消费边界
-    /// （`exportTokenBoundaries`），网格之上没有点，尾巴必然重算，所以
-    /// `cacheEff == 1.00` 物理上不可达（eff = hit/(hit+delta)，delta > 0）。
-    /// 断言改为可证伪的网格不变式 + 相对 delta/时序比率。
+    /// 2026-11-06 assertions aligned with grid reality: the pool exports consumable boundaries
+    /// only on the **2048 grid** (`exportTokenBoundaries`), nothing above it, so the tail is always
+    /// recomputed and `cacheEff == 1.00` is unreachable (eff = hit/(hit+delta), delta > 0).
+    /// The assertion becomes a falsifiable grid invariant + relative delta/timing ratios.
     ///
-    /// **两条路由（实测，同一份代码连跑三次）**：子代要么走 message 级
-    /// bind→restore（`poolBind messages=3`，恢复整段前缀，mode=restore），
-    /// 要么走 token 网格跨会话（`poolTokenHit tokens=8192`，
-    /// mode=cross-session）。哪条先命中取决于池的状态，因此 D1–D3 只断言
-    /// **两条路由都成立的不变式**；路由本身作为测量结果记录在消息里。
+    /// **Two routes (measured, same code, three runs)**: the child either takes the message-
+    /// level bind→restore (`poolBind messages=3`, restores the whole prefix, mode=restore) or the
+    /// token grid cross-session (`poolTokenHit tokens=8192`, mode=cross-session). Which one hits
+    /// first depends on pool state, so D1–D3 assert only invariants **true on both routes**; the
+    /// route itself is recorded in the message as a measurement.
     ///
-    /// FORK-3 step-9 的绑定登记只在 bind 路由上发生（`bindings.bind(
-    /// executionID: 子代)`），所以它的断言也只在 bind 路由上生效。判据是
-    /// 「子代在执行绑定账本里有自己的 ACTIVE 行」，不是「账本行数变多」
-    /// ——导出路径每轮也 bind，数行数什么也证明不了（旧断言就是这条假证据）。
+    /// FORK-3 step-9's binding registration happens only on the bind route (`bindings.bind(
+    /// executionID: child)`), so its assertion holds only on that route. The criterion is
+    /// "the child has its own ACTIVE row in the execution binding ledger", not "the ledger grew"
+    /// — the export path binds every turn too, so row counts prove nothing (the old fake evidence).
     func testF3DeviceAcceptanceBattery() async throws {
         // F3 transcript-restoration fix landed in mlx-swift-lm; this battery
         // is now a live acceptance gate for the five physical conditions.
@@ -398,7 +398,7 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
         let (replyP1, coldSeconds) = try await chatCompletion(
             sessionId: "f3-parent", messages: msgsP1)
         XCTAssertFalse(replyP1.isEmpty)
-        // 冷轮的实际预填量 = 后续 delta 的比较基准（引擎报的值，非请求值）。
+        // Cold turn's real prefill = baseline for later deltas (engine-reported, not requested).
         let coldPromptTokens = engineDelta(runtime)
         let coldTTFT = ttft(runtime)
         XCTAssertGreaterThan(
@@ -422,12 +422,12 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
 
         // --- D1/D2/D3: the Child bound the shared prefix and paid only ΔC ---
         //
-        // 实测（2026-11-06，Qwen3-Coder-30B-A3B-4bit，连跑三次）：
-        //   bind 路由   poolBind messages=3 → restore 9748 token，delta=98，
-        //               cacheEff=0.99，ttft=3.30s（冷 11.27s）
-        //   grid 路由   poolTokenHit tokens=8192 → cross-session，delta=1826，
-        //               cacheEff=0.82，ttft=6.64s（冷 11.83s）
-        // 两条都会发生，所以判据是交集：可证明的前缀复用 + 只付尾巴。
+        // Measured (2026-11-06, Qwen3-Coder-30B-A3B-4bit, three runs in a row):
+        //   bind route   poolBind messages=3 → restore 9748 token, delta=98,
+        //               cacheEff=0.99, ttft=3.30s (cold 11.27s)
+        //   grid route   poolTokenHit tokens=8192 → cross-session, delta=1826,
+        //               cacheEff=0.82, ttft=6.64s (cold 11.83s)
+        // Both happen, so the criterion is their intersection: provable reuse + tail-only cost.
         let childHit = engineCacheHit(runtime)
         let boundRoute = poolEvent(.bind, since: logStart) != nil
         let gridRoute = poolEvent(.tokenHit, since: logStart) != nil
@@ -448,8 +448,8 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
             childMode == "restore" || childMode == "prefix",
             "D2: measured reuse routes are restore (message-bound) and "
                 + "prefix (token grid), got \(childMode ?? "nil")")
-        // FORK-3 step-9 只在 bind 路由上登记（executionID 是会话键，按前缀
-        // 匹配以避免依赖 traceKey 的压缩形式）。
+        // FORK-3 step-9 registers only on the bind route (executionID is the session key, matched
+        // by prefix to avoid depending on traceKey's compressed form).
         if boundRoute {
             let childBinding = NativeMLXPrefixPool.shared.bindings.allRows()
                 .last { $0.executionID.contains("f3-child") && $0.state == .active }
@@ -459,8 +459,8 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
                 childBinding?.boundPositionAtBind ?? 0, 0,
                 "step-9: the child starts at a non-zero boundary")
         }
-        // Code-level D3 witness: 引擎报的 promptTokens 是本轮真正预填的
-        // delta，不是墙钟代理值。
+        // Code-level D3 witness: the engine-reported promptTokens is the delta actually prefilled
+        // this turn, not a wall-clock proxy.
         let childDeltaTokens = try XCTUnwrap(
             observation(runtime, "prompt_tokens_engine_reported") as? Int,
             "D3: the child turn reported no engine prompt token count")
@@ -484,15 +484,15 @@ final class PrefixPoolDailyPathE2ETests: XCTestCase {
         let (replyP3, _) = try await chatCompletion(
             sessionId: "f3-parent", messages: msgsP3)
         XCTAssertFalse(replyP3.isEmpty)
-        // D4 主证据 = 代码级：P3（messages=6 的 parent 轮）必须仍是 parent
-        // 缓存上的 extend，且只补算新增的尾部——child 前向未扰动 parent
-        // 缓存。cacheEff 只到 ~0.99：尾部没有网格边界。
+        // D4 primary evidence = code level: P3 (the parent turn with messages=6) must still be an
+        // extend on the parent cache, computing only the new tail — the child forward did not
+        // disturb the parent cache. cacheEff only reaches ~0.99: the tail has no grid boundary.
         //
-        // 时间**不进**判据：同形态的 extend 轮在两次连跑里差一个数量级 ——
-        // 第 1 次 P2 ttft=8.05s / P3 ttft=13.09s（冷 12.25s），第 2 次
-        // P2=1.50s / P3=0.55s（冷 11.27s），delta 都是 ~96 token。抖动来自
-        // 机器（内存压力/热降频），大于 D4 想识别的差异；拿它当门只会产出
-        // 假失败。D4 的证据是缓存形态：extend + 尾部 delta + cacheEff。
+        // Time does **not** enter the criterion: the same extend shape differed by an order of
+        // magnitude across two runs — run 1 P2 ttft=8.05s / P3 ttft=13.09s (cold 12.25s), run 2
+        // P2=1.50s / P3=0.55s (cold 11.27s), delta ~96 tokens in both. The jitter comes from the
+        // machine (memory pressure / thermal throttling) and exceeds what D4 wants to detect;
+        // gating on it gives only false failures. D4's evidence: extend + tail delta + cacheEff.
         XCTAssertEqual(
             reuseMode(runtime), "extend",
             "D4: parent after-child turn must remain a warm extend")

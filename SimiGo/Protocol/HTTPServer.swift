@@ -21,7 +21,7 @@ import Synchronization
 /// 4. NativeMLX / KV Runtime decides Physical KV reuse from the real token prefix,
 ///    tool fingerprint, and runtime lineage.
 ///
-/// OpenAI Chat / Completions：
+/// OpenAI Chat / Completions:
 ///
 ///     explicit session
 ///             ↓
@@ -39,7 +39,7 @@ import Synchronization
 ///        ↓
 ///     forced Session merging
 ///
-/// Responses：
+/// Responses:
 ///
 /// previous_response_id
 ///         ↓
@@ -1993,7 +1993,7 @@ public final class HTTPServer: @unchecked Sendable {
         context.armPeerCloseWatchWhileWaiting()
         // This request is about to take the engine window: an in-flight orphan yields at
         // prefill, rather than finishing a paid prefill and then being killed (see below).
-        // yieldDetachedOrphansForContention）。
+        // yieldDetachedOrphansForContention).
         yieldDetachedOrphansForContention(
             incomingDigest: RequestBudgetController.shared.promptDigest(
                 requestID: context.requestId))
@@ -2660,7 +2660,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// 1. Explicit session_id / conversation_id / headers:
     ///    Preserved as-is (only length normalization and topology parsing).
     ///
-    /// 2. Codex thread_id：
+    /// 2. Codex thread_id:
     ///    Kept as the Codex thread session.
     ///
     /// 3. `user` is not used as a Session.

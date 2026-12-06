@@ -133,7 +133,7 @@ final class TopicSemanticCoordinatorTests: XCTestCase {
         let genesis = try XCTUnwrap(try db.topicGenesis(topicID: topicID))
         XCTAssertEqual(genesis.title, "brief 话题设计")
         XCTAssertEqual(genesis.definingParagraph, "讨论 brief 的话题定义、开头与后续归属。")
-        // 发布不写归属：话题身份落在 topic_chains，归属仍只走主线那套。
+        // Publishing writes no attribution: identity in topic_chains; attribution stays mainline.
         XCTAssertEqual(try db.count("topic_assignments"), 0)
         XCTAssertEqual(try db.turnSemanticGroups(sessionID: "topics"), [1: topicID, 2: topicID])
         XCTAssertEqual(

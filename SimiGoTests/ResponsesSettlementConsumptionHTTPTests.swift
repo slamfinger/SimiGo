@@ -37,9 +37,9 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
     private var modelPath: String!
     private var host: LOCALBAuthorizedE2E.Host!
     private var workRoot: URL!
-    /// 每个用例一个新 root id：权威库在本类里是共享的（同一个隔离库），而 rootID
-    /// 是库里的主键。固定写 "work" 会让第二个用例起全部撞上「registered root
-    /// locator changed」——那是夹具的缺陷，不是产品的行为。
+    /// One new root id per case: the authoritative DB is shared in this class (same isolation DB),
+    /// and rootID is its primary key. Hard-coding "work" makes later cases hit "registered root
+    /// locator changed" — a fixture flaw, not product behavior.
     private var workRootID: String!
 
     private final class Stub: @unchecked Sendable {
@@ -77,9 +77,9 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data(#"{"model_type":"consumption-http-model-free-stand-in"}"#.utf8)
             .write(to: dir.appendingPathComponent("tokenizer.adapter.json"))
-        // 消费方身份不是假值：`ProducerIdentity` 对 hub 命名不了的目录回落到权重
-        // 文件的内容摘要。目录里没有权重文件，身份就是 `.absent`，请求会先撞
-        // `missing_field`，永远走不到用例要验的契约判定。
+        // Consumer identity is not a dummy: for a hub-unnamable directory, `ProducerIdentity` falls
+        // back to the weight file digest. With no weight file it is `.absent`, so the request hits
+        // hits `missing_field` first, never reaching the contract decision the case checks.
         try Data("weights:consumption-http-model-free-stand-in".utf8)
             .write(to: dir.appendingPathComponent("weights.safetensors"))
         modelPath = dir.path

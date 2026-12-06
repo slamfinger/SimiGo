@@ -62,7 +62,7 @@ final class KVCacheSettingsTests: XCTestCase {
     }
 
     func testModelConfigDecodesOptionalKVCache() throws {
-        // ModelConfig 的合成解码要求全部非可选键，用编解码往返验证：
+        // ModelConfig's synthesized decode requires all non-optional keys; verify by round-trip:
         let withoutKV = try JSONDecoder().decode(
             ModelConfig.self, from: try JSONEncoder().encode(ModelConfig()))
         XCTAssertNil(withoutKV.kvCache)

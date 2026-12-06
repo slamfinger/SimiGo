@@ -2,15 +2,15 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 分歧臂：来源变了，结算该不该失效。
+/// Divergence arm: the source changed — should the settlement be invalidated.
 ///
-/// 两套判据在同一组动作上给出不同预期：
-///   * 位置判据（现状）：结算绑在外部文件行上，来源一消失/一变化就播失效；
-///   * 信息判据（已裁）：结算依赖的是内容对象，对象还在 → 旧结算仍是历史。
+/// Two criteria give different expectations for the same actions:
+///   * position (status quo): bound to a file row; a changed source sows invalidation;
+///   * information (ruled): depends on a content object; while it lives, the old settlement stands.
 ///
-/// 本文件**只测量、不裁决**：断言只写结构性的东西（不崩、计数可读），
-/// 分歧量一律打印成 `ARM_*` 行，供人比对。同一份测试在 main 与本分支上
-/// 各跑一次，两次打印的差异就是这两套判据的差。
+/// This file **measures, never rules**: asserts cover structure only (no crash, readable counts);
+/// divergences all print as `ARM_*` lines for humans to compare. The same test run on main and
+/// this branch prints a diff that is exactly the gap between the two criteria.
 ///
 ///   swift test --filter ESISSourceInvalidationArmsTests 2>&1 | grep '^ARM_'
 final class ESISSourceInvalidationArmsTests: XCTestCase {
@@ -69,7 +69,7 @@ final class ESISSourceInvalidationArmsTests: XCTestCase {
         print("ARM_\(arm) " + parts.joined(separator: " "))
     }
 
-    // A0：改了文件但不对账 —— 惰性：什么都不该发生。
+    // A0: file changed but no reconciliation — lazy: nothing should happen.
     func testA0ChangedSourceWithoutReconcileChangesNothing() throws {
         let (url, db) = try open("a0")
         defer { db.close(); cleanup(url) }
@@ -81,11 +81,11 @@ final class ESISSourceInvalidationArmsTests: XCTestCase {
         try db.linkSettlementToExternalFile(settlementID: s, binding: "content",
                                             rootID: "work", relativePath: "doc.md")
         try write("settled v2", to: root, name: "doc.md")
-        // 不对账，直接读。
+        // No reconciliation, read directly.
         try report("A0", db, s, ["reconcile": "none"])
     }
 
-    // A1：同字节改名 —— 位置变了、信息没变。
+    // A1: same bytes, renamed — position changed, information did not.
     func testA1RenameSameBytes() throws {
         let (url, db) = try open("a1")
         defer { db.close(); cleanup(url) }
@@ -113,7 +113,7 @@ final class ESISSourceInvalidationArmsTests: XCTestCase {
         ])
     }
 
-    // A2：同路径换内容 —— 信息变了，实体没换。
+    // A2: same path, new content — information changed, the entity did not.
     func testA2SamePathDifferentContent() throws {
         let (url, db) = try open("a2")
         defer { db.close(); cleanup(url) }
@@ -139,7 +139,7 @@ final class ESISSourceInvalidationArmsTests: XCTestCase {
         try report("A2", db, s, fields)
     }
 
-    // A4：删掉源文件 —— 原件不可达，信息还在不在。
+    // A4: source file deleted — original unreachable, is the information still there.
     func testA4SourceDeleted() throws {
         let (url, db) = try open("a4")
         defer { db.close(); cleanup(url) }
@@ -160,7 +160,7 @@ final class ESISSourceInvalidationArmsTests: XCTestCase {
                                  "status": status, "search_hits": "\(hits)"])
     }
 
-    // A6：负控 —— 改一个没被依赖的文件，什么都不该发生。
+    // A6: negative control — change a file nothing depends on; nothing should happen.
     func testA6UnrelatedFileChanged() throws {
         let (url, db) = try open("a6")
         defer { db.close(); cleanup(url) }

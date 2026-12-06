@@ -3,12 +3,12 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// 外部向量，不是「自己和自己比」。
+/// External vectors, not "comparing itself with itself".
 ///
-/// `hexDigest` 的十六进制编码从 `String(format: "%02x", …)` 换成 nibble 表
-/// （每个 digest 快 74 倍）。同模块内两边都用同一个函数比对的测试抓不到
-/// 编码写错，只有钉住 NIST 的已知答案才能。生产库里的 `content_sha256`
-/// 全是旧实现写下的，编码一变，完整性校验会整体失配。
+/// `hexDigest`'s hex encoding changed from `String(format: "%02x", …)` to a nibble table
+/// (74x faster per digest). Tests that compare both sides through the same in-module function
+/// cannot catch an encoding typo; only pinning NIST known answers can. Production `content_sha256`
+/// were all written by the old implementation; change the encoding and integrity checks all fail.
 final class NativeSHA256Tests: XCTestCase {
     func testHexDigestMatchesKnownVectors() {
         XCTAssertEqual(

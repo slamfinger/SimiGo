@@ -2,10 +2,10 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 论文骨架 §3 要求的两个分歧臂，跑在产品路径上：
-/// Arm A —— 直出复用（零调用、不诞生结算、只写复用事件）；
-/// Arm B —— 朴素键缓存基线，同一次上游变更下返回陈旧值且静默。
-/// 两臂都打印一行读数，供研究记录引用。
+/// The two divergence arms the paper skeleton §3 calls for, run on the product path:
+/// Arm A — direct reuse (zero calls, no settlement born, only a reuse event written);
+/// Arm B — naive key-cache baseline; returns stale under the same upstream change, silently.
+/// Both arms print one reading line for the research record to cite.
 final class ESISArmsTests: XCTestCase {
 
     private let identity = SettlementIdentityBinding.Identity(
@@ -30,8 +30,8 @@ final class ESISArmsTests: XCTestCase {
         return root.resolvingSymlinksInPath()
     }
 
-    /// Arm A：同 demand 上的第二次提问走直出，零模型调用，且不新增任何结算、
-    /// 执行状态或消费行——判别的唯一载体是复用事件本身。
+    /// Arm A: a second ask on the same demand takes direct reuse, zero calls, no new settlement,
+    /// exec state or consumption row — only the reuse event carries the distinction.
     func testArmAReadOnlyReuseWritesEventAndNoSettlement() throws {
         let url = tempURL("arm-a")
         defer { cleanup(url) }
@@ -78,8 +78,8 @@ final class ESISArmsTests: XCTestCase {
             + "states_delta=0 consumptions_delta=0 source=\(turn.settlementID.prefix(8))")
     }
 
-    /// Arm B：同一个查询、同一次上游变更。朴素键缓存命中陈旧的 5.6；产品路径
-    /// 产生新 demand、读到 7.2，并把旧的检索结算与旧答案结算一起判为 invalid。
+    /// Arm B: same query, same upstream change. The naive cache hits stale 5.6; the product path
+    /// creates a new demand, reads 7.2, and marks the old retrieval and answer settlements invalid.
     func testArmBNaiveKeyCacheIsSilentlyStaleWhereProductInvalidates() throws {
         let url = tempURL("arm-b")
         let root = try makeRoot()
@@ -97,7 +97,7 @@ final class ESISArmsTests: XCTestCase {
         _ = try db.settleWorkRootContents(
             rootID: "work", rootURL: root, carryText: false)
 
-        // 朴素基线：以查询文本为键，第一次"调用"后永久命中。
+        // Naive baseline: keyed by query text; hits forever after the first "call".
         var naiveCache: [String: String] = [:]
         func naiveAnswer(_ query: String) throws -> String {
             if let cached = naiveCache[query] { return cached }
@@ -116,7 +116,7 @@ final class ESISArmsTests: XCTestCase {
             modelIdentity: identity.model, identity: identity,
             sessionID: "s-arm-b", summaryQuery: "alpha")
 
-        // 上游变更：值从 5.6 变成 7.2。
+        // Upstream change: value goes from 5.6 to 7.2.
         try Data("alpha distance 7.2m".utf8).write(to: file)
         let scan = try db.settleWorkRootContents(
             rootID: "work", rootURL: root, carryText: false)
@@ -128,12 +128,12 @@ final class ESISArmsTests: XCTestCase {
         XCTAssertEqual(try db.settlementValidity(first.retrievalSettlementID), "valid")
         XCTAssertEqual(try db.settlementValidity(answer.settlementID), "valid")
 
-        // 朴素缓存：命中，返回旧值，无任何标记。
+        // Naive cache: hit, old value returned, no marks.
         let stale = try naiveAnswer("alpha")
         XCTAssertTrue(stale.contains("5.6"))
         XCTAssertFalse(stale.contains("7.2"))
 
-        // 产品：同一查询落到新 demand，读到新值。
+        // Product: same query lands on a new demand, reads the new value.
         let second = try loop.resolve(.init(
             query: "alpha", includeChat: false, limit: 10))
         XCTAssertNotEqual(second.demandID, first.demandID)

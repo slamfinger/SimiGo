@@ -6,7 +6,7 @@ import SimiGoRuntimeContract
 ///
 /// A Qoder turn comes from its agent's **own cloud API**: SimiGo neither sent
 /// that request nor holds its execution state, so the external-turn contract applies.
-/// （`recordExternalTurn` / `recordExternalResponse` / `verifyExternalTurn`），
+/// (`recordExternalTurn` / `recordExternalResponse` / `verifyExternalTurn`),
 /// No ES settlement path: a later ES would pass observation off as execution.
 ///
 /// Eligibility = complete answer + Q/A binding, not a perfect parent chain: collected

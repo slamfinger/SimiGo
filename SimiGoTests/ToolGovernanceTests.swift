@@ -1,8 +1,8 @@
 import XCTest
 @testable import SimiGo
 
-/// P1-3 Tool Governance Contract v1（docs/decisions/TOOL_GOVERNANCE_CONTRACT.md）
-/// 状态机契约测试：合法转移、非法转移拒绝、幂等、终态唯一。
+/// P1-3 Tool Governance Contract v1 (docs/decisions/TOOL_GOVERNANCE_CONTRACT.md)
+/// State machine contract tests: legal/illegal transitions, idempotence, one terminal state.
 final class ToolGovernanceTests: XCTestCase {
     private final class LineRecorder: @unchecked Sendable {
         private let lock = NSLock()
@@ -36,7 +36,7 @@ final class ToolGovernanceTests: XCTestCase {
         }
     }
 
-    // MARK: - 合法转移
+    // MARK: - Legal transitions
 
     func testValidatedPathRequestedValidatedDispatchedResult() {
         governance.requested(requestId: "r1", generationId: "r1", toolCallId: "c1", tool: "shell", argumentsRaw: "{}")
@@ -44,8 +44,8 @@ final class ToolGovernanceTests: XCTestCase {
         governance.dispatched(requestId: "r1", generationId: "r1", toolCallId: "c1")
         governance.resultObserved(requestId: "r1", generationId: "r1", toolCallId: "c1", sizeBytes: nil)
 
-        // v1.1 发射策略：正常路径只发 RESULT 摘要一行（带 durMs）；
-        // 中间转移折叠，事实核验转 state(of:)。
+        // v1.1 emission policy: the normal path emits one RESULT summary line (with durMs);
+        // intermediate transitions are folded; fact checks go through state(of:).
         XCTAssertEqual(recorder.count, 1)
         XCTAssertTrue(recorder.contains("event=TOOL_RESULT"))
         XCTAssertTrue(recorder.contains("durMs="))
@@ -75,14 +75,14 @@ final class ToolGovernanceTests: XCTestCase {
         XCTAssertTrue(recorder.contains("code=cancelled"))
     }
 
-    // MARK: - 非法转移（不伪造终态）
+    // MARK: - Illegal transitions (do not fabricate a terminal state)
 
     func testRequestedToResultIsIllegalAndStateUnchanged() {
         governance.requested(requestId: "r1", generationId: "r1", toolCallId: "c1", tool: "shell", argumentsRaw: "{}")
         governance.resultObserved(requestId: "r1", generationId: "r1", toolCallId: "c1", sizeBytes: nil)
 
         XCTAssertTrue(recorder.contains("anomaly=unexpected_state"))
-        // 状态未被伪造：后续合法 validated 仍可走通（v1.1：折叠不发 Validation 行，核验转状态）
+        // State not fabricated: a later legal validated still passes (v1.1: no Validation line)
         governance.validated(requestId: "r1", generationId: "r1", toolCallId: "c1")
         XCTAssertEqual(governance.state(of: "c1"), .validated)
     }
@@ -101,7 +101,7 @@ final class ToolGovernanceTests: XCTestCase {
         governance.dispatched(requestId: "r1", generationId: "r1", toolCallId: "c1")
 
         XCTAssertTrue(recorder.contains("anomaly=illegal_transition from=rejected"))
-        // 终态未被推翻
+        // Terminal state was not overturned
         XCTAssertTrue(recorder.contains("event=TOOL_REJECTED"))
         XCTAssertFalse(recorder.contains("event=TOOL_DISPATCHED"))
     }
@@ -110,14 +110,14 @@ final class ToolGovernanceTests: XCTestCase {
         governance.requested(requestId: "r1", generationId: "r1", toolCallId: "c1", tool: "shell", argumentsRaw: "{}")
         governance.validated(requestId: "r1", generationId: "r1", toolCallId: "c1")
         governance.rejected(requestId: "r1", generationId: "r1", toolCallId: "c1", code: .policyDenied, message: "deny")
-        // 终态之后的任何转移都被拒绝
+        // Any transition after a terminal state is rejected
         governance.validated(requestId: "r1", generationId: "r1", toolCallId: "c1")
         governance.resultObserved(requestId: "r1", generationId: "r1", toolCallId: "c1", sizeBytes: nil)
 
         XCTAssertTrue(recorder.contains("anomaly=illegal_transition from=rejected"))
     }
 
-    // MARK: - 幂等
+    // MARK: - Idempotence
 
     func testResultReobservationIsNoOp() {
         governance.requested(requestId: "r1", generationId: "r1", toolCallId: "c1", tool: "shell", argumentsRaw: "{}")
@@ -133,7 +133,7 @@ final class ToolGovernanceTests: XCTestCase {
         recorder.all.filter { $0.contains(needle) }.count
     }
 
-    // MARK: - 未知 / 重复
+    // MARK: - Unknown / duplicates
 
     func testUnknownToolCallIdResultIsAnomaly() {
         governance.resultObserved(requestId: "rX", generationId: "rX", toolCallId: "nope", sizeBytes: nil)

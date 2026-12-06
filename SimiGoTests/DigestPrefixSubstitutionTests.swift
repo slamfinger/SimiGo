@@ -392,20 +392,20 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             digest=excluded.digest, keywords=excluded.keywords,
             model=excluded.model, created_at=excluded.created_at;
         """)
-        // 渲染侧先读进程内记忆（ISContextLedger），再自愈到库。摘要改成机械档
-        // 后 settle 时就会写一条并记住它，所以直接写库的种子也必须同步记忆，
-        // 否则种子被前一条记忆盖住——这不是产品分叉，是夹具绕过了产品写路径。
+        // Render reads in-process memory (ISContextLedger) first, then self-heals to the DB. After
+        // digests went mechanical, settle writes one and remembers it, so a DB-written seed must
+        // sync memory too, else it is shadowed — a fixture bypass of the product write path.
         ISContextLedger.shared.rememberDigest(
             scope: session, turnIndex: turn, digest: text)
     }
 
-    /// 制造一个「轮在、摘要不在」的状态。
+    /// Create a state where "the turn exists, the digest does not".
     ///
-    /// 摘要改成机械档后，缺口会**自愈**：settle 时的 warm 写和后台 drain 都写同一段
-    /// 机械文本，后者收尾还会按缺口重新入队。所以删行必须发生在两个写者都静下来
-    /// 之后，否则删掉的行会被补回来——CI 只是把这些写者拖得更久，才把这条竞态
-    /// 暴露出来（本地快，写者先落地）。这里先等行真的到来（证明 settle 写过），
-    /// 再等队列空且 worker 空闲，删完复核一次；仍未静就再来一轮。
+    /// After digests went mechanical the gap **self-heals**: the settle-time warm write and the
+    /// background drain write the same mechanical text, and the latter re-queues by gap on finish.
+    /// So the delete must happen after both writers go quiet, else the deleted row comes back — CI
+    /// only drags the writers out longer and exposes this race (locally they land first). So we
+    /// wait for the row to really arrive (proof settle wrote), then for an empty queue and an idle
     private func forgetDigest(session: String, turn: Int) async throws {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline, try digestText(session: session, turn: turn) == nil {
@@ -422,8 +422,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
              WHERE session_id='\(session)' AND turn_index=\(turn);
             """)
             ISContextLedger.shared.forgetDigest(scope: session, turnIndex: turn)
-            // 删行那一刻若 worker 正在收尾，它会把这一轮重新入队按缺口补写；
-            // 队列清空是测试专用的既有钩子，正好用来掐掉这次补写。
+            // If the worker finishes at delete time it re-queues the turn and rewrites the gap;
+            // clearing the queue is an existing test-only hook, perfect for cutting that off.
             guard TurnDigestScheduler.resetQueueForTesting() else { continue }
             try await Task.sleep(nanoseconds: 30_000_000)
             _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
@@ -811,12 +811,12 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             try await withThrowingTaskGroup(of: (Int, [String: Any]).self) { group in
                 for _ in 0..<7 {
                     group.addTask {
-                        // 并发等级 1 + 队列 4 只能同时容纳 5 个在途请求，7 个
-                        // 并发同问在第 6、7 个上会拿到 admission 的 503
-                        // "retry shortly"（RequestAdmissionScheduler.queueFull）。
-                        // 那条拒绝发生在去重之前，重试一次就重新进入去重路径；
-                        // 这不是在放宽本用例的门——门是「只结算一次、六条
-                        // fingerprint」，拒掉的那个请求必须重发才谈得上被去重。
+                        // Concurrency 1 + queue 4 holds only 5 in-flight requests; 7 concurrent
+                        // identical questions make the 6th and 7th get admission's 503
+                        // "retry shortly" (RequestAdmissionScheduler.queueFull). That rejection
+                        // happens before dedup, and a retry re-enters the dedup path; this does
+                        // not loosen the gate — the gate is "settled once, six fingerprints" —
+                        // the rejected request must be resent before it can be deduped.
                         var attempt = 0
                         while true {
                             let result = try await self.dispatch(
@@ -1097,7 +1097,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(ledger.count, 1)
             XCTAssertEqual(ledger[0][0], "1")
             XCTAssertTrue(ledger[0][1].hasPrefix("live-"))
-            // 摘要改成机械档后不排队：settle 时就落库。
+            // After digests went mechanical they are not queued: settle writes them.
             XCTAssertEqual(
                 try self.queryRows("""
                 SELECT COUNT(*) FROM turn_digests
@@ -1257,7 +1257,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "gap-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GAP")])
-            // 摘要现在 settle 就落；把 t1 的行拿掉，才是真正的「缺摘要」。
+            // Digests now land at settle; removing t1's row is what really makes "no digest".
             try await self.forgetDigest(session: session, turn: 1)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-GAP"), self.assistant("A1-GAP"), self.user("Q2-GAP"),
@@ -1326,7 +1326,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             // Turn 2's digest is lagging; only turn 1 is covered.
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-P-ONE")
-            // 摘要现在 settle 就落，要造「t2 滞后」得把它的行拿掉。
+            // Digests now land at settle; to create "t2 lagging" remove its row.
             try await self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-P"), self.assistant("A1-P"),
@@ -1445,7 +1445,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             // Phase 1: only t1 digested — bounded fail-open with noise present.
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-N-ONE")
-            // 摘要现在 settle 就落；拿掉 t2 的，才是「只有 t1 有摘要」。
+            // Digests now land at settle; removing t2's is what makes "only t1 has a digest".
             try await self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-N"), self.assistant("A1-N"),
@@ -1643,9 +1643,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// 同一问题在账本里重复落成多次轮、且与别的问题交错（qoder 超时重发：
-    /// 实测账本 turn 1/2/4/6 同题，客户端只显示一条）。锚定必须归并到客户端
-    /// 显示的「最新一次」，否则恒 anchor_mismatch —— 那一窗永远不替换。
+    /// The same question repeats as multiple turns in the ledger, interleaved with others (qoder
+    /// timeout resends: ledger turn 1/2/4/6 same question, the client shows one). Anchoring must
+    /// merge to the client's "latest", else always anchor_mismatch — that window never swaps.
     func testInterleavedDuplicateQuestionFoldsToLatestRun() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         let session = "interleaved-\(UUID().uuidString)"
@@ -1659,7 +1659,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.user("Q2-I"),
             ])
             let secondAnswer = self.stub.text
-            // Q1 在另一个问题之后重发：账本 t1=Q1, t2=Q2, t3=Q1。
+            // Q1 resent after another question: ledger t1=Q1, t2=Q2, t3=Q1.
             setenv("SIMIGO_IS_ANSWER_REUSE", "0", 1)
             self.stub.text = "RETRY-ANSWER-I"
             _ = try await self.dispatch(session: session, messages: [
@@ -1671,7 +1671,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             try self.seedDigest(session: session, turn: 1, text: "DIGEST-I-ONE")
             try self.seedDigest(session: session, turn: 2, text: "DIGEST-I-TWO")
             try self.seedDigest(session: session, turn: 3, text: "DIGEST-I-THREE")
-            // 客户端只显示 Q1 一次（带最新回答），再加一个未结算的新问题。
+            // The client shows Q1 once (with the latest answer); add one unsettled new question.
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-I"), self.assistant("RETRY-ANSWER-I"),
                 self.user("Q2-I"), self.assistant(secondAnswer),
@@ -1689,7 +1689,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// Unsettled head (owner Q1: 首算保持不替换): a briefing/task message that
+    /// Unsettled head (owner Q1: first compute stays unswapped): a briefing/task message that
     /// never settles has no ledger anchor. Substitution must start at the first
     /// ANCHORED turn, keeping the head's original text instead of deleting it
     /// with the trunk-to-chain slice.
@@ -1715,7 +1715,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// Whole-turn substitution (owner Q2: 工具会话整轮替换，工具不是结论):
+    /// Whole-turn substitution (owner Q2: tool sessions swap whole; tools are not conclusions):
     /// assistant tool_calls legs and tool results inside a settled turn are
     /// deleted with the turn segment; the digest chain carries the conclusion.
     func testToolLegsSubstituteWithTheirWholeTurn() async throws {
@@ -1825,7 +1825,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-NC"), self.assistant("A1-NC"), self.user("Q2-NC"),
             ])
-            // t1 的摘要 settle 就落；拿掉它，t1/t2 之间才有缺口。
+            // t1's digest lands at settle; remove it so a gap exists between t1 and t2.
             try await self.forgetDigest(session: session, turn: 1)
             try self.seedDigest(session: session, turn: 2, text: "DIGEST-NC-TWO")
             _ = try await self.dispatch(session: session, messages: [
@@ -2076,7 +2076,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     /// raw history (OFF-arm shape) so the engine reuses its prefix — compaction
     /// is triggered, not per-turn. keep=2, turn checkpoint=8, 4 settled turns =>
     /// eligible=2 < 8 => no checkpoint => no brief/digest substitution.
-    /// Owner 2026-12-01: 门拆掉. Before a checkpoint there is no brief to write,
+    /// Owner 2026-12-01: gate removed. Before a checkpoint there is no brief to write,
     /// but the per-turn chain still folds in place — the old behaviour (render
     /// the raw history, substitute nothing) made digest replacement unreachable
     /// for any session shorter than one checkpoint.
@@ -2405,9 +2405,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     /// is held (warm write landed by then) so GENERATION uses covered==anchored,
     /// not a lagging raw tail. A warm delay widens the race window; the assertion
     /// holds whether prepare or refresh supplied the coverage.
-    /// 摘要改成机械档后不再有「预热没赶上」的滞后轮：settle 时摘要已经落库。
-    /// 这里守的是同一件事的另一面——第二轮的准备工作仍然从库里取到 t1 的摘要
-    /// 并完成替换，而不是把上一轮当原始对话再喂一遍。
+    /// After digests went mechanical there is no "warm-up missed it" lagging turn: the digest
+    /// lands at settle. This guards the other face of the same thing — round two's preparation
+    /// still reads t1's digest from the DB and swaps it in, not refeeding last turn as raw text.
     func testSecondTurnSubstitutesTheDigestWrittenAtSettle() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         let session = "refresh-\(UUID().uuidString)"

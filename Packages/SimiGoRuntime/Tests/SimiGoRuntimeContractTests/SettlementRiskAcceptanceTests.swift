@@ -4,15 +4,15 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// ④语义不限制 opt-in ＋ ⑤风险提示面（owner 裁定 A7195E7A）。
+/// ④ semantics impose no opt-in limit + ⑤ risk-notice surface (owner ruling A7195E7A).
 ///
-/// 分层：结算结果自身密封对象的完整性（行存在/非 MIGRATED_LEGACY、payload digest
-/// 匹配、值非空）永远 fail-closed，显式接受也不能绕过；新鲜度/谱系门（自身 validity、
-/// 上游闭包成员 invalid 或 missing）在显式 acceptInvalidated 下转为风险提示并放行，
-/// 默认 false 全照旧拒绝（#236 零回归）。失效只翻 validity，从不删除结果或拓扑边，
-/// 因此历史查询永远可答（⑤读取面 settlementRiskReport）。
+/// Layers: the settlement's own sealed object (row exists / not MIGRATED_LEGACY, payload digest
+/// matches, value non-empty) is always fail-closed; explicit acceptance cannot bypass it.
+/// Freshness/lineage gates (own validity, upstream closure invalid or missing) become risk
+/// notices under explicit acceptInvalidated and pass; default false refuses as before (#236).
+/// Invalidation flips validity only, deletes nothing → ⑤ settlementRiskReport always answers.
 ///
-/// 全部跑在隔离临时 SQLite 上，无模型/Keychain/GUI/共享用户状态。
+/// Everything runs on an isolated temp SQLite; no model/Keychain/GUI/shared user state.
 final class SettlementRiskAcceptanceTests: XCTestCase {
 
     private static let referenceContract =
@@ -108,12 +108,12 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         try invalidateViaSource(db, settlementID: sid, file: "src.md")
         XCTAssertEqual(try db.settlementValidity(sid), "invalid")
 
-        // 默认仍拒（#236 零回归）。
+        // Still refused by default (#236 zero regression).
         expectRefusal(
             { try ISAdmission.admit(db: db, stateID: "S-inv", consumer: producer) },
             { if case .invalidated(let s) = $0 { return s == sid }; return false })
 
-        // 显式接受 → 放行＋提示，值仍是密封的原值。
+        // Explicit acceptance → pass + notice, and the value is still the sealed original.
         let admitted = try ISAdmission.admit(
             db: db, stateID: "S-inv", consumer: producer, acceptInvalidated: true)
         XCTAssertEqual(admitted.recoveredValue, "hello")
@@ -133,7 +133,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
             { try ISAdmission.admit(db: db, stateID: "S-child", consumer: producer) },
             { if case .dependencyMissing(let s, let d) = $0 { return s == sid && d == "GHOST" }; return false })
 
-        // 上游对象误删不能否定本结算自身密封结果的正确性 → 风险，可接受。
+        // Upstream deletion cannot negate this sealed result → risk, acceptable.
         let admitted = try ISAdmission.admit(
             db: db, stateID: "S-child", consumer: producer, acceptInvalidated: true)
         XCTAssertEqual(admitted.recoveredValue, "hello")
@@ -147,8 +147,8 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         defer { db.close(); cleanup(url) }
         let sa = try mkSettlement(db, stateID: "S-A", value: "a")
         try invalidateViaSource(db, settlementID: sa, file: "a.md")
-        // 子结算在上游失效之后新建：真实依赖边的级联只作用于已存在的下游，
-        // 因此 sb 自身仍 valid，而它的上游 sa 已 invalid（dependencyInvalid 门）。
+        // Child settlement created after upstream invalidation: real dependency edges cascade to
+        // existing downstreams only, so sb stays valid while sa is invalid (dependencyInvalid).
         let sb = try mkSettlement(db, stateID: "S-B", value: "b")
         try db.addDependency(fromSettlement: sb, toSettlement: sa)
         XCTAssertEqual(try db.settlementValidity(sa), "invalid")
@@ -207,13 +207,13 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let parent = try mkSettlement(db, stateID: "P", value: "hello")
         try invalidateViaSource(db, settlementID: parent, file: "p.md")
 
-        // 默认：父失效 → 子结算拒，且不落库。
+        // Default: parent invalid → child settlement refused, and nothing is written.
         XCTAssertThrowsError(try ISAdmission.settleContinuation(
             db: db, parentStateID: "P", consumer: producer, childStateID: "C",
             generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8)))
         XCTAssertNil(try db.latestSettlementID(forStateID: "C"))
 
-        // 显式接受：子结算可成，admission 带提示，子结算落库且可再准入。
+        // Explicit acceptance: child settles with a notice; row lands, can be admitted again.
         let done = try ISAdmission.settleContinuation(
             db: db, parentStateID: "P", consumer: producer, childStateID: "C",
             generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8),
@@ -237,7 +237,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(report.value, "hello", "失效不删结果，历史查询永远可答")
         XCTAssertEqual(report.notices.first?.code, SettlementRiskNotice.invalidated)
         XCTAssertEqual(report.notices.first?.detail, "source-file:work/r.md")
-        // 读取面不写任何行。
+        // The read face writes no rows.
         XCTAssertEqual(try db.count("settlements"), settlementsBefore)
         XCTAssertEqual(try db.count("settlement_risk_notices"), 0)
     }
@@ -365,15 +365,15 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let f = try makeConsumptionFixture("optin")
         defer { f.db.close(); try? FileManager.default.removeItem(at: f.directory) }
         let source = try makeConsumptionSource(f)
-        // 只翻 validity，不改文件内容 → canonical 输入不变，拒因只能是新鲜度。
+        // Only validity flips, content unchanged → canonical input same; reason must be freshness.
         _ = try f.db.invalidateSourceFile(rootID: "work", relativePath: "notes.md")
         XCTAssertEqual(try f.db.settlementValidity(source), "invalid")
 
-        // 默认拒。
+        // Refused by default.
         XCTAssertThrowsError(try SettlementConsumption.consume(
             db: f.db, request: consumptionRequest(source: source, consumer: "c-default", accept: false)))
 
-        // 显式接受 → 消费成功，零模型调用，带提示。
+        // Explicit acceptance → consumption succeeds, zero model calls, with a notice.
         let outcome = try SettlementConsumption.consume(
             db: f.db, request: consumptionRequest(source: source, consumer: "c-optin", accept: true))
         guard case .consumed(let consumed) = outcome else {
@@ -384,7 +384,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(consumed.riskNotices.first?.code, SettlementRiskNotice.invalidated)
         XCTAssertEqual(consumed.riskNotices.first?.settlementID, source)
 
-        // 落库 basis 诚实记录 opt-in 与风险清单，source_validity 不再硬写 valid。
+        // Stored basis records opt-in and risks; source_validity is no longer hardcoded valid.
         let rows = try f.db.settlementConsumptions(consumerStateID: "c-optin")
         XCTAssertEqual(rows.count, 1)
         let basis = try JSONSerialization.jsonObject(with: rows[0].basisJSON) as? [String: Any]
@@ -535,17 +535,17 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let answer = try firstSettle(f)
         try Data("needle revision 1 changed".utf8).write(
             to: f.root.appendingPathComponent("a.md"), options: .atomic)
-        // item 作用域绑定不走文件级失效种子，显式按结算失效并级联其依赖方。
+        // Item-scope bindings skip the file seed: invalidate that settlement, then cascade.
         let invalidated = try f.db.invalidateSettlement(answer)
         XCTAssertTrue(invalidated.contains(answer), "答案须被失效：\(invalidated)")
         let committedBefore = try assistantCount(f)
 
-        // 默认重放拒，事务回滚，不写 chat 行，不落提示。
+        // Default replay refused, transaction rolls back, no chat row, no notice.
         XCTAssertThrowsError(try replayDirect(f, stateID: "S-2", accept: false))
         XCTAssertEqual(try assistantCount(f), committedBefore)
         XCTAssertEqual(try f.db.count("settlement_risk_notices"), 0)
 
-        // 显式接受重放：复用原结算，写一条 chat 行，提示落库（append-only）。
+        // Explicit-accept replay: reuse the settlement, one chat row, notice stored (append-only).
         let replay = try replayDirect(f, stateID: "S-3", accept: true)
         XCTAssertTrue(replay.reused)
         XCTAssertEqual(replay.settlementID.uuidString, answer)
@@ -554,7 +554,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let durable = Int(try rawText(f.url,
             "SELECT COUNT(*) FROM settlement_risk_notices WHERE settlement_id='\(answer)';")) ?? -1
         XCTAssertGreaterThanOrEqual(durable, 1, "接受的风险须持久化到 settlement_risk_notices")
-        // 原结算对象未被改写：仍失效、值仍可查。
+        // The original settlement object is unmodified: still invalid, value still readable.
         XCTAssertNotEqual(try f.db.settlementValidity(answer), "valid")
         XCTAssertEqual(try f.db.settlementRiskReport(settlementID: answer).value, "the answer")
     }

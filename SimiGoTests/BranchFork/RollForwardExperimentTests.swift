@@ -5,39 +5,39 @@ import MLXLLM
 import MLXHuggingFace
 @testable import SimiGo
 
-/// Roll-forward Phase A 测量实验（探索文档
-/// `docs/experiments/BRANCH_FORK_ROLLFORWARD_EXPLORATION_20260918.md` §5 Phase A，
-/// 2026-09-18）。
+/// Roll-forward Phase A measurement experiment (exploration doc
+/// `docs/experiments/BRANCH_FORK_ROLLFORWARD_EXPLORATION_20260918.md` §5 Phase A,
+/// 2026-09-18).
 ///
-/// 目标：验证 checkpoint-recovery 能否作为**分歧隔离执行模式**——
-/// 连续 roll-forward（每成功轮 saveSessionCache → 下轮 loadSessionCache 覆盖 →
-/// fragment-continuation）在长程工具密集会话上：
-///   1. fork-no-rewind / rebuild 恒 0（免疫性证伪点：任一轮 promptTokens
-///      远超 delta ⇒ 引擎内部全模板渲染 ⇒ 免疫性不成立）；
-///   2. fragment token 持续 ≈ delta（~1.7k）；
-///   3. TTFT 稳定；
-///   4. saveCache/loadCache 随上下文（10k→80k+）的劣化曲线（隐藏成本核查）。
+/// Goal: check whether checkpoint-recovery can serve as a **divergence-isolated
+/// execution mode** — consecutive roll-forward (each successful turn saveSessionCache
+/// → next turn loadSessionCache overwrites → fragment-continuation) over long, tool-dense sessions:
+///   1. fork-no-rewind / rebuild stays 0 (immunity falsifier: if any turn's promptTokens
+///      far exceeds delta ⇒ the engine re-renders the whole template ⇒ immunity fails);
+///   2. fragment tokens stay ≈ delta (~1.7k);
+///   3. TTFT is stable;
+///   4. saveCache/loadCache degradation curve as context grows (10k→80k+), hidden cost.
 ///
-/// 双臂：
-///   - rollforward（50 轮，上下文爬到 ~85k）：每轮 save→load→generate；
-///   - control（30 轮，同内容增长）：活会话连续 extend，无 save/load。
+/// Arms:
+///   - rollforward (50 turns, context climbs to ~85k): each turn save→load→generate;
+///   - control (30 turns, same content growth): live session extends, no save/load.
 ///
-/// 已知边界（诚实记录）：合成历史的 assistant 消息由模板确定性渲染，
-/// **无法复现真实流量中「模型自产 token 序 vs 重渲染键序」的不稳定**——
-/// control 臂预期全程 extend（机制推演），分歧税的 before 曲线以
-/// BENCH_442FBF_FORK_REWIND_20260918 fixture（真实流量）为准。
-/// 本实验的可证伪命题只在 rollforward 臂上。
+/// Known limits (recorded honestly): synthetic-history assistant messages are rendered
+/// deterministically, so this **cannot reproduce real-traffic instability of "model token
+/// order vs re-rendered key order"**. The control arm should extend throughout
+/// (mechanism reasoning); the divergence-tax before-curve comes from the
+/// BENCH_442FBF_FORK_REWIND_20260918 fixture (real traffic). Only rollforward can falsify.
 ///
-/// 环境门控：`SIMIGO_ROLLFWD_EXP=1`；`SIMIGO_FORK_MODEL` 覆盖模型；
-/// `SIMIGO_ROLLFWD_OUT` 指定结果 JSON 输出路径。
+/// Env gating: `SIMIGO_ROLLFWD_EXP=1`; `SIMIGO_FORK_MODEL` overrides the model;
+/// `SIMIGO_ROLLFWD_OUT` sets the results JSON output path.
 final class RollForwardExperimentTests: XCTestCase {
 
     private static let systemContent =
         "You are a precise assistant. Follow instructions exactly. " +
         "Answer in English without extra words."
 
-    /// 每轮上下文增量目标 ≈1.45k tokens（~1.6KB 确定性档案文本）；40 轮 ≈58k。
-    /// （首轮实测校准：100 行版实测 ~5.7k tok/轮，密度 ≈1.1 字符/token。）
+    /// Per-turn context growth target ≈1.45k tokens (~1.6KB of deterministic archive text);
+    /// 40 turns ≈58k. (First turn calibrated: the 100-line version measured ~5.7k tok/turn.)
     private static func chunk(_ round: Int) -> String {
         var lines: [String] = []
         for i in 0..<25 {
@@ -50,7 +50,7 @@ final class RollForwardExperimentTests: XCTestCase {
         return "Batch \(round) archive:\n" + lines.joined(separator: "\n")
     }
 
-    /// TodoWrite 形态：多键嵌套 tool_calls（client echo 形态）。
+    /// TodoWrite shape: multi-key nested tool_calls (client echo shape).
     private static func assistantToolCall(_ round: Int) -> SimiGo.JSONValue {
         .object([
             "role": .string("assistant"),
@@ -167,7 +167,7 @@ final class RollForwardExperimentTests: XCTestCase {
 
         var results: [String: ArmResult] = [:]
 
-        // ── Arm R：roll-forward 50 轮 ────────────────────────────────
+        // ── Arm R: roll-forward 50 turns ────────────────────────────────
         var armR = ArmResult(name: "rollforward")
         var contextTokensR = 0
         var messagesR: [SimiGo.JSONValue] = [
@@ -185,7 +185,7 @@ final class RollForwardExperimentTests: XCTestCase {
 
             var saveS: Double?
             var loadS: Double?
-            // roll-forward：round 1 生成后首存；此后每轮生成前恢复上轮 checkpoint。
+            // roll-forward: save after round 1, then restore the last checkpoint each round.
             if round > 1 {
                 var t0 = Date()
                 do {
@@ -227,8 +227,8 @@ final class RollForwardExperimentTests: XCTestCase {
                 swapMB: RuntimeTuning.swapUsedBytes().map { Double($0) / 1048576 },
                 wallS: wall)
             armR.rounds.append(rec)
-            // 免疫性探针（相对阈值）：本轮 fragment 若超过累计上下文的一半，
-            // 说明引擎做了全模板渲染（首轮除外——首轮冷启动本就是全量）。
+            // Immunity probe (relative threshold): if this turn's fragment exceeds half the
+            // accumulated context, the engine rendered the full template (round 1 excepted).
             if round > 1, usage.promptTokens * 2 > contextTokensR {
                 armR.immunityViolations.append(
                     "round \(round): promptTokens=\(usage.promptTokens)"
@@ -252,7 +252,7 @@ final class RollForwardExperimentTests: XCTestCase {
         }
         results["rollforward"] = armR
 
-        // ── Arm C：control 活会话 30 轮 ──────────────────────────────
+        // ── Arm C: control live session, 30 turns ──────────────────────
         var armC = ArmResult(name: "control")
         var messagesC: [SimiGo.JSONValue] = [
             .object(["role": .string("system"), "content": .string(Self.systemContent)])
@@ -296,7 +296,7 @@ final class RollForwardExperimentTests: XCTestCase {
 
         await runtime.stop()
 
-        // ── 汇总输出 ────────────────────────────────────────────────
+        // ── Summary output ─────────────────────────────────────────────
         let payload: [String: Any] = [
             "model": modelPath,
             "rollforward": try JSONSerialization.jsonObject(
@@ -321,13 +321,13 @@ final class RollForwardExperimentTests: XCTestCase {
               + " loadFailures=\(armR.loadFailures.count)")
         print("[ROLLFWD][results] \(outPath)")
 
-        // 免疫性断言（数据已全部采集后执行；违反即理论证伪）。
+        // Immunity assertion (runs after all data is collected; a violation falsifies the theory).
         XCTAssertTrue(armR.immunityViolations.isEmpty,
                       "分歧免疫性被证伪：\(armR.immunityViolations)")
         XCTAssertTrue(armR.loadFailures.isEmpty, "loadSessionCache 失败：\(armR.loadFailures)")
     }
 
-    // MARK: - 纯函数单测（无需模型，常规测试跑常驻）
+    // MARK: - Pure-function unit tests (no model needed; these run in the regular suite)
 
     func testRollforwardRiskDetector() {
         func assistant(_ toolCalls: [SimiGo.JSONValue]?) -> SimiGo.JSONValue {
@@ -341,26 +341,26 @@ final class RollForwardExperimentTests: XCTestCase {
             .object(["type": .string("function"),
                      "function": .object(["name": .string("t"), "arguments": args])])
         }
-        // 任意 tool_calls 形态 → risky（分歧源=渲染本身,与参数复杂度无关;
-        // 2026-09-18 82bfa0 生产实证:单键形状旧判据漏报,22k rebuild 逃逸）
+        // Any tool_calls shape → risky (divergence source = rendering itself, not arg complexity;
+        // 2026-09-18 82bfa0 prod: old single-key criterion missed it, 22k rebuild escaped)
         XCTAssertTrue(SimiGo.ExecutionPolicy.rollforwardRisk(lastJSON: assistant([
             call(.object(["b": .number(1), "a": .number(2)])),
         ])))
-        // 单键纯量 → risky（旧多键判据漏报形态,82bfa0 实证）
+        // Single-key scalar → risky (the shape the old multi-key criterion missed, 82bfa0).
         XCTAssertTrue(SimiGo.ExecutionPolicy.rollforwardRisk(lastJSON: assistant([
             call(.object(["command": .string("ls")])),
         ])))
-        // 单键但嵌套多键对象 → risky
+        // Single key but a nested multi-key object → risky
         XCTAssertTrue(SimiGo.ExecutionPolicy.rollforwardRisk(lastJSON: assistant([
             call(.object(["cmd": .object(["x": .number(1), "y": .number(2)])])),
         ])))
-        // 多键对象数组元素多键 → risky
+        // Multi-key object array with multi-key elements → risky
         XCTAssertTrue(SimiGo.ExecutionPolicy.rollforwardRisk(lastJSON: assistant([
             call(.object(["notes": .array([
                 .object(["k": .number(1), "j": .number(2)]),
             ])])),
         ])))
-        // 无 tool_calls / 无尾消息 → safe
+        // No tool_calls / no trailing message → safe
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardRisk(lastJSON: assistant(nil)))
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardRisk(lastJSON: nil))
     }
@@ -369,29 +369,29 @@ final class RollForwardExperimentTests: XCTestCase {
         func user(_ text: String) -> SimiGo.JSONValue {
             .object(["role": .string("user"), "content": .string(text)])
         }
-        // checkpoint 历史 = incoming 真前缀 → 兼容
+        // checkpoint history = a true prefix of incoming → compatible
         XCTAssertTrue(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a"), user("b"), user("c")],
             restoredHistory: [user("a"), user("b")]))
-        // 历史更长（陈旧/超前）→ 不兼容
+        // history longer (stale/ahead) → incompatible
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a")],
             restoredHistory: [user("a"), user("b")]))
-        // 同长（无 delta）→ 不兼容
+        // same length (no delta) → incompatible
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a")],
             restoredHistory: [user("a")]))
-        // 前缀内容漂移 → 不兼容
+        // prefix content drifted → incompatible
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a"), user("changed")],
             restoredHistory: [user("a"), user("b")]))
-        // role 改变（content 相同）→ 不兼容（外审 P0-2：渲染路径字段对账）
+        // role changed (same content) → incompatible (review P0-2: render-path field check)
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [.object(["role": .string("user"), "content": .string("a")]),
                        user("b")],
             restoredHistory: [.object(["role": .string("assistant"), "content": .string("a")]),
                               user("b")]))
-        // tool_call_id 改变 → 不兼容
+        // tool_call_id changed → incompatible
         func tool(_ id: String) -> SimiGo.JSONValue {
             .object(["role": .string("tool"), "tool_call_id": .string(id),
                      "content": .string("ok")])
@@ -399,7 +399,7 @@ final class RollForwardExperimentTests: XCTestCase {
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a"), tool("call_2")],
             restoredHistory: [user("a"), tool("call_X")]))
-        // tool_calls 结构改变（arguments 键集不同）→ 不兼容
+        // tool_calls structure changed (different arguments key set) → incompatible
         func asst(_ args: SimiGo.JSONValue) -> SimiGo.JSONValue {
             .object(["role": .string("assistant"), "content": .string(""),
                      "tool_calls": .array([.object([
@@ -411,14 +411,14 @@ final class RollForwardExperimentTests: XCTestCase {
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a"), asst(.object(["b": .number(1), "a": .number(2)])), user("c")],
             restoredHistory: [user("a"), asst(.object(["a": .number(2), "b": .number(9)]))]))
-        // arguments 键集与值相同（仅构造插入序不同）→ 兼容（dict 相等与序无关）
+        // arguments keys/values same (only insertion order differs) → compatible (dict order-blind)
         XCTAssertTrue(SimiGo.ExecutionPolicy.rollforwardCompatible(
             incoming: [user("a"), asst(.object(["a": .number(1), "b": .number(2)])), user("c")],
             restoredHistory: [user("a"), asst(.object(["b": .number(2), "a": .number(1)]))]))
     }
 
     func testCheckpointMetadataFingerprintRoundTrip() throws {
-        // 新格式：kvFingerprint 编解码往返
+        // New format: kvFingerprint encode/decode round-trip
         let meta = SimiGo.SessionCacheMetadata(
             storageKey: "s", modelId: "m", savedAt: Date(),
             history: [.object(["role": .string("user"), "content": .string("x")])],
@@ -430,7 +430,7 @@ final class RollForwardExperimentTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let back = try decoder.decode(SimiGo.SessionCacheMetadata.self, from: data)
         XCTAssertEqual(back.kvFingerprint, "fullPrecision-fp")
-        // 旧格式：无 kvFingerprint 键 → 解码为 nil（向后兼容）
+        // Old format: no kvFingerprint key → decodes to nil (backward compatible)
         let legacy = """
         {"history":[],"modelId":"m","savedAt":"2026-01-01T00:00:00Z","storageKey":"s"}
         """
@@ -440,16 +440,16 @@ final class RollForwardExperimentTests: XCTestCase {
     }
 
     func testMessageRenderCompatibleDistinguishesNullFromStringNull() {
-        // P1-1 回归（2026-09-18）：.description 比较会把 .string("null") 与
-        // .null 判为相等（类型折叠假阳性 → 放行 → 渲染分叉）；结构相等必须区分。
+        // P1-1 regression (2026-09-18): comparing .description treats .string("null") and
+        // .null as equal (type collapse → allow → render fork); structural equality must differ.
         XCTAssertFalse(SimiGo.ExecutionPolicy.messageRenderCompatible(
             .object(["role": .string("user"), "content": .null]),
             .object(["role": .string("user"), "content": .string("null")])))
     }
 
     func testMessageRenderCompatibleNormalizesArgumentsStringVsObject() {
-        // 根因修复回归（2026-09-18 真机 74 连 checkpointStale）：引擎账本
-        // arguments=dict，OpenAI 回显 arguments=string——同值必须判兼容。
+        // Root-cause fix regression (2026-09-18 real machine, 74 checkpointStale in a row): the
+        // engine records arguments=dict, OpenAI echoes arguments=string — equal values must pass.
         func asst(_ args: SimiGo.JSONValue) -> SimiGo.JSONValue {
             .object(["role": .string("assistant"), "content": .string(""),
                      "tool_calls": .array([.object([
@@ -461,15 +461,15 @@ final class RollForwardExperimentTests: XCTestCase {
         XCTAssertTrue(SimiGo.ExecutionPolicy.messageRenderCompatible(
             asst(.object(["title": .string("diag"), "priority": .number(3)])),
             asst(.string("{\"title\": \"diag\", \"priority\": 3}"))))
-        // 值不同（3 vs 9）→ 仍不兼容
+        // values differ (3 vs 9) → still incompatible
         XCTAssertFalse(SimiGo.ExecutionPolicy.messageRenderCompatible(
             asst(.object(["priority": .number(3)])),
             asst(.string("{\"priority\": 9}"))))
-        // 非法 JSON 字符串按原样比较 → 与 dict 不兼容
+        // invalid JSON string compared as-is → incompatible with dict
         XCTAssertFalse(SimiGo.ExecutionPolicy.messageRenderCompatible(
             asst(.object(["priority": .number(3)])),
             asst(.string("not-json"))))
-        // 标量字符串不折叠（"3" ≠ 3）
+        // scalar strings are not collapsed ("3" ≠ 3)
         XCTAssertFalse(SimiGo.ExecutionPolicy.messageRenderCompatible(
             asst(.object(["v": .number(3)])),
             asst(.object(["v": .string("3")]))))
@@ -495,8 +495,8 @@ final class RollForwardExperimentTests: XCTestCase {
         func user(_ text: String) -> SimiGo.JSONValue {
             .object(["role": .string("user"), "content": .string(text)])
         }
-        // incoming 缺 content（isPrefix 容错方向）→ diff 标 field=content，
-        // ckpt 侧为值、incoming 侧为 null——74 连 stale 归因的关键形态。
+        // incoming missing content (isPrefix tolerance direction) → diff marks field=content,
+        // value on the ckpt side, null on the incoming side — the shape behind 74 stale in a row.
         let line = SimiGo.ExecutionPolicy.rollforwardDiffLine(
             incoming: [.object(["role": .string("user")]), user("b"), user("c")],
             restoredHistory: [user("a"), user("b")])
@@ -517,7 +517,7 @@ final class RollForwardExperimentTests: XCTestCase {
         func user(_ text: String) -> SimiGo.JSONValue {
             .object(["role": .string("user"), "content": .string(text)])
         }
-        // 行为判定 false 的样本（非 count 分支），diff 必须给出具体分歧而非 none
+        // Behaviour false (not count branch): diff must name the divergence, not none
         func asst(_ args: SimiGo.JSONValue) -> SimiGo.JSONValue {
             .object(["role": .string("assistant"), "content": .string(""),
                      "tool_calls": .array([.object([
@@ -537,9 +537,9 @@ final class RollForwardExperimentTests: XCTestCase {
     }
 
     func testRollforwardDiffLineUnifiesNormalizationWithVerdict() {
-        // 外审 P1 回归（2026-09-18）：diff 诊断必须与行为判定同规则——前缀里
-        // arguments string≡object 同值的良性轮次不得拦路，否则真分歧（后轮
-        // content 变更）会被误报成 tool_calls 首分歧。
+        // Review P1 regression (2026-09-18): diff diagnostics must use the same rules as
+        // the verdict — benign rounds with arguments string≡object in the prefix must not
+        // block, else a real divergence (later content change) gets misreported as the first.
         func user(_ text: String) -> SimiGo.JSONValue {
             .object(["role": .string("user"), "content": .string(text)])
         }
@@ -551,7 +551,7 @@ final class RollForwardExperimentTests: XCTestCase {
                         "function": .object(["name": .string("t"), "arguments": args]),
                      ])])])
         }
-        // restored 须为 incoming 真前缀且更短（diff 的 historyCount 守卫）。
+        // restored must be a true prefix of incoming and shorter (diff's historyCount guard).
         let incoming = [user("a"), asst(.string("{\"a\": 1}")), user("b-new"), user("c")]
         let restored = [user("a"), asst(.object(["a": .number(1)])), user("b-old")]
         XCTAssertFalse(SimiGo.ExecutionPolicy.rollforwardCompatible(
@@ -563,7 +563,7 @@ final class RollForwardExperimentTests: XCTestCase {
     }
 
     func testConditionalRestoreGate() {
-        // 旧 rf 开启 → 无条件放行（不设 delta 门，保持 a210155 前语义可 A/B）
+        // old rf on → always allow (no delta gate, keeps pre-a210155 semantics A/B-able)
         XCTAssertEqual(
             SimiGo.ExecutionPolicy.conditionalRestoreGate(
                 configuration: .init(legacyRollforwardEnabled: true,
@@ -571,7 +571,7 @@ final class RollForwardExperimentTests: XCTestCase {
                                      restoreDeltaLimitTokens: 8192),
                 incoming: [], ledgerCount: 0),
             .allowed)
-        // 都关 → 禁用（纯 extend）
+        // both off → disabled (pure extend)
         XCTAssertEqual(
             SimiGo.ExecutionPolicy.conditionalRestoreGate(
                 configuration: .init(legacyRollforwardEnabled: false,
@@ -579,7 +579,7 @@ final class RollForwardExperimentTests: XCTestCase {
                                      restoreDeltaLimitTokens: 8192),
                 incoming: [], ledgerCount: 0),
             .skipDisabled)
-        // conditional 开 + 小 delta（400 字符 ≈ 107 tok 粗估）→ 放行
+        // conditional on + small delta (400 chars ≈ 107 tok rough) → allow
         let small = SimiGo.JSONValue.object([
             "role": .string("tool"),
             "content": .string(String(repeating: "x", count: 400))])
@@ -590,8 +590,8 @@ final class RollForwardExperimentTests: XCTestCase {
                                      restoreDeltaLimitTokens: 8192),
                 incoming: [small], ledgerCount: 0),
             .allowed)
-        // conditional 开 + 大 delta（40k 字符 ≈ 10k tok 粗估 > 8192 门）→ 拒，
-        // 且带回估算值供 trace
+        // conditional on + large delta (40k chars ≈ 10k tok rough > 8192 gate) → reject,
+        // and return the estimate for the trace
         let big = SimiGo.JSONValue.object([
             "role": .string("tool"),
             "content": .string(String(repeating: "x", count: 40_000))])
@@ -610,21 +610,21 @@ final class RollForwardExperimentTests: XCTestCase {
         func user(_ text: String) -> SimiGo.JSONValue {
             .object(["role": .string("user"), "content": .string(text)])
         }
-        // 账本全覆盖 → 0
+        // full ledger coverage → 0
         XCTAssertEqual(
             SimiGo.ExecutionPolicy.estimateDeltaTokens(
                 incoming: [user("a")], ledgerCount: 1), 0)
-        // 新增消息 = compact-JSON 字符数 ÷ 4（{"role":"user","content":"bbbb"}
-        // 两种键序下字符数同为 32 → 32/4 = 8，长度与键序无关）
+        // new messages = compact-JSON char count ÷ 4 ({"role":"user","content":"bbbb"}
+        // is 32 chars under either key order → 32/4 = 8; length is key-order independent)
         XCTAssertEqual(
             SimiGo.ExecutionPolicy.estimateDeltaTokens(
                 incoming: [user("a"), user("bbbb")], ledgerCount: 1), 8)
     }
 
     func testEstimateDeltaTokensCJK() {
-        // CJK 感知口径（log-only 校准对照）：CJK 字符 ≈1 token、其余 ÷4。
-        // 400 个中文字 ≈ 400 tok——chars÷4 口径只给 ~100（低估 ~4×），
-        // 即 2026-09-18 生产 12k 级回填全过 8192 门的成因。
+        // CJK-aware measure (log-only calibration control): CJK char ≈1 token, others ÷4.
+        // 400 CJK chars ≈ 400 tok — chars÷4 gives only ~100 (≈4× under),
+        // which is how 2026-09-18 production 12k-level backfills all passed the 8192 gate.
         let cjk = String(repeating: "小说", count: 200)
         let message: SimiGo.JSONValue = .object([
             "role": .string("tool"), "content": .string(cjk)])
@@ -632,7 +632,7 @@ final class RollForwardExperimentTests: XCTestCase {
             incoming: [message], ledgerCount: 0)
         XCTAssertGreaterThanOrEqual(est, 400)
         XCTAssertLessThan(est, 430)  // 包装层 ASCII ÷4
-        // 对照：chars÷4 口径同输入仅 ~1/4——门的失真量级
+        // Control: chars÷4 gives only ~1/4 on the same input — the gate's distortion scale
         let asciiEst = SimiGo.ExecutionPolicy.estimateDeltaTokens(
             incoming: [message], ledgerCount: 0)
         XCTAssertGreaterThan(asciiEst, 0)

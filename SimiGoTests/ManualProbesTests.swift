@@ -2,9 +2,9 @@ import Foundation
 import XCTest
 import SimiGoRuntimeContract
 
-/// 手动探针：这里的两件事都要碰真实目录、甚至碰人自己的权威库，不该在 CI 上跑；
-/// 而契约用例集那边的门要求 `skipped==0`，探针放进去会把整条离线车道弄红。
-/// 所以它们留在这个目标里，按需 `-only-testing` 跑：
+/// Manual probes: both things here touch real directories, even a person's own authoritative DB,
+/// so no CI; contract suite gate requires `skipped==0`, and probes would redden the offline lane.
+/// So they stay in this target and run on demand via `-only-testing`:
 ///
 ///     xcodebuild test -scheme SimiGo \
 ///       -only-testing:SimiGoTests/ManualProbesTests/testProbeOnPickedFolder
@@ -29,7 +29,7 @@ final class ManualProbesTests: XCTestCase {
         return db
     }
 
-    /// 一个 CSV 单元格拆成数组；只处理探针用到的引号写法。
+    /// Split a CSV cell into an array; only the quoting styles the probes use.
     private func rows(_ text: String) -> [[String]] {
         var out: [[String]] = []
         var field = ""
@@ -68,13 +68,13 @@ final class ManualProbesTests: XCTestCase {
         return out
     }
 
-    /// `SIMIGO_MANIFEST_PROBE_DIR=<真实目录> [SIMIGO_MANIFEST_PROBE_OUT=<csv>]`
-    /// 拿一个真实目录出一份清单，把 must_fix 的条目打出来。
+    /// `SIMIGO_MANIFEST_PROBE_DIR=<real dir> [SIMIGO_MANIFEST_PROBE_OUT=<csv>]`
+    /// Produce a manifest for a real directory and print the must_fix entries.
     func testProbeOnPickedFolder() throws {
         guard let path = ProcessInfo.processInfo.environment["SIMIGO_MANIFEST_PROBE_DIR"]
         else { throw XCTSkip("未指定 SIMIGO_MANIFEST_PROBE_DIR") }
         let root = URL(fileURLWithPath: path)
-        // 指定了输出路径就是给人留的，跑完不能删；没指定才落在临时目录里。
+        // An explicit output path is for the human, don't delete it; only unset runs land in tmp.
         let explicit = ProcessInfo.processInfo.environment["SIMIGO_MANIFEST_PROBE_OUT"]
         let csv = explicit.map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.temporaryDirectory
@@ -89,8 +89,8 @@ final class ManualProbesTests: XCTestCase {
         }
     }
 
-    /// `SIMIGO_IMPORT_MANAGED_ROOT=<目录>`
-    /// 把真实根目录复核进权威库（等同图形界面里「＋ 加外部目录」）。
+    /// `SIMIGO_IMPORT_MANAGED_ROOT=<dir>`
+    /// Reconcile a real root into the authoritative DB (same as "＋ 加外部目录" in the GUI).
     func testProbeImportIntoManagedDatabase() throws {
         guard let path = ProcessInfo.processInfo.environment["SIMIGO_IMPORT_MANAGED_ROOT"]
         else { throw XCTSkip("未指定 SIMIGO_IMPORT_MANAGED_ROOT") }

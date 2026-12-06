@@ -2,15 +2,15 @@ import XCTest
 
 @testable import SimiGo
 
-/// L41：三面接入同一 IR 的验收自测。
+/// L41: acceptance self-test for three faces feeding one IR.
 ///
-/// 三条验收对应三组用例：
-/// ①三面映射同一内部表达＋字段完备性（role／内容段／工具定义／附件）；
-/// ②归一化幂等（归一→渲染→再归一逐字节同）；
-/// ③真机 8 轮不退化＝真机项，不在本文件（候 :8000 排队）。
+/// Three acceptances, three groups of cases:
+/// ① three faces → one internal form + field completeness (role/parts/tool defs/attachments);
+/// ② normalisation idempotence (normalise→render→normalise is byte-identical);
+/// ③ 8 real-machine turns without regression = a real-machine item, not here (waits on :8000).
 final class IngressNormalizationTests: XCTestCase {
 
-    // MARK: - 夹具（三面描述同一会话）
+    // MARK: - Fixtures (three faces describing one session)
 
     private static let chatJSON = """
     [
@@ -42,12 +42,12 @@ final class IngressNormalizationTests: XCTestCase {
         try decode(toolsJSON, as: [JSONValue].self)
     }
 
-    // MARK: - ① 三面同一表达＋字段完备性
+    // MARK: - ① one representation across three faces + field completeness
 
     func testChatAndResponsesConvergeOnOneCanonicalConversation() throws {
         let messages = try Self.chatMessages()
         let tools = try Self.tools()
-        // Responses 解析层把 items 落成 chat-form，故两面用同一 adapter 合流。
+        // The Responses parser lands items as chat-form, so both faces merge through one adapter.
         let chat = try XCTUnwrap(
             IngressNormalization.chat(messages: messages, tools: tools))
         let responses = try XCTUnwrap(
@@ -66,25 +66,25 @@ final class IngressNormalizationTests: XCTestCase {
         XCTAssertEqual(
             conversation.messages.map(\.role),
             [.system, .developer, .user, .assistant, .tool, .user])
-        // 内容段：string 与 parts 两形态归一为同一文本面。
+        // Content parts: the string and parts forms normalise to one text face.
         XCTAssertEqual(conversation.messages[2].content, [.text("读 build 目录")])
         XCTAssertEqual(conversation.messages[5].content, [.text("总结一下")])
-        // assistant 无文本面，只带 tool_calls（arguments 逐字保留）。
+        // assistant has no text face, only tool_calls (arguments kept verbatim).
         XCTAssertNil(conversation.messages[3].content)
         XCTAssertEqual(
             conversation.messages[3].toolCalls,
             [IRToolCall(callID: "call_a", name: "read_file", argumentsJSON: #"{"path":"build"}"#)])
-        // tool 结果：role=.tool＋toolCallID。
+        // tool result: role=.tool + toolCallID.
         XCTAssertEqual(conversation.messages[4].toolCallID, "call_a")
-        // 工具定义：名称／描述／parameters 齐全。
+        // Tool definitions: name/description/parameters all present.
         XCTAssertEqual(conversation.tools.count, 1)
         XCTAssertEqual(conversation.tools[0].name, "read_file")
         XCTAssertEqual(conversation.tools[0].description, "读一个文件")
         XCTAssertNotNil(conversation.tools[0].parametersJSON)
     }
 
-    /// 附件（image part）在最小集外：不静默丢弃，也不改判请求是否接受——
-    /// 结果只是「这条请求没有 IR 语义面」，由调用方回落 wire。
+    /// Attachments (image part) are outside the minimal set: not silently dropped, and not a
+    /// verdict change — only "this request has no IR semantics"; the caller falls back to wire.
     func testAttachmentPartYieldsNoIRInsteadOfSilentDrop() throws {
         let messages = try Self.decode(
             """
@@ -110,7 +110,7 @@ final class IngressNormalizationTests: XCTestCase {
         XCTAssertEqual(ingress.renderedText, "ok")
     }
 
-    // MARK: - ② 归一化幂等
+    // MARK: - ② normalisation idempotence
 
     func testNormalizationIsIdempotentThroughChatFormRendering() throws {
         let tools = try Self.tools()
@@ -123,25 +123,25 @@ final class IngressNormalizationTests: XCTestCase {
 
         XCTAssertEqual(first.conversation, again.conversation)
         XCTAssertEqual(try first.canonicalBytes(), try again.canonicalBytes())
-        // 渲染结果本身也要稳定：再渲染一次逐字节同。
+        // The render result must be stable too: rendering again is byte-identical.
         XCTAssertEqual(
             first.conversation.renderChatMessages(), again.conversation.renderChatMessages())
     }
 
-    // MARK: - tool 续跑：IR 判定与 wire 判定一致（差分）
+    // MARK: - tool continuation: IR verdict matches wire verdict (differential)
 
     func testIRToolContinuationMatchesWirePredicate() throws {
         let samples = [
-            // 尾段有 tool 结果
+            // tail has a tool result
             Self.chatJSON,
-            // 尾段只有 assistant 的 tool_calls
+            // tail has only the assistant's tool_calls
             """
             [{"role": "user", "content": "读文件"},
              {"role": "assistant", "content": null,
               "tool_calls": [{"id": "c1", "type": "function",
                               "function": {"name": "read_file", "arguments": "{}"}}]}]
             """,
-            // 普通续聊
+            // ordinary follow-up chat
             """
             [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "在"}]
             """,

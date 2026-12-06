@@ -1,11 +1,11 @@
 import XCTest
 @testable import SimiGo
 
-/// RuntimeLifecycleGate（Tier 1：load/stop/suspend/resume 生命周期互斥）契约测试。
-/// 审计 P2：补齐第二层测试强度——串行、等待者取消、授予下一个等待者、
-/// 取消与授予竞争、以及数百轮压力下不悬挂不卡死。
+/// RuntimeLifecycleGate contract test (Tier 1: load/stop/suspend/resume mutual exclusion).
+/// Audit P2: add second-layer strength — serial, waiter cancellation, grant to the next waiter,
+/// cancel/grant race, and hundreds of stress rounds without hanging.
 final class RuntimeLifecycleGateTests: XCTestCase {
-    // MARK: - 互斥语义
+    // MARK: - Mutual exclusion semantics
 
     func testSecondOperationWaitsUntilFirstReleases() async throws {
         let gate = RuntimeLifecycleGate()
@@ -71,13 +71,13 @@ final class RuntimeLifecycleGateTests: XCTestCase {
         await releaseA.fire()
         try await taskA.value
 
-        // gate 仍然可用
+        // gate still usable
         try await withTestTimeout(seconds: 5) {
             await gate.withLockVoid {}
         }
     }
 
-    // MARK: - 等待者取消
+    // MARK: - Waiter cancellation
 
     func testCancelledWaiterThrowsAndGateStaysUsable() async throws {
         let gate = RuntimeLifecycleGate()
@@ -104,7 +104,7 @@ final class RuntimeLifecycleGateTests: XCTestCase {
             _ = try await withTestTimeout(seconds: 5) { try await waiterTask.value }
             XCTFail("等待中的取消应抛 CancellationError")
         } catch is CancellationError {
-            // 预期路径（withTestTimeout 传播原错误）
+            // Expected path (withTestTimeout propagates the original error)
         } catch is TestTimeout {
             XCTFail("取消的等待者不得悬挂")
         } catch {
@@ -119,10 +119,10 @@ final class RuntimeLifecycleGateTests: XCTestCase {
         }
     }
 
-    // MARK: - 竞争与压力
+    // MARK: - Races and stress
 
-    /// 取消与授予竞争：waiter.cancel 与 holder.release 并发，
-    /// 两种结局（取消 / 授予）都必须恰好发生其一，gate 不得卡 busy。
+    /// Cancel vs grant race: waiter.cancel and holder.release concurrently;
+    /// exactly one of cancel / grant must happen, and the gate must not wedge on busy.
     func testCancelAndReleaseRaceKeepsGateUsable() async throws {
         try await withTestTimeout(seconds: 120) {
             for round in 0..<150 {
@@ -143,7 +143,7 @@ final class RuntimeLifecycleGateTests: XCTestCase {
                     try await gate.withLock { "ran" }
                 }
 
-                // 让 waiter 有机会入队（也可能尚未入队——两种路径都必须收敛）
+                // Let the waiter queue (it may not have yet — both paths must converge)
                 try await Task.sleep(nanoseconds: 30_000_000)
                 waiter.cancel()
                 await releaseHolder.fire()
@@ -151,13 +151,13 @@ final class RuntimeLifecycleGateTests: XCTestCase {
                 _ = try? await holder.value
                 _ = try? await waiter.value
 
-                // 探针：gate 不得卡在 busy
+                // Probe: the gate must not be stuck busy
                 try await gate.withLock {}
             }
         }
     }
 
-    /// 数百轮随机取消：等待者全数收敛、互斥不被破坏、gate 最终可用。
+    /// Hundreds of random cancels: waiters converge, exclusion holds, the gate ends usable.
     func testStressRandomCancellationRounds() async throws {
         try await withTestTimeout(seconds: 120) {
             let overlap = OverloadTracker()
@@ -192,7 +192,7 @@ final class RuntimeLifecycleGateTests: XCTestCase {
                     waiters.append(task)
                 }
 
-                // 随机取消其中一个等待者（也可能全部 / 都不取消的时序发生）
+                // Randomly cancel one waiter (timing may cancel all / none)
                 if round % 2 == 0 {
                     try await Task.sleep(nanoseconds: 10_000_000)
                     waiters[Int(round / 2) % 3].cancel()
@@ -213,7 +213,7 @@ final class RuntimeLifecycleGateTests: XCTestCase {
         }
     }
 
-    /// 互斥重叠观测器：enter/exit 跟踪并发深度。
+    /// Exclusion overlap observer: enter/exit tracks concurrency depth.
     private actor OverloadTracker {
         private var current = 0
         private var peak = 0

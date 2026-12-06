@@ -6,8 +6,8 @@ import XCTest
 /// server. Kept out of `DigestPrefixSubstitutionTests` because that class
 /// XCTSkips without the three isolated roots — these must run anywhere.
 final class DigestPrefixCompactionPureTests: XCTestCase {
-    /// 分组 brief（owner 2026-12-03）：不能每个 digest 行都建一条。连续落在
-    /// 同一中筛话题的轮次合成一个子项，细节留给 digest 与 IS 原文。
+    /// Grouped brief (owner 2026-12-03): not one entry per digest line. Consecutive turns in
+    /// the same mid-filter topic merge into one sub-item; details stay in digest and IS text.
     func testCompactionBriefGroupsConsecutiveTurnsOfOneTopic() {
         let entries: [(turnIndex: Int, digest: String, group: String?)] = [
             (1, "看了构建脚本", "a"), (2, "跑了 dmg 打包", "a"), (3, "检查钩子", "a"),
@@ -24,7 +24,7 @@ final class DigestPrefixCompactionPureTests: XCTestCase {
         XCTAssertLessThanOrEqual(brief.count, 820, "预算仍是硬上限")
     }
 
-    /// 语义层还没写（没有分段键）时会话：逐字退回旧形状，前缀不因这次改动重算。
+    /// With no semantic layer (no segment keys) a session falls back verbatim; prefixes unchanged.
     func testCompactionBriefWithoutGroupsKeepsTheOldShape() {
         let digests = (1...3).map { (turnIndex: $0, digest: "第\($0)轮结论") }
         XCTAssertEqual(
@@ -32,7 +32,7 @@ final class DigestPrefixCompactionPureTests: XCTestCase {
             "t1: 第1轮结论\nt2: 第2轮结论\nt3: 第3轮结论")
     }
 
-    /// 预算 <=0 在旧实现里是"不封顶"：分组路径也不能把它变成空串。
+    /// Budget <=0 meant "uncapped" before: the grouped path must not turn it into an empty string.
     func testCompactionBriefBudgetZeroNeverTruncates() {
         let long = String(repeating: "x", count: 100)
         let brief = DigestPrefixCompaction.brief(

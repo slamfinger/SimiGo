@@ -4,7 +4,7 @@ import SimiGoRuntimeContract
 @testable import SimiGo
 
 /// T-1 end-to-end gate on the REAL model over the product Responses entry point
-/// (owner ruling 2026-10-28, option 「新增真实模型定向测类」).
+/// (owner ruling 2026-10-28, option "add a targeted real-model test class").
 ///
 /// This is not an HTTP-shape test: the truncation is produced by the engine
 /// itself, through the token-budget channel the implementation actually honours

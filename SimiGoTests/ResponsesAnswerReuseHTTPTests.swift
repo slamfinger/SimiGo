@@ -7,7 +7,7 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 「可以复用就不调用模型」 at the REAL product HTTP entry: an exact repeat of a
+/// "Reuse when possible, don't call the model" at the REAL product HTTP entry: an exact repeat of a
 /// question already answered in this information scope is served from the
 /// settled result with ZERO generation calls — on both Responses wire paths,
 /// because most Agents stream by default.

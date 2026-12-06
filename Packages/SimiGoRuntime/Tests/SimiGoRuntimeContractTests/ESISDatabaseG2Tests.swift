@@ -1369,15 +1369,15 @@ final class ESISDatabaseG2Tests: XCTestCase {
         XCTAssertEqual(try db.externalFileDigest(rootID: "work", relativePath: "a.md"), "digest-abc")
     }
 
-    /// 旧二进制碰到新库时不许把每个请求都变成 503。
+    /// An old binary meeting a new DB must not turn every request into 503.
     ///
-    /// 2026-12-03 03:21 真机上发生过一次：一次测试运行把生产库盖到 v61，
-    /// 装着的 v60 包随即拒开，agent 每一轮都收到
-    /// `information_space_unavailable`。新增的表旧二进制根本不读，回退必须能用。
+    /// 2026-12-03 03:21 on a real machine: one test run bumped the production DB to v61,
+    /// the installed v60 package then refused to open; every agent turn received
+    /// `information_space_unavailable`. The old binary never reads them, but fallback must work.
     func testNewerStoreIsServedNotRefused() throws {
         let (url, db) = try open("ahead")
         try db.close()
-        // 假装这个库被更高版本的二进制迁移过。
+        // Pretend this DB was migrated by a newer binary.
         try executeRawSQLite(url, sql: """
             CREATE TABLE IF NOT EXISTS from_the_future(x TEXT);
             INSERT INTO schema_migrations(version, applied_at, checksum)

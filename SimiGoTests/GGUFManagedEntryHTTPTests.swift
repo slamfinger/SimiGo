@@ -640,8 +640,8 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         modelPathOverride: String? = nil,
         run: (Int, GGUFEngineStub, GGUFEngineClient) async throws -> Void
     ) async throws {
-        // 默认沿用夹具那个只有 tokenizer.adapter.json 的目录，身份形状与既有
-        // 用例逐字一致；只有消费臂需要「身份可指定」的目录，走 override。
+        // Default: fixture dir with only tokenizer.adapter.json; identity shape matches existing
+        // cases verbatim; only the consumption arm needs a selectable identity, via override.
         let effectiveModelPath: String = modelPathOverride ?? modelPath
         let stub = try GGUFEngineStub.start(
             port: try GGUFRestFixture.freePort(), behavior)
@@ -680,10 +680,10 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             cancelGenerationHandler: { requestId in
                 client.cancel(requestId: requestId)
             },
-            // 与 `ManagedGGUFRuntime.start` 逐字相同的接线：载体中立的唯一
-            // 消费权威。这里为 nil 时，同一个 opt-in 会被答
-            // `.consumptionAuthorityUnavailable`，从外面看像是 llama.cpp 的
-            // 后端属性 —— R-16 之前 CI 里能看见的正是那个形状。
+            // Wiring identical to `ManagedGGUFRuntime.start`: the carrier-neutral single
+            // consumption authority. With nil here, the same opt-in is answered
+            // `.consumptionAuthorityUnavailable`, which from outside looks like a llama.cpp
+            // backend property — exactly the shape visible in CI before R-16.
             settlementConsumption: makeSettlementConsumptionHandler(
                 modelPath: effectiveModelPath),
             informationTurnProducer: {
@@ -1102,9 +1102,9 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             at: modelDir, withIntermediateDirectories: true)
         try Data(#"{"model_type":"gguf-consumption-stand-in"}"#.utf8)
             .write(to: modelDir.appendingPathComponent("tokenizer.adapter.json"))
-        // 消费方身份不是假值：`ProducerIdentity` 对 hub 命名不了的目录回落到
-        // 权重文件的内容摘要。目录里没有权重文件时身份是 `.absent`，请求会先撞
-        // `missing_field`，永远走不到本用例要验的契约判定。
+        // Consumer identity is no dummy: for a hub-unnamable directory, `ProducerIdentity` falls
+        // back to the weight file digest. With no weight file it is `.absent`, so the request hits
+        // `missing_field` first, never reaching the contract decision this case checks.
         try Data("weights:gguf-consumption-stand-in".utf8)
             .write(to: modelDir.appendingPathComponent("weights.safetensors"))
         defer { try? FileManager.default.removeItem(at: modelDir) }

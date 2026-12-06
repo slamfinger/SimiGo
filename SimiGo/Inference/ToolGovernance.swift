@@ -10,7 +10,7 @@ import Foundation
 /// Layer boundary: backend observation ≠ runtime governance fact ≠ tool execution fact.
 ///
 /// Emission policy: the happy path emits one TOOL_RESULT summary line;
-/// （durMs=REQUESTED→RESULT observed wall time）；REQUESTED/VALIDATED/DISPATCHED
+/// (durMs=REQUESTED→RESULT observed wall time); REQUESTED/VALIDATED/DISPATCHED
 /// intermediate lines fold; REJECTED/FAILED/anomaly always expand.
 
 nonisolated public enum ToolGovernanceEvent: String, Sendable {
@@ -159,7 +159,7 @@ public final class ToolGovernance: @unchecked Sendable {
         return removed
     }
 
-    // MARK: - ① REQUESTED（backend observation → Runtime invocation）
+    // MARK: - ① REQUESTED (backend observation → Runtime invocation)
 
     public func requested(
         requestId: String,

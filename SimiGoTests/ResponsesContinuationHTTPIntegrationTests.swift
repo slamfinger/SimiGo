@@ -492,17 +492,17 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
         var lastError: Error?
         var responseData: Data?
         var httpResponse: HTTPURLResponse?
-        // 失败后重试到截止时间，而不是只给 3 次机会。
+        // Retry until the deadline after failure, instead of only 3 attempts.
         //
-        // 原来是固定 200 ms 预热 + 3 次 ×250 ms 重试 = 不到 1 s 的预算。CI 上
-        // 这个预算会被吃掉：run 1790 的 testContinuationSurvivesUnforkableChildBranch
-        // 三次全部 ECONNREFUSED（错误码 61），报「authorized request never
-        // reached the server」。监听器多久就绪是运行时的读数，不是可以预先定死的
-        // 常量。上限放到 10 s：正常路径第一次就连上（本机实测 0.68 s，与改前
-        // 的 0.71 s 同量级），只有真慢的时候才等。
+        // Before: fixed 200 ms warmup + 3 ×250 ms retries = under 1 s budget. On CI
+        // that budget gets eaten: run 1790's testContinuationSurvivesUnforkableChildBranch
+        // got ECONNREFUSED (error code 61) all three times, reporting "authorized request never
+        // reached the server". How long the listener takes to be ready is a runtime reading, not
+        // a constant to fix in advance. Raise the cap to 10 s: the normal path connects
+        // on the first try (0.68 s measured here, same order as 0.71 s before),
         //
-        // 200 ms 预热保留：去掉它反而更糟——实测第一次连接会在监听器 accept
-        // 之前挂住约 10 s（同一个用例 0.71 s → 10.1 s），那是把竞态换了个方向。
+        // Keep the 200 ms warmup: removing it is worse — measured first connect hangs about
+        // 10 s before the listener accepts (same case 0.71 s → 10.1 s), trading a race for another.
         let deadline = ContinuousClock.now + .seconds(10)
         while httpResponse == nil {
             do {
@@ -766,10 +766,10 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
 
     @MainActor
     func testLegacyRequestKeepsOriginalContract() async throws {
-        // 不带 session 的请求都落进同一个缺省会话，`baseJSON()` 的 input 又是常量
-        // `continue`；本类先跑的 plain 用例已经把「continue」在这个会话里结算过，
-        // 于是这一条会被当成精确重复复用（generate=0），验的就不是 legacy 契约了。
-        // 它要证的是「不带续接字段的普通请求照常生成一次」，所以这是一道新题。
+        // Requests without a session all land in one default session, and `baseJSON()`'s input is
+        // the constant `continue`; the plain case that ran first already settled "continue" in this
+        // session, so this one would be reused as an exact repeat (generate=0), not testing legacy.
+        // It must prove "plain request without continuation fields still generates" — a fresh case.
         let o = try await dispatch(
             body: baseJSON(["input": "continue-\(UUID().uuidString)"]),
             emit: "just a normal answer")

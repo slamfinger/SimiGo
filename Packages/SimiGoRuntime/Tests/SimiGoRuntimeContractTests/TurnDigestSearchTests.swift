@@ -21,7 +21,7 @@ final class TurnDigestSearchTests: XCTestCase {
         return (url, db)
     }
 
-    /// 摘要进检索：只在摘要里出现的词也能捞到那一轮，而且引用落在原文上。
+    /// Digests enter retrieval: digest-only words find the turn; citations point at the source.
     func testDigestIsFindableAndCitesTheRound() throws {
         let (url, db) = try open("hit")
         defer { db.close(); cleanup(url) }
@@ -42,7 +42,7 @@ final class TurnDigestSearchTests: XCTestCase {
             sessionID: "s-d", turnIndex: 1, answerMessageID: answerID,
             digest: "这一轮定的是泵房布置的选型口径", keywords: "选型口径 泵房")
 
-        // 「选型口径」只在摘要里，原文没有——只有摘要这一路能命中。
+        // "选型口径" appears only in the digest, not the source — only the digest route can hit it.
         let hits = try loop.resolve(.init(
             sessionID: "s-d", query: "选型口径", includeChat: true,
             chatSessionIDs: ["s-d"]))
@@ -50,14 +50,14 @@ final class TurnDigestSearchTests: XCTestCase {
             hits.hits.contains { $0.kind == "turn" && $0.locator == "session:s-d#t1" },
             "摘要命中要给出一条 turn 引用，实际：\(hits.hits.map(\.itemID))")
 
-        // 不要 chat 的人，也不该拿到 chat 的摘要。
+        // Someone who does not want chat should not get chat's digest either.
         let withoutChat = try loop.resolve(.init(
             sessionID: "s-d", query: "选型口径", includeChat: false,
             chatSessionIDs: ["s-d"]))
         XCTAssertFalse(withoutChat.hits.contains { $0.kind == "turn" })
     }
 
-    /// 补摘要按钮的数据源：缺口里要带上轮号、问题和回答；补完就空。
+    /// Backfill button source: gaps carry turn number, question, answer; empty once filled.
     func testUndigestedTurnsCarryTextsAndClearAfterWrite() throws {
         let (url, db) = try open("gap")
         defer { db.close(); cleanup(url) }
@@ -85,7 +85,7 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertTrue(try db.undigestedTurns().isEmpty)
     }
 
-    /// 只换词：正文、来源标记、写入时间一个字都不动，旧词不再把这一轮捞出来。
+    /// Only words change: body, source marker, write time untouched; old words no longer hit.
     func testReplaceTurnKeywordsKeepsDigestModelAndTime() throws {
         let (url, db) = try open("kw-replace")
         defer { db.close(); cleanup(url) }
@@ -109,20 +109,20 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertEqual(after.keywords, ["甲", "乙", "丙"])
         XCTAssertEqual(try db.count("turn_keywords"), 3)
 
-        // 缩词也一样：旧关联要摘掉，否则改过的词还能把这一轮捞出来。
+        // Shrinking is the same: old links must go, or edited-out words still surface the turn.
         try db.replaceTurnKeywords(sessionID: "s-k", turnIndex: 1, keywords: ["甲"])
         XCTAssertEqual(try db.count("turn_keywords"), 1)
         XCTAssertTrue(try db.turnDigestRows(matchingAny: ["乙"]).isEmpty)
         XCTAssertFalse(try db.turnDigestRows(matchingAny: ["甲"]).isEmpty)
 
-        // 没有那一行就写不了，也不许凭空造一行。
+        // Without that row nothing can be written, and a row may not be conjured from nothing.
         XCTAssertThrowsError(
             try db.replaceTurnKeywords(
                 sessionID: "s-k", turnIndex: 9, keywords: ["甲"]))
         XCTAssertNil(try db.turnDigest(sessionID: "s-k", turnIndex: 9))
     }
 
-    /// 词不够的轮次要带上问题和回答正文；补到够数之后就不再出现在列表里。
+    /// A turn short of words carries question and answer; once enough, it leaves the list.
     func testThinKeywordTurnsCarryTexts() throws {
         let (url, db) = try open("kw-thin")
         defer { db.close(); cleanup(url) }
@@ -156,13 +156,13 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertTrue(try db.turnsWithThinKeywords().isEmpty)
     }
 
-    /// 只问词的那条提示与解析：没有关键词行就是 nil，标签里的标点都切掉。
+    /// The words-only hint and parse: no keyword row means nil; punctuation in tags is stripped.
     func testKeywordPromptAndParse() {
         let prompt = TurnDigestText.keywordPrompt(
             question: "问：闸门什么时候开", answer: "答：汛前三天")
         XCTAssertTrue(prompt.contains("只给这一轮的关键词"))
         XCTAssertTrue(prompt.contains("问：闸门什么时候开"))
-        // 与整轮摘要同一把尺子：字面优先，同义说法只在必要时（2026-11-12 裁定）。
+        // Same yardstick as the turn digest: literal first, synonyms only if needed (2026-11-12).
         XCTAssertTrue(prompt.contains("尽量用原文里出现过的字面"))
 
         XCTAssertEqual(
@@ -171,21 +171,21 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertEqual(
             TurnDigestText.parseKeywords("**关键词：**闸门，汛前、三天"),
             ["闸门", "汛前", "三天"])
-        // 本机模型单行提问时不带标签（10/10）：裸的一行词要能认。
+        // A local model asked in one line gives no tags (10/10): a bare line of words must parse.
         XCTAssertEqual(
             TurnDigestText.parseKeywords("闸门 汛前 三天"), ["闸门", "汛前", "三天"])
         XCTAssertNil(TurnDigestText.parseKeywords("摘要：这一轮说了点什么"))
         XCTAssertNil(TurnDigestText.parseKeywords("关键词："))
     }
 
-    /// 合并词：已有顺序不动、新增只去重、截到上限；**不按原文筛**。
+    /// Merging words: order kept, additions deduped, capped; **not filtered against the source**.
     func testMergeKeywordsKeepsAliasesAndCaps() {
         XCTAssertEqual(
             TurnDigestText.mergeKeywords(["甲", "乙"], ["乙", "丙", "丁"]),
             ["甲", "乙", "丙", "丁"])
 
-        // 「エイリアス」在这段原文里不存在，也不该被丢掉：词表多出来的入口
-        // 就是这类词。
+        // "エイリアス" does not exist in this source text and must not be dropped: extra entries
+        // in the word list are exactly this kind of word.
         let merged = TurnDigestText.mergeKeywords(["甲"], ["结算", "别名说法"])
         XCTAssertEqual(merged, ["甲", "结算", "别名说法"])
 
@@ -195,7 +195,7 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertEqual(full.last, "w8")
     }
 
-    /// 两行输出解析：正常、缺行、多余标点。
+    /// Two-line output parsing: normal, missing line, extra punctuation.
     func testDigestParse() {
         let ok = TurnDigestText.parse(
             "摘要：这一轮把区间的两个时钟分开了。\n关键词：双时钟 区间 断点")
@@ -245,7 +245,7 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertTrue(acceptedReasons.isEmpty)
     }
 
-    /// 分层投喂：散文全留，代码体只留前几行 + 声明 + 报错，并给出代码概况。
+    /// Layered: all prose; code only head lines + declarations + errors, plus a code summary.
     func testLayeredFeedKeepsProseAndDropsCodeBody() {
         let answer = """
         这一轮把端口检测改成了 socket bind。
@@ -272,14 +272,14 @@ final class TurnDigestSearchTests: XCTestCase {
         XCTAssertTrue(prompt.contains("【代码概况】1 个代码块"), "要给代码概况")
         XCTAssertTrue(prompt.contains("这一层也不在摘要范围内"), "要说明代码完整性不在范围")
 
-        // 没有代码块的短回答：原样进 prompt，不加代码概况、不加说明。
+        // Short answer with no code block: goes into the prompt as-is, no code summary, no note.
         let plain = TurnDigestText.prompt(question: "问", answer: "短回答，不该被动。")
         XCTAssertTrue(plain.contains("回答：\n短回答，不该被动。"))
         XCTAssertFalse(plain.contains("【代码概况】"))
         XCTAssertFalse(plain.contains("这一层也不在摘要范围内"))
     }
 
-    /// 投喂总量封顶：再长的回答也不会把 prompt 撑爆。
+    /// Total feed cap: however long the answer, the prompt cannot be blown up.
     func testLayeredFeedRespectsBudget() {
         let long = (0..<400)
             .map { _ in "这是一句散文，用来把投喂撑过上限。" }
@@ -422,8 +422,8 @@ final class TurnDigestSearchTests: XCTestCase {
             in: "source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306"))
     }
 
-    /// 简报背景：有则作"仅供消歧"块注入，无/空则 prompt 与旧形态逐字节一致，
-    /// 超长按预算截断。摘要纪律行必须同时在场，防止模型把简报抄进本轮摘要。
+    /// Briefing background: a "disambiguation only" block when present; none/empty keeps the prompt
+    /// byte-identical; over-long truncates. The digest discipline line stays, blocking any copying.
     func testPromptCarriesBriefBackgroundWithoutLeakingItsRecipes() {
         let background = "note ABCD1234 · 记录 2026-11-20\n项目正在把依赖钉到上游 3.33.0。"
         let withBackground = TurnDigestText.prompt(

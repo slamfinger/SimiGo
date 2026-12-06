@@ -1,13 +1,13 @@
 import XCTest
 @testable import SimiGo
 
-/// 工具回声归一化的形态等价：split 形态（文本位 + 连续调用位）被账本
-/// 权威形态吸收，同位调用只在 `tool_calls` 形态不同时对齐。
+/// Shape equivalence of tool-echo normalization: split shape (text + consecutive call slots)
+/// is absorbed by the ledger shape; same-position calls align only when `tool_calls` differs.
 ///
-/// `content` 的 null↔"" 编码差**不**触发替换，也不参与前缀判定：
-/// `makeChatMessages` 把两者都折成空文本，同键复用门与跨键采纳门共用的
-/// `isPrefix` 因此观察不到该差（2026-10-29 真机 trace 与源码复核，
-/// ACCEPTANCE §3.34「归因更正」）。
+/// The null↔"" difference in `content` does **not** trigger a replace, nor join prefix checks:
+/// `makeChatMessages` folds both to empty text, and `isPrefix` (shared by same-key reuse and
+/// cross-key adoption gates) cannot observe it (2026-10-29 real-machine trace, source review,
+/// ACCEPTANCE §3.34 "attribution correction").
 final class ToolEchoShapeNormalizationTests: XCTestCase {
     private func call(id: String, arguments: String) -> JSONValue {
         .object([
@@ -50,7 +50,7 @@ final class ToolEchoShapeNormalizationTests: XCTestCase {
         ]
     }
 
-    /// 原样回显（含 null）不做无谓替换。
+    /// Echo verbatim (including null) makes no pointless replacement.
     func testFaithfulEchoIsUnchanged() {
         let result = NativeMLX.normalizeToolEcho(ledger, against: ledger)
 
@@ -59,7 +59,7 @@ final class ToolEchoShapeNormalizationTests: XCTestCase {
         XCTAssertEqual(result.messages, ledger)
     }
 
-    /// 调用 id 不同 = 真实前缀变化，不得借归一化掩盖。
+    /// Different call id = real prefix change; normalization must not hide it.
     func testDifferentCallIdentityIsNotNormalized() {
         var incoming = ledger
         incoming[1] = assistant(content: .null, calls: [call(id: "call_other", arguments: "{}")])
@@ -70,7 +70,7 @@ final class ToolEchoShapeNormalizationTests: XCTestCase {
         XCTAssertEqual(result.messages, incoming)
     }
 
-    /// 文本位与调用位拆分形态（多数客户端）仍按吸收路径合并。
+    /// Text-slot/call-slot split shape (most clients) still merges along the absorption path.
     func testSplitFormIsStillMerged() {
         let incoming: [JSONValue] = [
             user("现在几点？"),

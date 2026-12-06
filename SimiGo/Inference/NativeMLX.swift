@@ -2911,7 +2911,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 let decodedArguments = Self.decodeToolArguments(argumentsData)
                 let arguments = decodedArguments ?? [:]
 
-                // P1-3 ①：REQUESTED → VALIDATED；invalid → REJECTED(invalid_arguments)。
+                // P1-3 ①: REQUESTED → VALIDATED; invalid → REJECTED(invalid_arguments).
                 // Empty JSON objects are valid argument objects; only a failed
                 // object decode is rejected. An empty dictionary is not failure.
                 toolGovernance.requested(

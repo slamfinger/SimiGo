@@ -1,13 +1,13 @@
 import XCTest
 
-/// 并发测试共用助手（RuntimeLifecycleGate / PrefillScheduler / 集成测试）。
+/// Shared concurrency-test helpers (RuntimeLifecycleGate / PrefillScheduler / integration tests).
 struct TestTimeout: Error {}
 
-/// operation 结果信箱：恰好投递一次（先到者生效），再唤醒等待者。
+/// operation result mailbox: delivered exactly once (first wins), then wakes waiters.
 ///
-/// 用信箱而非直接 `await operationTask.value`，是为了让「operation 收敛」与
-/// 「计时器到点」真正竞速：直接 await value 会一直挂到 operation 收敛为止，
-/// 计时器永远没有机会触发，超时形同虚设。
+/// Using a mailbox instead of a direct `await operationTask.value` makes "operation converges" and
+/// "timer fires" really race: a direct await value blocks until the operation converges, so the
+/// timer never gets to fire and the timeout is decorative.
 private final class ResultMailbox<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: Result<T, Error>?
@@ -30,18 +30,18 @@ private final class ResultMailbox<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// 有界等待：operation 未在时限内完成即抛 TestTimeout，防止测试自身悬挂拖死整个套件。
+/// Bounded wait: throw TestTimeout if the operation misses the deadline, so the test cannot hang.
 ///
-/// 审计 ②：不能用 task group 竞速——group 离开作用域前会 join 全部 child task，
-/// 若 operation 不响应 cancellation，`cancelAll()` 后 group 仍卡在 join 上；
-/// 也不能直接轮询 `try? await operationTask.value`——await 会挂到收敛，且 `try?`
-/// 会吞掉 operation 的真实错误（CancellationError 被误报成 TestTimeout）。
+/// Audit ②: cannot race with a task group — the group joins every child before leaving scope, so if
+/// the operation ignores cancellation, `cancelAll()` leaves the group stuck in join; and cannot
+/// poll `try? await operationTask.value` — await blocks until convergence, and `try?` would swallow
+/// the operation's real error (CancellationError misreported as TestTimeout).
 ///
-/// 这里改为非结构化竞速：operation 与计时器各自完成后向信箱投递（先到者生效），
-/// wrapper 只等信箱唤醒。因此无论 operation 是否 cooperative，wrapper 都必然在
-/// 时限内返回；operation 的真实结果/错误原样传播（含 CancellationError）。
-/// 超时后 operation 被主动 cancel，若仍不收敛则作为僵尸 task 放弃——这是测试环境下
-/// 「真实 timeout」的必要取舍。
+/// So this races unstructured: operation and timer each post to the mailbox on completion (first
+/// wins) and the wrapper only waits for the mailbox. So whether or not the operation is
+/// cooperative, the wrapper returns within the deadline; the operation's real result/error
+/// propagates as-is (CancellationError included). After timeout the operation is cancelled; if it
+/// still does not converge it is dropped as a zombie task — a necessary trade-off in tests.
 func withTestTimeout<T: Sendable>(
     seconds: Double,
     _ operation: @escaping @Sendable () async throws -> T
@@ -76,7 +76,7 @@ func withTestTimeout<T: Sendable>(
     return try result.get()
 }
 
-/// 跨并发上下文的握手信号：fire 记录状态（无等待者也不丢），wait 立即或挂起。
+/// Cross-context handshake: fire records state (no waiter = not lost); wait returns or suspends.
 actor TestSignal {
     private var signaled = false
     private var continuation: CheckedContinuation<Void, Never>?
