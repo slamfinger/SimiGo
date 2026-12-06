@@ -408,12 +408,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         let contentLowerBoundContext =
             cachedPrefixTokens + max(0, tokenizedIncomingContentLowerBound)
         guard contentLowerBoundContext > roughContextTokens else { return roughContextTokens }
-        let roughStep = RuntimeTuning.prefillStepSize(
-            contextTokens: roughContextTokens
-        )
-        let contentLowerBoundStep = RuntimeTuning.prefillStepSize(
-            contextTokens: contentLowerBoundContext
-        )
+        let roughStep = Self.prefillStepTier(for: roughContextTokens)
+        let contentLowerBoundStep = Self.prefillStepTier(for: contentLowerBoundContext)
         return contentLowerBoundStep != roughStep ? contentLowerBoundContext : roughContextTokens
     }
 
@@ -2730,8 +2726,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             tokenizedIncomingContentLowerBound: tokenizedIncomingContentLowerBound,
             cachedPrefixIsMeasured: usesMeasuredCachedPrefix
         )
+        // A warm session already holds `cachedPrefixTokens` in KV; only the
+        // remainder is prefilled, so the step follows the work, not the depth.
+        let prefillTokens = max(0, contextEstimate - cachedPrefixTokens)
         params.prefill.stepSize = RuntimeTuning.prefillStepSize(
-            contextTokens: contextEstimate
+            prefillTokens: prefillTokens
         )
         // rebuild visibility: selecting the tier declares the turn's
         // expectation—when combined with a turn‑end cacheEff=0.00, this
@@ -2746,7 +2745,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
         traceLogger.trace(
             "[MLX] prefillStep=\(params.prefill.stepSize.map(String.init) ?? "512")"
-                + " est=\(contextEstimate) rough=\(roughContextEstimate)"
+                + " work=\(prefillTokens) est=\(contextEstimate) rough=\(roughContextEstimate)"
                 + " source=\(estimateSource) reuse=\(reusedSession)"
         )
         Self.tracePromptComposition(messages: messages, tools: tools, requestId: requestId)

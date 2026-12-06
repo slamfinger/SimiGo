@@ -569,12 +569,10 @@ extension HTTPServer {
             let ms = DispatchTime.now().uptimeNanoseconds &- perfT0.uptimeNanoseconds
             perfMarks.append("\(label)=\(ms / 1_000_000)ms")
         }
-        // First sight of an Agent: record the prompt it actually sends, once, in
-        // `prompt/agent_shapes.json`. The table never adapts to a client on its
-        // own; it hands the measurement to whoever edits that file.
-        AgentShapeTable.shared.observe(
-            agent: agentId ?? "default",
-            sections: Self.promptSections(messages: messages, tools: tools))
+        // The wire the client spoke, carried into the shape reading: the same array
+        // arrives as chat, Responses or Anthropic messages, and the report has to
+        // say which one it read.
+        let wire = Self.wireName(json: json)
         if json["turn_index"] != nil {
             throw MCPToolError.invalidArguments(
                 "turn_index is server-owned and must not be supplied by the client")
@@ -636,8 +634,8 @@ extension HTTPServer {
             guard Self.digestPrefixSubstitutionEnabled else { return (contracted, nil) }
             let folded = try? elementOnlySubstitutedMessages(
                 db: db, sessionID: infoSession, original: messages, messages: contracted,
-                model: selectedModelID,
-                windowTokens: ModelContextWindow.tokens(for: selectedModelID))
+                windowTokens: ModelContextWindow.tokens(for: selectedModelID),
+                wire: wire)
             return (folded ?? contracted, nil)
         }
         // Retrieval, the demand row and the reuse key are keyed on the question,
@@ -720,14 +718,15 @@ extension HTTPServer {
         } else {
             rootIDs = []
         }
-        // The turn this block is attached to: the genuine information need, not the
-        // trailing envelope. With queryOverride the caller names the question
-        // explicitly, so fall back to the trailing user position; otherwise use the
-        // genuine need index — a stable mid-chain position the engine already
+        // The turn this block is attached to: the genuine information need, never the
+        // trailing block. A client that appends its own compaction summary after the
+        // question leaves the summary as the last `user` message; attaching there
+        // writes the IS context into the very block the client is about to replace.
+        // The need index is also the stable mid-chain position the engine already
         // committed, so the frozen block replays byte-identical and the prefix holds.
-        let target = queryOverride != nil
-            ? messages.lastIndex(where: { $0.object?["role"]?.string == "user" })
-            : needIndex
+        // Falling back to the trailing user covers only an array with no question.
+        let target = needIndex
+            ?? messages.lastIndex(where: { $0.object?["role"]?.string == "user" })
         let turnText = target.flatMap { messages[$0].object?["content"]?.messageText } ?? query
         // The occurrence the block is rendered into. A nil target appends a new
         // message at the end, so its index is the original message count.
@@ -977,8 +976,8 @@ extension HTTPServer {
                     original: messages, messages: augmented, needIndex: needIndex,
                     declaredDefaultKeep: selectedModelID == modelId
                         ? digestCompactionDefaultKeep : 2,
-                    model: selectedModelID,
-                    windowTokens: ModelContextWindow.tokens(for: selectedModelID))
+                    windowTokens: ModelContextWindow.tokens(for: selectedModelID),
+                    wire: wire)
                 if let substituted = rendered {
                     RuntimeTraceLogger.shared.trace(
                         "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
@@ -1039,8 +1038,8 @@ extension HTTPServer {
             declaredDefaultKeep: turn.modelID == modelId
                 ? digestCompactionDefaultKeep : 2,
             // Post-admission recompute is not a new request: the client array is
-            // byte-identical; the probe records once, or request counts would double.
-            recordShape: false, model: turn.modelID,
+            // byte-identical; the shape line is emitted once, or the counts double.
+            recordShape: false,
             windowTokens: ModelContextWindow.tokens(for: turn.modelID)) else { return fallback }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_REFRESH] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
@@ -1333,14 +1332,6 @@ extension HTTPServer {
         return keys
     }
 
-    /// Role counts for the probe: shape only, never content.
-    static func roleCounts(in messages: [JSONValue]) -> [String: Int] {
-        Dictionary(
-            grouping: messages.compactMap { $0.object?["role"]?.string },
-            by: { $0 }
-        ).mapValues(\.count)
-    }
-
     /// Every leg in this request: assistant/tool elements with body text, plus
     /// tool_calls attached to assistant messages on the chat wire.
     ///
@@ -1392,8 +1383,8 @@ extension HTTPServer {
     /// a leg never folds below the round it arrived in. Nil when nothing changed.
     func elementOnlySubstitutedMessages(
         db: ESISDatabase, sessionID: String,
-        original: [JSONValue], messages: [JSONValue]? = nil, model: String? = nil,
-        windowTokens: Int? = nil
+        original: [JSONValue], messages: [JSONValue]? = nil,
+        windowTokens: Int? = nil, wire: String? = nil
     ) throws -> [JSONValue]? {
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let observation = VolatileElementSessions.note(
@@ -1404,17 +1395,16 @@ extension HTTPServer {
             db: db, sessionID: sessionID,
             original: original, messages: messages ?? original,
             needIndex: 0, from: 0,
-            model: model, observation: observation,
-            firstUserSHA: firstUserSHA, windowTokens: windowTokens)
+            wire: wire, observation: observation,
+            windowTokens: windowTokens)
     }
 
     func elementSubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
         needIndex: Int, from trunkEnd: Int, recordShape: Bool = true,
-        model: String? = nil,
+        wire: String? = nil,
         observation: VolatileElementSessions.Observation? = nil,
-        firstUserSHA: String = "",
         windowTokens: Int? = nil
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
@@ -1458,26 +1448,6 @@ extension HTTPServer {
                 ? [] : observedKeys
             dropped = (try? db.pruneElementDigests(
                 sessionID: sessionID, keeping: keep)) ?? 0
-        }
-        let roleCounts = Self.roleCounts(in: original)
-        let window: (start: Int, end: Int)? = start < end ? (start, end) : nil
-        var knownCount = 0
-        func emitShape(replaced: Int) {
-            guard recordShape else { return }
-            PromptShapeProbe.record(
-                db: db, session: sessionID,
-                model: model,
-                messages: original.map { $0.toAny() },
-                roles: roleCounts,
-                liveKeys: liveKeys,
-                known: knownCount,
-                dropped: dropped,
-                replaced: replaced,
-                window: window,
-                firstUser: firstUserSHA,
-                previousKeys: observation?.previousKeys,
-                reset: observation?.firstUserChanged ?? false,
-                windowTokens: windowTokens)
         }
         RuntimeTraceLogger.shared.trace(
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
@@ -1529,7 +1499,6 @@ extension HTTPServer {
         // already sent as raw bytes in their own round. Prefer the table digest,
         // the bytes actually sent last request; new digests cover first-seen ones.
         var known = knownAtEntry
-        knownCount = known.count
         var fresh: [(key: String, role: String, textSHA256: String,
                      digest: String, bytesIn: Int, bytesOut: Int)] = []
         var out = messages
@@ -1541,6 +1510,36 @@ extension HTTPServer {
         var legsReplaced = 0
         var legsBytesIn = 0
         var legsBytesOut = 0
+        // One line per request saying what the rules decided: how many `user`
+        // blocks are carriers, whether a summary-sized block behind the question
+        // was demoted, where the IS block landed, and what the fold and the legs
+        // rewrote. The decision itself was made by `userBlockKinds` before this
+        // point; this is the record of it, and it never becomes a file.
+        func emitShapeLine() {
+            guard recordShape, needIndex > 0 else { return }
+            let kinds = Self.userBlockKinds(in: original)
+            let carriers = kinds.kinds.values.filter {
+                $0 != .question && $0 != .turn
+            }.count
+            let demoted = kinds.kinds.values.filter { $0 == .trailingSummary }.count
+            var injectIndex = -1
+            var injectBytes = 0
+            for index in original.indices where index < out.count {
+                guard original[index].object?["role"]?.string == "user",
+                      let before = original[index].object?["content"]?.messageText,
+                      let after = out[index].object?["content"]?.messageText,
+                      after.count > before.count
+                else { continue }
+                let delta = after.count - before.count
+                if delta > injectBytes { injectBytes = delta; injectIndex = index }
+            }
+            RuntimeTraceLogger.shared.trace(
+                "[SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
+                    + " wire=\(wire ?? "unknown") users=\(kinds.kinds.count)"
+                    + " carriers=\(carriers) demoted=\(demoted)"
+                    + " question=\(needIndex) inject=\(injectIndex)+\(injectBytes)B"
+                    + " folded=\(replaced) legs=\(legsReplaced)/\(legElements)")
+        }
         // max(start, end): empty-interval safety only; start <= end always.
         for index in start..<max(start, end) {
             guard let role = original[index].object?["role"]?.string,
@@ -1614,22 +1613,21 @@ extension HTTPServer {
         // Fold and legs are two readings, not one. A leg sits behind the current
         // question and outside the fold interval; counting it as a fold made
         // `replaced` exceed `elements` (elements=0 replaced=26 in the 01:54 trace),
-        // wrote a fold count the interval never made into `prompt_shapes.replaced`,
-        // and put leg bytes under ELEMENT_PREFIX where they read as history folding.
+        // reported a fold the interval never made, and put leg bytes under
+        // ELEMENT_PREFIX where they read as history folding.
         // Keep each number on its own line; a legs-only request still returns `out`.
         guard replaced > 0 || legsReplaced > 0 else {
             // Report even when nothing is replaced (the file's no-more-silent-nil
             // rule); otherwise the log only shows the gate falling through and cannot
             // distinguish "no foldable elements" from "elements miss their objects".
-            emitShape(replaced: 0)
             RuntimeTraceLogger.shared.trace(
                 "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " elements=\(elements) replaced=0"
                     + " legs=\(legElements) legs_replaced=0"
                     + " reason=no_foldable_element action=keep_client_bytes")
+            emitShapeLine()
             return nil
         }
-        emitShape(replaced: replaced)
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
@@ -1667,6 +1665,7 @@ extension HTTPServer {
                 + " span_chars=\(bodyTexts.reduce(0) { $0 + $1.count })"
                 + " body_sha="
                 + TurnDigestText.sourceSHA256(bodyTexts.joined(separator: "\u{1e}")).prefix(16))
+        emitShapeLine()
         return out
     }
 
@@ -1720,7 +1719,8 @@ extension HTTPServer {
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
         declaredDefaultKeep: Int? = nil, recordShape: Bool = true,
-        model: String? = nil, windowTokens: Int? = nil
+        windowTokens: Int? = nil,
+        wire: String? = nil
     ) throws -> [JSONValue]? {
         // Anchoring reads the ORIGINAL client array: settle stored the question
         // from that same pre-injection text, while `messages` (the rendering
@@ -1786,8 +1786,8 @@ extension HTTPServer {
             db: db, sessionID: sessionID,
             original: original, messages: messages,
             needIndex: needIndex, from: trunkEnd,
-            recordShape: recordShape, model: model,
-            observation: observation, firstUserSHA: firstUserSHA,
+            recordShape: recordShape, wire: wire,
+            observation: observation,
             windowTokens: windowTokens) {
             return byElement
         }
@@ -2203,9 +2203,7 @@ extension HTTPServer {
     """
 
     /// Which client shapes inject their own preamble as `user` messages. The
-    /// answer lives in `AgentShapeTable`, so adding an agent is one entry in
-    /// `<managed root>/prompt/agent_shapes.json`, which the first request from
-    /// that agent writes for you — no code path changes.
+    /// answer lives in `AgentShapeTable`: the table is code, the verdict is data.
     static var clientVolatilePrefixMarkers: [String] {
         AgentShapeTable.shared.volatileMarkers
     }
@@ -3017,27 +3015,16 @@ extension HTTPServer {
     }
 
 
-    /// The four sections of one request, as the shape file records them: what the
-    /// client sends as system, as tools, as the user block, and what came back as
-    /// the reply. Measurement only — nothing is enforced against it.
-    static func promptSections(
-        messages: [JSONValue], tools: [JSONValue]?
-    ) -> AgentPromptSections {
-        func text(role: String) -> String {
-            messages.last { $0.object?["role"]?.string == role }?
-                .object?["content"]?.messageText ?? ""
-        }
-        let names = (tools ?? []).compactMap { tool -> String? in
-            guard let object = tool.object else { return nil }
-            return object["name"]?.string
-                ?? object["function"]?.object?["name"]?.string
-                ?? object["type"]?.string
-        }
-        return AgentPromptSections(
-            system: AgentPromptSection(text(role: "system")),
-            tools: AgentPromptSection(names.joined(separator: ",")),
-            user: AgentPromptSection(text(role: "user")),
-            reply: AgentPromptSection(text(role: "assistant")))
+    /// Which wire this request arrived on, read off its own fields rather than off
+    /// a header: `input` is Responses, `prompt` is Completions, a top-level
+    /// `system` beside `messages` is Anthropic Messages, and `messages` alone is
+    /// chat. A reading for the shape report; no code path branches on it.
+    static func wireName(json: [String: Any]) -> String {
+        if json["input"] != nil { return "responses" }
+        if json["prompt"] != nil { return "completions" }
+        if json["system"] != nil, json["messages"] != nil { return "messages" }
+        if json["messages"] != nil { return "chat" }
+        return "unknown"
     }
 
     /// The client's own compaction summary: a user message that opens with this
@@ -3054,18 +3041,77 @@ extension HTTPServer {
         AgentShapeTable.shared.opensCompactionRequest(text)
     }
 
-    /// Last user message that is a real demand: not an envelope-only block and
-    /// not the client's compaction summary riding behind the question.
-    static func lastGenuineQuestionIndex(in messages: [JSONValue]) -> Int? {
+    /// Why a `user` block is not the turn's question, or that it is.
+    enum UserBlockKind: String {
+        case question
+        /// An earlier question the client re-sent with the history.
+        case turn
+        /// A client envelope block this build strips by tag.
+        case carrierTag = "carrier_tag"
+        /// A registered non-question opener: a client's compaction summary.
+        case carrierPrefix = "carrier_prefix"
+        /// Our own rebuilt prefix.
+        case rebuildBlock = "rebuild_block"
+        /// A summary-sized block behind the last candidate: the client compacted
+        /// its own array and worded the summary with an opener the table does not
+        /// know yet.
+        case trailingSummary = "trailing_summary"
+    }
+
+    /// A block this big, sitting behind another candidate, is a summary and not a
+    /// second request: an agent sends one question per turn, and a real long
+    /// question is never preceded by another one in the same array.
+    static let trailingSummaryChars = 1500
+
+    /// Classify every `user` block by the rule that claimed it, then pick the turn's
+    /// question. One pass of rules, one answer, used by the render path and by the
+    /// `[SHAPE]` line — no second opinion.
+    ///
+    /// Order is the contract:
+    /// 1. a block that is nothing but envelope tags is a carrier, wherever it sits;
+    /// 2. a registered opener is a carrier (a client's compaction summary, our block);
+    /// 3. of what is left, the last one is the question — unless it is summary-sized
+    ///    and has an earlier candidate behind it, in which case it is a summary with
+    ///    an unknown opener and is demoted. Demoting settles the turn onto the block
+    ///    before it instead of onto the summary, which is the one mis-settle that
+    ///    writes a garbage turn into the digest chain.
+    static func userBlockKinds(
+        in messages: [JSONValue]
+    ) -> (kinds: [Int: UserBlockKind], question: Int?) {
         let carriers = AgentShapeTable.shared.nonQuestionPrefixes
-        return messages.indices.last { index in
-            guard messages[index].object?["role"]?.string == "user" else { return false }
-            let text = messages[index].object?["content"]?.questionText ?? ""
+        var kinds: [Int: UserBlockKind] = [:]
+        var candidates: [Int] = []
+        for (index, message) in messages.enumerated() {
+            guard message.object?["role"]?.string == "user" else { continue }
+            let text = message.object?["content"]?.questionText ?? ""
             let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !InformationLoop.envelopeStripped(text).isEmpty
-                && !carriers.contains { body.hasPrefix($0) }
-                && !isRebuildBlock(text)
+            if InformationLoop.envelopeStripped(text).isEmpty {
+                kinds[index] = .carrierTag
+            } else if carriers.contains(where: { body.hasPrefix($0) }) {
+                kinds[index] = .carrierPrefix
+            } else if isRebuildBlock(text) {
+                kinds[index] = .rebuildBlock
+            } else {
+                candidates.append(index)
+            }
         }
+        while candidates.count > 1, let last = candidates.last {
+            let size = (messages[last].object?["content"]?.questionText ?? "").count
+            guard size >= trailingSummaryChars else { break }
+            candidates.removeLast()
+            kinds[last] = .trailingSummary
+        }
+        let question = candidates.last
+        for index in candidates { kinds[index] = .turn }
+        if let question { kinds[question] = .question }
+        return (kinds, question)
+    }
+
+    /// Last user message that is a real demand: not an envelope-only block, not the
+    /// client's compaction summary riding behind the question, and not a summary
+    /// under an opener we do not know.
+    static func lastGenuineQuestionIndex(in messages: [JSONValue]) -> Int? {
+        userBlockKinds(in: messages).question
     }
 
     /// Characters of the client's array, counted the same way the

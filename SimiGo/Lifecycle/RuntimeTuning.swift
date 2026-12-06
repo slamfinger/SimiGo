@@ -351,35 +351,29 @@ nonisolated enum RuntimeTuning {
     /// Per-generation KV token limit (official maxKVSize); nil = ctx only.
     static var maxKVSize: Int? = nil
 
-    /// Prefill step is selected by context size. On 121k cold prefill with 32GB and
-    /// 19.3GB weights resident: 512 = 188 tok/s; 1024 = 399 early / 221 mid; 2048 =
-    /// 510 early without concurrency but <48 after concurrent tasks (page thrash,
-    /// swap 6G+); 4096 = 94. The bottleneck is memory capacity, not batch: small
-    /// contexts use large steps to saturate bandwidth; large contexts downshift to
-    /// preserve memory. The official API has no runtime step change (stepSize fixed,
-    /// chunk plan precomputed), so this is a request-level ladder by session size.
+    /// Prefill step follows the tokens this request actually prefills, not the
+    /// cached depth. A warm turn on a 120k session prefills only its delta (a few
+    /// thousand tokens) and keeps 2048; the measurements below describe a one-shot
+    /// cold prefill, where the whole prompt is the chunk.
     ///
-    /// Uniform 2048 for small roll-forward delta prefill (~12.5k): compare 2048 vs
-    /// 1024 on large-context delta segments. Memory pressure is green (swap 4.8G, no
-    /// starvation), unlike the <48 tok/s page-thrash case; the ladder remains paused
-    /// until this comparison closes.
+    /// Cold 121k prefill on 32GB with 19.3GB weights resident: 512 = 188 tok/s;
+    /// 1024 = 399 early / 221 mid; 2048 = 510 early without concurrency but <48
+    /// after concurrent tasks (page thrash, swap 6G+); 4096 = 94. The bottleneck is
+    /// memory capacity, not batch: a small chunk saturates bandwidth, a chunk that
+    /// is itself huge downshifts to preserve memory. Digest substitution keeps the
+    /// rendered prefix bounded, so an over-96k chunk means a genuine one-shot
+    /// prompt, not a warm delta.
     ///
-    /// Ladder: <64k -> 2048, 64-96k -> 1024, >96k -> 512.
-    ///
-    /// The step shrinks with context because a large prefill chunk costs memory
-    /// bandwidth that deep context cannot absorb: at 2048 the deep-context
-    /// throughput collapses well below the 1024 baseline, while 512 keeps memory
-    /// flat and beats 1024 on a 120K cold prefill by roughly a third. Swap staying
-    /// green is not evidence for removing the deep-context guard.
-    static func prefillStepSize(contextTokens: Int) -> Int? {
-        switch contextTokens {
+    /// Ladder on prefill tokens: <64k -> 2048, 64-96k -> 1024, >96k -> 512.
+    static func prefillStepSize(prefillTokens: Int) -> Int? {
+        switch prefillTokens {
         case ..<64_000: return 2048
         case ..<96_000: return 1024
         default:
-            // >96K step override. Priority: file ~/.simigo/prefill_step_exp (read on
-            // every generation, so it can switch mid-run for interleaved comparison) >
-            // startup env SIMIGO_PREFILL_STEP_EXP > production default 512. Invalid
-            // values fall back to 512.
+            // >96K override. Priority: file ~/.simigo/prefill_step_exp (read on every
+            // generation, so it can switch mid-run) > startup env
+            // SIMIGO_PREFILL_STEP_EXP > production default 512. Invalid values fall
+            // back to 512.
             if let step = expStepOverride() { return step }
             return 512
         }
@@ -409,11 +403,12 @@ nonisolated enum RuntimeTuning {
     #endif
 
     /// Conservative lower bound on prefill throughput (tok/s), selected by context
-    /// tier — the tiers come from the same source as `prefillStepSize`.
+    /// tier — the same 64k/96k thresholds as `prefillStepSize`, applied to depth
+    /// because this prices a future cold rebuild of the whole context.
     ///
     /// A single flat constant overestimates long contexts, and an overestimate only
     /// lengthens the yellow memory-pressure window. Which tier applies is decided
-    /// by `prefillStepSize(contextTokens:)`.
+    /// by the context size at turn end.
     static func prefillThroughputFloor(contextTokens: Int) -> Double {
         switch contextTokens {
         case ..<64_000: return 450

@@ -1821,22 +1821,22 @@ final class ESISCarrierTests: XCTestCase {
             SQLITE_OK)
         sqlite3_close(raw)
         db.close()
-        XCTAssertGreaterThan(try freelist(), 400, "fixture 必须跨过回收门槛")
+        XCTAssertGreaterThan(try freelist(), 400, "fixture must cross the reclaim threshold")
 
         // readOnly diagnostic open: no reclaim, no trace.
         let ro = try ESISDatabase(url: url, createIfNeeded: false, readOnly: true)
         try ro.runMigrations()
-        XCTAssertNil(ro.lastVacuumFailure, "诊断 open 不该写维护判词")
+        XCTAssertNil(ro.lastVacuumFailure, "a diagnostic open must not record a maintenance verdict")
         ro.close()
-        XCTAssertGreaterThan(try freelist(), 400, "readOnly 不该动库")
+        XCTAssertGreaterThan(try freelist(), 400, "readOnly must not touch the store")
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
 
         // Writable open: maintenance connection reclaims; freelist zero, no failure note.
         let rw = try ESISDatabase(url: url, createIfNeeded: false)
         try rw.runMigrations()
-        XCTAssertNil(rw.lastVacuumFailure, "NOFOLLOW 产品连接的回收应已成功")
+        XCTAssertNil(rw.lastVacuumFailure, "the NOFOLLOW product connection should reclaim")
         rw.close()
-        XCTAssertEqual(try freelist(), 0, "freelist 必须真的还给文件系统")
+        XCTAssertEqual(try freelist(), 0, "freelist must return to the filesystem")
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
     }
 }

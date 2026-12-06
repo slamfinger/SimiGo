@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """agent_prompt_probe — 用一份**真实客户端请求**判定：这个 agent 的置换点在哪。
 
-换一个 Agent 不用改 SimiGo：抓一份它的请求，跑这个脚本，把结论写进
-~/.simigo/prompt/agent_shapes.json 一条即可。脚本只读，不发请求、不写库。
+换一个 Agent 不用改 SimiGo：抓一份它的请求，跑这个脚本，看它的脚手架前缀是哪几条。
+脚本只读，不发请求、不写库。
 
 用法:
     agent_prompt_probe.py <capture.json>          # 请求体 / {"body":…} / 消息数组
@@ -20,24 +20,22 @@ import json
 import os
 import sys
 
-PROFILES = os.path.expanduser("~/.simigo/prompt/agent_shapes.json")
-DEFAULT_MARKERS = ["<environment_context>", "<system-reminder>"]
+# The three shapes the runtime ships: their preamble markers, in table order.
+BUILTIN = [
+    ("codex", ["<environment_context>"]),
+    ("zcode", ["<system-reminder>"]),
+    ("qoder", ["<system-reminder>"]),
+]
 
 
 def markers():
-    try:
-        data = json.load(open(PROFILES))
-    except Exception:
-        return DEFAULT_MARKERS, ["(builtin)"]
     out, names = [], []
-    for agent, entry in data.items():
-        if agent == "replace" or not isinstance(entry, dict):
-            continue
-        for marker in entry.get("env_prefixes", []):
+    for agent, entries in BUILTIN:
+        for marker in entries:
             if marker not in out:
                 out.append(marker)
                 names.append(agent)
-    return (out or DEFAULT_MARKERS), (names or ["(builtin)"])
+    return out, names
 
 
 def text_of(message):
@@ -144,7 +142,7 @@ def main():
         print("WARN       : 当前问题之后仍有注入块 %s（会进 raw 尾）" % tail_volatile)
     print()
     print("下一步: 同一 session 连跑两轮，比对两次 prefix 的 sha 是否相同；")
-    print("        相同 => 该 agent 的锚定成立，把它的 env_prefixes 写进 %s" % PROFILES)
+    print("        相同 => 该 agent 的锚定成立；它的前缀与内置表一致，不需要新条目")
     return 0
 
 
