@@ -1524,6 +1524,10 @@ extension HTTPServer {
             let demoted = kinds.kinds.values.filter { $0 == .trailingSummary }.count
             var injectIndex = -1
             var injectBytes = 0
+            // The LAST block the render grew, not the first one with the same
+            // delta: a frozen block from an earlier turn carries the same
+            // injection size, and taking the first made this line name the old
+            // question while `[IS] contextInject` named the current one.
             for index in original.indices where index < out.count {
                 guard original[index].object?["role"]?.string == "user",
                       let before = original[index].object?["content"]?.messageText,
@@ -1531,7 +1535,7 @@ extension HTTPServer {
                       after.count > before.count
                 else { continue }
                 let delta = after.count - before.count
-                if delta > injectBytes { injectBytes = delta; injectIndex = index }
+                if delta >= injectBytes { injectBytes = delta; injectIndex = index }
             }
             RuntimeTraceLogger.shared.trace(
                 "[SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
