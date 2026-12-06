@@ -308,8 +308,9 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             "only the final answer's own digest survives")
     }
 
-    /// The probe records shape only: vanished count is a key-set difference; no body text is stored.
-    func testProbeCountsVanishedElementsAndNeverWritesContent() throws {
+    /// The probe records shape only, once per agent: no body text, and a second
+    /// request from the same session does not add a row.
+    func testProbeRecordsOneShapePerAgentAndNeverWritesContent() throws {
         let db = try openDatabase()
         defer { db.close() }
         let session = "probe-\(UUID().uuidString)"
@@ -339,15 +340,13 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             previousKeys: [key(secret), key("中间结论")], reset: false)
 
         let mine = try db.promptShapes(sessionID: session)
-        XCTAssertEqual(mine.count, 2)
+        XCTAssertEqual(mine.count, 1, "the first request is the shape; later ones repeat it")
         XCTAssertFalse(mine[0].itemsJSON.contains(secret), "the probe stores no content")
         XCTAssertNil(mine[0].prevMissing, "the first request has no previous round")
-        XCTAssertEqual(mine[1].prevLive, 2)
-        XCTAssertEqual(mine[1].prevMissing, 1, "vanished = previous key set minus this one")
-        XCTAssertEqual(mine[1].dropped, 1)
-        XCTAssertTrue(mine[1].itemsJSON.contains("\"kind\":\"message\""))
-        XCTAssertEqual(mine[1].windowStart, 1)
-        XCTAssertEqual(mine[1].windowEnd, 2)
+        XCTAssertEqual(mine[0].messages, 2)
+        XCTAssertTrue(mine[0].itemsJSON.contains("\"kind\":\"message\""))
+        XCTAssertEqual(mine[0].windowStart, 2)
+        XCTAssertEqual(mine[0].windowEnd, 3)
     }
 
     /// Legs enter the volatile table whether or not they fold (owner 2026-12-03).

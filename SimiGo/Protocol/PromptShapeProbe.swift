@@ -6,7 +6,8 @@ import Synchronization
 ///
 /// Records the shape of the request sent to the model, not its content: each input
 /// item's type, role, char count, and 8-char sha prefix, plus element-fold window and
-/// summary deltas. One row per request in `prompt_shapes`, beside ledger, settlement.
+/// summary deltas. One row per agent in `prompt_shapes`, written at first contact:
+/// the first request already carries sys/tools/user, later ones repeat that array.
 ///
 /// Evidence lives in the database write path, not in JSONL read by a separate script:
 /// rotated files lose it, and a second tool is required to see it. The probe belongs in
@@ -101,12 +102,14 @@ enum PromptShapeProbe {
         return out
     }
 
-    /// Appends one row. On by default: this is research evidence, not a debug switch.
+    /// Appends one row at an agent's first contact. On by default: this is a
+    /// reading, not a debug switch.
     ///
     /// A write failure does not block inference: the probe is a reading, not a verdict.
     /// It logs a trace line, but the request still sends: evidence loss is not outage.
     static func record(
         db: ESISDatabase,
+        agentID: String? = nil,
         session: String,
         model: String? = nil,
         messages: [Any],
@@ -121,6 +124,10 @@ enum PromptShapeProbe {
         reset: Bool,
         windowTokens: Int? = nil
     ) {
+        // One reading per agent. Ask before walking the array: a second request
+        // would serialize the same shape again for nothing.
+        let key = agentID ?? session
+        if (try? db.hasPromptShape(agentID: key)) == true { return }
         let recordedItems = items(in: messages)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -131,7 +138,8 @@ enum PromptShapeProbe {
         else { return }
         do {
             try db.recordPromptShape(
-                sessionID: session, model: model, windowTokens: windowTokens,
+                agentID: key, sessionID: session,
+                model: model, windowTokens: windowTokens,
                 messages: messages.count,
                 chars: recordedItems.reduce(0) { $0 + $1.chars },
                 liveElements: liveKeys.count, knownElements: known,

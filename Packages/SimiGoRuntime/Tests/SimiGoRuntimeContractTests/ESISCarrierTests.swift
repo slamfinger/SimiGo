@@ -1839,4 +1839,54 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try freelist(), 0, "freelist 必须真的还给文件系统")
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
     }
+
+    /// A shape belongs to the agent: the first request carries sys/tools/user and
+    /// every later request repeats the same array, so one row is the whole reading.
+    /// A client that declares no agent id falls back to its session id.
+    func testPromptShapeIsWrittenOncePerAgent() throws {
+        let (url, db) = try open("prompt-shape-once")
+        defer { cleanup(url) }
+        func record(agent: String?, session: String, messages: Int) throws {
+            try db.recordPromptShape(
+                agentID: agent, sessionID: session, model: nil, windowTokens: nil,
+                messages: messages, chars: 1, liveElements: 0, knownElements: 0,
+                dropped: 0, replaced: 0, prevMissing: nil, prevLive: nil,
+                reset: false, firstUser: "f", window: nil,
+                itemsJSON: "[]", rolesJSON: "{}")
+        }
+        try record(agent: "codex", session: "s1", messages: 1)
+        try record(agent: "codex", session: "s2", messages: 2)
+        try record(agent: nil, session: "s3", messages: 3)
+        try record(agent: nil, session: "s3", messages: 4)
+        XCTAssertEqual(try db.promptShapes(sessionID: "s1").count, 1)
+        XCTAssertEqual(try db.promptShapes(sessionID: "s1").first?.messages, 1)
+        XCTAssertTrue(try db.promptShapes(sessionID: "s2").isEmpty,
+                      "a declared agent is read once, not once per session")
+        XCTAssertEqual(try db.promptShapes(sessionID: "s3").count, 1)
+        XCTAssertEqual(try db.promptShapes(sessionID: "s3").first?.messages, 3)
+    }
+
+    /// A row with no agent key can never be overwritten by `INSERT OR IGNORE`, so
+    /// the open deletes it. This is what reclaims a store written before the column
+    /// existed — and one an intermediate build already migrated without cleaning.
+    func testOpenDropsPromptShapeRowsWithoutAnAgentKey() throws {
+        let (url, db) = try open("prompt-shape-residue")
+        defer { cleanup(url) }
+        db.close()
+        var raw: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &raw), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(raw, """
+            INSERT INTO prompt_shapes(
+                agent_id, session_id, recorded_at, messages, chars,
+                live_elements, known_elements, dropped, replaced, reset,
+                first_user, items_json, roles_json)
+            VALUES(NULL, 'legacy', 'x', 1, 1, 0, 0, 0, 0, 0, 'f', '[]', '{}');
+            """, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(raw)
+
+        let reopened = try ESISDatabase(url: url, createIfNeeded: false)
+        try reopened.runMigrations()
+        defer { reopened.close() }
+        XCTAssertTrue(try reopened.promptShapes(sessionID: "legacy").isEmpty)
+    }
 }

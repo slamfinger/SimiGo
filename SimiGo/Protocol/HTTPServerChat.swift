@@ -637,7 +637,8 @@ extension HTTPServer {
             let folded = try? elementOnlySubstitutedMessages(
                 db: db, sessionID: infoSession, original: messages, messages: contracted,
                 model: selectedModelID,
-                windowTokens: ModelContextWindow.tokens(for: selectedModelID))
+                windowTokens: ModelContextWindow.tokens(for: selectedModelID),
+                agentID: agentId)
             return (folded ?? contracted, nil)
         }
         // Retrieval, the demand row and the reuse key are keyed on the question,
@@ -978,7 +979,8 @@ extension HTTPServer {
                     declaredDefaultKeep: selectedModelID == modelId
                         ? digestCompactionDefaultKeep : 2,
                     model: selectedModelID,
-                    windowTokens: ModelContextWindow.tokens(for: selectedModelID))
+                    windowTokens: ModelContextWindow.tokens(for: selectedModelID),
+                    agentID: agentId)
                 if let substituted = rendered {
                     RuntimeTraceLogger.shared.trace(
                         "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
@@ -1393,7 +1395,7 @@ extension HTTPServer {
     func elementOnlySubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue]? = nil, model: String? = nil,
-        windowTokens: Int? = nil
+        windowTokens: Int? = nil, agentID: String? = nil
     ) throws -> [JSONValue]? {
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let observation = VolatileElementSessions.note(
@@ -1404,7 +1406,7 @@ extension HTTPServer {
             db: db, sessionID: sessionID,
             original: original, messages: messages ?? original,
             needIndex: 0, from: 0,
-            model: model, observation: observation,
+            model: model, agentID: agentID, observation: observation,
             firstUserSHA: firstUserSHA, windowTokens: windowTokens)
     }
 
@@ -1412,7 +1414,7 @@ extension HTTPServer {
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue],
         needIndex: Int, from trunkEnd: Int, recordShape: Bool = true,
-        model: String? = nil,
+        model: String? = nil, agentID: String? = nil,
         observation: VolatileElementSessions.Observation? = nil,
         firstUserSHA: String = "",
         windowTokens: Int? = nil
@@ -1465,7 +1467,7 @@ extension HTTPServer {
         func emitShape(replaced: Int) {
             guard recordShape else { return }
             PromptShapeProbe.record(
-                db: db, session: sessionID,
+                db: db, agentID: agentID, session: sessionID,
                 model: model,
                 messages: original.map { $0.toAny() },
                 roles: roleCounts,
@@ -1720,7 +1722,7 @@ extension HTTPServer {
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
         declaredDefaultKeep: Int? = nil, recordShape: Bool = true,
-        model: String? = nil, windowTokens: Int? = nil
+        model: String? = nil, windowTokens: Int? = nil, agentID: String? = nil
     ) throws -> [JSONValue]? {
         // Anchoring reads the ORIGINAL client array: settle stored the question
         // from that same pre-injection text, while `messages` (the rendering
@@ -1787,6 +1789,7 @@ extension HTTPServer {
             original: original, messages: messages,
             needIndex: needIndex, from: trunkEnd,
             recordShape: recordShape, model: model,
+            agentID: agentID,
             observation: observation, firstUserSHA: firstUserSHA,
             windowTokens: windowTokens) {
             return byElement
