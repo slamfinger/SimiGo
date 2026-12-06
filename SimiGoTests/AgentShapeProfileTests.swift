@@ -11,10 +11,6 @@ final class AgentShapeProfileTests: XCTestCase {
         .object(["role": .string("user"), "content": .string(text)])
     }
 
-    func testBuiltInCoversTheThreeClients() {
-        XCTAssertEqual(AgentShapeTable.builtIn.map { $0.agent }, ["codex", "zcode", "qoder"])
-    }
-
     func testCompactionOpenersAreRecognized() {
         let table = AgentShapeTable.shared
         XCTAssertTrue(table.opensCompactionRequest(

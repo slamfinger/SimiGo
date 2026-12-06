@@ -2202,24 +2202,19 @@ extension HTTPServer {
     · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
     """
 
-    /// Which client shapes inject their own preamble as `user` messages. The
-    /// answer lives in `AgentShapeTable`: the table is code, the verdict is data.
-    static var clientVolatilePrefixMarkers: [String] {
-        AgentShapeTable.shared.volatileMarkers
-    }
-
     /// True when every message in `[from, to)` is a user message whose text is a
     /// client-injected preamble — the only gap material stale enough to replace.
+    /// "Preamble" is structural: the block has nothing left after its envelope tags
+    /// are stripped. No client name, no prefix table.
     static func isStaleEnvironmentGap(
         _ messages: [JSONValue], from: Int, to: Int
     ) -> Bool {
         guard from < to, from >= 0, to <= messages.count else { return false }
-        let markers = clientVolatilePrefixMarkers
         return messages[from..<to].allSatisfy { message in
             guard message.object?["role"]?.string == "user" else { return false }
             let body = (message.object?["content"]?.messageText ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return markers.contains { body.hasPrefix($0) }
+            return InformationLoop.envelopeStripped(body).isEmpty
         }
     }
 
