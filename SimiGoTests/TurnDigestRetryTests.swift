@@ -15,7 +15,7 @@ final class TurnDigestRetryTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
-    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)!
+    private var previousTopicSemantics: (@Sendable (String, String?) async throws -> Bool)!
 
     private final class Stub: URLProtocol {
         nonisolated(unsafe) static var responder: ((URLRequest) -> (Int, String))?
@@ -82,7 +82,7 @@ final class TurnDigestRetryTests: XCTestCase {
         previousIdleQuietPeriod = TurnDigestScheduler.idleQuietPeriodForTesting
         previousAdmissionLivenessForTesting = TurnDigestScheduler.admissionLivenessForTesting
         previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
-        TurnDigestScheduler.processTopicSemantics = { _ in false }
+        TurnDigestScheduler.processTopicSemantics = { _, _ in false }
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = { (active: 0, waiting: 0) }
         let config = URLSessionConfiguration.ephemeral
