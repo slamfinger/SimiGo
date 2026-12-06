@@ -197,7 +197,6 @@
 - **IngressIR/IngressAdapters.swift**（727）三入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）
 - **IngressIR/IngressCanonicalIR.swift**（175）canonical context IR 的最小消息层
 - **IngressIR/IngressNormalization.swift**（215）三入口唯一的归一化入口
-- **PromptShapeProbe.swift**（149）送给模型的请求负载形状探针
 - **ResponsesPassthrough.swift**（387）同 wire 上游透传：只读不重编码
 - **TurnLifecycle.swift**（163）一轮生成给线适配器的接口：轮记录、字节出口、结算方式
 - **VolatileElementSessions.swift**（118）易失元素会话记忆：首用户指纹＋元素键

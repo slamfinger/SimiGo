@@ -201,8 +201,9 @@ generation task，否则 cache lock 可能被一直持有。验收标准：
   红线：UI 只观察不控制推理状态机。
 - **P2 上游报告**：FIELD_OBSERVATION §7（GDN 不可回卷 → 分叉 rebuild）+ 生产数据集（28 轮 cacheEff 序列）
   整理为 mlx-swift-lm issue；关联 upstream two-pack（GDN 状态检查点回卷 / qwen3.5 协议拼接规则）。
-- **P3 冻结**：预填步长阶梯已定档（<64k→2048 / 64-96k→1024 / >96k→512），停止细粒度继续调参；
-  后续证据走 upstream/runtime evidence 阶段。
+- **P3 冻结**：预填步长按**本轮实际 prefill 的 token 数**取档（<64k→2048 / 64-96k→1024 /
+  >96k→512），不再按缓存深度取档：digest 替换后暖会话只增量预填（数千 token），全程 2048；
+  512 仅留给一次性的超长冷 prefill。停止细粒度继续调参，后续证据走 upstream/runtime evidence。
 
 已知结论（98423cb）：cacheEff=0.00 = qwen3.5 混合缓存不可回卷 + 渲染分叉 → 合法 rebuild，
 SimiGo 侧无缺陷、禁止本地硬修（禁止清单：自存 GDN state/自 rewind/伪造命中/改官方判定/私有 KV 实现）。

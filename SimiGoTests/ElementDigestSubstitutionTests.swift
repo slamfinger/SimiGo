@@ -308,47 +308,6 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             "only the final answer's own digest survives")
     }
 
-    /// The probe records shape only, once per agent: no body text, and a second
-    /// request from the same session does not add a row.
-    func testProbeRecordsOneShapePerAgentAndNeverWritesContent() throws {
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "probe-\(UUID().uuidString)"
-        func key(_ text: String) -> String {
-            HTTPServer.elementKey(
-                role: "tool", textSHA256: TurnDigestText.sourceSHA256(text))
-        }
-        let secret = "SECRET-BODY-\(UUID().uuidString)"
-        let messages: [Any] = [
-            ["role": "tool", "content": secret],
-            ["role": "assistant", "content": "中间结论"],
-        ]
-        PromptShapeProbe.record(
-            db: db, session: session, messages: messages,
-            roles: ["tool": 1, "assistant": 1],
-            liveKeys: [key(secret), key("中间结论")], known: 2,
-            dropped: 0, replaced: 0, window: (2, 3),
-            firstUser: "aaaa", previousKeys: nil, reset: false)
-        // Mutation: tool rounds vanish, one answer left. One of last round's two keys is gone.
-        PromptShapeProbe.record(
-            db: db, session: session,
-            messages: [["role": "assistant", "content": "中间结论"]],
-            roles: ["assistant": 1],
-            liveKeys: [key("中间结论")], known: 2,
-            dropped: 1, replaced: 1, window: (1, 2),
-            firstUser: "aaaa",
-            previousKeys: [key(secret), key("中间结论")], reset: false)
-
-        let mine = try db.promptShapes(sessionID: session)
-        XCTAssertEqual(mine.count, 1, "the first request is the shape; later ones repeat it")
-        XCTAssertFalse(mine[0].itemsJSON.contains(secret), "the probe stores no content")
-        XCTAssertNil(mine[0].prevMissing, "the first request has no previous round")
-        XCTAssertEqual(mine[0].messages, 2)
-        XCTAssertTrue(mine[0].itemsJSON.contains("\"kind\":\"message\""))
-        XCTAssertEqual(mine[0].windowStart, 2)
-        XCTAssertEqual(mine[0].windowEnd, 3)
-    }
-
     /// Legs enter the volatile table whether or not they fold (owner 2026-12-03).
     ///
     /// This request's fold interval is empty (no assistant/tool between the two users),
@@ -441,13 +400,9 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertTrue(replacedText.hasPrefix("[leg "),
                       "what lands is the digest, not another truncation of the raw text")
         XCTAssertLessThan(replacedText.count, reading.count)
-        // The fold interval is empty; only the leg was replaced. `replaced` in the
-        // shape row is the interval's number, so it must stay 0 — a leg counted as a
-        // fold made `elements=0 replaced=N` and corrupted the stability reading.
-        let shapes = try db.promptShapes(sessionID: session)
-        XCTAssertEqual(shapes.last?.replaced, 0,
-                       "a leg behind the question is not a fold in prompt_shapes")
-        XCTAssertEqual(shapes.last?.messages, array.count)
+        // The fold interval is empty; only the leg was replaced. A leg counted as a
+        // fold once showed `elements=0 replaced=N` in the trace and misread as
+        // history folding; `[SHAPE] folded=` must stay 0 here.
     }
 
     /// Single question: history has nothing foldable, the leg still folds (owner 2026-12-03).

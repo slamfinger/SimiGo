@@ -68,9 +68,11 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.5.requestedModelID, "org/serving")
     }
 
-    /// A local model name is only a label: the hardware has one engine, so whatever name the client
-    /// writes lands on the model actually serving. Cloud names route by config, not local labels.
-    func testUnknownLocalLabelPinsToTheServingModel() {
+    /// A name nobody serves is refused, not pinned to the local engine: answering
+    /// under another model's name forges the evidence (an unknown cloud id that
+    /// came back as the local 35B reads as that cloud model's answer). A name a
+    /// provider does list keeps its own route.
+    func testUnknownModelLabelIsRefusedNotPinned() {
         ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
         defer { ModelArbitration.forget() }
         let server = makeServer(additionalModels: {
@@ -81,11 +83,8 @@ final class HTTPChatParamsTests: XCTestCase {
             "model": "some-client-hardcoded-name",
             "messages": [["role": "user", "content": "hello"]],
         ])
-        XCTAssertEqual(parsed?.5.requestedModelID, "org/serving",
-                       "本地标签必须落到真实加载的模型，而不是被拒")
+        XCTAssertNil(parsed, "an unknown name is refused, never served as the local model")
 
-        // A configured cloud route keeps its own identity; the label rule must
-        // not swallow it into the local engine.
         let cloud = server.parseChatParams([
             "model": "reasoning-model",
             "messages": [["role": "user", "content": "hello"]],

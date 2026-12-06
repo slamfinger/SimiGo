@@ -20,8 +20,8 @@ enum VolatileElementSessions {
         /// client's history, which is a different ruler.
         let promptChars: Int
         /// Per-message shas of the array this request actually rendered, in
-        /// index order. `prompt_shapes` keeps the client's array; this keeps the
-        /// bytes the engine gets, which is where a rewrite would show.
+        /// index order. This keeps the bytes the engine got, which is where a
+        /// rewrite would show.
         var renderedSHAs: [String]?
     }
 

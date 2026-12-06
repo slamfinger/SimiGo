@@ -3052,9 +3052,14 @@ public final class ESISDatabase {
         if try schemaVersion() < 67 {
             // A shape belongs to the agent, not to the request. The first request
             // from a new agent already carries sys/tools/user; every later request
-            // re-serializes the same array, so the table grew with the square of one
-            // session's length. One row per agent is the whole reading.
+            // re-serializes the same array, so the ledger grew with the square of
+            // one session's length (2.2k rows = 96MB in four days). One row per
+            // agent, written once at first contact, is the reading.
             //
+            // Undeclared clients fall back to their session id in the same column
+            // so they still get one shape each. Existing rows keep NULL and stay
+            // readable; NULLs are distinct in a unique index, so they do not
+            // collide with each other or with the new keys.
             try transaction {
                 if try !columnExists("prompt_shapes", "agent_id") {
                     try rawExec("""
@@ -3069,14 +3074,16 @@ public final class ESISDatabase {
             }
         }
 
-        // A row with no agent key cannot be overwritten by `INSERT OR IGNORE`, so
-        // it is unreachable residue — left by any store written before the column
-        // existed, including one an intermediate build already migrated. Idempotent
-        // and empty on a store that never had one; the freelist trigger below
-        // reclaims the pages on the same open.
-        // Not on a read-only open: a diagnostic connection must not write.
-        if !readOnly {
-            try rawExec("DELETE FROM prompt_shapes WHERE agent_id IS NULL;")
+        if try schemaVersion() < 68 {
+            // The shape reading is one `[SHAPE]` trace line per request now. The
+            // table held a second copy of the same numbers that only tests read,
+            // and the first-contact write was the probe's only reason to walk and
+            // serialize the client array.
+            try transaction {
+                try rawExec("DROP VIEW IF EXISTS prompt_shape_view;")
+                try rawExec("DROP TABLE IF EXISTS prompt_shapes;")
+                try recordMigrationRow(68, "simigo-prompt-shape-retired-v68")
+            }
         }
 
         // Freed pages are not returned to the filesystem automatically, so the freelist
@@ -3129,7 +3136,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 67
+    public static let currentSchemaVersion = 68
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -6675,131 +6682,6 @@ try apply(stmt)
         }
     }
 
-    /// Request shape: sender, size, folded amount, what the last turn dropped.
-    ///
-    /// In the database, not a file: `prompt_shapes` sits beside the ledger, digests,
-    /// settlements, so reading it needs no second tool.
-    ///
-    /// One row per agent, so `agentID` is the key: the probe asks
-    /// `hasPromptShape(agentID:)` before it walks the array, and the unique index
-    /// makes the invariant hold even when two first requests race.
-    public func recordPromptShape(
-        agentID: String?, sessionID: String, model: String?, windowTokens: Int?,
-        messages: Int, chars: Int, liveElements: Int, knownElements: Int,
-        dropped: Int, replaced: Int, prevMissing: Int?, prevLive: Int?,
-        reset: Bool, firstUser: String,
-        window: (start: Int, end: Int)?,
-        itemsJSON: String, rolesJSON: String
-    ) throws {
-        guard try tableExists("prompt_shapes") else { return }
-        try execBinding("""
-        INSERT OR IGNORE INTO prompt_shapes(
-            agent_id, session_id, recorded_at, model, window_tokens, messages, chars,
-            live_elements, known_elements, dropped, replaced, prev_missing,
-            prev_live, reset, first_user, window_start, window_end,
-            items_json, roles_json)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
-        """) { stmt in
-            // No declared agent: its session id is the next-best identity, so an
-            // undeclared client still gets one shape instead of one per request.
-            try bind(stmt, 1, agentID ?? sessionID)
-            try bind(stmt, 2, sessionID)
-            try bind(stmt, 3, Self.stamp(Date()))
-            if let model { try bind(stmt, 4, model) } else { sqlite3_bind_null(stmt, 4) }
-            if let windowTokens { try bind(stmt, 5, Int64(windowTokens)) }
-            else { sqlite3_bind_null(stmt, 5) }
-            try bind(stmt, 6, Int64(messages))
-            try bind(stmt, 7, Int64(chars))
-            try bind(stmt, 8, Int64(liveElements))
-            try bind(stmt, 9, Int64(knownElements))
-            try bind(stmt, 10, Int64(dropped))
-            try bind(stmt, 11, Int64(replaced))
-            if let prevMissing { try bind(stmt, 12, Int64(prevMissing)) }
-            else { sqlite3_bind_null(stmt, 12) }
-            if let prevLive { try bind(stmt, 13, Int64(prevLive)) }
-            else { sqlite3_bind_null(stmt, 13) }
-            try bind(stmt, 14, Int64(reset ? 1 : 0))
-            try bind(stmt, 15, firstUser)
-            if let window { try bind(stmt, 16, Int64(window.start)) }
-            else { sqlite3_bind_null(stmt, 16) }
-            if let window { try bind(stmt, 17, Int64(window.end)) }
-            else { sqlite3_bind_null(stmt, 17) }
-            try bind(stmt, 18, itemsJSON)
-            try bind(stmt, 19, rolesJSON)
-        }
-    }
-
-    /// Whether this agent's shape is already on file. The probe asks before it
-    /// walks and serializes the array; a later request would only repeat it.
-    public func hasPromptShape(agentID: String) throws -> Bool {
-        guard try tableExists("prompt_shapes") else { return false }
-        let stmt = try prepare(
-            "SELECT 1 FROM prompt_shapes WHERE agent_id=? LIMIT 1;")
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, agentID)
-        return try stepRowOrDone(stmt)
-    }
-
-    /// One row read of a request shape. It is consumable by humans and other tools, so
-    /// this is a synchronous read; callers never write their own SQL.
-    public struct PromptShapeRow: Sendable {
-        public let recordedAt: String
-        public let messages: Int
-        public let chars: Int
-        public let liveElements: Int
-        public let dropped: Int
-        public let replaced: Int
-        public let prevMissing: Int?
-        public let prevLive: Int?
-        public let reset: Bool
-        public let firstUser: String
-        public let windowStart: Int?
-        public let windowEnd: Int?
-        public let itemsJSON: String
-        public let rolesJSON: String
-    }
-
-    public func promptShapes(
-        sessionID: String, limit: Int = 200
-    ) throws -> [PromptShapeRow] {
-        guard try tableExists("prompt_shapes") else { return [] }
-        let stmt = try prepare("""
-        SELECT recorded_at, messages, chars, live_elements, dropped, replaced,
-               prev_missing, prev_live, reset, first_user, window_start,
-               window_end, items_json, roles_json
-        FROM prompt_shapes WHERE session_id=?
-        ORDER BY shape_id LIMIT ?;
-        """)
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, sessionID)
-        try bind(stmt, 2, Int64(limit))
-        var out: [PromptShapeRow] = []
-        while try stepRowOrDone(stmt) {
-            func text(_ i: Int32) -> String {
-                sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
-            }
-            func optInt(_ i: Int32) -> Int? {
-                sqlite3_column_type(stmt, i) == SQLITE_NULL
-                    ? nil : Int(sqlite3_column_int64(stmt, i))
-            }
-            out.append(PromptShapeRow(
-                recordedAt: text(0),
-                messages: optInt(1) ?? 0,
-                chars: optInt(2) ?? 0,
-                liveElements: optInt(3) ?? 0,
-                dropped: optInt(4) ?? 0,
-                replaced: optInt(5) ?? 0,
-                prevMissing: optInt(6),
-                prevLive: optInt(7),
-                reset: (optInt(8) ?? 0) != 0,
-                firstUser: text(9),
-                windowStart: optInt(10),
-                windowEnd: optInt(11),
-                itemsJSON: text(12),
-                rolesJSON: text(13)))
-        }
-        return out
-    }
 
     /// Drop digests for elements of this session that are no longer in the client array.
     ///
