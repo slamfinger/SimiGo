@@ -3057,9 +3057,10 @@ extension HTTPServer {
         case trailingSummary = "trailing_summary"
     }
 
-    /// A block this big, sitting behind another candidate, is a summary and not a
-    /// second request: an agent sends one question per turn, and a real long
-    /// question is never preceded by another one in the same array.
+    /// A block this big, appended directly behind the candidate it summarizes, is
+    /// the client's own compaction summary. Size alone is not enough: a long
+    /// pasted question is normally preceded by an assistant turn, and demoting on
+    /// size alone settled that turn onto the previous question.
     static let trailingSummaryChars = 1500
 
     /// Classify every `user` block by the rule that claimed it, then pick the turn's
@@ -3097,6 +3098,10 @@ extension HTTPServer {
         while candidates.count > 1, let last = candidates.last {
             let size = (messages[last].object?["content"]?.questionText ?? "").count
             guard size >= trailingSummaryChars else { break }
+            // The summary is appended right behind the question it replaces. Any
+            // other predecessor (an assistant turn, an envelope block) means this
+            // is a long question, which stays the question.
+            guard last > 0, candidates.contains(last - 1) else { break }
             candidates.removeLast()
             kinds[last] = .trailingSummary
         }

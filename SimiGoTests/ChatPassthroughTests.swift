@@ -89,4 +89,22 @@ final class ChatPassthroughTests: XCTestCase {
         XCTAssertEqual(summary.toolCalls.first?.name, "grep")
         XCTAssertEqual(summary.toolCalls.first?.arguments["q"], .string("x"))
     }
+
+    /// The forwarded body carries the provider's own model name, not the client's
+    /// `cloud:` route id (the route is ours; the upstream would refuse it).
+    func testPassthroughBodyCarriesTheProviderModel() throws {
+        let profile = CloudAPIProfile(
+            name: "bailian",
+            baseURL: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+            model: "deepseek-v4.1-flash-1017",
+            wire: .responses)
+        let request = try HTTPServer.passthroughRequest(
+            json: ["model": "cloud:deepseek-v4.1-flash-1017", "input": "hi"],
+            profile: profile, apiKey: "key")
+        let body = try XCTUnwrap(request.httpBody)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(object["model"] as? String, "deepseek-v4.1-flash-1017")
+        XCTAssertEqual(object["input"] as? String, "hi", "every other field is the client's")
+    }
 }

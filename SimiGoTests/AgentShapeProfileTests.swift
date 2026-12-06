@@ -84,4 +84,32 @@ final class AgentShapeProfileTests: XCTestCase {
         XCTAssertEqual(result.question, 0)
         XCTAssertEqual(result.kinds[0], .question)
     }
+
+    /// A long pasted question after an assistant turn is the question. Size alone
+    /// must not demote it: the turn would settle on the previous question, and its
+    /// retrieval, IS attach index and chat row would all name the wrong turn.
+    func testLongQuestionAfterAssistantTurnIsNotDemoted() {
+        let messages: [JSONValue] = [
+            block("第一个问题"),
+            .object(["role": .string("assistant"), "content": .string("答")]),
+            block(String(repeating: "长问题", count: 1000)),
+        ]
+        let result = HTTPServer.userBlockKinds(in: messages)
+        XCTAssertEqual(result.question, 2)
+        XCTAssertEqual(result.kinds[0], .turn)
+        XCTAssertEqual(result.kinds[2], .question)
+    }
+
+    /// An envelope block in front of the question is a carrier, not the question a
+    /// summary would replace: the long block behind it stays the question.
+    func testLongQuestionAfterCarrierBlockIsNotDemoted() {
+        let messages: [JSONValue] = [
+            block("<environment_context>\ncwd=/tmp\n</environment_context>"),
+            block(String(repeating: "长问题", count: 1000)),
+        ]
+        let result = HTTPServer.userBlockKinds(in: messages)
+        XCTAssertEqual(result.question, 1)
+        XCTAssertEqual(result.kinds[0], .carrierTag)
+        XCTAssertEqual(result.kinds[1], .question)
+    }
 }
