@@ -256,14 +256,6 @@ nonisolated enum RuntimeTuning {
     static let cloneCostProbeEnabled =
         ProcessInfo.processInfo.environment["SIMIGO_CLONE_COST_PROBE"] == "1"
 
-    /// hedge-skip switch and threshold. Default off preserves the baseline path;
-    /// the threshold is research-only and carries no product semantics.
-    static let expHedgeSkipEnabled =
-        ProcessInfo.processInfo.environment["SIMIGO_EXP_HEDGE_SKIP"] == "1"
-    static let expHedgeSkipThreshold: Double =
-        ProcessInfo.processInfo.environment["SIMIGO_EXP_HEDGE_SKIP_THRESHOLD"]
-            .flatMap(Double.init) ?? 0.95
-
     /// On reuseMiss (replaced rewritten prefix), fork the warm session onto the
     /// rewritten transcript; the engine token-LCP policy trims to the common prefix,
     /// prefilling only the divergent tail. A trimmable cache yields a sub-second

@@ -79,7 +79,7 @@
 - **TopicSemanticRouter.swift**（165）显式主题引用解析；未命中/多命中保持 ambiguous，不臆造相似度
 - **TopicSemanticWire.swift**（133）主题语义的模型线格式：prompt 组装＋严格 JSON 解析（malformed / unknown topic 拒绝）
 
-## SimiGo2Experimental（23 文件 / 5,501 行）— MLX 载体（执行状态／分段引擎／前缀池／探针）
+## SimiGo2Experimental（20 文件 / 3,983 行）— MLX 载体（执行状态／分段引擎／前缀池）
 
 - **PrefixSnapshotStore.swift**（752）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
 - **ExecutionStatePrefixPool.swift**（493）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
@@ -101,10 +101,6 @@
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **ChatTemplateGeneration.swift**（104）— 用 checkpoint 自带 chat 模板（tokenizer_config / chat_template.jinja）构造生成提示。
 - **UnsafeSendableBox.swift**（8）— Sendable 装箱小件：MLX 已求值结果一次一个跨边界。
-- **Instrumentation/GroupExecutionTraceProbe.swift**（554）— 组执行轨迹探针：层进入等观测事件（只断言观测，不产生需求）。
-- **Instrumentation/InstrumentationIdentityProbe.swift**（525）— 装置身份探针：层体身份与参数指纹比对。
-- **Instrumentation/MeasuredExecutionTracePilot.swift**（439）— G1.9-A 实测试飞：可行性/身份/稳定性报告，headless tracepilot 驱动。
-
 ## SimiGo/App（14 文件 / 6,887 行）— macOS UI 壳
 
 - **MenuApp.swift**（366）— 菜单栏 App 入口（NSApplication 装配）。
@@ -123,10 +119,9 @@
 
 - **TopicSemanticCoordinator.swift**（110）摘要落库后给这一轮打标、必要时开新 genesis 段；不写归属
 
-## SimiGo/Headless（3 文件 / 1,682 行）— 无头入口（移植滩头）
+## SimiGo/Headless（2 文件 / 829 行）— 无头入口（产品引导与 LOCALB 管理）
 
 - **EnvBootstrapEntry.swift**（143）— 环境引导无头入口。
-- **G1G3Entry.swift**（853）— G1G3 实验串跑入口（哈希委托混合：一委托一 raw）。
 - **LocalBManagementEntry.swift**（686）— LOCALB 管理无头入口。
 
 ## SimiGo/Inference（26 文件 / 13,300 行）— 推理编排

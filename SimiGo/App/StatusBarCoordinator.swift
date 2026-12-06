@@ -10,31 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // connection per request. The product process memoizes: full-check a carrier
         // every 5 minutes, other opens probe page 1. Contract tests keep full checks.
         ESISDatabase.openIntegrityPolicy = .memoized(ttl: 300)
-        // G1/G3 controlled headless gate (env-gated). Default GUI path unchanged:
-        // only engages when SIMIGO_HEADLESS_ROLE is present, and fail-closes on an
-        // unsupported role / missing parameters BEFORE any model work.
-        let headless = G1G3Entry.evaluate()
-        if headless.requested {
-            guard let role = headless.role else {
-                FileHandle.standardError.write(
-                    ("headless fail-closed: " + (headless.error ?? "unknown") + "\n").data(using: .utf8)!)
-                exit(2)
-            }
-            // Keep AppKit's main loop alive (do not pump a nested runloop here: that
-            // ends the accessory app). Returning from applicationDidFinishLaunching lets
-            // NSApp.run continue servicing the main queue, which drives the @MainActor
-            // task below; exit(code) terminates once the model work finishes. Requires a
-            // bundle id distinct from any running SimiGo instance to avoid the
-            // LaunchServices single-instance handoff.
-            FileHandle.standardError.write(("headless-entered role=\(role.rawValue) pid=\(getpid())\n").data(using: .utf8)!)
-            Task { @MainActor in
-                FileHandle.standardError.write("headless-task-started\n".data(using: .utf8)!)
-                let code = await G1G3Entry.run(role: role)
-                FileHandle.standardError.write(("headless-task-done rc=\(code)\n").data(using: .utf8)!)
-                exit(code)
-            }
-            return
-        }
         // Generation-environment bootstrap gate (SIMIGO_ENV_BOOTSTRAP=1):
         // provisions the managed tree, llama.cpp, hf, and the blank ES/IS
         // database (+ optional SIMIGO_WORKROOT registration), then exits. It
@@ -189,13 +164,6 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         else { return }
         Task { @MainActor [weak self] in
             guard let self, !self.svc.isRunning else { return }
-            // Unattended benchmarks need the model backend at launch; off by default.
-            if ProcessInfo.processInfo.environment["SIMIGO_EXP_AUTOSTART_BACKEND"] == "1",
-                self.svc.hasStartTarget
-            {
-                await self.svc.startSelected()
-                if self.svc.isRunning { return }
-            }
             await self.svc.startInformationSpaceService()
             // Launch starts only the gateway (/mcp, IS routes, cloud forwarding), loads
             // no weights. A human picks the model in the panel/menu: a cold prefill at
