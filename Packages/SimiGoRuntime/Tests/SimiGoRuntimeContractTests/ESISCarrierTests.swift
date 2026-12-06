@@ -73,6 +73,18 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try db.count("is_objects"), 1)
     }
 
+    /// The test above uses a raw connection, so it only proves the triggers.
+    /// A DROP makes SQLite authorize the DROP and an implicit DELETE of the
+    /// table; the authorizer must deny it on the product connection.
+    func testCarrierTablesRejectDropOnTheProductConnection() throws {
+        let (url, db) = try open("drop-denied")
+        defer { db.close(); cleanup(url) }
+        for table in ["is_objects", "topic_chains"] {
+            XCTAssertThrowsError(try db.rawExec("DROP TABLE \(table);"))
+            XCTAssertEqual(try db.count(table), 0, "\(table) must survive")
+        }
+    }
+
     private func rawExec(_ url: URL, _ sql: String) throws {
         var handle: OpaquePointer?
         guard sqlite3_open(url.path, &handle) == SQLITE_OK else {

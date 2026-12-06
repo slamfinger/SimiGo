@@ -863,7 +863,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// Settled turns after `afterTurn`, oldest first. `afterTurn = 0` is the
     /// first build; anything else returns only what the previous block did not
     /// cover, so the caller can append instead of rewriting bytes it already
-    /// froze (an append keeps the block's own prefix stable).
+    /// froze (an append keeps the block's own prefix stable). When more than
+    /// `maxTurns` rows qualify the newest are kept: the watermark advances past
+    /// all of them, so the older ones are not retried.
     public func forkRebuildBlock(
         sessionID: String, afterTurn: Int = 0, maxTurns: Int = 400,
         maxChars: Int = 6000, stateHead: [String] = []
@@ -871,7 +873,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         guard maxTurns > 0, maxChars > 0 else { return nil }
         let stmt = try prepare("""
         SELECT turn_index, digest FROM turn_digests
-         WHERE session_id=? AND turn_index>? ORDER BY turn_index ASC LIMIT ?;
+         WHERE session_id=? AND turn_index>? ORDER BY turn_index DESC LIMIT ?;
         """)
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, sessionID)
@@ -886,8 +888,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             covered = max(covered, turn)
             if !digest.isEmpty { rows.append((turn, digest)) }
         }
-        // Turns past the query's limit are still covered by the next watermark:
-        // the budget is a rendering limit, not a data limit.
+        // The query returned the newest `maxTurns` rows; the renderer reads
+        // them oldest first.
+        rows.reverse()
+        // The watermark passes every digest the query saw, so the rows the
+        // limit dropped are not retried.
         covered = max(covered, try latestDigestTurn(sessionID: sessionID) ?? covered)
         return Self.renderForkRebuild(
             rows, maxChars: maxChars, stateHead: stateHead, coveredThrough: covered)

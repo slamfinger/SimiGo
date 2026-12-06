@@ -91,4 +91,28 @@ final class ForkRebuildTests: XCTestCase {
         XCTAssertEqual(report.firstTurn, 1)
         XCTAssertEqual(report.lastTurn, 4)
     }
+
+    /// 已结算轮超过 `maxTurns` 时留最新的：水位会推到最新 digest，这次没取到的
+    /// 旧轮不会再被下一次增量取到，取错了就是永久丢最新历史。
+    func testOverLimitBuildKeepsTheNewestTurns() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("simigo-fork-rebuild-\(UUID().uuidString).sqlite3")
+        let db = try ESISDatabase(url: url)
+        defer {
+            db.close()
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix)) }
+        }
+        try db.runMigrations()
+        let session = "fork-over-limit"
+        for turn in 1...5 {
+            try db.recordTurnDigest(
+                sessionID: session, turnIndex: turn,
+                digest: "问题：问\(turn)。回答要点：答\(turn)。", keywords: "")
+        }
+        let report = try XCTUnwrap(try db.forkRebuildBlock(sessionID: session, maxTurns: 3))
+        XCTAssertEqual(report.firstTurn, 3)
+        XCTAssertEqual(report.lastTurn, 5)
+        XCTAssertEqual(report.coveredThrough, 5)
+        XCTAssertFalse(report.block.contains("答2"), "最旧的先出")
+    }
 }
