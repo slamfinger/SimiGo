@@ -1839,4 +1839,5 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(try freelist(), 0, "freelist must return to the filesystem")
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
     }
+
 }

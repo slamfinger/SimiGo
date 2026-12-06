@@ -6,12 +6,15 @@ import SimiGoRuntimeContract
 /// attribution only flows through the mainline `topic_assignments`.
 enum TopicSemanticCoordinator {
     static var interpreter: TopicSemanticInterpreter = LocalModelTopicSemanticInterpreter()
-    static var generate: @Sendable (String) async throws -> String = { prompt in
-        try await TurnDigestScheduler.generateTopicSemantic(prompt)
+    static var generate: @Sendable (String, String?) async throws -> String = { prompt, model in
+        try await TurnDigestScheduler.generateTopicSemantic(prompt, model: model)
     }
 
+    /// `model` overrides the route for this pass. The historical sweep names the
+    /// local model: those turns are already settled, and a sweep is not worth a
+    /// cloud call per turn.
     @discardableResult
-    static func processNext(sessionID: String) async throws -> Bool {
+    static func processNext(sessionID: String, model: String? = nil) async throws -> Bool {
         let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
         defer { db.close() }
         guard let turn = try db.turnsNeedingTopicSemantics(
@@ -34,7 +37,9 @@ enum TopicSemanticCoordinator {
             context: context,
             topics: topics,
             responseText: turn.answer)
-        let result = try await interpreter.interpret(request)
+        let chosen: TopicSemanticInterpreter = model.map(
+            LocalModelTopicSemanticInterpreter.init(model:)) ?? interpreter
+        let result = try await chosen.interpret(request)
         let now = ISO8601DateFormatter().string(from: Date())
         let route = result.route
 
@@ -103,8 +108,16 @@ enum TopicSemanticCoordinator {
 }
 
 private struct LocalModelTopicSemanticInterpreter: TopicSemanticInterpreter {
+    /// Nil means "the model that answered this turn", which is the only route that
+    /// needs no guessing on the live path.
+    var model: String?
+
     func interpret(_ request: TopicSemanticRequest) async throws -> TopicSemanticInterpretation {
-        let raw = try await TopicSemanticCoordinator.generate(TopicSemanticWire.prompt(request))
+        // The route comes from the turn this prompt is about: naming it is the only
+        // non-guessing choice, since the host serves no model of its own.
+        let raw = try await TopicSemanticCoordinator.generate(
+            TopicSemanticWire.prompt(request),
+            model ?? TurnDigestScheduler.sourceRoute(turnRef: request.turnRef))
         return try TopicSemanticWire.parse(raw, topics: request.topics)
     }
 }

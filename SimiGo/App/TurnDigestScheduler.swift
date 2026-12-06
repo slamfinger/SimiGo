@@ -59,14 +59,9 @@ private actor DigestGenerationGate {
 /// running, if anyone is queued (waiting>0), cancel this request at once to yield —
 /// server stops the turn on disconnect; yielded work waits for the next idle gap.
 enum TurnDigestScheduler {
-    static var endpoint: URL {
-        resolveEndpoint(
-            environment: ProcessInfo.processInfo.environment,
-            configuredPort: AppConfig.apiPort)
-    }
-
     static func resolveEndpoint(
-        environment: [String: String], configuredPort: Int
+        environment: [String: String], configuredPort: Int,
+        path: String = "/v1/chat/completions"
     ) -> URL {
         let port = environment["SIMIGO_PORT"].flatMap(Int.init) ?? configuredPort
         let configuredHost = environment["SIMIGO_HOST"]?
@@ -78,7 +73,7 @@ enum TurnDigestScheduler {
         let isBracketed = host.hasPrefix("[") && host.hasSuffix("]")
         components.host = !isBracketed && host.contains(":") ? "[\(host)]" : host
         components.port = port
-        components.path = "/v1/chat/completions"
+        components.path = path
         return components.url!
     }
 
@@ -594,8 +589,9 @@ enum TurnDigestScheduler {
         _ = try db.assignTurnSpace(sessionID: session, turnIndex: turn)
     }
 
-    static var processTopicSemantics: @Sendable (String) async throws -> Bool = { sessionID in
-        try await TopicSemanticCoordinator.processNext(sessionID: sessionID)
+    static var processTopicSemantics: @Sendable (String, String?) async throws -> Bool = {
+        sessionID, model in
+        try await TopicSemanticCoordinator.processNext(sessionID: sessionID, model: model)
     }
 
     // MARK: - Topic semantics queue
@@ -607,21 +603,37 @@ enum TurnDigestScheduler {
     // idle, so it never takes the engine from a human's turn.
 
     private static let topicState = DispatchQueue(label: "simigo.topic-semantics")
-    private static var topicPending: [String] = []
+    /// A queued session and, when the pass is part of the historical sweep, the route
+    /// it must name. `nil` means the turn's own model — the live path.
+    private static var topicPending: [(session: String, model: String?)] = []
     private static var topicQueued = Set<String>()
     private static var topicWorking = false
+    /// The sweep stops for this process at the first failure: the ledger keeps the
+    /// gap, and retrying a turn the model already refused would hammer the engine.
+    private static var topicGapBlocked = false
+    private static var topicGapDone = 0
     /// Test-only: counts handoffs so a test can assert the digest job did not await.
     static var topicHandoffsForTesting = 0
 
     /// Hand one session to the topic queue. Never blocks, never throws: the durable
     /// ledger (`turnsNeedingTopicSemantics`) is the source of truth, so a dropped
     /// handoff costs a later pass, not a lost turn.
-    static func requestTopicSemantics(sessionID: String) {
+    static func requestTopicSemantics(sessionID: String, model: String? = nil) {
         let start: Bool = topicState.sync {
             topicHandoffsForTesting += 1
             guard topicQueued.insert(sessionID).inserted else { return false }
-            topicPending.append(sessionID)
+            topicPending.append((sessionID, model))
             if topicWorking { return false }
+            topicWorking = true
+            return true
+        }
+        if start { Task.detached(priority: .utility) { await drainTopics() } }
+    }
+
+    /// Start the historical sweep without waiting for a live turn to empty the queue.
+    static func startTopicGapSweep() {
+        let start: Bool = topicState.sync {
+            guard !topicWorking else { return false }
             topicWorking = true
             return true
         }
@@ -630,14 +642,21 @@ enum TurnDigestScheduler {
 
     private static func drainTopics() async {
         while true {
-            let next: String? = topicState.sync {
+            let next: (session: String, model: String?)? = topicState.sync {
                 guard !topicPending.isEmpty else {
-                    topicWorking = false
                     return nil
                 }
                 return topicPending.removeFirst()
             }
-            guard let sessionID = next else { return }
+            guard let job = next else {
+                // Queue is empty. The ledger still owes a word on every turn that has
+                // a digest and no semantics; hand the next one over on the local route
+                // so the historical sweep costs no cloud call. Nothing to hand over
+                // means the sweep is finished (or has no local model to run on).
+                if enqueueNextTopicGap() { continue }
+                topicState.sync { topicWorking = false }
+                return
+            }
             // Idle-only, and never parked. A worker that waits inside a busy stretch
             // is "live" to every observer for the whole wait while doing nothing —
             // teardown then cannot tell a stalled queue from a working one — and the
@@ -645,20 +664,52 @@ enum TurnDigestScheduler {
             // free the worker, and probe again shortly.
             guard isInferenceIdle() else {
                 topicState.sync {
-                    topicPending.append(sessionID)
+                    topicPending.append(job)
                     topicWorking = false
                 }
                 scheduleTopicRetry()
                 return
             }
             do {
-                _ = try await processTopicSemantics(sessionID)
+                let processed = try await processTopicSemantics(job.session, job.model)
+                if job.model != nil, processed {
+                    topicGapDone += 1
+                    if topicGapDone % 50 == 0 {
+                        Service.log("[topic-gap] 本地大模型补语义 \(topicGapDone) 轮，"
+                                    + "会话 \(RuntimeTraceLogger.short(job.session))")
+                    }
+                }
             } catch {
-                Service.log("[topics] \(sessionID) 话题语义未落库，保留持久缺口：\(error)",
+                Service.log("[topics] \(job.session) 话题语义未落库，保留持久缺口：\(error)",
                             level: .warning)
+                if job.model != nil {
+                    topicState.sync { topicGapBlocked = true }
+                }
             }
-            topicState.sync { topicQueued.remove(sessionID) }
+            topicState.sync { topicQueued.remove(job.session) }
         }
+    }
+
+    /// One turn per pass: the ledger re-reads the next gap, so nothing is held in
+    /// memory and a sweep cut short by a human turn resumes where it stopped.
+    private static func enqueueNextTopicGap() -> Bool {
+        let maySweep: Bool = topicState.sync { !topicGapBlocked }
+        guard maySweep,
+              // Alias resolves only while a local model is serving; a sweep with no
+              // engine behind it would refuse one turn per pass for nothing.
+              let local = ModelHubCatalog.resolveAlias(ModelRouteID.localAlias)
+        else { return false }
+        guard let db = try? ESISDatabase(
+                url: ManagedPaths.databaseURL, createIfNeeded: false),
+              let gap = try? db.turnsNeedingTopicSemantics(limit: 1).first
+        else { return false }
+        db.close()
+        let accepted: Bool = topicState.sync {
+            guard topicQueued.insert(gap.sessionID).inserted else { return false }
+            topicPending.append((gap.sessionID, local))
+            return true
+        }
+        return accepted
     }
 
     /// One non-blocking probe: is the engine free right now?
@@ -902,9 +953,10 @@ enum TurnDigestScheduler {
     /// Test is `active > 1 || waiting > 0`: this request owns one slot, so
     /// extra active slots are others; `waiting` alone misses direct admits at slots > 1.
     private static func completeYielding(_ prompt: String,
+                                         model: String?,
                                          stop: DigestStop?) async throws -> String {
         try await withThrowingTaskGroup(of: String?.self) { group in
-            group.addTask { try await complete(prompt) }
+            group.addTask { try await complete(prompt, model: model) }
             group.addTask {
                 while true {
                     try await Task.sleep(nanoseconds: 300_000_000)
@@ -936,6 +988,7 @@ enum TurnDigestScheduler {
     /// self-contention before either client starts polling admission liveness.
     private static func generate<T: Sendable>(
         _ prompt: String,
+        model: String?,
         stop: DigestStop?,
         undigestedTurn: (sessionID: String, turnIndex: Int)? = nil,
         onYield: @escaping @Sendable () -> Void = {},
@@ -951,7 +1004,8 @@ enum TurnDigestScheduler {
                     return try consume(nil)
                 }
             }
-            let raw = try await generateWhileAdmitted(prompt, stop: stop, onYield: onYield)
+            let raw = try await generateWhileAdmitted(
+                prompt, model: model, stop: stop, onYield: onYield)
             // Re-check after the idle wait: the warm path (Q2) writes while the
             // chat handler still holds the permit, so a job that passed the
             // pre-wait check may find its digest already written by the time
@@ -972,15 +1026,71 @@ enum TurnDigestScheduler {
         }
     }
 
-    static func generateTopicSemantic(_ prompt: String) async throws -> String {
-        try await generate(prompt, stop: nil) { raw in
+    static func generateTopicSemantic(_ prompt: String, model: String?) async throws -> String {
+        try await generate(prompt, model: model, stop: nil) { raw in
             guard let raw else { throw Digestion.badFormat }
             return raw
         }
     }
 
+    /// The model that answered a turn — the route that turn's side call must name.
+    /// Nil only when the ledger has no answering model recorded for it.
+    static func sourceRoute(sessionID: String, turnIndex: Int) -> String? {
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: true)
+        else { return nil }
+        defer { db.close() }
+        return try? db.turnDigestSourceRoute(
+            sessionID: sessionID, turnIndex: turnIndex)
+    }
+
+    /// Same lookup from the `"<session>#<turn>"` reference the wire prompts carry.
+    /// Session ids never contain `#`, so the last one is the separator.
+    static func sourceRoute(turnRef: String) -> String? {
+        guard let cut = turnRef.lastIndex(of: "#"),
+              let turnIndex = Int(turnRef[turnRef.index(after: cut)...])
+        else { return nil }
+        return sourceRoute(sessionID: String(turnRef[..<cut]), turnIndex: turnIndex)
+    }
+
+    /// Model id → the wire that serves it, read from `/v1/models`, which publishes
+    /// one entry per route. Cached for the process: the table changes only when the
+    /// operator changes declarations, and a stale entry then costs one refused call.
+    private static let wireState = DispatchQueue(label: "simigo.digest.wires")
+    private static var wireByModel: [String: String] = [:]
+    private static var wiresLoaded = false
+
+    static func wire(for model: String?) async -> String? {
+        guard let model, !model.isEmpty else { return nil }
+        let cached: String? = wireState.sync { wiresLoaded ? wireByModel[model] : nil }
+        if let known = cached {
+            return known
+        }
+        var request = URLRequest(url: resolveEndpoint(
+            environment: ProcessInfo.processInfo.environment,
+            configuredPort: AppConfig.apiPort, path: "/v1/models"))
+        request.setValue("internal", forHTTPHeaderField: "X-SimiGo-Request-Scope")
+        request.timeoutInterval = 20
+        guard let (data, response) = try? await completeSession.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = object["data"] as? [[String: Any]]
+        else { return nil }
+        var table: [String: String] = [:]
+        for entry in entries {
+            guard let id = entry["id"] as? String else { continue }
+            table[id] = (entry["simigo"] as? [String: Any])?["wire"] as? String ?? "chat"
+        }
+        wireState.sync {
+            wireByModel = table
+            wiresLoaded = true
+        }
+        return table[model]
+    }
+
     private static func generateWhileAdmitted(
         _ prompt: String,
+        model: String?,
         stop: DigestStop?,
         onYield: @escaping @Sendable () -> Void
     ) async throws -> String {
@@ -989,7 +1099,7 @@ enum TurnDigestScheduler {
             guard await waitForIdle(stop) else { throw Digestion.stopped }
             if stop?.isCancelled == true { throw Digestion.stopped }
             do {
-                return try await completeYielding(prompt, stop: stop)
+                return try await completeYielding(prompt, model: model, stop: stop)
             } catch Digestion.yielded {
                 onYield()
                 // Avoid synchronizing retries with a periodic external request stream.
@@ -1171,6 +1281,8 @@ enum TurnDigestScheduler {
             let outcome: KeywordRepairOutcome = try await generate(
                 TurnDigestText.keywordPrompt(
                     question: turn.question, answer: turn.answer),
+                model: sourceRoute(
+                    sessionID: turn.sessionID, turnIndex: turn.turnIndex),
                 stop: stop,
                 onYield: { yieldBox.inc() }
             ) { raw in
@@ -1273,8 +1385,12 @@ enum TurnDigestScheduler {
         }
     }
 
-    private static func complete(_ prompt: String) async throws -> String {
-        var request = URLRequest(url: endpoint)
+    /// `model` is the route that answered the turn this prompt is about. Naming it
+    /// is the only non-guessing choice: the host has no resident model of its own,
+    /// so an unnamed call would land on the host pseudo id and be refused.
+    private static func complete(_ prompt: String, model: String?) async throws -> String {
+        let wire = await wire(for: model) ?? "chat"
+        var request = URLRequest(url: endpoint(wire: wire))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // The digest reads only this segment: an internal action keeps the server from
@@ -1282,34 +1398,121 @@ enum TurnDigestScheduler {
         // digest pays a prefill (7,550 B + 2 s) and leaves fake Q&A in chat_messages.
         request.setValue("internal", forHTTPHeaderField: "X-SimiGo-Request-Scope")
         request.timeoutInterval = 600
-        let body: [String: Any] = [
-            // Omit model: the shared server's primary model is always the local
-            // runtime; an explicit "local" alias is not guaranteed to exist.
-            "messages": [["role": "user", "content": prompt]],
-            "max_tokens": 600,
-            "temperature": 0.2,
-            // Guards keyword degeneration: coder model summarizing repeats the keyword
-            // line until 600 tokens are exhausted and tags go missing (badFormat).
-            // repeat_penalty suppresses repetition: server parses repeat_penalty →
-            // config.repeatPenalty → repetitionPenalty. 1.15 fits structured output.
-            "repeat_penalty": 1.15,
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: body(prompt: prompt, model: model, wire: wire))
         let (data, response) = try await completeSession.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw NSError(domain: "TurnDigest", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "模型返回非 200",
             ])
         }
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let choices = object["choices"] as? [[String: Any]],
-            let message = choices.first?["message"] as? [String: Any],
-            let content = message["content"] as? String
-        else {
+        guard let content = text(of: data, wire: wire), !content.isEmpty else {
             throw NSError(domain: "TurnDigest", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "模型返回里没有 content",
+                NSLocalizedDescriptionKey: "模型返回里没有正文",
             ])
         }
         return content
+    }
+
+    private static func endpoint(wire: String) -> URL {
+        let path: String
+        switch wire {
+        case "responses": path = "/v1/responses"
+        case "anthropic": path = "/v1/messages"
+        default: path = "/v1/chat/completions"
+        }
+        return resolveEndpoint(
+            environment: ProcessInfo.processInfo.environment,
+            configuredPort: AppConfig.apiPort, path: path)
+    }
+
+    /// One body per wire: the side call rides the face its route declares, exactly
+    /// as an agent would.
+    private static func body(prompt: String, model: String?, wire: String) -> [String: Any] {
+        let local = !(model.map(ModelRouteID.isCloud) ?? false)
+        switch wire {
+        case "responses":
+            var body: [String: Any] = [
+                "input": prompt,
+                "temperature": 0.2,
+                "stream": false,
+            ]
+            if let model, !model.isEmpty { body["model"] = model }
+            // A reasoning model spends this budget before it writes a word: a small
+            // cap returns `status=incomplete` with no text at all. The local engine
+            // is ours to bound; a cloud route answers within its own default.
+            if local { body["max_output_tokens"] = 600 }
+            return body
+        case "anthropic":
+            // Anthropic requires the field; it is protocol data, not a policy.
+            var body: [String: Any] = [
+                "messages": [["role": "user", "content": prompt]],
+                "max_tokens": 4096,
+                "temperature": 0.2,
+                "stream": false,
+            ]
+            if let model, !model.isEmpty { body["model"] = model }
+            return body
+        default:
+            var body: [String: Any] = [
+                "messages": [["role": "user", "content": prompt]],
+                "temperature": 0.2,
+            ]
+            if let model, !model.isEmpty { body["model"] = model }
+            // Guards keyword degeneration: coder model summarizing repeats the keyword
+            // line until the budget is spent and tags go missing (badFormat). Both
+            // knobs belong to the local engine; a cloud route refuses undeclared
+            // fields and answers within its own default.
+            if local {
+                body["max_tokens"] = 600
+                body["repeat_penalty"] = 1.15
+            }
+            return body
+        }
+    }
+
+    private static func text(of data: Data, wire: String) -> String? {
+        switch wire {
+        case "responses": return responsesText(data)
+        case "anthropic": return anthropicText(data)
+        default: return chatText(data)
+        }
+    }
+
+    /// Every `output_text` part of a non-streaming Responses body, in order. Tool
+    /// and reasoning items carry no such part, so they contribute nothing.
+    static func responsesText(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let output = object["output"] as? [[String: Any]]
+        else { return nil }
+        var text = ""
+        for item in output {
+            guard let content = item["content"] as? [[String: Any]] else { continue }
+            for part in content where part["type"] as? String == "output_text" {
+                text += part["text"] as? String ?? ""
+            }
+        }
+        return text.isEmpty ? nil : text
+    }
+
+    /// Every `text` block of a Messages body, in order.
+    static func anthropicText(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let content = object["content"] as? [[String: Any]]
+        else { return nil }
+        let text = content
+            .filter { $0["type"] as? String == "text" }
+            .compactMap { $0["text"] as? String }
+            .joined()
+        return text.isEmpty ? nil : text
+    }
+
+    static func chatText(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = object["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let content = message["content"] as? String
+        else { return nil }
+        return content.isEmpty ? nil : content
     }
 }

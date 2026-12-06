@@ -305,22 +305,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStatePrefixPool.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ForkPointAddress.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ForkPointAddress.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/GroupExecutionTraceProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/GroupExecutionTraceProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/InstrumentationIdentityProbe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/InstrumentationIdentityProbe.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/MeasuredExecutionTracePilot.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/Instrumentation/MeasuredExecutionTracePilot.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift"
     },
@@ -507,10 +491,6 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/ForkPointAddressTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/ForkPointAddressTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/QuantizedKVPoolRoundTripTests.swift",
@@ -885,10 +865,6 @@
       "output": "SimiGo/Headless/EnvBootstrapEntry.swift"
     },
     {
-      "path": "SimiGo/Headless/G1G3Entry.swift",
-      "output": "SimiGo/Headless/G1G3Entry.swift"
-    },
-    {
       "path": "SimiGo/Headless/LocalBManagementEntry.swift",
       "output": "SimiGo/Headless/LocalBManagementEntry.swift"
     },
@@ -983,6 +959,10 @@
     {
       "path": "SimiGo/Inference/RequestBudget.swift",
       "output": "SimiGo/Inference/RequestBudget.swift"
+    },
+    {
+      "path": "SimiGo/Inference/RuntimeCachePaths.swift",
+      "output": "SimiGo/Inference/RuntimeCachePaths.swift"
     },
     {
       "path": "SimiGo/Inference/SlotProgressMonitor.swift",
@@ -1311,10 +1291,6 @@
     {
       "path": "SimiGoTests/ForkRebuildTests.swift",
       "output": "SimiGoTests/ForkRebuildTests.swift"
-    },
-    {
-      "path": "SimiGoTests/G1G3HeadlessEntryTests.swift",
-      "output": "SimiGoTests/G1G3HeadlessEntryTests.swift"
     },
     {
       "path": "SimiGoTests/GGUFContinuationD6InvalidationTests.swift",
@@ -1985,14 +1961,6 @@
       "output": "release/release-inputs-v2.2.x.json"
     },
     {
-      "path": "tools/agent_prefix_audit.py",
-      "output": "tools/agent_prefix_audit.py"
-    },
-    {
-      "path": "tools/agent_prompt_probe.py",
-      "output": "tools/agent_prompt_probe.py"
-    },
-    {
       "path": "tools/assign_turn_spaces.py",
       "output": "tools/assign_turn_spaces.py"
     },
@@ -2015,10 +1983,6 @@
     {
       "path": "tools/dev_install.sh",
       "output": "tools/dev_install.sh"
-    },
-    {
-      "path": "tools/digest_element_compare.py",
-      "output": "tools/digest_element_compare.py"
     },
     {
       "path": "tools/install_dmg.sh",
@@ -2057,10 +2021,6 @@
       "output": "tools/png_text_chunks.py"
     },
     {
-      "path": "tools/prefill_stats.py",
-      "output": "tools/prefill_stats.py"
-    },
-    {
       "path": "tools/rc_noninterference.py",
       "output": "tools/rc_noninterference.py"
     },
@@ -2085,10 +2045,6 @@
       "output": "tools/release_staging_audit.py"
     },
     {
-      "path": "tools/round_verbatim_probe.py",
-      "output": "tools/round_verbatim_probe.py"
-    },
-    {
       "path": "tools/run_isolated_tests.sh",
       "output": "tools/run_isolated_tests.sh"
     },
@@ -2107,10 +2063,6 @@
     {
       "path": "tools/test_repository_png_controls.py",
       "output": "tools/test_repository_png_controls.py"
-    },
-    {
-      "path": "tools/trace_row_pair.py",
-      "output": "tools/trace_row_pair.py"
     },
     {
       "path": "部署指南.md",

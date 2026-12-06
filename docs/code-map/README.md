@@ -1,7 +1,7 @@
 # SimiGo 代码骨架入口（CODE_MAP）
 
-**快照**：`refactor/experimental-clean` @ 2026-12-06 现树（全表按 `wc -l` 重算）。
-**范围**：产品源码 170 个 Swift 文件 / 102,705 行（排除测试与 `Package.swift`）。
+**快照**：`refactor/drop-research-flags` @ 2026-12-06 现树（研究开关删除后按 `wc -l` 重算）。
+**范围**：产品源码 170 个 Swift 文件 / 100,831 行（排除测试与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 
@@ -9,30 +9,32 @@
 
 | 模块 | 文件 | 行数 | 角色 |
 |---|---:|---:|---|
-| SimiGoRuntimeContract | 34 | 29,445 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
-| SimiGo2Experimental | 23 | 5,501 | MLX 载体（执行状态、分段引擎、前缀池、探针） |
-| SimiGoCollection | 23 | 8,199 | 会话采集与独立导出 target |
+| SimiGoRuntimeContract | 34 | 29,569 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
+| SimiGo2Experimental | 19 | 3,944 | MLX 载体（执行状态、分段引擎、前缀池） |
+| ExternalBrain | 2 | 278 | 网关后的可选外部网页来源 |
+| SimiGoCollection | 22 | 8,035 | 会话采集与独立导出 target |
+| QoderTurns | 1 | 164 | Qoder 轮次解析 |
 | LOCALBCore | 6 | 5,469 | 局域网信任域（vendored，swift-crypto） |
-| SimiGo/Protocol | 24 | 24,014 | HTTP/MCP 传输壳＋摘要前缀压实 |
-| SimiGo/Inference | 26 | 13,300 | 推理编排与生命周期门 |
-| SimiGo/App | 14 | 6,887 | macOS UI 壳 |
+| SimiGo/Protocol | 26 | 24,448 | HTTP/MCP 传输壳＋摘要前缀压实 |
+| SimiGo/Inference | 27 | 13,083 | 推理编排与生命周期门 |
+| SimiGo/App | 14 | 6,855 | macOS UI 壳 |
 | SimiGo/System | 6 | 4,086 | 系统集成与引擎身份账本 |
-| SimiGo/Headless | 3 | 1,682 | 无头入口 |
+| SimiGo/Headless | 2 | 829 | 无头入口 |
 | SimiGo/Model | 7 | 2,264 | 模型身份、配置与类型 |
-| SimiGo/Lifecycle | 2 | 1,419 | 运行时生命周期 |
+| SimiGo/Lifecycle | 2 | 1,368 | 运行时生命周期 |
 | SimiGo/Observability | 2 | 439 | 运行状态与 trace |
-| **合计** | **170** | **102,705** | |
+| **合计** | **170** | **100,831** | |
 
 ## 2. 模块依赖
 
 ```text
-SimiGoRuntimeContract (34 / 29,445)  ← ES/IS 核心，55 个文件 import
+SimiGoRuntimeContract (34 / 29,569)  ← ES/IS 核心，55 个文件 import
         ▲
 Protocol (15) · App (12) · Inference (11) · Model (3) · System/Observability (3+2)
         │
-        ├─ App → SimiGoCollection (23)
-        ├─ Inference → SimiGo2Experimental (23) / LOCALBCore (6) / MLX stack
-        └─ Headless (3) → LOCALBCore + carrier + core
+        ├─ App → SimiGoCollection (22) / QoderTurns (1)
+        ├─ Inference → SimiGo2Experimental (20) / LOCALBCore (6) / MLX stack
+        └─ Headless (2) → LOCALBCore + carrier + core
 ```
 
 ## 3. 入口索引
@@ -52,7 +54,7 @@ ES/IS 核心文件公共前缀：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeCo
 | 推理 | `SimiGo/Inference/NativeMLX.swift`（4,569） | `NativeMLXSessionOperations.swift`（890）/ `NativeMLXPrefixPool.swift`（640）/ `PrefixMemoryPool.swift`（460）/ `LifecycleGates.swift`（673） |
 | GGUF | `SimiGo/Inference/ManagedGGUFRuntime.swift`（329） | `GGUFEngineClient.swift`（279） |
 | 采集 | `CollectionRunner.swift`（384） | `TranscriptSourceAdapter.swift`（83）→ `Adapters/*` → `TranscriptTailer.swift`（1,850）/ `TurnAccumulator.swift`（724）→ `CandidateInbox.swift`（263）/ `Core/CollectionCandidateInbox.swift`（1,163） |
-| 无头 | `SimiGo/Headless/EnvBootstrapEntry.swift`（143） | `G1G3Entry.swift`（853）/ `LocalBManagementEntry.swift`（686） |
+| 无头 | `SimiGo/Headless/EnvBootstrapEntry.swift`（143） | `LocalBManagementEntry.swift`（686） |
 
 ## 4. 按任务阅读路径
 

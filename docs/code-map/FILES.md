@@ -15,7 +15,7 @@
 - **LOCALBRegistryStore.swift**（1,089）— append-only 事件日志：hash 链（headHash/sequence/lineage fail-closed）＋durable append＋loadVerified；含 lstat 根身份复核。
 - **LOCALBTransportIdentityStore.swift**（806）— 传输身份存取：Keychain 作用域（scoped query/add/delete）＋isolatedDefault 兼容别名。
 
-## SimiGoCollection（23 文件 / 8,199 行）— 会话采集
+## SimiGoCollection（22 文件 / 8,035 行）— 会话采集
 
 - **Adapters/AIStudioSource.swift**（305）— AI Studio 会话目录适配器：定位/解析/判卷（TranscriptSource 实现）。
 - **Adapters/ChatGPTSource.swift**（226）— ChatGPT 导出目录适配器。
@@ -41,7 +41,7 @@
 - **TurnAccumulator.swift**（724）— 增量轮重建：6 项 fail-closed RetentionLimits＋compaction 断链降级。
 - **同包独立导出 target 的 `main.swift`**（164）— 复用 TurnAccumulator 事件直出（位于 `Packages/SimiGoCollection/Sources/` 下的独立 target）。
 
-## SimiGoRuntimeContract（34 文件 / 29,445 行）— ES/IS 语义核心（MLX-free，SQLite）
+## SimiGoRuntimeContract（34 文件 / 29,569 行）— ES/IS 语义核心（MLX-free，SQLite）
 
 - **ESISDatabase.swift**（12,691）— ES/IS 主库：结算/准入/会话/依赖/摘要/更正/撤销＋迁移 v1-v51（三文件主件）。
 - **ESISDatabaseInformationSpace.swift**（3,863）— IS 记录写入扩展：project note/更正回执/撤回/依赖可见性（D1 片二）。
@@ -79,7 +79,7 @@
 - **TopicSemanticRouter.swift**（165）显式主题引用解析；未命中/多命中保持 ambiguous，不臆造相似度
 - **TopicSemanticWire.swift**（133）主题语义的模型线格式：prompt 组装＋严格 JSON 解析（malformed / unknown topic 拒绝）
 
-## SimiGo2Experimental（23 文件 / 5,501 行）— MLX 载体（执行状态／分段引擎／前缀池／探针）
+## SimiGo2Experimental（19 文件 / 3,944 行）— MLX 载体（执行状态／分段引擎／前缀池）
 
 - **PrefixSnapshotStore.swift**（752）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
 - **ExecutionStatePrefixPool.swift**（493）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
@@ -89,7 +89,6 @@
 - **ExecutionBindingRegistry.swift**（158）— 表示绑定登记：Gate A/B 契约的运行时类型（RepresentationRef＋绑定量具，零 MLX）。
 - **ExecutionResidencyPlanner.swift**（51）— 驻留规划（纯函数层，不加载张量、不触 MLX）。
 - **ExecutionState.swift**（40）— 执行状态的工作负载标签（非 ES handle）。
-- **ForkPointAddress.swift**（39）— fork 点内容寻址原语：digest 链尾内容哈希，无身份入参。
 - **LayerGroup.swift**（85）— 层分组模型。
 - **ResidencyController.swift**（228）— 驻留控制器：只依赖 Runtime Contract，经 ResidencyMaterializer 边界，不含 MLX。
 - **ResidencyContractStateMachine.swift**（157）— 驻留契约的纯状态/事件模型（仅验证骨架，不执行物化）。
@@ -101,11 +100,7 @@
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **ChatTemplateGeneration.swift**（104）— 用 checkpoint 自带 chat 模板（tokenizer_config / chat_template.jinja）构造生成提示。
 - **UnsafeSendableBox.swift**（8）— Sendable 装箱小件：MLX 已求值结果一次一个跨边界。
-- **Instrumentation/GroupExecutionTraceProbe.swift**（554）— 组执行轨迹探针：层进入等观测事件（只断言观测，不产生需求）。
-- **Instrumentation/InstrumentationIdentityProbe.swift**（525）— 装置身份探针：层体身份与参数指纹比对。
-- **Instrumentation/MeasuredExecutionTracePilot.swift**（439）— G1.9-A 实测试飞：可行性/身份/稳定性报告，headless tracepilot 驱动。
-
-## SimiGo/App（14 文件 / 6,887 行）— macOS UI 壳
+## SimiGo/App（14 文件 / 6,855 行）— macOS UI 壳
 
 - **MenuApp.swift**（366）— 菜单栏 App 入口（NSApplication 装配）。
 - **Config.swift**（467）— 配置读写（端口派生、时间导出目录 SourceTimeExport）。
@@ -123,13 +118,12 @@
 
 - **TopicSemanticCoordinator.swift**（110）摘要落库后给这一轮打标、必要时开新 genesis 段；不写归属
 
-## SimiGo/Headless（3 文件 / 1,682 行）— 无头入口（移植滩头）
+## SimiGo/Headless（2 文件 / 829 行）— 无头入口（产品引导与 LOCALB 管理）
 
 - **EnvBootstrapEntry.swift**（143）— 环境引导无头入口。
-- **G1G3Entry.swift**（853）— G1G3 实验串跑入口（哈希委托混合：一委托一 raw）。
 - **LocalBManagementEntry.swift**（686）— LOCALB 管理无头入口。
 
-## SimiGo/Inference（26 文件 / 13,300 行）— 推理编排
+## SimiGo/Inference（27 文件 / 13,083 行）— 推理编排
 
 - **NativeMLX.swift**（4,569）— MLX 运行时主件（generate 流/池 admit/export/capture；加载期身份种子教义所在；quiescence/lease 消费方）。
 - **NativeMLXSessionOperations.swift**（890）— 会话操作扩展（D5：会话持久化/ES 投影/分支 fork）。
@@ -159,7 +153,7 @@
 - **CloudAPIRuntime.swift**（441）云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度
 - **ModelHubCatalog.swift**（511）本地 checkpoint 发现目录（只读）
 
-## SimiGo/Lifecycle（2 文件 / 1,419 行）— 生命周期
+## SimiGo/Lifecycle（2 文件 / 1,368 行）— 生命周期
 
 - **RuntimeLifecycle.swift**（517）— 运行时生命周期。
 - **RuntimeTuning.swift**（902）— 运行时调参常量（含 DEBUG override 门）。
@@ -180,7 +174,7 @@
 - **RuntimeStateReporter.swift**（176）— 运行时状态报告（可判定快照，日志-状态分离）。
 - **TraceLogger.swift**（263）— trace 日志（8MB×5 代轮转＋verbose 分档）。
 
-## SimiGo/Protocol（24 文件 / 24,014 行）— HTTP/MCP 传输壳＋摘要前缀压实
+## SimiGo/Protocol（26 文件 / 24,448 行）— HTTP/MCP 传输壳＋摘要前缀压实
 
 - **HTTPServer.swift**（4,052）— HTTP 服务器主件（NWListener 双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）。
 - **HTTPServerChat.swift**（4,904）— Chat 端点（recordReusedAnswer commit-first 四路＋摘要前缀替换门：覆盖/连续性/轮账校验，一轮滞后容忍，bounded fail-open）。

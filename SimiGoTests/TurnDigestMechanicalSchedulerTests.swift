@@ -11,7 +11,7 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
-    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)?
+    private var previousTopicSemantics: (@Sendable (String, String?) async throws -> Bool)?
 
     private final class Stub: URLProtocol {
         nonisolated(unsafe) static var hits = 0
@@ -66,7 +66,7 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
         // The topic queue calls a model by design; stubbing it keeps this test's
         // hit counter about the digest job alone.
         previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
-        TurnDigestScheduler.processTopicSemantics = { _ in false }
+        TurnDigestScheduler.processTopicSemantics = { _, _ in false }
     }
 
     override func tearDown() async throws {
