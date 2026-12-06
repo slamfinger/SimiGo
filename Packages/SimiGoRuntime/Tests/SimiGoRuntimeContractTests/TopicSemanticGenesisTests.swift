@@ -3,9 +3,9 @@ import SQLite3
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// v64 的契约：话题身份只有一个存储（`topic_chains`，本身就是 genesis），
-/// 轮次只有中筛标签（`turn_semantics`），归属不在这里写（owner 2026-12-03：
-/// 话题链收到 genesis，归属仍只走主线那套）。
+/// v64 contract: topic identity has a single store (`topic_chains`, itself the genesis);
+/// turns only have mid-filter labels (`turn_semantics`); attribution is not written here
+/// (owner 2026-12-03: topic chain gets genesis, attribution still goes through the mainline path).
 final class TopicSemanticGenesisTests: XCTestCase {
     private func open() throws -> (URL, ESISDatabase) {
         let url = FileManager.default.temporaryDirectory
@@ -106,7 +106,7 @@ final class TopicSemanticGenesisTests: XCTestCase {
             """), 1, "rerunning the head must not perturb what it created")
     }
 
-    // MARK: - 中筛标签
+    // MARK: - Mid-filter labels
 
     func testGreetingRecordsSemanticsWithoutCreatingATopic() async throws {
         let (url, db) = try open()
@@ -158,7 +158,7 @@ final class TopicSemanticGenesisTests: XCTestCase {
             try db.turnSemanticObservation(turnRef: source.turnRef)?.approximateSemantics, label)
     }
 
-    // MARK: - 话题身份 = topic_chains
+    // MARK: - Topic identity = topic_chains
 
     func testGenesisIsTheTopicChainAndReuseIsByParagraphHash() throws {
         let (url, db) = try open()
@@ -215,7 +215,7 @@ final class TopicSemanticGenesisTests: XCTestCase {
                        "brief 话题设计")
     }
 
-    // MARK: - 拒绝路径
+    // MARK: - Rejection paths
 
     func testStaleSourceRejectsWholePublication() throws {
         let (url, db) = try open()
@@ -268,7 +268,7 @@ final class TopicSemanticGenesisTests: XCTestCase {
         }
     }
 
-    // MARK: - 待办与上下文
+    // MARK: - Todo and context
 
     func testPendingSemanticsIncludesFoldedReuseAndIsSessionScoped() throws {
         let (url, db) = try open()
@@ -308,7 +308,7 @@ final class TopicSemanticGenesisTests: XCTestCase {
         XCTAssertTrue(try db.topicSemanticContext(sessionID: "history", before: 3, limit: 0).isEmpty)
     }
 
-    // MARK: - 分段键
+    // MARK: - Segment keys
 
     func testTurnSemanticGroupsNamesOnlyTurnsWithATopic() throws {
         let (url, db) = try open()

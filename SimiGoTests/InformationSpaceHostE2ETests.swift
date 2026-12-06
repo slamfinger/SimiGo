@@ -475,9 +475,9 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             claim: claim)
         db.close()
 
-        // 这三行原来是 `\\r\\n`（字面反斜杠+r），发出去的是一段永远不结束的
-        // 畸形请求，服务端等到客户端超时——自 #381 起这个用例就没通过过，而 CI
-        // 的清单里没有它，所以一直没人看见。转义写回真的 CRLF。
+        // These three lines used to be `\\r\\n` (literal backslash + r), sending a never-ending
+        // malformed request; the server waited until client timeout — this case has never passed
+        // since #381, and CI did not list it, so nobody saw it. Escapes are written as real CRLF.
         let response = sendRequest(
             port: port, spkiHex: nil,
             request: "GET /v1/simigo/brief?section=1 HTTP/1.1\r\n"

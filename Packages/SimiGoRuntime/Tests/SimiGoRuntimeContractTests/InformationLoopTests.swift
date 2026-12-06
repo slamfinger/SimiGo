@@ -2318,9 +2318,9 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertEqual(try db.count("retrieval_settlements"), 0)
     }
 
-    /// 同一 demand、同一父项（retrieval settlement）下的第二个子项不是「替换」，
-    /// 是工具续接在 ES 里的分叉：追加一条 advancement，读取方取最新一条。
-    /// 完全相同的重放仍然幂等，不新增行。
+    /// A second child under one demand and parent (retrieval settlement) is not a replacement;
+    /// it forks tool continuation inside ES: append one advancement; readers take the latest.
+    /// A byte-identical replay stays idempotent and adds no row.
     func testInformationAdvancementReplayIsIdempotentAndForkAppendsChild() throws {
         let (url, db) = try open("demand-advance-idempotent")
         defer { db.close(); cleanup(url) }
@@ -2364,12 +2364,12 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
             "分叉后最新一条才是当前答案")
     }
 
-    /// R-17②：换卷/迁移之后 device+inode 变了，但已结算字节还在原地。旗标本身
-    /// 有理由（不能默认还是同一个目录），没有理由的是「清旗只能人工」——内容
-    /// 自己就能作证，于是自动采纳、落审计行，检索无缝继续。
+    /// R-17②: after a volume swap device+inode change but the settled bytes stay in place.
+    /// The flag has a reason (cannot assume the same directory), but "only a human can clear it"
+    /// has none — content testifies for itself: adopt automatically, log an audit row, carry on.
     ///
-    /// 取代旧的 `testIndexOnlyRetrievalRefusesReplacementRootBeforePublishing`：
-    /// 那条用例断言的正是「字节相同的替代根不得绕过显式采纳」，已被 R-17② 推翻。
+    /// Replaces the old `testIndexOnlyRetrievalRefusesReplacementRootBeforePublishing`:
+    /// it asserted "a byte-identical replacement root must not bypass adoption", now overturned.
     func testIndexOnlyRetrievalAutoAdoptsRootWhoseSettledContentProvesSame() throws {
         let (url, db) = try open("index-only-root-autoadopt")
         let root = try makeWorkRoot()
@@ -2379,10 +2379,10 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
             try? FileManager.default.removeItem(at: root)
         }
         try write("needle in the indexed source", to: root, name: "a.md")
-        // 换卷/迁移的真实形状是「库里记的旧、文件系统报的新」。所以结算时用探针
-        // 记下上一卷的 pair，随后撤掉探针：从这一刻起库里那一对就是过期的，而
-        // lstat 与 fstat 报的是同一个真身。反过来让探针一直撒谎会造出
-        // 「探针说 A、fstat 说 B」的不可能世界，验不到采纳之后的读取。
+        // A volume swap's real shape is "DB records the old, the file system reports the new". So
+        // at settle a probe records the previous volume's pair, then is removed: from then on the
+        // DB pair is stale while lstat and fstat report the same real object. Letting the probe
+        // keep lying makes "probe says A, fstat says B" — post-adoption reads unverifiable.
         let actual = try ESISDatabase.directoryIdentity(atPath: root.path)
         db.rootDirectoryIdentityProbeForTesting = { _ in
             ESISDatabase.RootDirectoryIdentity(
@@ -2392,7 +2392,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
             rootID: "work", rootURL: root, carryText: false)
         db.rootDirectoryIdentityProbeForTesting = nil
 
-        // 钉桩照旧 fail-closed：旗标不会因为「有检索要跑」就被悄悄绕过。
+        // The pin stays fail-closed: no quiet bypass because "a retrieval is due".
         XCTAssertThrowsError(try db.rootLocatorSnapshot(rootID: "work"))
         XCTAssertThrowsError(try db.carriedFileContent(
             rootID: "work", relativePath: "a.md"))
@@ -2408,7 +2408,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertEqual(resolved.hits.map(\.itemID), ["file:work/a.md"])
         XCTAssertEqual(resolved.staleItemIDs, [])
 
-        // 采纳是显式动作、留痕：同一个事务里清旗 + 落 append-only 审计行。
+        // Adoption is explicit and logged: clear the flag and append an audit row, one txn.
         XCTAssertNoThrow(try db.rootLocatorSnapshot(rootID: "work"))
         let audit = try XCTUnwrap(db.resolveIndexIdentity(
             ESISDatabase.rootIdentityAdoptionIdentity(rootID: "work"), policy: .first))
@@ -2420,15 +2420,15 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertEqual(payload["root_id"] as? String, "work")
         XCTAssertEqual(payload["proved_index_only_files"] as? Int, 1)
 
-        // 采纳之后定向读取也通了：清的是同一面旗，不是检索侧的局部豁免。
+        // After adoption targeted reads work: the flag itself was cleared, no side exemption.
         let carried = try XCTUnwrap(try db.carriedFileContent(
             rootID: "work", relativePath: "a.md"))
         XCTAssertEqual(carried.content, Data("needle in the indexed source".utf8))
     }
 
-    /// R-17①：证不出来就只降级这一条 root，不整库 fail。两条 root 同时在库里——
-    /// 一条身份有缺口且内容对不上（降级、旗标保留、不留审计行），另一条健康
-    /// （照常命中）。降级不是静默丢弃：需求侧把它记进 `staleItemIDs`。
+    /// R-17①: if it cannot be proven, degrade only that root, not the whole DB. Two roots: one has
+    /// an identity gap and mismatched content (degrade, flag kept, no audit row), the other is
+    /// healthy (hits as usual). Degrading is not silent — the demand logs it in `staleItemIDs`.
     func testUnprovableRootDegradesAloneAndLeavesOtherRootsSearchable() throws {
         let (url, db) = try open("index-only-root-degrade")
         let rootA = try makeWorkRoot()
@@ -2441,7 +2441,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         }
         try write("needle replaced after settling", to: rootA, name: "a.md")
         try write("needle in the healthy source", to: rootB, name: "b.md")
-        // 同上：只让 work-a 的库内记录停在上一卷，work-b 记的是真身。
+        // Same: only work-a's DB record stays at the previous volume; work-b holds the real one.
         db.rootDirectoryIdentityProbeForTesting = { path in
             let identity = try ESISDatabase.directoryIdentity(atPath: path)
             guard path == rootA.path else { return identity }
@@ -2453,13 +2453,13 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         _ = try db.settleWorkRootContents(
             rootID: "work-b", rootURL: rootB, carryText: false)
         db.rootDirectoryIdentityProbeForTesting = nil
-        // 结算之后才改字节：身份缺口 + 内容对不上，自证必然失败。
+        // Bytes change only after settle: identity gap + mismatched content, self-proof must fail.
         try write("needle rewritten behind the settled digest", to: rootA, name: "a.md")
 
         let hits = try db.searchSettledContent(query: "needle")
         XCTAssertEqual(hits.map(\.rootID), ["work-b"])
 
-        // 降级不等于采纳：旗标还在，也没有审计行。
+        // Degrade is not adopt: the flag is still there and there is no audit row.
         XCTAssertThrowsError(try db.rootLocatorSnapshot(rootID: "work-a"))
         XCTAssertNil(try db.resolveIndexIdentity(
             ESISDatabase.rootIdentityAdoptionIdentity(rootID: "work-a")))
@@ -2475,15 +2475,15 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertEqual(resolved.staleItemIDs, ["file:work-a/a.md"])
     }
 
-    /// C（fileScan 提效）的工程级有界锚：多文件降级根在一次扫描里只自证一次。
-    /// 实测形态（2026-11-22，真库副本）：换卷后 device 漂移，543 个 stale 文件
-    /// 每个都重新触发一次多 MB 前缀自证，单次 resolve 读 2.46GB。memo 只省重复
-    /// 证明，不省标记：每个文件的 stale 标记照旧逐条发出（fail-closed 不变），
-    /// 且 memo 不跨扫描——下一次扫描重新自证，证得出就采纳。
+    /// Engineering bound for C (fileScan speedup): multi-file degraded roots prove once per scan.
+    /// Measured shape (2026-11-22, real DB copy): after a volume swap device drifts, and 543 stale
+    /// files each re-trigger a multi-MB prefix proof, one resolve reading 2.46GB. Memo saves only
+    /// repeat proofs, not marks: each file's stale mark is still emitted (fail-closed unchanged),
+    /// and the memo does not cross scans — the next scan re-proves, and adopts if it can.
     ///
-    /// 探针是一次性的：第一个文件的证明被打断，字节本身完好。没有 memo 时
-    /// 第二个文件会重新证明（探针已消耗）→ 成功 → 采纳 → 命中——本用例的
-    /// 降级断言正是在 memo 失效时长红的那一条。
+    /// The probe is one-shot: the first file's proof is interrupted, the bytes themselves are fine.
+    /// Without a memo the second file proves again (probe consumed) → succeeds → adopt → hit; this
+    /// case's degradation assertion is exactly the one that goes red when the memo breaks.
     func testUnprovableRootProofsOncePerScanAndRetriesNextScan() throws {
         let (url, db) = try open("index-only-proof-once-per-scan")
         let rootA = try makeWorkRoot()
@@ -2509,7 +2509,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         _ = try db.settleWorkRootContents(
             rootID: "work-b", rootURL: rootB, carryText: false)
         db.rootDirectoryIdentityProbeForTesting = nil
-        // 一次性证明失败：整根在本次扫描降级，旗标保留、不留审计行。
+        // One-shot proof fails: the whole root degrades in this scan, flag kept, no audit row.
         db.beforeRootIdentityProofForTesting = {
             throw ESISDatabase.DatabaseError.sourceGone(path: "a.md")
         }
@@ -2522,15 +2522,15 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
             rootIDs: ["work-a", "work-b"],
             includeChat: false))
         XCTAssertEqual(resolved.hits.map(\.itemID), ["file:work-b/c.md"])
-        // 标记仍逐文件：第二个文件不因证明被 memo 而静默丢弃。
+        // Marks stay per file: the second file is not dropped because its proof was memoised.
         XCTAssertEqual(resolved.staleItemIDs,
                        ["file:work-a/a.md", "file:work-a/b.md"])
-        // 降级不是采纳：旗标还在，也没有审计行。
+        // Degrade is not adopt: the flag is still there and there is no audit row.
         XCTAssertThrowsError(try db.rootLocatorSnapshot(rootID: "work-a"))
         XCTAssertNil(try db.resolveIndexIdentity(
             ESISDatabase.rootIdentityAdoptionIdentity(rootID: "work-a")))
 
-        // memo 不跨扫描：探针已消耗、字节完好，下一次扫描重新自证、采纳、留痕。
+        // Memo is per scan: probe used up, bytes fine; next scan re-proves, adopts, logs.
         let recovered = try loop.resolve(InformationLoop.Demand(
             sessionID: "consumer",
             requestIdentity: "proof-once-scan-2",

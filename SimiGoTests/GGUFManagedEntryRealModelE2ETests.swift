@@ -158,7 +158,7 @@ final class GGUFManagedEntryRealModelE2ETests: XCTestCase {
         addTeardownBlock { await runtime.stop() }
         try GGUFRestFixture.waitUntilListening(port: port)
 
-        // 1) 真轮产生一个真结算。
+        // 1) A real turn produces a real settlement.
         let session = "gguf-real-consume-\(UUID().uuidString)"
         let query = "只回答两个字：收到"
         let first = try await sendChat(to: port, session: session, query: query)
@@ -174,8 +174,8 @@ final class GGUFManagedEntryRealModelE2ETests: XCTestCase {
         let source = answered.answerSettlementID
         XCTAssertEqual(try db.settlementReceipt(source)?.validity, "valid")
 
-        // 2) 声明复用契约（测试侧）。规范输入基底用一个与当轮无关的独立工作根，
-        //    免得把 chat 侧写入混进 canonical digest。
+        // 2) Declare the reuse contract (test side). The canonical basis uses a separate work root
+        //    unrelated to the turn, so chat-side writes do not leak into the canonical digest.
         let workRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent(
                 "GGUFRealConsumptionRoot-\(UUID().uuidString)", isDirectory: true)
@@ -194,13 +194,13 @@ final class GGUFManagedEntryRealModelE2ETests: XCTestCase {
             query: query,
             rootIDs: [rootID])
 
-        // 3) 正控：读零之前先从同一个引擎读到非零，否则「消费没有动引擎」是空断言。
+        // 3) Positive control: read non-zero first from the same engine, or the claim is vacuous.
         let before = try await slotPromptTokens(runtime)
         XCTAssertTrue(
             before.contains { $0 > 0 },
             "the real turn must have loaded a prompt into some slot")
 
-        // 4) 显式消费。
+        // 4) Explicit consumption.
         let o = try await postResponses(
             to: port,
             body: [
@@ -229,8 +229,8 @@ final class GGUFManagedEntryRealModelE2ETests: XCTestCase {
             responsesOutputText(o.body), text,
             "the served text is the settled value of the real turn")
 
-        // 5) 引擎侧独立证据：prompt cells 一格未动。llama.cpp 不导出前缀表示，
-        //    消费也从不碰它的 KV —— 这两句在这里是同一件事的两种读法。
+        // 5) Engine-side independent evidence: prompt cells untouched. llama.cpp does not export
+        //    prefix state, and consumption never touches its KV — two readings of one fact.
         let after = try await slotPromptTokens(runtime)
         XCTAssertEqual(after, before, "consumption must not touch the engine's prompt cells")
     }

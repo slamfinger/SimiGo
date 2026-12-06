@@ -6,7 +6,7 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 裁定 2 acceptance on the real app entrance: a model turn and an MCP settle
+/// Ruling 2 acceptance on the real app entrance: a model turn and an MCP settle
 /// that declare the SAME source identity, retrieval provenance and submit the
 /// SAME result are one submission, however many times or from however many
 /// entry points they arrive. Every assertion reads the authoritative store —

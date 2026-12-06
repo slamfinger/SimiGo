@@ -4,29 +4,29 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// 跨空间撤回 · 库级四臂。
-/// 预注册：ES-IS-research/docs/research/EXPERIMENT_COMPOSE_E2_LIBRARY_PREREG_V0.1_20261116.md
-/// 读数与判定：同文件 §9。判据先写死再跑，**判定不进本文件的断言**。
+/// Cross-space withdrawal · four library-level arms.
+/// Pre-reg: ES-IS-research/docs/research/EXPERIMENT_COMPOSE_E2_LIBRARY_PREREG_V0.1_20261116.md
+/// Readings and verdict: §9 there. Criteria fixed first; **no verdict enters these asserts**.
 ///
-/// 只问 B 臂那一格：第二个空间在**尚未重扫**时，是静默服务旧值（α）、
-/// 服务旧值但账上可判陈旧（α′），还是拒绝（γ）。
+/// Asks only cell B: when the second space has **not rescanned yet**, does it silently serve
+/// the old value (α), serve it with the books able to mark stale (α′), or refuse (γ).
 ///
-/// **纪律：哪几臂断言、哪几臂只打印**
-///   A（阳性对照）、D（装置检查）→ 带硬断言。它们不是被测问题，是"探针有没有效"：
-///     A 不拒，说明重扫根本没播失效，B/C 的任何读数都不算数；D 非 0，说明这不是两个空间。
-///   B（被测的未知格）、C → **一个断言都不带**，读数只打印成 `ARM_*` 行。
-///     α 是本轮读数，不是裁定；把读数写成断言，等于把还没裁的问题当场裁掉。
-///     这一点与隔壁 `ESISSourceInvalidationArmsTests`「只测量、不裁决」同族，
-///     差别只在那个文件面对两套**未裁**判据、连对照臂都不断言，
-///     而本文件断言的是装置有效性——装置无效时读数无意义，所以必须断言。
+/// **Discipline: which arms assert, which only print**
+///   A (positive control), D (rig check) → hard assertions. Not the question, but "does the probe
+///     work": if A does not refuse the rescan never sowed invalidation and no B/C reading counts;
+///     if D ≠ 0, these are not two spaces. B (unknown cell) and C → **no assertions** at all;
+///     readings are printed only as `ARM_*` lines. α is this round's reading, not a ruling —
+///     writing a reading as an assertion rules an open question on the spot. Kin to the
+///     neighbouring `ESISSourceInvalidationArmsTests`' "measure only, never rule", except that
+///     file asserts no arm at all; this one must assert rig validity, or readings mean nothing.
 ///
-/// 四臂写在一个测试方法里，顺序即断言顺序，不写成注释：B 必须在 C 之前，
-/// 且 B 期间不得对 S2 调用任何触碰根的 API。这条由语句顺序保证，是纪律不是机制。
+/// The four arms sit in one test method; order is assertion order, not comments: B before C, and
+/// no root-touching call on S2 during B — statement order enforces it, discipline not mechanism.
 ///
-/// 突变对照（证明 A 臂的断言有牙，不是从没红过的装饰）：
-/// 把 `ESISDatabase.swift:6000` 的 `Array(invalidated)` 换成 `[]`（重扫照做、失效不播），
-/// A 与 C 两臂当场变成 `ADMITTED`，A 臂断言见红，`invalidation_events` 全程停在 1。
-/// 还原后 sha256 前后一致。读数见预注册 §9.5。
+/// Mutation control (proves A's assertion has teeth, not decoration that never went red):
+/// swap `Array(invalidated)` at `ESISDatabase.swift:6000` for `[]` (rescan runs, nothing sowed):
+/// sowed): A and C turn `ADMITTED`, A's assertion goes red, `invalidation_events` stays at 1.
+/// After revert sha256 matches. Readings in pre-registration §9.5.
 ///
 ///     swift test --filter CrossSpaceWithdrawalArmsTests 2>&1 | grep '^ARM_'
 final class CrossSpaceWithdrawalArmsTests: XCTestCase {
@@ -69,8 +69,8 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
         return id
     }
 
-    /// 观测者读数：绕开被测库的 API，直接开它的 sqlite 文件看账上写了什么。
-    /// 这是判 α / α′ 的证据——账上有，不等于读得出来。
+    /// Observer reading: bypass the DB API, open its sqlite file and see what the books say.
+    /// This is the evidence for α / α′ — present in the books does not mean readable.
     private func observe(_ url: URL, _ sql: String) -> String? {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
@@ -85,7 +85,7 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    /// 同上，但取一列的所有行（D 臂求交集用）。
+    /// As above, but every row of one column (for the D arm's intersection).
     private func observeAll(_ url: URL, _ sql: String) -> [String] {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
@@ -141,7 +141,7 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
             try? FileManager.default.removeItem(at: dir)
         }
 
-        // ---- 装置：一个共享根 R，两个各自独立的信息空间 S1 / S2 ----
+        // ---- Rig: one shared root R, two independent information spaces S1 / S2 ----
         try Data("V1".utf8).write(to: doc)
         _ = try s1.settleWorkRootContents(rootID: "work", rootURL: shared)
         let a1 = try mkSettlement(s1, stateID: "A1", value: "v1")
@@ -151,7 +151,7 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
         print("ARM_SETUP " + (try accountDump(s1, "S1")))
         print("ARM_SETUP " + (try accountDump(s2, "S2")))
 
-        // ---- A 臂：改源，S1 重扫。阳性对照，不拒则本轮作废 ----
+        // ---- Arm A: change source, S1 rescan. Positive control; no refusal voids the round ----
         try Data("V2".utf8).write(to: doc)
         let r1 = try s1.settleWorkRootContents(rootID: "work", rootURL: shared)
         let aOutcome = admitOutcome(s1, a1)
@@ -162,8 +162,8 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
             + "invalidatedSettlements=\(r1.invalidatedSettlements)")
         print("ARM_A " + (try accountDump(s1, "S1")))
 
-        // ---- B 臂：本轮唯一真正的未知。此刻 S2 尚未重扫 ----
-        // 从这里到 C 臂之间，不许对 s2 调用任何触碰根的 API。
+        // ---- Arm B: the round's only real unknown. S2 has not rescanned yet ----
+        // From here to arm C, no root-touching API may be called on s2.
         let bOutcome = admitOutcome(s2, a2)
         let bValidity = try s2.settlementValidity(a2)
         let bRootsVisible = try s2.listRoots().map { "\($0.rootID):\($0.status)" }
@@ -175,12 +175,12 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
             + "account_last_scanned_at=\(bScannedInAccount ?? "nil") "
             + "account_digest=\(bDigestInAccount?.prefix(12) ?? "nil")")
         print("ARM_B " + (try accountDump(s2, "S2")))
-        // 观测者另读真相（不经 S2）：根上现在的摘要，用来判 S2 自己能不能判陈旧。
+        // Observer reads truth separately (not via S2): the root's digest, to judge staleness.
         let truthDigest = SnapshotContract.sha256Hex(try Data(contentsOf: doc))
         print("ARM_B truth_digest=\(truthDigest.prefix(12)) "
             + "account_matches_truth=\(bDigestInAccount == truthDigest)")
 
-        // ---- C 臂：S2 重扫 ----
+        // ---- Arm C: S2 rescan ----
         let r2 = try s2.settleWorkRootContents(rootID: "work", rootURL: shared)
         let cOutcome = admitOutcome(s2, a2)
         print("ARM_C \(cOutcome) validity=\(try s2.settlementValidity(a2)) "
@@ -188,7 +188,7 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
             + "invalidatedSettlements=\(r2.invalidatedSettlements)")
         print("ARM_C " + (try accountDump(s2, "S2")))
 
-        // ---- D 臂：装置检查。两库共享行数应为 0 ----
+        // ---- Arm D: rig check. Shared row count across both DBs should be 0 ----
         let ids1 = Set(observeAll(u1, "SELECT settlement_id FROM settlements;"))
         let ids2 = Set(observeAll(u2, "SELECT settlement_id FROM settlements;"))
         let sharedRows = ids1.intersection(ids2).count

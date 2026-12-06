@@ -1,13 +1,13 @@
 import XCTest
 @testable import SimiGo
 
-/// 安装器自检：`bin/llama-server` 是薄壳，真正干活的是它旁边那批
-/// `libllama*.dylib`。只拷壳、再把 `build/` 剪掉，壳就死在 dyld 上（2026-11-10 实测：
-/// 同名 49_984 字节的文件，`--version` 报 `Library not loaded:
-/// @rpath/libllama-server-impl.dylib`）。这两件事因此各自需要一条测试：
+/// Installer self-check: `bin/llama-server` is a thin shell; the real work is done by the
+/// `libllama*.dylib` beside it. Copy only the shell, drop `build/`, and the shell dies in dyld
+/// a same-named 49_984-byte file, `--version` reports `Library not loaded:
+/// @rpath/libllama-server-impl.dylib`). So these two things each need a test:
 ///
-/// 1. 动态库要跟着二进制一起落到 `bin/`；
-/// 2. "文件在、权限在" 不等于 "能起来"，所以可以起不来的二进制不能被当成已安装。
+/// 1. Dynamic libraries must land in `bin/` alongside the binary;
+/// 2. "file present, permissions present" ≠ "it starts"; a non-starting binary is not installed.
 final class EnvManagerInstallTests: XCTestCase {
 
     private var root: URL!

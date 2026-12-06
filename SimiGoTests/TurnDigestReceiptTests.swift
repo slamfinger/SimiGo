@@ -3,13 +3,13 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// #189 的 App 层回归：补摘要的每一轮失败都要在回执里留下原因——
-/// 格式不合 / HTTP / 停止各有各的名字，让位与停止不计入失败。
+/// #189 App-layer regression: every failed digest fill must leave a reason in the receipt —
+/// format mismatch / HTTP / stop each have a name; yielded and stop do not count as failures.
 ///
-/// 手法：`TurnDigestScheduler.completeSession` 注入 URLProtocol stub 拦下
-/// 模型请求；`SIMIGO_HOME` 指向临时根，fillMissing 读写都在隔离库里。
-/// 让位（yielded）需要真实的引擎竞争，桩层造不出可信判据，此文件不覆盖
-/// ——它由回执字段 `yielded` 的连线与真实空窗行为承担。
+/// Method: `TurnDigestScheduler.completeSession` injects a URLProtocol stub to intercept
+/// model requests; `SIMIGO_HOME` points at a temp root; fillMissing uses the isolation DB.
+/// Yielded needs real engine contention that a stub cannot produce credibly, so this file does not
+/// cover it — the `yielded` receipt field wiring and real empty-window behavior carry that.
 final class TurnDigestReceiptTests: XCTestCase {
     private var previousHome: String?
     private var homeURL: URL!
@@ -140,7 +140,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         return db
     }
 
-    /// 造一条「有账无摘要」的轮（真缺口，补录才有东西可补）。
+    /// Make a "ledger without digest" turn (a real gap; only then is there something to fill).
     private func seedUndigestedTurn(session: String, question: String = "问：闸门什么时候开") throws {
         let db = try openDatabase()
         defer { db.close() }
@@ -174,7 +174,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         let db = try openDatabase()
         defer { db.close() }
         let digest = try XCTUnwrap(try db.turnDigest(sessionID: "s-l3", turnIndex: 1)).digest
-        // 摘要本身是机械档（owner 2026-12-01），来源载体照旧附在后面。
+        // The digest is mechanical (owner 2026-12-01); the source carrier is appended as before.
         XCTAssertTrue(digest.contains("[L3 source records t1]"), digest)
         XCTAssertTrue(digest.contains("source_id: C60C1378-2740-4B57-9EB9-1F0F4E2AA306"))
         XCTAssertTrue(digest.contains("version: 2"))
@@ -230,9 +230,9 @@ final class TurnDigestReceiptTests: XCTestCase {
     }
 
 
-    // MARK: - 话题语义（ADR 2026-11-28）
+    // MARK: - Topic semantics (ADR 2026-11-28)
 
-    /// 摘要落库之后触发该会话的话题语义；机械档也一样，不依赖模型调用。
+    /// After the digest lands, trigger topic semantics; mechanical tier too, never a model call.
     func testDigestCompletionTriggersTopicSemanticsForItsSession() async throws {
         try seedUndigestedTurn(session: "s-topic-success")
         TurnDigestScheduler.processTopicSemantics = { sessionID in
@@ -249,7 +249,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         XCTAssertNotNil(try db.turnDigest(sessionID: "s-topic-success", turnIndex: 1))
     }
 
-    /// 话题语义失败不回滚已落的事实摘要：缺口留着，下一轮再补。
+    /// Topic semantic failure does not roll back the digest: the gap stays for the next round.
     func testTopicSemanticFailureDoesNotInvalidateWrittenDigest() async throws {
         try seedUndigestedTurn(session: "s-topic-failure")
         TurnDigestScheduler.processTopicSemantics = { _ in

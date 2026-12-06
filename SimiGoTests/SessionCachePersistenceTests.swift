@@ -23,7 +23,7 @@ final class SessionCachePersistenceTests: XCTestCase {
         XCTAssertEqual(object["content"], .string("你好"))
         XCTAssertNil(object["tool_calls"])
 
-        // 回灌必须还原为同一条 assistant 消息（会话连续性契约）
+        // Replay must restore the same assistant message (session continuity contract)
         let messages = NativeMLX.makeChatMessages([json])
         XCTAssertEqual(messages.count, 1)
         XCTAssertEqual(messages.first?.role.rawValue, "assistant")
@@ -48,7 +48,7 @@ final class SessionCachePersistenceTests: XCTestCase {
         }
         XCTAssertEqual(calls.count, 1)
 
-        // 回灌：makeChatMessages → parseToolCalls 必须保住工具身份与参数
+        // Replay: makeChatMessages → parseToolCalls must preserve tool identity and arguments
         let messages = NativeMLX.makeChatMessages([json])
         XCTAssertEqual(messages.count, 1)
         XCTAssertNotNil(messages[0].tool)
@@ -64,8 +64,8 @@ final class SessionCachePersistenceTests: XCTestCase {
         )
     }
 
-    /// checkpoint 摘要由本层按落盘字节重算（上游 saveCache 不再返回 SaveReceipt）。
-    /// 契约只剩一条：摘要 == 文件字节的 SHA-256，分块读不得改变结果。
+    /// The checkpoint digest is recomputed by this layer from on-disk bytes (upstream saveCache no
+    /// longer returns SaveReceipt). Contract: digest == SHA-256 of file bytes, chunking-proof.
     func testFileDigestMatchesIndependentDigest() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("simigo-digest-(UUID().uuidString).safetensors")

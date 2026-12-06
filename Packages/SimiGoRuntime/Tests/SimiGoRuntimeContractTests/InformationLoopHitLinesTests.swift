@@ -2,11 +2,11 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// chat 候选扫描的「只切命中行」（owner 2026-12-03）。
+/// The "cut only hit lines" scan of chat candidates (owner 2026-12-03).
 ///
-/// 替换的是「先 split 出全部行、再逐行扫」：实测真实候选 42.5 MB / 121 万行，
-/// 切行 1.17 s，命中只有 3%。编号口径、空行占号、行内最早命中、关键词不得跨行
-/// ——这四条必须与 split 版本逐字一致，否则引用行号会错位。
+/// Replaces "split all lines first, then scan each": measured candidate 42.5 MB / 1.21M lines,
+/// split 1.17 s, hits only 3%. Numbering, blank lines taking a number, earliest hit in a line,
+/// keywords not spanning lines — all four must match split verbatim, or line numbers shift.
 final class InformationLoopHitLinesTests: XCTestCase {
     private func fold(_ text: String) -> [UInt8] {
         Array(text.utf8).map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 }
@@ -61,8 +61,8 @@ final class InformationLoopHitLinesTests: XCTestCase {
         XCTAssertEqual(hits.first?.line, "Foo foo FOO")
     }
 
-    /// CRLF 是一个 Character：`split(separator: "\n")` 不在它中间断行，字节
-    /// 走查也不能。行号与「空行占号」照样与 split 一致。
+    /// CRLF is one Character: `split(separator: "\n")` does not break inside it, and the byte
+    /// walk must not either. Line numbers and "blank lines take a number" still match split.
     func testCRLFNeverEndsALine() {
         let body = "a\r\nb\n\nneedle here\n"
         let crlf = [fold("a\r\nb")]
@@ -78,8 +78,8 @@ final class InformationLoopHitLinesTests: XCTestCase {
         XCTAssertEqual(tail.first?.line, "needle here")
     }
 
-    /// 计分只数「哪些关键词出现过」，与 ICU 的 `localizedCaseInsensitiveContains`
-    /// 等价：ASCII 大小写折叠，同一关键词出现多次只算一次。
+    /// Scoring counts only "which keywords appeared", as ICU's `localizedCaseInsensitiveContains`:
+    /// ASCII case folding, repeated occurrences of one keyword count once.
     func testKeywordScoreCountsDistinctPresentKeywords() {
         let text = Substring("Foo 中文 foo2 bar")
         XCTAssertEqual(

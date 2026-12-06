@@ -1,12 +1,10 @@
 import Foundation
 
-// FORK-3 structural implementation (SIMIGO17_FORK3_STRUCTURAL_CONTRACT,
-// step 8 first cut): the Gate A/B contracts become real runtime types.
-// Zero-MLX. The registry API takes NO artifact/store parameters — a
-// fork is O(binding metadata) by construction (zero-checkpoint-copy is
-// structural, not tested-in).
-// Execution identity and runtime address stay opaque strings: callers must not parse
-// or order them, and RepresentationRef embeds no execution identity.
+// The Gate A/B contracts as real runtime types. Zero-MLX. The registry API
+// takes NO artifact/store parameters — a fork is O(binding metadata) by
+// construction (zero-checkpoint-copy is structural, not tested-in).
+// Execution identity and runtime address stay opaque strings: callers must not
+// parse or order them, and RepresentationRef embeds no execution identity.
 
 /// Gate A — content/physical identity of one Representation
 /// (immutable; deterministic; no Execution identity inside, R-I3).
@@ -79,10 +77,14 @@ public struct ExecutionRepresentationBinding: Equatable, Sendable {
     public let generation: Int
     public let state: BindingState
     public let boundAt: Date
-}
 
-public enum BindingRegistryError: Error, Equatable {
-    case noActiveBinding(executionID: String)
+    /// The same relation row in another state; the rest is history.
+    func with(state: BindingState) -> ExecutionRepresentationBinding {
+        ExecutionRepresentationBinding(
+            executionID: executionID, runtimeAddress: runtimeAddress, ref: ref,
+            boundPositionAtBind: boundPositionAtBind, generation: generation,
+            state: state, boundAt: boundAt)
+    }
 }
 
 /// Gate B registry — the first REAL holder of multi-Execution bindings
@@ -108,9 +110,8 @@ public final class ExecutionBindingRegistry: @unchecked Sendable {
     public func currentBinding(executionID: String) -> ExecutionRepresentationBinding? {
         lock.lock()
         defer { lock.unlock() }
-        return rows.last {
-            $0.executionID == executionID && $0.state == .active
-        }
+        guard let index = activeIndex(executionID) else { return nil }
+        return rows[index]
     }
 
     /// Create (or re-bind) an Execution's binding to a Representation.
@@ -119,8 +120,7 @@ public final class ExecutionBindingRegistry: @unchecked Sendable {
     /// rewind creates a new binding, never silently reuses the stale one).
     @discardableResult
     public func bind(
-        executionID: String, runtimeAddress: String, ref: RepresentationRef,
-        boundAt: Date = Date()
+        executionID: String, runtimeAddress: String, ref: RepresentationRef
     ) -> ExecutionRepresentationBinding {
         lock.lock()
         defer { lock.unlock() }
@@ -130,7 +130,7 @@ public final class ExecutionBindingRegistry: @unchecked Sendable {
         let binding = ExecutionRepresentationBinding(
             executionID: executionID, runtimeAddress: runtimeAddress, ref: ref,
             boundPositionAtBind: ref.boundLength, generation: generation,
-            state: .active, boundAt: boundAt)
+            state: .active, boundAt: Date())
         rows.append(binding)
         return binding
     }
@@ -141,78 +141,18 @@ public final class ExecutionBindingRegistry: @unchecked Sendable {
     public func detach(executionID: String) -> ExecutionRepresentationBinding? {
         lock.lock()
         defer { lock.unlock() }
-        guard let index = rows.lastIndex(where: {
-            $0.executionID == executionID && $0.state == .active
-        }) else { return nil }
-        let detached = ExecutionRepresentationBinding(
-            executionID: rows[index].executionID,
-            runtimeAddress: rows[index].runtimeAddress,
-            ref: rows[index].ref,
-            boundPositionAtBind: rows[index].boundPositionAtBind,
-            generation: rows[index].generation,
-            state: .detached,
-            boundAt: rows[index].boundAt)
-        rows[index] = detached
-        return detached
+        guard let index = activeIndex(executionID) else { return nil }
+        rows[index] = rows[index].with(state: .detached)
+        return rows[index]
+    }
+
+    /// Caller holds `lock`. Index of the Execution's one active row.
+    private func activeIndex(_ executionID: String) -> Int? {
+        rows.lastIndex(where: { $0.executionID == executionID && $0.state == .active })
     }
 
     private func supersedeActiveLocked(executionID: String) {
-        guard let index = rows.lastIndex(where: {
-            $0.executionID == executionID && $0.state == .active
-        }) else { return }
-        let superseded = ExecutionRepresentationBinding(
-            executionID: rows[index].executionID,
-            runtimeAddress: rows[index].runtimeAddress,
-            ref: rows[index].ref,
-            boundPositionAtBind: rows[index].boundPositionAtBind,
-            generation: rows[index].generation,
-            state: .superseded,
-            boundAt: rows[index].boundAt)
-        rows[index] = superseded
-    }
-}
-
-public extension ExecutionBindingRegistry {
-    /// FORK-3 structural operation: create a Child Binding pointing at
-    /// the SAME RepresentationRef as the Parent's active binding.
-    /// F-I1 zero re-materialization at fork (the registry touches no
-    /// artifact — it cannot: it has no store); F-I2 parent untouched;
-    /// F-I3 child starts at the boundary; F-I5 the first realized N=2.
-    @discardableResult
-    func forkChildBinding(
-        parentExecutionID: String, childExecutionID: String, childRuntimeAddress: String
-    ) throws -> ExecutionRepresentationBinding {
-        guard childExecutionID != parentExecutionID else {
-            throw BindingRegistryError.noActiveBinding(executionID: parentExecutionID)
-        }
-        guard let parent = currentBinding(executionID: parentExecutionID),
-            parent.state == .active
-        else {
-            throw BindingRegistryError.noActiveBinding(executionID: parentExecutionID)
-        }
-        return bind(
-            executionID: childExecutionID, runtimeAddress: childRuntimeAddress,
-            ref: parent.ref)
-    }
-}
-
-/// Gate C four-state resolution (structural-level pure classifier; the
-/// production resolver composes BindingRegistry + SessionRegistry +
-/// artifact availability per the same truth table).
-public enum ResolutionState: String, Sendable {
-    case unbound
-    case attachedLive
-    case reattachable
-    case rematerializationRequired
-
-    /// RR-I1 total; detached is an OPERATION (an execution with a
-    /// detached row resolves as unbound — Gate C).
-    public static func classify(
-        hasActiveBinding: Bool, liveMaterialization: Bool, artifactAvailable: Bool
-    ) -> ResolutionState {
-        if !hasActiveBinding { return .unbound }
-        if liveMaterialization { return .attachedLive }
-        if artifactAvailable { return .reattachable }
-        return .rematerializationRequired
+        guard let index = activeIndex(executionID) else { return }
+        rows[index] = rows[index].with(state: .superseded)
     }
 }

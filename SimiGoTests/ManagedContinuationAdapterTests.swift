@@ -17,11 +17,11 @@ import SimiGoRuntimeContract
 /// `SIMIGO_CACHE_ROOT`, `SIMIGO_STATE_GRAPH_STORE`); otherwise XCTSkip.
 final class ManagedContinuationAdapterTests: XCTestCase {
 
-    /// 每个用例一个新 root id：隔离库在本类里是共享的，而 rootID 是库里的主键、
-    /// 每个用例又各自建一个临时工作目录。固定写死同一个 id 会让第二个用例起
-    /// 在同一个 root 名下换 locator，P1 采集随之失败——那是夹具的缺陷，不是
-    /// 产品行为（与本类 4 条「预期拒绝」用例同一个坑：它们断言的是 p1 的
-    /// 通用拒绝，因此这种缺陷在它们身上看不出来）。
+    /// One new root id per case: the isolation DB is shared in this class, and rootID is the DB's
+    /// primary key, while each case also creates its own temp work dir. A hard-coded id would make
+    /// the second case start under the same root name with a different locator; P1 collection then
+    /// fails — a fixture flaw, not product behavior (see this class's 4 "expected rejection"
+    /// cases: they assert p1's generic rejection, so this flaw is invisible in them).
     private var rootID: String!
     private var isolationRoot: URL!
     private var modelPath: String!
@@ -216,8 +216,8 @@ final class ManagedContinuationAdapterTests: XCTestCase {
 
     private func corruptObject(_ objectID: String) throws {
         let undo = try captureCorruptionUndo(objectID)
-        // 源对象表是 write-once（触发器 ABORT），先摘触发器再改字节，
-        // 与真实磁盘损坏绕开 SQL 层一致；字节数不变，CHECK 约束仍通过。
+        // The source object table is write-once (ABORT trigger): drop the trigger, change bytes,
+        // matching real disk corruption that bypasses SQL; byte count unchanged, CHECK still holds.
         let sql = """
         DROP TRIGGER IF EXISTS is_objects_append_only_update;
         UPDATE is_objects SET content=x'00', byte_size=1 WHERE object_id='\(objectID)';

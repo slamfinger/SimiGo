@@ -3,12 +3,12 @@ import SQLite3
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 检索 A 方案：`is_objects` 的 trigram 索引。
+/// Retrieval plan A: the trigram index on `is_objects`.
 ///
-/// 量的是三件事：
-/// 1. 3 字以上走索引、1–2 字回落 LIKE，两条路的**命中集合相同**；
-/// 2. FTS postings 随引用映射加入/退出；对象字节只增不改，索引是可重建投影；
-/// 3. 回执里说得出这次走没走索引（`unindexedTerms`）。
+/// Three things measured:
+/// 1. 3+ chars use the index, 1-2 chars fall back to LIKE; both routes **hit the same set**;
+/// 2. FTS postings join/leave with reference mapping; object bytes only grow; index is projection;
+/// 3. The receipt can say whether the index was used (`unindexedTerms`).
 final class ISObjectFTSTests: XCTestCase {
 
     private var scratch: [URL] = []
@@ -123,7 +123,7 @@ final class ISObjectFTSTests: XCTestCase {
     func testQueryTextWithFTSSyntaxCharactersStaysLiteral() throws {
         let db = try open()
         try commit(db, session: "s1", "括号 (a\"b) 与百分号 5% 都在这一行。")
-        // 这些字符如果被当查询语法，FTS 会报错，而不是返回 0 命中。
+        // If these chars were read as query syntax, FTS would error, not return 0 hits.
         for term in ["(a\"b)", "5%", "a\"b"] {
             let hits = try db.chatIndexRows(sessionIDs: nil, matchingAny: [term])
             XCTAssertEqual(hits.count, 1, "「\(term)」应作为字面量命中")
@@ -138,19 +138,19 @@ final class ISObjectFTSTests: XCTestCase {
         let short = try loop.resolve(.init(sessionID: "r1", query: "合同", limit: 5))
         XCTAssertEqual(short.unindexedTerms, ["合同"])
 
-        // 中文长词会被拆成全体 bigram：整词（合同额）走 trigram，两个字（合同 / 同额）
-        // 只能回落 LIKE。这不是缺陷，是 trigram 的边界——如实报出来。
+        // Long Chinese words split into all bigrams: the whole word (合同额) uses trigram; two chars
+        // (合同 / 同额) can only fall back to LIKE. Not a defect, the trigram boundary — say so.
         let long = try loop.resolve(.init(sessionID: "r2", query: "合同额", limit: 5))
         XCTAssertEqual(Set(long.unindexedTerms), Set(["合同", "同额"]))
         XCTAssertTrue(ESISDatabase.isFTSEligible("合同额"))
 
-        // 全 ASCII 的词没有拆词，整词都走索引。
+        // All-ASCII words are not split; the whole word uses the index.
         let ascii = try loop.resolve(.init(sessionID: "r3", query: "contract", limit: 5))
         XCTAssertTrue(ascii.unindexedTerms.isEmpty)
     }
 
-    /// v28：索引只覆盖结算引用过的对象，其余行靠 LIKE 回落。
-    /// 造两条消息，只让一条被结算摘要引用，看索引里是不是只有这一条。
+    /// v28: the index covers only objects referenced by settlements; other rows fall back to LIKE.
+    /// Create two messages, settle-reference only one, see whether the index has just that one.
     func testOnlySettledObjectsEnterTheIndex() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("simigo-fts-\(UUID().uuidString).sqlite3")
@@ -184,7 +184,7 @@ final class ISObjectFTSTests: XCTestCase {
 
         XCTAssertEqual(try scalar("SELECT COUNT(*) FROM is_search_indexed;"), 0,
                        "没进过结算的对象不该在索引里")
-        // 两个内容对象：只让第一个被结算摘要引用。
+        // Two content objects: only the first is referenced by the settlement digest.
         try exec("""
         INSERT INTO is_objects(object_id, byte_size, content, created_order, created_at)
         SELECT 'aaaa000000000000000000000000000000000000000000000000000000000001',

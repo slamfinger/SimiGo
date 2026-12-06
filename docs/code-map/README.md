@@ -1,7 +1,7 @@
 # SimiGo 代码骨架入口（CODE_MAP）
 
-**快照**：main `648778e5`（schema v51）· 2026-11-23。
-**范围**：产品源码 192 个 Swift 文件 / 101,764 行（排除测试与 `Package.swift`）。
+**快照**：`refactor/experimental-clean` @ 2026-12-06 现树（全表按 `wc -l` 重算）。
+**范围**：产品源码 170 个 Swift 文件 / 102,705 行（排除测试与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 
@@ -9,29 +9,29 @@
 
 | 模块 | 文件 | 行数 | 角色 |
 |---|---:|---:|---|
-| SimiGoRuntimeContract | 26 | 23,594 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
-| SimiGo2Experimental | 70 | 21,625 | MLX 载体与证据机器（探针、实验、测量） |
-| SimiGoCollection | 23 | 8,194 | 会话采集与独立导出 target |
+| SimiGoRuntimeContract | 34 | 29,445 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
+| SimiGo2Experimental | 23 | 5,501 | MLX 载体（执行状态、分段引擎、前缀池、探针） |
+| SimiGoCollection | 23 | 8,199 | 会话采集与独立导出 target |
 | LOCALBCore | 6 | 5,469 | 局域网信任域（vendored，swift-crypto） |
-| SimiGo/Protocol | 13 | 16,407 | HTTP/MCP 传输壳＋摘要前缀压实 |
-| SimiGo/Inference | 24 | 11,662 | 推理编排与生命周期门 |
-| SimiGo/App | 13 | 6,183 | macOS UI 壳 |
-| SimiGo/System | 5 | 3,708 | 系统集成与引擎身份账本 |
-| SimiGo/Headless | 3 | 1,690 | 无头入口 |
-| SimiGo/Model | 5 | 1,922 | 模型身份、配置与类型 |
-| SimiGo/Lifecycle | 2 | 980 | 运行时生命周期 |
-| SimiGo/Observability | 2 | 330 | 运行状态与 trace |
-| **合计** | **192** | **101,764** | |
+| SimiGo/Protocol | 24 | 24,014 | HTTP/MCP 传输壳＋摘要前缀压实 |
+| SimiGo/Inference | 26 | 13,300 | 推理编排与生命周期门 |
+| SimiGo/App | 14 | 6,887 | macOS UI 壳 |
+| SimiGo/System | 6 | 4,086 | 系统集成与引擎身份账本 |
+| SimiGo/Headless | 3 | 1,682 | 无头入口 |
+| SimiGo/Model | 7 | 2,264 | 模型身份、配置与类型 |
+| SimiGo/Lifecycle | 2 | 1,419 | 运行时生命周期 |
+| SimiGo/Observability | 2 | 439 | 运行状态与 trace |
+| **合计** | **170** | **102,705** | |
 
 ## 2. 模块依赖
 
 ```text
-SimiGoRuntimeContract (26 / 23,594)  ← ES/IS 核心，65 处 import
+SimiGoRuntimeContract (34 / 29,445)  ← ES/IS 核心，55 个文件 import
         ▲
-Protocol (13) · App (13) · Inference (24) · Model (5) · System/Observability (5+2)
+Protocol (15) · App (12) · Inference (11) · Model (3) · System/Observability (3+2)
         │
         ├─ App → SimiGoCollection (23)
-        ├─ Inference → SimiGo2Experimental (70) / LOCALBCore (6) / MLX stack
+        ├─ Inference → SimiGo2Experimental (23) / LOCALBCore (6) / MLX stack
         └─ Headless (3) → LOCALBCore + carrier + core
 ```
 
@@ -42,17 +42,17 @@ ES/IS 核心文件公共前缀：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeCo
 
 | 任务 | 入口 | 继续读 |
 |---|---|---|
-| App 启动 | `SimiGo/App/MenuApp.swift`（382） | `StatusBarCoordinator.swift`（351）→ `SimiGo/System/Service.swift`（1,356） |
-| 服务宿主 | `SimiGo/System/Service.swift`（1,356） | `SimiGo/Inference/InformationSpaceRuntime.swift`（119，无模型）或 `NativeMLX.swift`（4,060）/ `ManagedGGUFRuntime.swift`（287） |
-| HTTP / MCP | `SimiGo/Protocol/HTTPServer.swift`（3,767） | `HTTPServerMCP.swift`（2,688）/ `HTTPServerChat.swift`（2,310）/ `HTTPServerCompletions.swift`（778）/ `HTTPServerResponses.swift`（3,810）/ `HTTPServerManagement.swift`（1,319） |
-| ES/IS 启动 | `Bootstrap.swift`（205） | `ESISDatabase.swift`（11,597）＋ `ESISDatabaseInformationSpace.swift`（2,621）＋ `ESISDatabaseIndexingAndSearch.swift`（2,079） |
-| 结算 / 消费 | `SettlementConsumption.swift`（564） | `NativeDeclarativeResultContract.swift`（690）/ `SnapshotContract.swift`（918）/ `ManagedContinuation.swift`（576）/ `ISAdmission.swift`（306） |
-| 检索 | `InformationLoop.swift`（1,355） | `ESISDatabaseIndexingAndSearch.swift`（2,079） |
-| 摘要前缀替换 / 压实 | `SimiGo/Protocol/DigestPrefixCompaction.swift`（105） | `ISContextLedger.swift`（268，内存摘要链＋渲染快照持久化）/ `HTTPServerChat.swift`（2,310，替换门）/ `SimiGo/App/TurnDigestScheduler.swift`（1,130） |
-| 推理 | `SimiGo/Inference/NativeMLX.swift`（4,113） | `NativeMLXSessionOperations.swift`（857）/ `NativeMLXPrefixPool.swift`（638）/ `PrefixMemoryPool.swift`（431）/ `LifecycleGates.swift`（666） |
-| GGUF | `SimiGo/Inference/ManagedGGUFRuntime.swift`（287） | `GGUFEngineClient.swift`（279） |
-| 采集 | `CollectionRunner.swift`（384） | `TranscriptSourceAdapter.swift`（82）→ `Adapters/*` → `TranscriptTailer.swift`（1,850）/ `TurnAccumulator.swift`（724）→ `CandidateInbox.swift`（262）/ `Core/CollectionCandidateInbox.swift`（1,163） |
-| 无头 | `SimiGo/Headless/EnvBootstrapEntry.swift`（143） | `G1G3Entry.swift`（853）/ `LocalBManagementEntry.swift`（694） |
+| App 启动 | `SimiGo/App/MenuApp.swift`（366） | `StatusBarCoordinator.swift`（367）→ `SimiGo/System/Service.swift`（1,623） |
+| 服务宿主 | `SimiGo/System/Service.swift`（1,623） | `SimiGo/Inference/InformationSpaceRuntime.swift`（210，无模型）或 `NativeMLX.swift`（4,569）/ `ManagedGGUFRuntime.swift`（329） |
+| HTTP / MCP | `SimiGo/Protocol/HTTPServer.swift`（4,052） | `HTTPServerMCP.swift`（3,114）/ `HTTPServerChat.swift`（4,904）/ `HTTPServerCompletions.swift`（794）/ `HTTPServerResponses.swift`（4,338）/ `HTTPServerManagement.swift`（1,780） |
+| ES/IS 启动 | `Bootstrap.swift`（205） | `ESISDatabase.swift`（12,691）＋ `ESISDatabaseInformationSpace.swift`（3,863）＋ `ESISDatabaseIndexingAndSearch.swift`（2,154） |
+| 结算 / 消费 | `SettlementConsumption.swift`（560） | `NativeDeclarativeResultContract.swift`（714）/ `SnapshotContract.swift`（920）/ `ManagedContinuation.swift`（576）/ `ISAdmission.swift`（306） |
+| 检索 | `InformationLoop.swift`（1,788） | `ESISDatabaseIndexingAndSearch.swift`（2,154） |
+| 摘要前缀替换 / 压实 | `SimiGo/Protocol/DigestPrefixCompaction.swift`（331） | `ISContextLedger.swift`（306，内存摘要链＋渲染快照持久化）/ `HTTPServerChat.swift`（4,904，替换门）/ `SimiGo/App/TurnDigestScheduler.swift`（1,315） |
+| 推理 | `SimiGo/Inference/NativeMLX.swift`（4,569） | `NativeMLXSessionOperations.swift`（890）/ `NativeMLXPrefixPool.swift`（640）/ `PrefixMemoryPool.swift`（460）/ `LifecycleGates.swift`（673） |
+| GGUF | `SimiGo/Inference/ManagedGGUFRuntime.swift`（329） | `GGUFEngineClient.swift`（279） |
+| 采集 | `CollectionRunner.swift`（384） | `TranscriptSourceAdapter.swift`（83）→ `Adapters/*` → `TranscriptTailer.swift`（1,850）/ `TurnAccumulator.swift`（724）→ `CandidateInbox.swift`（263）/ `Core/CollectionCandidateInbox.swift`（1,163） |
+| 无头 | `SimiGo/Headless/EnvBootstrapEntry.swift`（143） | `G1G3Entry.swift`（853）/ `LocalBManagementEntry.swift`（686） |
 
 ## 4. 按任务阅读路径
 
@@ -72,4 +72,4 @@ ES/IS 核心文件公共前缀：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeCo
 
 ## 6. 更新
 
-本页是 `648778e5` 快照。代码变动后同步重算模块计数，并重新生成 [逐文件字典](FILES.md)；不要只改单条数字。
+本页随 `refactor/experimental-clean` 2026-12-06 现树重算（170 文件 / 102,705 行）。代码变动后同步重算模块计数，并重新生成 [逐文件字典](FILES.md)；不要只改单条数字。

@@ -1,10 +1,10 @@
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 钉住「记账类请求不装配上下文」这条判定。
+/// Pin the decision "bookkeeping requests do not assemble context".
 ///
-/// 它同时钉住线上的值：客户端发的就是 `internal`，改名会让所有已发的标记
-/// 失效，那是另一件事，不该被顺手做掉。
+/// It also pins the on-wire value: the client sends `internal`; renaming would invalidate every
+/// marker already sent — a different change, not to be done in passing.
 final class TurnEligibilityContextTests: XCTestCase {
     func testInternalBookkeepingSkipsContextAssembly() {
         XCTAssertTrue(ESISDatabase.ChatTurnEligibility.internalOperation.skipsContextAssembly)

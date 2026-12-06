@@ -6,41 +6,41 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// #90 A/B/C 的运行时门（真实模型，测试层窗口）。
+/// #90 A/B/C runtime gate (real model, test-layer window).
 ///
-/// 判的是产品现象本身：客户端逐轮携带**新的请求级 `sessionId`**（不带
-/// `session_id` ⇒ `HTTPServer` 铸造 `openai-request:<uuid>`）却回传逐条追加
-/// 的同一份转录。按 `storageKey` 查表必然 miss，修前每轮都全量冷 prefill。
+/// Judges the product behaviour: each turn carries a **new request-level `sessionId`**
+/// (no `session_id` ⇒ `HTTPServer` mints `openai-request:<uuid>`) over the same
+/// append-only transcript, so a `storageKey` lookup must miss (cold prefill each turn).
 ///
-/// 本门同时判**会话所有权**（owner 2026-10-28 验收点）：A 建立分片 → B 采纳
-/// 并推进 → C 从 B 的新历史继续 → 陈旧 A 重放不得改写 B/C 的分支 → 中途
-/// 取消必须逐出且不留可采纳别名。断言用引擎只读投影
-/// `executionStateSnapshot()`（卡片 label/historyCount/mapKey），三种实现
-/// 形态互相可区分：共享别名（label 仍是旧身份）、只重绑不移动键（label
-/// 缺 `#` 分片后缀）、所有权转移（label 为本轮且带 `#` 后缀）。
+/// This gate also judges **session ownership** (owner sign-off 2026-10-28): A builds
+/// a shard → B adopts and extends → C continues from B's new history → stale A
+/// replay must not rewrite the B/C branch → a mid-run cancel must evict without
+/// leaving an adoptable alias. Assertions use the engine's read-only projection
+/// `executionStateSnapshot()` (card label/historyCount/mapKey); the three impl shapes
+/// are distinguishable: shared alias / rebind-only / ownership transfer.
 ///
-/// 两个时点分开断言（owner 2026-10-28 时序裁定）：**采纳时**原键即消失、
-/// 新属主持有带 `#` 的键；**取消后**属主键与全部残留映射一并清除，其余
-/// 分片的键逐字节不变。「必须冷」不靠取消结果反推，而由 `sessionAdoptMiss`
-/// 的候选数与逐条拒绝理由，加上 `reuse=false` / `promptTokens` 读数直接证明。
+/// Two time points are asserted separately (owner timing ruling 2026-10-28): **on
+/// adopt** the old key vanishes, the new owner holds a `#` key; **after cancel**
+/// the owner key and all residue are cleared, other shards' keys stay byte-identical.
+/// "Must be cold" is proven by `sessionAdoptMiss` counts + `reuse=false`/`promptTokens`.
 ///
-/// 主证是代码级的（追踪行里的 `sessionAdopt` / `own=transfer` / `adopt=1` /
-/// `mode=extend` / `promptTokens=` / `cancelCommitSkip` / `adoptedCancelEvict`），
-/// 墙钟比只作宽松 sanity——套件连续加载模型时抖动大。
+/// Primary evidence is code-level (trace `sessionAdopt` / `own=transfer` / `adopt=1` /
+/// `mode=extend` / `promptTokens=` / `cancelCommitSkip` / `adoptedCancelEvict`); wall
+/// clock ratios are only loose sanity — loading models back to back is jittery.
 ///
-/// 2026-10-30 ADR（断连 → detach）后，D–E 两相（取消/逐出）显式退役：A–C
-/// 照常跑，D 之前以 `XCTSkip` 收尾并说明需按 detach 语义重设计；旧断言保留在
-/// `SESSION_ADOPTION_LEGACY_CANCEL=1` 门后，只供 ADR 前二进制重放。
+/// After the 2026-10-30 ADR (disconnect → detach) phases D–E (cancel/evict) are
+/// retired: A–C still run, D ends with `XCTSkip` saying it needs a detach redesign;
+/// old asserts stay behind `SESSION_ADOPTION_LEGACY_CANCEL=1` for pre-ADR replays.
 ///
-/// 读数边界（owner 裁定）：本文件的任何读数只绑定它自己这次跑的源码与
-/// 二进制，不得挪用 a18 / build-31 的旧读数背书；跑之前必须记录构建身份。
+/// Reading boundary (owner ruling): any reading here binds only the source and
+/// binary of this very run; no borrowing a18 / build-31 numbers. Record build identity first.
 final class SessionAdoptionE2ETests: XCTestCase {
     private let port = 18_241
 
     private var host: LOCALBAuthorizedE2E.Host!
 
-    /// 日常路径模型（E-line 首个验证过的架构）。缺省走 HF 缓存，
-    /// `SESSION_ADOPTION_MODEL_PATH` 可覆盖。
+    /// Daily-path model (first validated E-line architecture). Defaults to the HF cache,
+    /// `SESSION_ADOPTION_MODEL_PATH` can override.
     private var modelPath: String {
         if let override = ProcessInfo.processInfo.environment["SESSION_ADOPTION_MODEL_PATH"] {
             return override
@@ -54,8 +54,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return snapshots.first?.path ?? hub.appendingPathComponent("NOT-PRESENT").path
     }
 
-    /// ~16KB 共享文档（≈4–6K token）——冷 prefill 的量级来源。每次跑用新
-    /// nonce，避免持久化边界替本轮的第一轮付账，冷/热比才有意义。
+    /// ~16KB shared doc (≈4–6K tokens) — where the cold-prefill scale comes from. Each
+    /// run uses a new nonce so the cold/hot ratio is meaningful.
     private let document: String = {
         var lines: [String] = []
         lines.append("Run scope: \(UUID().uuidString)")
@@ -68,7 +68,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return lines.joined(separator: "\n")
     }()
 
-    /// IS/ES 侧可能被日常 Chat 路径触及的表；用于逐轮写库形状对账。
+    /// IS/ES tables the daily Chat path may touch; used to reconcile per-turn write shapes.
     private let esisTables = [
         "information_demands", "information_advancements", "information_items",
         "chat_execution_links", "settlement_summaries", "settlement_consumptions",
@@ -90,8 +90,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return attributes?[.size] as? Int ?? 0
     }
 
-    /// 窗口 = `since` 之后的全部新增字节。轮次串行 ⇒ 归因给本轮；完成行偶尔
-    /// 晚于 HTTP 响应落盘，故轮询而不是抢。
+    /// Window = all new bytes after `since`. Turns are serial ⇒ attribute to this turn;
+    /// the done line sometimes lands after the HTTP response, so poll rather than race.
     private func traceWindow(sinceByteOffset offset: Int) -> String {
         guard let data = try? Data(contentsOf: traceURL), data.count > offset else { return "" }
         return String(decoding: data.suffix(data.count - offset), as: UTF8.self)
@@ -121,9 +121,9 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return Double(digits)
     }
 
-    /// 本轮的完成行（含 `rawEv=` 尾块即为完成行），并断言它存在——所有
-    /// 「本轮没有 X」的否定判据都靠它保证不空转。超时按冷 prefill 量级给：
-    /// 本机 30B 冷 prefill 实测 15–21s，5s 会把慢轮误判成「没有完成行」。
+    /// This turn's done line (a `rawEv=` tail block means done), and asserts it exists —
+    /// every "no X this turn" negative depends on it not being a no-op. Timeout sized
+    /// for cold prefill: 30B cold prefill measured 15–21s here; 5s misreads slow turns.
     private func completionLine(
         sinceByteOffset offset: Int, timeout: TimeInterval = 120
     ) throws -> String {
@@ -138,14 +138,14 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return String(line[range.upperBound...].prefix { $0 != " " })
     }
 
-    /// `sessionAdopt key=<traceKey>` —— 采纳成功行里的本轮属主身份。
+    /// `sessionAdopt key=<traceKey>` — this turn's owner identity in the adopt-success line.
     private func adoptKey(of line: String) -> String? {
         guard let range = line.range(of: "key=") else { return nil }
         return String(line[range.upperBound...].prefix { $0 != " " })
     }
 
-    /// `session_id` 传 nil = 不带该字段，让 HTTPServer 走请求级铸造路径——
-    /// 这正是 #90 现象的发生条件。
+    /// `session_id` nil = omit the field, letting HTTPServer use the request-level mint
+    /// path — exactly the condition under which #90 occurs.
     @discardableResult
     private func chatCompletion(
         sessionId: String?,
@@ -180,11 +180,11 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return (text, seconds)
     }
 
-    /// 流式请求任务：调用方在生成中途 `cancel()`。取消会关闭连接，
-    /// HTTPServer 的对端关闭监听（markGenerationStarted 时挂起）据此走
-    /// terminate(cancelGeneration: true) → cancelGeneration(requestId)，
-    /// 与真机断连同一路径。同时返回已收字节计数：取消必须落在**流已经
-    /// 活着**之后，否则监听尚未挂起，取消窗口本身不成立。
+    /// Streaming request task: the caller `cancel()`s mid-generation. Cancel closes the
+    /// connection; HTTPServer's peer-close watcher (armed in markGenerationStarted) then
+    /// runs terminate(cancelGeneration: true) → cancelGeneration(requestId) —
+    /// the same path as a real disconnect. It also returns the received-byte count:
+    /// cancel must land **after the stream is live**, else the watcher is not armed.
     private final class ByteCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0
@@ -227,7 +227,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
                     streamed.add(line.utf8.count)
                 }
             } catch {
-                // 取消即关闭连接（预期路径）。
+                // Cancel closes the connection (expected path).
             }
             return received
         }
@@ -236,7 +236,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
 
     private func esisCounts() -> [String: Int] {
         var handle: OpaquePointer?
-        // 只读打开：本测试不得改动权威库。库文件尚未建立 = 各表零行。
+        // Open read-only: must not modify the authoritative DB. No file yet = zero rows.
         guard sqlite3_open_v2(
             ManagedPaths.databaseURL.path, &handle, SQLITE_OPEN_READONLY, nil
         ) == SQLITE_OK else {
@@ -246,7 +246,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
         defer { sqlite3_close(handle) }
         var counts: [String: Int] = [:]
         for table in esisTables {
-            // 表名来自上面的固定数组，不是外部输入。
+            // Table names come from the fixed array above, not external input.
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(handle, "SELECT COUNT(*) FROM \(table);", -1, &stmt, nil)
                 == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
@@ -259,8 +259,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return counts
     }
 
-    /// 异步结算/摘要写入可能滞后于响应；读到连续两次不变才认账，避免把
-    /// 时序噪声读成写库差异。
+    /// Async settlement/digest writes can lag the response; only trust two identical
+    /// consecutive reads, so timing noise is not read as a write difference.
     private func stableESICounts() -> [String: Int] {
         var previous = esisCounts()
         for _ in 0..<10 {
@@ -278,11 +278,11 @@ final class SessionAdoptionE2ETests: XCTestCase {
         }
     }
 
-    /// `chat_execution_links` 的行键（session_id）。该表按稳定身份登记：
-    /// 请求级身份（`*-request:`）根本不应出现在这里——采纳是引擎内部续接，
-    /// 不是身份合并。`nil` = 打开/准备/读取失败，与「零行」区分开：结算与
-    /// 摘要写入是异步的，WAL 检查点会短暂持锁，一次 BUSY 不得把否定判据
-    /// 变成空转。故设 busy_timeout 并把任何读失败如实上报。
+    /// Row keys (session_id) of `chat_execution_links`. That table registers by stable
+    /// identity: request-level identities (`*-request:`) must never appear — adoption is
+    /// an internal engine continuation, not identity merging. `nil` = open/prepare/read
+    /// failed, distinct from "zero rows": settlement/digest writes are async and WAL
+    /// checkpoints lock briefly, so set busy_timeout and report any read failure honestly.
     private func chatExecutionLinkIds() -> [String]? {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(
@@ -310,12 +310,12 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return ids
     }
 
-    // MARK: - 驻留曲线（#90 B）
+    // MARK: - Residency curve (#90 B)
 
-    /// 引擎账本行（几何估算字节）与本进程物理足迹**分开打印**：预算估算
-    /// 可以精确，却不意味着 RSS/MLX 实际内存被同样的字节数硬性限制。
-    /// 账本只有引擎自己算得出（逐会话命中 token 数 × 几何 + 每会话固定态），
-    /// 所以这里引用追踪行原文，不做二次估算。
+    /// Engine ledger line (geometry-estimated bytes) vs this process's physical footprint:
+    /// **printed separately** — an exact budget estimate does not mean RSS/MLX memory
+    /// is hard-capped at that byte count. Only the engine can compute the ledger
+    /// (per-session token hits × geometry + fixed state), so cite the trace line as is.
     private func residencySample(
         _ phase: String, sinceByteOffset offset: Int
     ) {
@@ -327,7 +327,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
         print("[#90 residency] \(phase) footprint=\(footprint)B \(ledger)")
     }
 
-    // MARK: - 会话所有权现场
+    // MARK: - Session ownership on the ground
 
     private func requestScopedCards(
         _ runtime: NativeMLX
@@ -335,7 +335,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
         runtime.executionStateSnapshot().sessions.filter { $0.requestScoped }
     }
 
-    /// 所有权现场打印（报告要能直接读到属主身份与账本条数）。
+    /// Print the ownership site so reports can read owner identity and ledger count.
     private func ownershipSnapshot(
         _ runtime: NativeMLX, _ phase: String
     ) -> [EngineExecutionStateSnapshot.SessionCard] {
@@ -348,10 +348,10 @@ final class SessionAdoptionE2ETests: XCTestCase {
         return cards
     }
 
-    /// 互斥形态判据：
-    /// - 共享别名（修前）：卡片仍是旧请求身份 ⇒ label 不以本轮 traceKey 开头。
-    /// - 只重绑身份不移动键：label 变为本轮，但 mapKey 仍是旧键 ⇒ 缺 `#` 分片后缀。
-    /// - 所有权转移（本实现）：label 以本轮 traceKey 开头且保留 `#` 后缀。
+    /// Mutually exclusive shape criteria:
+    /// - Shared alias (pre-fix): label does not start with this turn's traceKey.
+    /// - Rebind only, key not moved: label becomes this turn's, mapKey stays old ⇒ no `#`.
+    /// - Ownership transfer (this impl): label starts with this turn's traceKey and keeps `#`.
     private func assertSoleOwner(
         _ cards: [EngineExecutionStateSnapshot.SessionCard],
         label: String,
@@ -378,7 +378,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
             file: file, line: line)
     }
 
-    // MARK: - 主门
+    // MARK: - Main gate
 
     func testAppendOnlyTranscriptAcrossRequestLevelSessionsTransfersOwnership() async throws {
         // KNOWN GAP (measured 2026-12-05): the adoption matcher runs and finds the
@@ -433,15 +433,15 @@ final class SessionAdoptionE2ETests: XCTestCase {
         }
         XCTAssertTrue(httpReady, "runtime HTTP surface never became ready")
 
-        // 预热轮用**稳定** sessionId：它不进请求级候选集（作用域判据本身
-        // 也是被测对象之一），且吸收模型加载成本。
+        // The warm-up turn uses a **stable** sessionId: it never enters the request-level
+        // candidate set (the scope criterion is itself under test) and absorbs model load cost.
         _ = try await chatCompletion(
             sessionId: "sa-warmup", messages: [message("user", "Say HI.")], maxTokens: 4)
 
         let doc = "You are a precise assistant. Internal specification document:\n" + document
         let turn1 = [message("system", doc), message("user", "Reply READY.")]
 
-        // --- A：请求级身份 A，冷 prefill，建立活分片。 ---
+        // --- A: request-level identity A, cold prefill, creates a live shard. ---
         let t1Start = traceLogSize()
         let before1 = stableESICounts()
         let (reply1, coldSeconds) = try await chatCompletion(sessionId: nil, messages: turn1)
@@ -459,7 +459,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
             requestScopedCards(runtime).count, 1,
             "A 之后应恰好一张请求级分片（请求级身份各占其键）")
 
-        // --- B：新的请求级 sessionId，A 的转录 + 一条新用户消息 ⇒ #90 正例。 ---
+        // --- B: new request-level sessionId, A's transcript + one new user msg ⇒ #90 case. ---
         let turn2 = turn1 + [message("assistant", reply1), message("user", "Say DONE.")]
         let t2Start = traceLogSize()
         let before2 = stableESICounts()
@@ -486,19 +486,19 @@ final class SessionAdoptionE2ETests: XCTestCase {
             "采纳轮必须报出命中的前缀 token 数")
         XCTAssertGreaterThan(cacheHit, 0)
 
-        // 宽松 sanity（非主证）：extend 轮的墙钟应低于冷轮。
+        // Loose sanity (not primary): the extend turn's wall clock should beat the cold turn.
         XCTAssertLessThan(
             warmSeconds, coldSeconds,
             "adopt 轮 \(warmSeconds)s 不应高于冷轮 \(coldSeconds)s")
         XCTAssertFalse(reply2.isEmpty)
 
-        // --- C: 身份不合并。追踪里的 session= 仍是本轮自己的请求级身份。 ---
+        // --- C: identities do not merge. session= in the trace is still this turn's own id. ---
         let labelB = try XCTUnwrap(sessionLabel(of: line2))
         XCTAssertNotEqual(
             labelA, labelB, "两轮各自按原始请求级身份登记：\(labelA) vs \(labelB)")
 
-        // --- 所有权判据（owner：必须能区分共享别名 / 只重绑 / 转移）。B 之后
-        //     这份可变会话的唯一属主是 B；A 的身份不得映射到 B 推进后的分支。 ---
+        // --- Ownership criterion (owner: must separate shared alias / rebind / transfer).
+        //     After B the sole owner is B; A's identity must not map to B's advanced branch. ---
         let cardsAfterB = ownershipSnapshot(runtime, "after-B")
         assertSoleOwner(cardsAfterB, label: labelB, historyCount: 5, phase: "B 采纳后")
         residencySample("B(adopt)", sinceByteOffset: t2Start)
@@ -506,11 +506,11 @@ final class SessionAdoptionE2ETests: XCTestCase {
             cardsAfterB.contains { $0.label.hasPrefix(labelA) },
             "A 的身份不得映射到 B 推进后的分支（\(labelA) 仍在表里 ⇒ 共享别名或键未转移）")
 
-        // --- 落库面（D）：采纳轮的逐轮写库形状必须与冷轮同形。 ---
-        // `chat_execution_links` 单独判：该表按**稳定身份**做 INSERT OR
-        // REPLACE、写入异步滞后于响应，窗口计数会被上一轮尾写污染（实测
-        // warmup 的行落进冷轮窗口）。它的身份语义用行键本身判——见最终断言
-        // 「链接表不得出现请求级身份」。
+        // --- DB surface (D): the adopt turn's per-turn write shape must match the cold turn. ---
+        // `chat_execution_links` is judged separately: it does INSERT OR REPLACE by
+        // **stable identity** and its writes lag the response, so window counts are
+        // polluted by the previous turn's tail writes (warmup rows landed in the cold
+        // turn's window). Judge its identity semantics on the row key — see final assert.
         func writeShape(_ counts: [String: Int]) -> [String: Int] {
             counts.filter { $0.key != "chat_execution_links" }
         }
@@ -518,7 +518,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
             writeShape(delta2), writeShape(delta1),
             "跨请求采纳不得改变 ES/IS 逐轮写入（多写一行=把引擎内部复用登记成身份）")
 
-        // --- C：B 的转录 + B 的真实回复 + 新用户消息 ⇒ 从 B 手里继续。 ---
+        // --- C: B's transcript + B's real reply + new user msg ⇒ continue from B. ---
         let turn3 = turn2 + [message("assistant", reply2), message("user", "Say NEXT.")]
         let t3Start = traceLogSize()
         let (reply3, _) = try await chatCompletion(sessionId: nil, messages: turn3)
@@ -543,8 +543,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
             cardsAfterC.contains { $0.label.hasPrefix(labelB) },
             "B 的映射应随所有权转移到 C，而不是继续指向推进后的分支")
 
-        // --- 陈旧 A：重放 A 的第二轮，但换一条用户消息（与 B 分支决定性
-        //     分叉，不依赖采样是否重复）⇒ 长度判据不过，只能冷路径。 ---
+        // --- Stale A: replay A's second turn but with a new user message (decisive fork
+        //     from B's branch, independent of sampling repeats) ⇒ fails length, cold only. ---
         let staleA = turn1 + [message("assistant", reply1), message("user", "Say STALE.")]
         let t4Start = traceLogSize()
         try await chatCompletion(sessionId: nil, messages: staleA)
@@ -571,7 +571,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
         XCTAssertFalse(
             staleCard.label.hasPrefix(labelC), "陈旧 A 必须以自己的请求级身份登记")
 
-        // --- 负例 1：长度合格但中段改写 ⇒ 严格前缀不成立，必须拒。 ---
+        // --- Negative 1: length OK but mid-part rewritten ⇒ strict prefix fails, must reject. ---
         let rewritten = [
             message("system", doc), message("user", "Reply RETHINK."),
             message("assistant", reply1), message("user", "Say DONE."),
@@ -591,12 +591,12 @@ final class SessionAdoptionE2ETests: XCTestCase {
         let labelNeg1 = try XCTUnwrap(sessionLabel(of: line5))
         residencySample("neg1(cold)", sinceByteOffset: t5Start)
 
-        // --- 负例 2：前缀合法（C 分支 + 两条），但请求级 kvCache 与分片记账
-        //     不同 ⇒ 前缀对账过了也必须拒。 ---
-        // 尾部话语必须与同 scope 内已结算的问句不同：答案复用（默认开启，
-        // `isAnswerReuseEnabled`）按 (scope, 用户话语) 命中，而 B 轮已结算
-        // 过 "Say DONE."——复用它会让本轮根本不进模型（`[IS_REUSE]` 200，
-        // 无完成行）。这不是 #90 的路径，本门每轮都得真的执行引擎。
+        // --- Negative 2: prefix legal (C branch + two), but request-level kvCache differs
+        //     from shard accounting ⇒ must reject even though the prefix reconciles. ---
+        // The tail utterance must differ from any settled question in this scope: answer
+        // reuse (on by default, `isAnswerReuseEnabled`) matches on (scope, user utterance),
+        // and turn B already settled "Say DONE." — reusing it would skip the model
+        // entirely (`[IS_REUSE]` 200, no done line). Not the #90 path; each turn must run.
         let configMismatch = turn3
             + [message("assistant", reply3), message("user", "Say CONFIG.")]
         let t6Start = traceLogSize()
@@ -616,13 +616,13 @@ final class SessionAdoptionE2ETests: XCTestCase {
         let labelNeg2 = try XCTUnwrap(sessionLabel(of: line6))
         residencySample("neg2(cold)", sinceByteOffset: t6Start)
 
-        // 2026-10-30 ADR 后退役：D–E 两相判的是「断连 → 取消生成 → 逐出分片」。
-        // ADR_LOCAL_OFFLINE_PREFILL_AND_CANCEL_20261030 把断连改为 detach：
-        // 生成继续跑完、账本停在继承条数、不逐出、不结算。A–C（采纳/所有权
-        // 转移）与取消无关，仍在上方照常断言；D–E 必须按 detach 语义重新设计
-        // （新判据是 [DETACH] 出现、账本不推进、分片不被逐出），在此之前显式
-        // 退役，绝不以「没看到 cancelCommitSkip」冒充 PASS。旧断言原样保留在
-        // 门后，仅对 ADR 前二进制重放。
+        // Retired after the 2026-10-30 ADR: D–E judged "disconnect → cancel → evict shard".
+        // ADR_LOCAL_OFFLINE_PREFILL_AND_CANCEL_20261030 turns disconnect into detach:
+        // generation runs to completion, the ledger stops at the inherited count, nothing
+        // is evicted or settled. A–C (adopt/ownership transfer) are unrelated to cancel
+        // and still asserted above; D–E must be redesigned for detach (new criteria:
+        // [DETACH], ledger holds, shard kept). Until then they are explicitly
+        // retired; no passing on "no cancelCommitSkip". Old asserts stay gated, pre-ADR only.
         guard ProcessInfo.processInfo.environment["SESSION_ADOPTION_LEGACY_CANCEL"] == "1" else {
             print(
                 "[#90 retired] phase D–E: client disconnect now detaches "
@@ -633,15 +633,15 @@ final class SessionAdoptionE2ETests: XCTestCase {
                     + "设 SESSION_ADOPTION_LEGACY_CANCEL=1 仅用于重放旧仪器")
         }
 
-        // --- D：中途取消。转录 = C 分支 + 一条**要求长输出**的新用户消息 ⇒
-        //     先采纳 C 的分片，再在生成仍在途时断连。断连经 HTTPServer
-        //     peerClosed → terminate → cancelGeneration(requestId) 落到引擎，
-        //     走 Task.isCancelled 分支。
-        //     取消点由「首字节到达」触发，不用固定睡眠：extend 轮自然完成只要
-        //     ~0.9s，睡 1s 生成已提交、取消会落空（2026-10-28 04:11 实测：
-        //     cancelCommitSkip 缺失、账本已推进到 9）。长输出保证首字节之后
-        //     仍有大量 token 未生成，取消必落在在途窗口内。
-        //     两个时点分开断言：采纳时键就已转移；取消只清除属主对象。 ---
+        // --- D: cancel mid-run. Transcript = C branch + a new user msg demanding **long
+        //     output** ⇒ adopt C's shard first, then disconnect while generation is in
+        //     flight. The disconnect runs HTTPServer peerClosed → terminate →
+        //     cancelGeneration(requestId) into the engine, the Task.isCancelled branch.
+        //     Cancel fires on "first byte", not a fixed sleep: extend finishes naturally in
+        //     ~0.9s, so 1s sleep means it committed and the cancel misses (measured
+        //     2026-10-28 04:11: no cancelCommitSkip, ledger at 9). Long output keeps plenty
+        //     of tokens after the first byte. Assert both points: key moves on adopt,
+        //     cancel clears only the owner object. ---
         let preDCards = ownershipSnapshot(runtime, "pre-D")
         XCTAssertEqual(preDCards.count, 4, "C 与陈旧 A/两负例各一张")
         let survivorKeys = Set(preDCards.filter { $0.mapKey != cMapKey }.map(\.mapKey))
@@ -660,16 +660,16 @@ final class SessionAdoptionE2ETests: XCTestCase {
                 sinceByteOffset: t7Start,
                 containing: ["sessionAdopt key=", "own=transfer"], timeout: 120),
             "取消轮必须先命中采纳")
-        // 首字节 = 服务器已在应答（peer-close 监听已挂起）且引擎在生成；
-        // 此刻取消才是「生成在途时断连」，而不是与自然完成赛跑。
+        // First byte = the server is answering (peer-close watcher armed) and the engine is
+        // generating; only now is cancel a true mid-generation disconnect, not a race.
         let firstByteDeadline = Date().addingTimeInterval(30)
         while streamed.count == 0, Date() < firstByteDeadline {
             Thread.sleep(forTimeInterval: 0.02)
         }
         XCTAssertGreaterThan(streamed.count, 0, "流式响应 30s 内没有任何字节，取消窗口不成立")
 
-        // 所有权断言（时点 1：取消之前）。C 的键必须在**采纳时**就消失——
-        // 这是所有权转移而不是共享别名；D 是这份可变会话此刻唯一的属主。
+        // Ownership assert (point 1, before cancel). C's key must be gone **on adopt** —
+        // this is transfer, not a shared alias; D is now the sole owner of this session.
         let atDAdoption = ownershipSnapshot(runtime, "at-D-adoption(before-cancel)")
         XCTAssertEqual(atDAdoption.count, 4, "转移不新增分片：C 的键换成 D 的键")
         let labelD = try XCTUnwrap(adoptKey(of: adoptLineD), adoptLineD)
@@ -711,8 +711,8 @@ final class SessionAdoptionE2ETests: XCTestCase {
             evictLine.contains("keys=\(String(dMapKey.suffix(6)))"),
             "被逐出的必须是 D 的键：\(evictLine)")
 
-        // 所有权断言（时点 2：取消之后）。D 的对象不得留下任何可采纳映射；
-        // 其余分片的键与转移前逐字节一致 ⇒ 取消只打掉属主对象本身。
+        // Ownership assert (point 2, after cancel). D's object must leave no adoptable
+        // mapping; other shards' keys are byte-identical ⇒ cancel only killed the owner.
         let cardsAfterCancel = ownershipSnapshot(runtime, "after-cancel")
         XCTAssertEqual(
             cardsAfterCancel.count, 3, "取消后只剩陈旧 A 与两个负例分片")
@@ -726,9 +726,9 @@ final class SessionAdoptionE2ETests: XCTestCase {
             Set(cardsAfterCancel.map(\.mapKey)), survivorKeys,
             "取消不得扰动其余分片（键逐字节对照）")
 
-        // --- E：重放同一前缀（新请求级身份）。逐出前它应由 C/D 的分片直接
-        //     extend；逐出后必须整份冷 prefill。「必须冷」由候选检索本身证明，
-        //     不靠 D 已取消反推。 ---
+        // --- E: replay the same prefix (new request-level identity). Before eviction it
+        //     should extend C/D's shard directly; after eviction it must cold-prefill in
+        //     full. "Must be cold" is proven by candidate retrieval, not by D's cancel. ---
         let t8Start = traceLogSize()
         let (replyE, _) = try await chatCompletion(sessionId: nil, messages: turn4)
         let lineE = try completionLine(sinceByteOffset: t8Start)
@@ -739,20 +739,20 @@ final class SessionAdoptionE2ETests: XCTestCase {
         XCTAssertFalse(lineE.contains("adopt=1"))
         residencySample("E(cold-after-evict)", sinceByteOffset: t8Start)
 
-        // 行为断言：候选集真的被检过，且逐条给出了拒绝理由。没检（候选集
-        // 为空）时不会有这行；因此这行存在本身就区分「没看」与「看了但没有
-        // 合格候选」，不需要为了通过而禁用正常的前缀复用。
+        // Behaviour assert: the candidate set was really inspected and each entry got a
+        // rejection reason. With nothing inspected (empty set) there is no such line, so its
+        // presence separates "did not look" from "looked, none qualified", no disabling reuse.
         let missLineE = try XCTUnwrap(
             traceWindow(sinceByteOffset: t8Start, containing: ["sessionAdoptMiss"], timeout: 60),
             "E 必须留下候选检索记录：sessionAdoptMiss 缺失 ⇒ 无法断言『检过且无合格候选』")
         XCTAssertTrue(missLineE.contains("candidates=3"), missLineE)
         XCTAssertTrue(missLineE.contains("eligible=0"), missLineE)
         let expectedReasons: [(String, String)] = [
-            // 陈旧 A：账本 5 条短于入站 8 条，但第 4 条起与 E 的转录分叉。
+            // Stale A: ledger has 5 < inbound 8, but diverges from E's transcript at entry 4.
             (labelStale, "notPrefix"),
-            // 负例 1：账本 9 条不短于入站 8 条。
+            // Negative 1: 9 ledger entries are not shorter than the 8 inbound ones.
             (labelNeg1, "notShorter"),
-            // 负例 2：kv 配置指纹不同（理由先于长度判）。
+            // Negative 2: kv config fingerprint differs (checked before length).
             (labelNeg2, "fpMismatch"),
         ]
         for (label, reason) in expectedReasons {
@@ -777,10 +777,10 @@ final class SessionAdoptionE2ETests: XCTestCase {
                 "已转移或已逐出的身份 \(retired) 不得仍指向活分支")
         }
 
-        // #90 B：本轮真实模型上的账本读数必须成立——几何可解析（>0）、
-        // 上限有限，且驻留账本没有越界。取**最后一行**（E 之后的驻留状态），
-        // 不是窗口里的第一行（那是 A 之前、尚未建立分片的空账本）。物理足迹
-        // 只打印（见 residencySample），不拿来证明「RSS 被同等字节数限制」。
+        // #90 B: ledger readings on the real model must hold — geometry parses (>0), cap
+        // finite, residency never overflows. Take the **last line** (state after E), not
+        // the window's first (pre-A, empty ledger with no shards). Physical footprint is
+        // only printed (see residencySample), never used to prove RSS is byte-capped.
         let ledgerLine = try XCTUnwrap(
             traceWindow(sinceByteOffset: t1Start)
                 .split(separator: "\n")
@@ -793,7 +793,7 @@ final class SessionAdoptionE2ETests: XCTestCase {
         XCTAssertGreaterThan(ceilingBytes, ledgerBytes, ledgerLine)
         print("[#90 B final] \(ledgerLine)")
 
-        // 身份链接表的结构判据：只按稳定身份登记，任何请求级身份都不得出现。
+        // Structural criterion for the link table: stable identity only, no request-level ids.
         let linkIds = try XCTUnwrap(
             chatExecutionLinkIds(),
             "链接表探测失败（打开/准备/读取）：读不到就不能据此下否定判据")
@@ -803,12 +803,12 @@ final class SessionAdoptionE2ETests: XCTestCase {
             "链接表不得出现请求级身份：\(linkIds)")
     }
 
-    // MARK: - 字节上限（运行时侧）
+    // MARK: - Byte cap (runtime side)
 
-    /// 上限触发的主证已在 `SessionAdoptionTests` 的 `ResidencyGovernor`
-    /// 纯函数层跑过。这里只钉运行时事实：日常模型（4bit、无状态层）的每
-    /// token 宽度与固定态必须解析出来，且字节上限是有限值——跨请求复用
-    /// 不许变成无限累积。
+    /// The main proof of cap triggering already ran in `SessionAdoptionTests` at the
+    /// `ResidencyGovernor` pure-function layer. Here we only pin runtime facts: the daily
+    /// model's (4bit, stateless layers) per-token width and fixed state must parse, and
+    /// the byte cap is finite — cross-request reuse must not accumulate without bound.
     func testByteCeilingIsResolvedAndBoundedOnDailyModel() throws {
         try XCTSkipIf(
             !FileManager.default.fileExists(atPath: modelPath),

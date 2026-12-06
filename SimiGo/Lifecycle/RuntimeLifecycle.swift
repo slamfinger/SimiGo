@@ -152,9 +152,7 @@ public final class RejectBurstTracker: @unchecked Sendable {
         lock.lock()
         flushTasks[key]?.cancel()
         let task = Task { [weak self] in
-            try? await Task.sleep(
-                nanoseconds: UInt64(Self.burstWindow * 1_000_000_000)
-            )
+            try? await Task.sleep(nanoseconds: UInt64(Self.burstWindow * 1_000_000_000))
             self?.flush(key: key)
         }
         flushTasks[key] = task

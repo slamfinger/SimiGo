@@ -2,11 +2,11 @@ import XCTest
 
 @testable import SimiGo
 
-/// 生产日志口径：只留 prefill 与性能读数（owner 2026-12-03 21:2x）。
+/// Production log policy: keep only prefill and performance readings (owner 2026-12-03 21:2x).
 ///
-/// 这组断言锁的是**分类**而不是格式：谁往 `[MLX]` 底下再加一条机制日志，
-/// 只要它不以 `prefill`/`session=` 开头，就进不了生产档——这条规则靠一个
-/// 前缀表维持，所以要有东西在它旁边盯着。
+/// These assertions lock **classification**, not format: any new mechanism log under `[MLX]` that
+/// does not start with `prefill`/`session=` cannot reach production — a prefix table
+/// maintains this rule, so something must watch beside it.
 final class TraceProductionFilterTests: XCTestCase {
     func testKeepsPrefillAndPerfReadings() {
         let kept = [

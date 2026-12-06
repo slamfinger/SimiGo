@@ -3,13 +3,13 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// #187 的 App 层回归：走的是 `write()` 用的同一段代码（`recordDigestAndAssign`），
-/// 不是测试自己拼一遍。
+/// #187's App-layer regression: runs the same code `write()` uses (`recordDigestAndAssign`),
+/// not a hand-assembled replay by the test.
 ///
-/// 契约层已经用真锁证明「撞 BUSY 时摘要与待办同生共死」；这里证的是另一头：
-/// 归属判定失败之后，那一轮**已经在队列里**、重启后仍在，重放一次就补上。
-/// 归属失败用注入口制造——`assignRoom` 与 `completeSession` 同一条规矩，
-/// 只有测试会写它。
+/// The contract layer already proved with a real lock that "digest and todo die together on
+/// BUSY"; this proves the other end: after ownership assignment fails, that turn is **already in
+/// the queue**, still there after a restart, and one replay fills it in. Ownership failure is
+/// injected — `assignRoom` and `completeSession` share the rule; only the test writes it.
 final class TurnDigestAssignmentTests: XCTestCase {
     private final class OneShotGate: @unchecked Sendable {
         private let lock = NSLock()
@@ -80,9 +80,9 @@ final class TurnDigestAssignmentTests: XCTestCase {
         }
     }
 
-    /// 监视器的 tick 是异步的：`space_turns` 写进去和欠账销掉之间隔着一个
-    /// 间隔（测试里压到 0.2 s）。紧接着断言会把「正在处理」读成「丢了」。
-    /// 等它排空，但给上限——唤醒真丢了，它就一直是 1，断言照样红。
+    /// The monitor's tick is async: between `space_turns` being written and the debt being cleared
+    /// there is one interval (0.2s in tests). Asserting right away reads "in progress" as "lost".
+    /// Wait to drain with a cap — if the wake-up was lost it stays 1 and the assert goes red.
     private func waitForPendingDrain(
         _ db: ESISDatabase, timeout: TimeInterval = 5
     ) throws -> Int {
@@ -108,7 +108,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
                                requestID: "r1", at: Date())
     }
 
-    /// 归属失败 → 那一条待办已经在库里（不是日志里的安慰）→ 换个连接重放 → 补上。
+    /// Ownership fails → the todo is already in the DB (not log comfort) → replay → filled.
     func testAssignmentFailureLeavesDurablePendingRowThenReplayFixesIt() throws {
         try seedUndigestedTurn(session: "s-assign")
 
@@ -137,7 +137,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
             XCTAssertNotNil(status.lastError, "失败原因也留了")
         }
 
-        // 「重启」：换一个连接、走真实实现，重放一次。
+        // "Restart": a different connection, the real implementation, one replay.
         TurnDigestScheduler.assignRoom = previousAssignRoom
         let db = try openDatabase()
         defer { db.close() }
@@ -148,15 +148,15 @@ final class TurnDigestAssignmentTests: XCTestCase {
         XCTAssertEqual(try db.turnGapCounts().rooms, 0)
     }
 
-    /// 监视器不是「定义了但没入口」：一条已到期的欠账，在**不调用**任何重放
-    /// 的情况下，由监视器自己判上。间隔压到 0.2 秒测，跑完立刻停——它是进程级的，
-    /// 留着会带着出厂节奏接着打真实库。
+    /// The monitor is not "defined but unwired": a due debt gets claimed by the monitor itself with
+    /// **no** replay call. Interval squeezed to 0.2s, stopped right after — it is process-wide and
+    /// would keep hitting the real DB at the factory rhythm.
     func testDuePendingRowIsAssignedByMonitorAlone() throws {
         let db = try openDatabase()
         defer { db.close() }
         try seedUndigestedTurn(session: "s-monitor")
-        // 直接写摘要并记待办，不经过 write()：这条用例要证的是监视器，
-        // 不是「摘要写完顺手重放一次」那条路。
+        // Write the digest and record the todo directly, not via write(): this case proves the
+        // monitor, not the "digest write also replays once" path.
         _ = try db.recordTurnDigest(
             sessionID: "s-monitor", turnIndex: 1,
             digest: "这一轮只欠一次归属判断",
@@ -186,7 +186,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
         defer { after.close() }
         XCTAssertEqual(try waitForPendingDrain(after), 0, "判上之后欠账销掉")
 
-        // 队列清空就停表：不再留一个每 30 秒空转的定时器，等下一次启动/写入再起。
+        // Stop once empty: no 30s idle timer left; the next start or write restarts it.
         let stopDeadline = Date().addingTimeInterval(5)
         while Date() < stopDeadline,
               TurnDigestScheduler.isRoomAssignmentRetryMonitorRunning {
@@ -195,8 +195,8 @@ final class TurnDigestAssignmentTests: XCTestCase {
         XCTAssertFalse(TurnDigestScheduler.isRoomAssignmentRetryMonitorRunning,
                        "欠账清空之后监视器应当自己停，不无限期轮询")
     }
-    /// 写的一方可能在心跳拿到空队列之后、真正停表之前入队并叫醒。那次叫醒
-    /// 必须让「停表」这个决定作废，否则新落的那一行会一直躺着，等不到下一次写入。
+    /// The writer may enqueue and wake after the heartbeat saw an empty queue but before it really
+    /// stops. That wake must void the "stop" decision, or the new row waits for the next write.
     func testMonitorDoesNotStopWhenNewRetryArrivesAtIdleBoundary() throws {
         try seedUndigestedTurn(session: "s-idle-race")
 
@@ -242,7 +242,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
 
         let after = try openDatabase()
         defer { after.close() }
-        // 注入的那一行由下一跳接走：`assigned > 0` 只证明第一行已经判上。
+        // The injected row is taken by the next hop: `assigned > 0` proves only the first row.
         XCTAssertEqual(
             try waitForPendingDrain(after), 0, "注入的新待办必须被下一跳接走，不能躺在队列里")
 

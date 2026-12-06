@@ -68,7 +68,7 @@ extension HTTPServer {
 /// 4. Physical KV reuse is decided by NativeMLX / KV Runtime from the actual token
 ///    prefix, tool fingerprint, runtime lineage, and similar conditions.
 ///
-/// OpenAI Chat / Completions：
+/// OpenAI Chat / Completions:
 ///
 ///     explicit session
 ///             ↓
@@ -86,7 +86,7 @@ extension HTTPServer {
 ///        ↓
 ///     forced Session merging
 ///
-/// Responses：
+/// Responses:
 ///
 /// previous_response_id
 ///         ↓

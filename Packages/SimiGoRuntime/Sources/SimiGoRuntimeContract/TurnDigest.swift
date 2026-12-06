@@ -850,7 +850,7 @@ public enum TurnDigestText {
 /// records how often the run yielded and which turn it stopped at.
 public struct DigestRepairReceipt: Equatable, Sendable {
     public struct Failure: Equatable, Sendable {
-        /// `sessionID#turnIndex`。
+        /// `sessionID#turnIndex`.
         public let key: String
         /// One human-readable line: bad format / HTTP: … / database: …
         public let reason: String

@@ -3,8 +3,8 @@ import XCTest
 @testable import SimiGo
 @testable import SimiGoRuntimeContract
 
-/// L44 机械摘要档·调度器层：旗标开 ⇒ 摘要零模型调用落库（HTTP 面零命中），
-/// digest 不再占主 backend。旗标关的路径由既有 TurnDigestRetryTests 覆盖。
+/// L44 mechanical digest tier: flag on ⇒ digest lands with zero model calls (zero HTTP hits),
+/// digest no longer occupies the main backend. Flag-off is covered by TurnDigestRetryTests.
 final class TurnDigestMechanicalSchedulerTests: XCTestCase {
     private var previousHome: String?
     private var homeURL: URL!
@@ -21,7 +21,7 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
 
         override func startLoading() {
             Self.hits += 1
-            // 机械档下任何模型调用都是缺陷：命中即回 599 让测试可诊断。
+            // Any model call in the mechanical tier is a defect: a hit returns 599 for diagnosis.
             let http = HTTPURLResponse(
                 url: request.url!, statusCode: 599, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"])!
@@ -101,7 +101,7 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
         return db
     }
 
-    /// 造一条真缺口：轮账上有、摘要没有。
+    /// Make a real gap: on the turn ledger, absent from the digest.
     private func seedUndigestedTurn(
         session: String, question: String, answer: String
     ) throws {
@@ -117,8 +117,8 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
                                requestID: "r1", at: Date())
     }
 
-    /// owner 2026-12-01：摘要就是机械摘要，没有「按条件退回机械档」这回事，
-    /// 也没有模型档可退——所以这里断言的不是一条分支，而是唯一路径。
+    /// owner 2026-12-01: the digest is the mechanical digest; there is no "fall back by condition"
+    /// and no model tier to fall back to — so this asserts one path, not a branch.
     func testDigestIsAlwaysMechanicalWithZeroModelCalls() async throws {
         let session = "mech-sched-1"
         try seedUndigestedTurn(

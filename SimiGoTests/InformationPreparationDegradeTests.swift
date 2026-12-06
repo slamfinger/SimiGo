@@ -3,12 +3,12 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 生成前读 IS 失败不再拒绝整轮（owner 2026-12-03）。
+/// A failed IS read before generation no longer rejects the whole turn (owner 2026-12-03).
 ///
-/// 2026-12-03 12:30 实测：一次 `ESISDatabase.DatabaseError` 在 prepare 里
-/// 直接变成 503，客户端重连 5 次后整窗终止。读不出来只该意味着「这一轮没有
-/// 可注入的块」，不该意味着「这一轮不许生成」——所以这里钉住三条：
-/// 载体错误降级成原样转发、需求错误同样降级、客户端参数错误仍然照抛。
+/// 2026-12-03 12:30 measured: one `ESISDatabase.DatabaseError` in prepare
+/// turned straight into 503; after 5 reconnects the window died. An unreadable IS should only mean
+/// "this turn has no injectable blocks", not "this turn may not generate" — three things pinned:
+/// carrier errors degrade to plain forward, demand errors likewise, param errors still throw.
 final class InformationPreparationDegradeTests: XCTestCase {
 
     private var original: [JSONValue] {
@@ -47,10 +47,10 @@ final class InformationPreparationDegradeTests: XCTestCase {
         }
     }
 
-    /// `information_space_unavailable` 作为客户端可见错误已删除（owner
-    /// 2026-12-03：「又是这个门？彻底删除，不再需要！」）。钉住两件事：
-    /// 载体/需求错误不再回 503 让 agent 重连；只有真冲突（同一轮被并发改）
-    /// 还是 409。这条是防回潮的护栏，不是运行时的门。
+    /// `information_space_unavailable` as a client-visible error is gone (owner
+    /// 2026-12-03: "Another gate? Delete it, it is not needed any more!"). Two things pinned:
+    /// carrier/demand errors no longer return 503 to make the agent reconnect; only a real conflict
+    /// (same turn edited concurrently) is still 409. An anti-regression guard, not a runtime gate.
     func testInformationErrorsNoLongerMapTo503() {
         let cases: [Error] = [
             ESISDatabase.DatabaseError.sql("FOREIGN KEY constraint failed"),

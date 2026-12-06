@@ -1,7 +1,7 @@
 import XCTest
 @testable import SimiGo
 
-/// S5 验收：血统日志——失败捕获、容量淘汰、checkpoint 关联、fork 真值。
+/// S5 acceptance: lineage log — failure capture, capacity eviction, checkpoint linkage, fork truth.
 final class ExecutionLineageTests: XCTestCase {
     private func record(_ id: String) -> ExecutionRecord {
         ExecutionRecord(
@@ -10,8 +10,8 @@ final class ExecutionLineageTests: XCTestCase {
             startedAt: Date())
     }
 
-    /// 未加载模型时 generate 抛 notLoaded——血统必须捕获 failed 终态
-    /// 而非留下 .running 孤儿记录（headless，无需权重）。
+    /// With no model loaded generate throws notLoaded; lineage must capture the failed
+    /// terminal state rather than leave an orphan .running record (headless, no weights).
     func testGenerateFailureProducesFailedRecord() async {
         let runtime = NativeMLX(
             info: ModelInfo(path: "/nonexistent-model", kind: .mlx),
@@ -25,21 +25,21 @@ final class ExecutionLineageTests: XCTestCase {
                 config: ModelConfig()) { _ in }
             XCTFail("未加载模型时 generate 应抛错")
         } catch {
-            // 预期
+            // Expected
         }
         let snapshot = runtime.lineage.snapshot
         XCTAssertEqual(snapshot.records.count, 1)
         XCTAssertEqual(snapshot.records.first?.status, .failed)
         XCTAssertNotNil(snapshot.records.first?.completedAt)
-        // 失败链证明（外审十一轮）：begin→running→failed→completedAt
-        // 全链可观测——时间序一致且身份字段透传一致
+        // Failure-chain proof (external review round 11): begin→running→failed→completedAt
+        // whole chain observable: time order consistent and identity fields passed through intact
         let rec = snapshot.records.first!
         XCTAssertLessThanOrEqual(rec.startedAt, rec.completedAt!)
         XCTAssertFalse(rec.executionId.isEmpty)
         XCTAssertEqual(rec.logicalBranchId, "main")
     }
 
-    /// 容量淘汰：超过上限后 FIFO 丢弃最旧记录。
+    /// Capacity eviction: past the limit, FIFO drops the oldest record.
     func testBoundedCapacity() {
         let lineage = ExecutionLineage(capacity: 128)
         for i in 0..<200 {
@@ -51,7 +51,7 @@ final class ExecutionLineageTests: XCTestCase {
         XCTAssertEqual(snapshot.records.last?.executionId, "exec-199")
     }
 
-    /// checkpoint 关联 + 终态语义。
+    /// checkpoint linkage + terminal-state semantics.
     func testCheckpointAssociationAndTerminalStatus() {
         let lineage = ExecutionLineage()
         lineage.begin(record("exec-a"))
@@ -63,8 +63,8 @@ final class ExecutionLineageTests: XCTestCase {
         XCTAssertNotNil(rec?.completedAt)
     }
 
-    /// fork 派生真值：parent/child 均为 storageKey，事件有界。
-    /// 失败链直接证明：begin(running) → end(.failed) → 终态与时间戳。
+    /// fork derivation truth: parent/child are both storageKey, events are bounded.
+    /// Direct failure-chain proof: begin(running) → end(.failed) → terminal state and timestamps.
     func testBeginRunningToEndFailedChain() {
         let lineage = ExecutionLineage()
         lineage.begin(record("exec-f"))

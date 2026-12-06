@@ -97,9 +97,7 @@ final class TracedQuantizedLinear: Linear {
         self.box = box
         self.path = path
         self.layer = layer
-        let values = Dictionary(
-            uniqueKeysWithValues: source.parameters().flattened()
-        )
+        let values = Dictionary(uniqueKeysWithValues: source.parameters().flattened())
         guard let weight = values["weight"] else {
             fatalError("QuantizedLinear without weight parameter")
         }
@@ -289,31 +287,6 @@ public enum GroupExecutionTraceProbe {
         return true
     }
 
-    /// Discovery helper: lists leaf module paths of the loaded model that
-    /// contain the filter substring. Used to register the actual module
-    /// naming per model class before installing observation points.
-    public static func leafModulePathAudit(
-        modelDirectory: URL,
-        filterSubstring: String
-    ) async throws -> LeafModulePathAuditReport {
-        let container = try await LLMModelFactory.shared.loadContainer(
-            from: modelDirectory,
-            using: #huggingFaceTokenizerLoader()
-        )
-        return await container.perform { (context: ModelContext) -> LeafModulePathAuditReport in
-            let paths = context.model.leafModules().flattened().map(\.0).sorted()
-            let matching = paths.filter { $0.contains(filterSubstring) }
-            return LeafModulePathAuditReport(
-                modelType: String(describing: type(of: context.model)),
-                leafModuleCount: paths.count,
-                matchingCount: matching.count,
-                sampleMatchingPaths: Array(matching.prefix(80)),
-                matchingLayers: Set(matching.compactMap { decoderLayer(fromPath: $0) })
-                    .sorted()
-            )
-        }
-    }
-
     public static func run(
         modelDirectory: URL,
         prompt: String = "Return exactly one word: ping",
@@ -406,8 +379,7 @@ public enum GroupExecutionTraceProbe {
         // Generation may stop at EOS before maxTokens, so the pass count is a
         // measured quantity, not an assumption; stability requires the two
         // instrumented streams to agree exactly.
-        let stabilityPass =
-            tracesStable(instrumentedWarmTrace, trace)
+        let stabilityPass = tracesStable(instrumentedWarmTrace, trace)
             && instrumentedWarmText == instrumentedText
             && eventsPerPass == installed.count
             && observedPassCount >= 1
@@ -465,9 +437,7 @@ public enum GroupExecutionTraceProbe {
             let layer = decoderLayer(fromPath: path)
 
             if let source = module as? QuantizedSwitchLinear {
-                let values = Dictionary(
-                    uniqueKeysWithValues: source.parameters().flattened()
-                )
+                let values = Dictionary(uniqueKeysWithValues: source.parameters().flattened())
                 guard let weight = values["weight"], let scales = values["scales"] else {
                     throw InstrumentationIdentityProbeError
                         .observationPathIsNotInstrumentable(path)
@@ -495,9 +465,7 @@ public enum GroupExecutionTraceProbe {
                 )
             } else if let source = module as? SwitchLinear {
                 let parameters = source.parameters()
-                let values = Dictionary(
-                    uniqueKeysWithValues: parameters.flattened()
-                )
+                let values = Dictionary(uniqueKeysWithValues: parameters.flattened())
                 guard let weight = values["weight"] else {
                     throw InstrumentationIdentityProbeError
                         .observationPathIsNotInstrumentable(path)
@@ -559,14 +527,6 @@ public enum GroupExecutionTraceProbe {
         Double(start.duration(to: .now).components.attoseconds) / 1e18 * 1000
     }
 }
-public struct LeafModulePathAuditReport: Codable, Sendable {
-    public let modelType: String
-    public let leafModuleCount: Int
-    public let matchingCount: Int
-    public let sampleMatchingPaths: [String]
-    public let matchingLayers: [Int]
-}
-
 public struct GroupExecutionTraceReport: Codable, Sendable {
     public let status: String
     public let modelType: String

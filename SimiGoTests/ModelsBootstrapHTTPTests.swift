@@ -74,8 +74,8 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
         return ((response as? HTTPURLResponse)?.statusCode ?? -1, json)
     }
 
-    /// 原样发一条 GET：`getModel(id:)` 会做百分号编码，测「客户端自己怎么编」
-    /// 的两种写法时必须绕过它。
+    /// Send a GET verbatim: `getModel(id:)` percent-encodes, so testing "how the client encodes"
+    /// both forms must bypass it.
     private func getRaw(
         path: String, port: UInt16
     ) async throws -> (status: Int, body: [String: Any]) {
@@ -133,9 +133,9 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
         }
     }
 
-    /// 本地模型 id 是 HF 的 `org/name`，中间带 `/`（owner 2026-12-02：去前缀后
-    /// 这个 `/` 就是路由判据）。`/v1/models/<id>` 两种写法都得答得出来：客户端
-    /// 可能把 `/` 原样放进路径，也可能编成 `%2F`。
+    /// Local model ids are HF `org/name` with a `/` (owner 2026-12-02: after prefix removal
+    /// this `/` is the routing criterion). `/v1/models/<id>` must answer both forms: the client
+    /// may put `/` raw in the path, or encode it as `%2F`.
     @MainActor
     func testModelDetailResolvesLocalIDWithASlashBothRawAndPercentEncoded() async throws {
         let health = HealthFlag()

@@ -3,9 +3,9 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// G3：摘要归属。双档混跑后，库里必须能回答「这条摘要哪档生成、来自哪条
-/// 路由的轮次」。同一会话走一遍机械档与模型档，断言两行 lane / source_route
-/// 不同且可查。
+/// G3: digest attribution. With both tiers mixed, the DB must answer "which tier made this
+/// digest, from which route's turn". Run a session through both tiers, assert the two rows
+/// differ in lane / source_route and are both queryable.
 final class TurnDigestAttributionTests: XCTestCase {
     private var previousHome: String?
     private var homeURL: URL!
@@ -110,7 +110,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         return db
     }
 
-    /// 造一条真缺口，并把这一轮回答的模型写成会话行会记的那个值。
+    /// Forge a real gap and set this turn's answer model to the value the session row records.
     @discardableResult
     private func seedTurn(
         session: String, turn: Int, requestID: String, model: String?
@@ -130,16 +130,16 @@ final class TurnDigestAttributionTests: XCTestCase {
         return (question, answer)
     }
 
-    /// owner 2026-12-01：摘要只有机械档。这里守的是归属仍照抄那一轮回答的模型
-    /// id，而 lane 恒为 mechanical——不再有「模型档 / 机械档」两条路可比。
+    /// owner 2026-12-01: digests are mechanical-only. What is guarded is that attribution still
+    /// copies the answer model id, lane always mechanical — no two-tier paths left to compare.
     ///
-    /// owner 2026-12-02：归属不再合成 `local:` / `cloud:` 前缀。云端就是模型名，
-    /// 本地是 HF 的 `org/name`，形状本身即路由判据；旧行的 `cloud:` 前缀在读出
-    /// 时剥掉，新旧行落在同一种写法上。
+    /// owner 2026-12-02: attribution no longer synthesises `local:` / `cloud:` prefixes. Cloud is a
+    /// model name, local is HF's `org/name`; the shape is the routing rule. Old `cloud:` prefixes
+    /// on old rows are stripped on read, so old and new rows share one spelling.
     func testDigestLaneIsMechanicalAndSourceRouteStillFollowsTheTurn() async throws {
         let session = "digest-attribution"
 
-        // 第一轮：本地模型跑出来的轮。
+        // First turn: a turn produced by the local model.
         let first = try seedTurn(
             session: session, turn: 1, requestID: "r1",
             model: "mlx-community/Ornith-1.5-35B-A3B-MLX-4bit")
@@ -150,7 +150,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         XCTAssertTrue(drained, "drain 必须自行排空")
         XCTAssertEqual(Stub.hits, 0, "摘要不得发起模型调用")
 
-        // 第二轮：云端路由的轮。
+        // Second turn: a cloud-routed turn.
         let second = try seedTurn(
             session: session, turn: 2, requestID: "r2", model: "gpt-5")
         TurnDigestScheduler.schedule(
@@ -160,7 +160,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         XCTAssertTrue(drained, "drain 必须自行排空")
         XCTAssertEqual(Stub.hits, 0, "云路由的轮也不调模型：摘要是机械的")
 
-        // 第三轮：改名之前落库的旧行，model 里还带着废弃的 `cloud:` 前缀。
+        // Third turn: an old row predating the rename, model still carrying a retired `cloud:`.
         let third = try seedTurn(
             session: session, turn: 3, requestID: "r3", model: "cloud:gpt-6-luna")
         TurnDigestScheduler.schedule(
@@ -184,7 +184,7 @@ final class TurnDigestAttributionTests: XCTestCase {
             legacy.sourceRoute, "gpt-6-luna",
             "旧行的 cloud: 前缀在读出时剥掉，不与新行分家")
         XCTAssertNotEqual(mechanical.sourceRoute, model.sourceRoute)
-        // 生成者那一列不是路由：它是「本机机械档生成的」，不得冒充成模型 id。
+        // The generator column is not the route: it means "local mechanical tier", not a model id.
         XCTAssertEqual(mechanical.model, TurnDigestScheduler.model)
         XCTAssertFalse(
             (mechanical.model ?? "").contains(":"),

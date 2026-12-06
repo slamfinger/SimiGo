@@ -81,8 +81,8 @@ final class InformationReuseTests: XCTestCase {
             throw NSError(domain: "InformationReuseTests", code: Int(openRC))
         }
         defer { sqlite3_close_v2(handle) }
-        // 源对象表是 write-once（触发器 ABORT），先摘触发器再改字节，
-        // 与真实磁盘损坏绕开 SQL 层一致；字节数不变，CHECK 约束仍通过。
+        // The source object table is write-once (ABORT trigger): drop the trigger, change bytes,
+        // matching real disk corruption that bypasses SQL; byte count unchanged, CHECK still holds.
         let sql = """
         DROP TRIGGER IF EXISTS is_objects_append_only_update;
         UPDATE is_objects SET content=x'00', byte_size=1 WHERE object_id='\(objectID)';

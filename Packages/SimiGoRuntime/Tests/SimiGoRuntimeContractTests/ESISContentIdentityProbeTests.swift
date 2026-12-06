@@ -2,14 +2,14 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 换尺子：同一组动作，改按「信息」量，不再按「状态」量。
+/// Changing the yardstick: the same actions, measured by "information" instead of "state".
 ///
-/// 失效判据现在落在位置上（文件行在不在、路径对不对）。这里只量三件与位置
-/// 无关的事：
-///   1. 结算当初绑定的那个内容地址，字节还在不在库里（readObject 自带 digest 校验）；
-///   2. 那个地址里的字节，和现在该路径上的字节，是不是同一份；
-///   3. 同一份内容出现在两个文件里时，库里是一个对象还是两个。
-/// 打印 `PROBE_*`，不断言语义，只交读数。
+/// Invalidation now rests on position (file line present, path correct). Here we measure three
+/// things independent of position:
+///   1. is the bound content address still in the store byte for byte (readObject checks digest);
+///   2. are the bytes at that address the same as the bytes now at that path;
+///   3. when the same content sits in two files, is it one object or two in the store.
+/// Prints `PROBE_*`, asserts nothing about semantics, only hands over readings.
 ///
 ///   swift test --filter ESISContentIdentityProbeTests 2>&1 | grep '^PROBE_'
 final class ESISContentIdentityProbeTests: XCTestCase {
@@ -58,7 +58,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
         return try db.recordNativeSettlement(settled, stateID: stateID)
     }
 
-    /// 结算当初绑定的内容地址（依赖边的 content_address）。
+    /// The content address the settlement bound to (the dependency edge's content_address).
     private func boundAddress(_ db: ESISDatabase, _ settlement: String, _ path: String) throws -> String {
         try db.dependencyHistory("settlement:\(settlement) -> file:work/\(path)")
             .last?.contentAddress ?? "-"
@@ -84,7 +84,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
         print("PROBE_\(name) " + parts.joined(separator: " "))
     }
 
-    // C1：同字节改名 —— 位置变了，绑定的地址该不该跟着变。
+    // C1: same bytes, renamed — position changed; should the bound address follow?
     func testC1RenameSameBytes() throws {
         let (url, db) = try open("c1")
         defer { db.close(); cleanup(url) }
@@ -111,7 +111,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
         ])
     }
 
-    // C2：同路径换内容 —— 绑定的旧地址里的字节，还在不在。
+    // C2: same path, new content — are the bytes at the bound old address still there.
     func testC2SamePathDifferentContent() throws {
         let (url, db) = try open("c2")
         defer { db.close(); cleanup(url) }
@@ -138,7 +138,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
         ])
     }
 
-    // C3：两个文件同内容 —— 去重：一个对象还是两个。
+    // C3: two files, same content — dedup: one object or two.
     func testC3TwoFilesSameBytes() throws {
         let (url, db) = try open("c3")
         defer { db.close(); cleanup(url) }
@@ -164,7 +164,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
         ])
     }
 
-    // C4：删掉源文件 —— 地址里的字节还在不在，检索还找不找得到。
+    // C4: delete the source — are the address's bytes still there, does retrieval still find it.
     func testC4SourceDeleted() throws {
         let (url, db) = try open("c4")
         defer { db.close(); cleanup(url) }
@@ -190,7 +190,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
             "search_exact": "\(try db.searchSettledContent(query: "settled text", rootID: "work").count)",
         ])
     }
-    // C5：两个文件同内容 —— 检索层去不去重。
+    // C5: two files, same content — does the retrieval layer dedup.
     func testC5SearchDuplicates() throws {
         let (url, db) = try open("c5")
         defer { db.close(); cleanup(url) }
@@ -207,7 +207,7 @@ final class ESISContentIdentityProbeTests: XCTestCase {
         ])
     }
 
-    // C6：改名后把结算重挂到新路径 —— 拓扑里是一条边的两个版本，还是两条边。
+    // C6: after a rename, re-hang the settlement on the new path — one edge or two.
     func testC6RelinkAfterRename() throws {
         let (url, db) = try open("c6")
         defer { db.close(); cleanup(url) }

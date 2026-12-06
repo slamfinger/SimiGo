@@ -18,7 +18,7 @@ import Network
 /// 4. NativeMLX / KV Runtime decides whether Physical KV is reused based on the actual
 ///    token prefix, tool fingerprint, runtime lineage, and related conditions.
 ///
-/// OpenAI Chat / Completions：
+/// OpenAI Chat / Completions:
 ///
 ///     explicit session
 ///             ↓
@@ -36,7 +36,7 @@ import Network
 ///        ↓
 ///      Forced Session merging.
 ///
-/// Responses：
+/// Responses:
 ///
 /// previous_response_id
 ///         ↓

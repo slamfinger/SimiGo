@@ -198,7 +198,7 @@ extension NativeMLX {
     /// Checkpoint restore core without gate; loadSessionCache wraps it with the gate.
     /// roll-forward calls it directly under generate's gate; it does not write sessions
     /// pool; caller picks replacement; roll-forward does identity-guarded atomic swap.
-    /// generateUsingChatSession）。
+    /// generateUsingChatSession).
     func performLoad(
         key: String, traceKey: String, container: ModelContainer,
         config: ModelConfig?, baseConfig: ModelConfig, directory: URL,
@@ -823,7 +823,7 @@ extension NativeMLX {
 
     static nonisolated func makeChatMessages(_ messages: [JSONValue]) -> [Chat.Message] {
         // Ornith template: only messages[0] may be system (chat_template.jinja:85).
-        // raise 'System message must be at the beginning.'）。codex/Responses
+        // raise 'System message must be at the beginning.'). codex/Responses
         // A request may carry several developer instructions; the template rejects a
         // second system message, so 4×developer + 1×user cannot map one-to-one.
         // Normalization: system/developer messages merge, in order, into one header.

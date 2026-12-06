@@ -196,11 +196,11 @@ struct PrefixSnapshotSidecar: Codable, Equatable {
 public final class PrefixSnapshotStore: @unchecked Sendable {
     public let root: URL
     public let pool: ExecutionStatePrefixPool
-    /// F3 (IMPLEMENTATION_PLANNING Q1): transient in-flight physical-use
-    /// protection, keyed by artifact snapshot path. Gate D eviction goes
-    /// THROUGH this registry: a deletion while a materialization work
-    /// holds the artifact is deferred until release (D-C1/C2) — the P2
-    /// delete-on-evict semantics are unchanged for the no-in-flight case.
+    /// Transient in-flight physical-use protection, keyed by artifact snapshot
+    /// path. Gate D eviction goes THROUGH this registry: a deletion while a
+    /// materialization work holds the artifact is deferred until release
+    /// (D-C1/C2) — the P2 delete-on-evict semantics are unchanged for the
+    /// no-in-flight case.
     public let physicalUse: PhysicalUseRegistry
     private let fileManager = FileManager.default
 

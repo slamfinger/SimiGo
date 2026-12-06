@@ -88,9 +88,7 @@ public final class PerTensorSafetensorsReader: @unchecked Sendable {
         try fileHandle.seek(toOffset: UInt64(location.absoluteDataOffset))
         let data = try fileHandle.read(upToCount: Int(location.byteCount)) ?? Data()
         guard data.count == Int(location.byteCount) else {
-            throw ReaderError.shortRead(
-                name, expected: Int(location.byteCount), actual: data.count
-            )
+            throw ReaderError.shortRead(name, expected: Int(location.byteCount), actual: data.count)
         }
 
         return try Self.makeArray(data: data, dtype: location.dtype, shape: location.shape, name: name)

@@ -2,8 +2,8 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// 前缀重建：fork 点用已结算轮重建上下文。渲染器只做三件事——新轮优先、
-/// 旧轮先出、指针随行；不重写任何行。
+/// Prefix rebuild: the fork point rebuilds context from settled turns. The renderer only ensures:
+/// new turn first, old turns after, pointer alongside; it rewrites no row.
 final class ForkRebuildTests: XCTestCase {
     private func rows(_ count: Int, digestChars: Int = 30) -> [(turn: Int, digest: String)] {
         (1...count).map { turn in
@@ -27,8 +27,8 @@ final class ForkRebuildTests: XCTestCase {
         XCTAssertEqual(report!.lastTurn, 3)
     }
 
-    /// 头一行是常量：增量时要原样接在旧块后面，任何随轮次变化的首行都会在
-    /// 块内部打断前缀。
+    /// The first line is constant: on increment it attaches verbatim after the old block; a varying
+    /// that varies with turns breaks the prefix inside the block.
     func testHeaderIsConstantAcrossBuilds() {
         let first = ESISDatabase.renderForkRebuild(rows(2), maxChars: 4000)!
         let later = ESISDatabase.renderForkRebuild(rows(5), maxChars: 4000)!
@@ -37,7 +37,7 @@ final class ForkRebuildTests: XCTestCase {
             later.block.split(separator: "\n").first)
     }
 
-    /// 状态头（cwd／上一步／在跑）紧跟常量头，是数组尾部即将丢掉的那部分。
+    /// Status header (cwd / last step / running) follows the constant header; the tail drops.
     func testStateHeadRidesUnderHeader() {
         let report = ESISDatabase.renderForkRebuild(
             rows(2), maxChars: 4000,
@@ -50,7 +50,7 @@ final class ForkRebuildTests: XCTestCase {
         XCTAssertEqual(report.coveredThrough, 9)
     }
 
-    /// 只有状态头、没有已结算轮时，块仍然成立：fork 至少要把活的操作事实带上。
+    /// With only a status header, no settled turns, the block still holds: fork keeps live facts.
     func testStateOnlyBlockIsValid() {
         let report = ESISDatabase.renderForkRebuild(
             [], maxChars: 4000, stateHead: ["cwd=/tmp/x"])!
@@ -73,9 +73,9 @@ final class ForkRebuildTests: XCTestCase {
         XCTAssertTrue(report!.block.contains("t1 "))
     }
 
-    // 客户端压缩的往返会被结算成 ledger 轮（压缩调用本身、以及把摘要当提问的续跑轮）。
-    // 实测会话 01a24438：36 轮里 13 轮、66% 的 digest 字节是这类产物。重建只渲染
-    // 真实用户轮，否则 6,000 字预算会被压缩噪音吃光。
+    // Client compaction round-trips settle as ledger turns (the compaction call, plus the
+    // continuation turn treating the summary as a question). Session 01a24438: 13/36 turns, 66%
+    // of digest bytes were such artifacts. Rebuild user turns only, or 6,000 chars of budget leak.
     func testCompactionArtifactsAreNotRendered() {
         let rows: [(turn: Int, digest: String)] = [
             (1, "问题：问一。回答要点：答一。"),

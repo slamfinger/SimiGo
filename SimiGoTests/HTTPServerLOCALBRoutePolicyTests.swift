@@ -135,10 +135,10 @@ final class HTTPServerLOCALBRoutePolicyTests: XCTestCase {
             .denied(reason: "LOCALB_ROUTE_UNKNOWN"))
     }
 
-    /// MCP 客户端的 OAuth 发现探测（RFC 9728 / RFC 8414）。这些路径本来就
-    /// 不存在，该答 404；答 403 LOCALB_ROUTE_UNKNOWN 会被客户端读成「鉴权
-    /// 失败」，据此进授权/重试循环——实测 2026-12-02 20:38:54 一轮连打 7 条。
-    /// 放行到路由开关，由它如实答 404。
+    /// MCP client OAuth discovery probes (RFC 9728 / RFC 8414). These paths do not
+    /// exist and should get 404; a 403 LOCALB_ROUTE_UNKNOWN is read by clients as "auth
+    /// failure", which starts the authorize/retry loop — measured 2026-12-02 20:38:54, 7 in a row.
+    /// Let them through to the route switch; it answers 404 truthfully.
     func testDiscoveryProbesReachTheRouterInsteadOfBeingDenied() {
         for path in [
             "/.well-known/oauth-protected-resource",
@@ -152,7 +152,7 @@ final class HTTPServerLOCALBRoutePolicyTests: XCTestCase {
                 HTTPServer.requiresClientIdentity(method: "GET", routePath: path),
                 "GET \(path) 不该被拉进 Client 身份边界")
         }
-        // 只对 GET 发现探测放行：其余未知路径照旧 fail-closed。
+        // Only GET discovery probes pass: other unknown paths stay fail-closed.
         XCTAssertEqual(
             HTTPServer.localbRoutePolicy(
                 forMethod: "POST", routePath: "/.well-known/oauth-protected-resource"),

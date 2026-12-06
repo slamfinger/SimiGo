@@ -20,7 +20,7 @@ import SimiGoRuntimeContract
 /// 4. NativeMLX / KV Runtime decides physical KV reuse from the real token prefix,
 ///    tool fingerprint, runtime lineage, and other conditions.
 ///
-/// OpenAI Chat / Completions：
+/// OpenAI Chat / Completions:
 ///
 ///     explicit session
 ///             ↓
@@ -38,7 +38,7 @@ import SimiGoRuntimeContract
 ///        ↓
 ///     forced Session merging
 ///
-/// Responses：
+/// Responses:
 ///
 /// previous_response_id
 ///         ↓
@@ -3723,10 +3723,7 @@ extension HTTPServer {
                !parts[0].isEmpty,
                !parts[1].isEmpty {
 
-                return (
-                    String(parts[0]),
-                    String(parts[1])
-                )
+                return (String(parts[0]), String(parts[1]))
             }
         }
 

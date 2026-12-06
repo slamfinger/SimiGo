@@ -19,13 +19,13 @@ final class ImportedTurnLedgerTests: XCTestCase {
         }
     }
 
-    /// 记账的人就是知道这一轮什么时候发生的人：时间随写入一起落，不留空等回填。
-    /// 修复前实测：本会话 t52–t58 七行 source_time 全空，面板「时间」缺 7。
+    /// The writer knows when it happened: time lands with the write, no blank left for backfill.
+    /// Pre-fix: t52–t58, seven rows, all source_time empty; the panel's "time" was short by 7.
     func testMcpRoundStampsItsOwnSourceTime() throws {
         let (url, db) = try open("source-time")
         defer { db.close(); cleanup(url) }
 
-        // 活库里这一列是回填工具加的（不是迁移建的），新库要用同一条路径先建出来。
+        // Live DB: column from the backfill tool, not migration; new DBs build it the same way.
         try db.backfillSourceTimes(codexSessionDirectories: [])
 
         let at = Date()
@@ -36,8 +36,8 @@ final class ImportedTurnLedgerTests: XCTestCase {
             try db.turnGapCounts().times, 0,
             "实时入账的轮自带时间，不该出现在「缺时间」这一格里")
 
-        // 口径与回填工具一致（UTC ISO）。一列两种写法的话，下一次回填就会把
-        // 实时行改写成另一种，谁按其中一种解析就有一半读不出来。
+        // Same as the backfill tool (UTC ISO); two spellings in a column make the next backfill
+        // rewrites live rows into the other, and whoever parses one form cannot read half of them.
         let stamp = try firstValue(url, """
         SELECT source_time FROM chat_turn_ledger
          WHERE session_id='codex-source-time' AND turn_index=1;
@@ -48,7 +48,7 @@ final class ImportedTurnLedgerTests: XCTestCase {
                          options: .regularExpression),
             "source_time 应是 UTC ISO，实际：\(stamp ?? "nil")")
 
-        // 重放同一轮是幂等的：时间不倒退、账本不多行。
+        // Replaying a turn is idempotent: no time regression, no extra ledger row.
         try db.recordTurnIndex(
             sessionID: "codex-source-time", turnIndex: 1, requestID: "t1", at: at)
         let ledger = try db.turnLedger(sessionID: "codex-source-time")
@@ -56,14 +56,14 @@ final class ImportedTurnLedgerTests: XCTestCase {
         XCTAssertEqual(try db.turnGapCounts().times, 0)
     }
 
-    /// 历史归一不挂在写入路径上：写一轮只写自己那一行。否则每写一次就要扫一遍
-    /// 全表，越积越贵。旧行归 `backfillSourceTimes`（启动一次 / 人手点一次）。
+    /// History normalisation stays off the write path: a turn writes only its own row, else each
+    /// write scans the table, ever pricier. Old rows go to `backfillSourceTimes` (startup/manual).
     func testMcpWriteDoesNotSweepOtherSessions() throws {
         let (url, db) = try open("source-time-heal")
         defer { db.close(); cleanup(url) }
 
         try db.backfillSourceTimes(codexSessionDirectories: [])
-        // 一个停在旧格式的实时行（CF 绝对时秒，没有 source_time）。
+        // A live row stuck in the old format (CF absolute seconds, no source_time).
         try execRaw(url, """
         INSERT INTO chat_turn_ledger(session_id, turn_index, request_id, seen_at, origin)
         VALUES('probe-old', 1, 't1', '816300000.5', 'mcp');
@@ -80,7 +80,7 @@ final class ImportedTurnLedgerTests: XCTestCase {
             """),
             "写一轮不该去扫别人的行：历史归一回填路径做")
 
-        // 归一走回填：实时行按自身 seen_at 换算，导入行不拿导入时间冒充对话时间。
+        // Via backfill: live rows use seen_at; imported rows never claim import time as chat time.
         _ = try db.backfillSourceTimes(codexSessionDirectories: [])
         let healed = try firstValue(url, """
         SELECT source_time FROM chat_turn_ledger WHERE session_id='probe-old';
@@ -96,7 +96,7 @@ final class ImportedTurnLedgerTests: XCTestCase {
         XCTAssertNil(imported, "导入批次的 seen_at 是导入时间，不该被当成对话时间")
     }
 
-    // MARK: - 测试里直连库（生产接口只写不读，要看结果就在这里问）
+    // MARK: - Tests hit the DB directly (production only writes; to see results, ask here)
 
     private func firstValue(_ url: URL, _ sql: String) throws -> String? {
         var handle: OpaquePointer?
@@ -127,14 +127,14 @@ final class ImportedTurnLedgerTests: XCTestCase {
         }
     }
 
-    /// 导入的历史没有调用方轮号，轮号只能由到达序排出来：1..N 连续，
-    /// 并且标成 import，不混进 MCP 的「缺号=漏写」。
+    /// Imported history has no caller number, so numbers follow arrival order: 1..N contiguous,
+    /// and marked import, not mixed into MCP's "gap = dropped write".
     func testImportedSessionsGetArrivalOrderedTurns() throws {
         let (url, db) = try open("arrival")
         defer { db.close(); cleanup(url) }
 
         let base = Date()
-        // 故意乱序写入：第二轮先到，第一轮后到。
+        // Deliberately out of order: round two arrives first, round one later.
         for (request, offset) in [("r2", 20.0), ("r1", 10.0)] {
             try db.recordExternalTurn(
                 sessionID: "deepseek:abc", provider: "deepseek", requestID: request,
@@ -154,21 +154,21 @@ final class ImportedTurnLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.highest, 2)
         XCTAssertTrue(ledger.isContinuous, "导入轮按到达序排，不该有缺号：\(ledger)")
 
-        // r1 的时间更早，所以拿到 1 号。
+        // r1's time is earlier, so it gets number 1.
         XCTAssertEqual(
             try db.turnLedgerRequestID(sessionID: "deepseek:abc", turnIndex: 1), "r1")
         XCTAssertEqual(
             try db.turnLedgerRequestID(sessionID: "deepseek:abc", turnIndex: 2), "r2")
 
-        // 再跑一次是空操作。
+        // Running again is a no-op.
         let again = try db.backfillImportedTurnLedger()
         XCTAssertEqual(again.turnsInserted, 0)
         XCTAssertEqual(again.sessionsFilled, 0)
         XCTAssertEqual(again.importedTurnsTotal, 2)
     }
 
-    /// 已经有 MCP 轮号的会话整会话跳过：两种编号混在一个 session 里，
-    /// 「缺号」就不再表示漏写。
+    /// A session that already has MCP turn numbers is skipped whole: with two numbering schemes in
+    /// one session, "gap" no longer means "dropped write".
     func testSessionWithMCPTurnsIsLeftAlone() throws {
         let (url, db) = try open("mixed")
         defer { db.close(); cleanup(url) }
@@ -189,11 +189,11 @@ final class ImportedTurnLedgerTests: XCTestCase {
         XCTAssertEqual(report.sessionsKept, 1)
         XCTAssertEqual(report.turnsInserted, 0)
         XCTAssertEqual(report.sessionsFilled, 0)
-        // MCP 的回填不能把 2 号补上——那个号是调用方漏掉的。
+        // MCP backfill must not fill number 2 — the caller dropped that number.
         XCTAssertEqual(try db.turnLedger(sessionID: "codex-mixed").missing, [2])
     }
 
-    /// 没有 request_id 的消息补不了轮，只能报数；不许编一个号出来。
+    /// Messages without request_id cannot be numbered, only counted; no inventing a number.
     func testRowsWithoutRequestIDAreReportedNotInvented() throws {
         let (url, db) = try open("unkeyed")
         defer { db.close(); cleanup(url) }

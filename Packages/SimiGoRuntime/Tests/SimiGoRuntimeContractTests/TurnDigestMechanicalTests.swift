@@ -2,8 +2,8 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// L44 机械摘要档：确定性、零模型调用、输出即落库形态。
-/// 同输入恒同输出——它是渲染前缀与检索词表的字节稳定源。
+/// L44 mechanical digest tier: deterministic, zero model calls, output is what lands in the DB.
+/// Same in, same out — the byte-stable source for the render prefix and the retrieval word list.
 final class TurnDigestMechanicalTests: XCTestCase {
     func testDeterministicSameInputSameOutput() {
         let q = "为什么压实边界移动会导致冷重建？"
@@ -94,8 +94,8 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertFalse(without.digest.contains("{"))
     }
 
-    /// 元素摘要：短元素恒等（不做无收益改写），长元素有界，同输入恒同输出。
-    /// 这三条是「元素键账本」按构造成立的前提：账 = 元素数，前缀字节稳定。
+    /// Element digest: short ones unchanged, long ones bounded, same input same output.
+    /// These three make the "element key ledger" hold: ledger = element count, prefix bytes stable.
     func testElementDigestIdentityForShortText() {
         let short = "完整性已确认——clone 完整：115 个 .bas 拆分文件。"
         XCTAssertEqual(TurnDigestText.elementDigest(role: "assistant", text: short), short)
@@ -144,16 +144,16 @@ final class TurnDigestMechanicalTests: XCTestCase {
         let second = TurnDigestText.elementDigest(role: "tool", text: long)
         XCTAssertEqual(first, second)
         XCTAssertLessThan(first.count, 2000, "工具读数必须被折掉才是摘要")
-        // 2026-12-03 起工具腿走分段机械摘要：同形重复行折成一条并记规模，
-        // 不再靠「头 900 + 尾 240」保位置。
+        // From 2026-12-03 the tool leg uses segmented digests: same-shaped repeated lines fold into
+        // one with a size note, no longer relying on "head 900 + tail 240" for positions.
         XCTAssertTrue(first.contains("drwxr-xr-x"), "要留住这条腿吐了什么")
         XCTAssertTrue(first.contains("×2000"), "要说明重复规模")
     }
 
-    // MARK: - 2026-12-03 三处实测缺陷的回归
+    // MARK: - Regressions for three measured defects of 2026-12-03
 
-    /// 拉丁标点只在后随空白/结尾时才算句末：`127.0.0.1:8000`、`config.toml`
-    /// 不能被当成两句话。中文句号仍要断。
+    /// Latin punctuation ends a sentence only before space/end: `127.0.0.1:8000`, `config.toml`
+    /// must not be split into two sentences. Chinese full stops still break.
     func testLatinSentenceBoundaryNeedsWhitespace() {
         let out = TurnDigestText.mechanical(
             question: "看看 127.0.0.1:8000 和 config.toml 是不是同一处",
@@ -163,7 +163,7 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(out.digest.hasSuffix("回答要点：是的。"), "中文句号仍然断句：\(out.digest)")
     }
 
-    /// 关键词必须能在原文里找到：不得跨 Q/A 接缝，也不得跨标点拼接。
+    /// Keywords must be findable in the source: no joins across the Q/A seam or across punctuation.
     func testKeywordsAreSubstringsOfSource() {
         let q = "第一问：只回答两个字"
         let a = "收到。收到。"
@@ -178,7 +178,7 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertFalse(keywords.contains("到收"))
     }
 
-    /// 「简报未注入」也是我们自己的回执行，不能当成答案写进摘要。
+    /// "Briefing not injected" is our own echo too, and must not be written as the answer.
     func testMissingBriefReceiptStripped() {
         let out = TurnDigestText.mechanical(
             question: "cli", answer: "简报未注入\n真正的回答在这里。")
@@ -186,10 +186,10 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(out.digest.contains("真正的回答"))
     }
 
-    // MARK: - 2026-12-06 首次真压缩暴露：答案是标题时摘要没有结论
+    // MARK: - 2026-12-06 first real compression: no conclusion when the answer is a heading
 
-    /// 真压缩块里的每行曾是「问题：已安装。回答要点：## 结论。」——问题在、
-    /// 结论不在。标题是结构不是散文，第一句要从标题后的正文取。
+    /// A real compression line once read "question: installed. Answer points: ## Conclusion." — the
+    /// question present, conclusion absent. Headings are structure, so take the text after them.
     func testAnswerHeadingIsNotTheConclusion() {
         let out = TurnDigestText.mechanical(
             question: "装机了吗",
@@ -201,7 +201,7 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(out.digest.hasSuffix("。"), out.digest)
     }
 
-    /// 表头、表格线、代码围栏都不是句子；跳过它们取第一条正文。
+    /// Table headers, rules and code fences are not sentences; skip them, take the first body line.
     func testStructuralLinesAreSkipped() {
         let out = TurnDigestText.mechanical(
             question: "读数",
@@ -212,15 +212,15 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertTrue(fenced.digest.contains("测试全绿"), fenced.digest)
     }
 
-    /// 只有结构行时退回原文，不能把答案整段丢掉。
+    /// With only structure lines, fall back to the source; never drop the answer whole.
     func testStructureOnlyAnswerFallsBackToText() {
         let out = TurnDigestText.mechanical(
             question: "表", answer: "| 甲 | 乙 |\n|---|---|")
         XCTAssertTrue(out.digest.contains("甲"), out.digest)
     }
 
-    /// 用户消息本身是来源记录头时要保留「首行即身份」：把整段头并进问题，
-    /// document_id 这类字段会跟着进摘要（2026-12-06 CI 在 #457 上撞到）。
+    /// If the user message is a source header, keep "first line = identity": merging the whole
+    /// header into the question drags fields like document_id in (2026-12-06 CI hit this on #457).
     func testStructuredQuestionKeepsItsFirstLine() {
         let q = "source_id: C60C1378\nversion: 2\ndocument_id: IS-NOTE\nvalue: x"
         let out = TurnDigestText.mechanical(question: q, answer: "收到。")

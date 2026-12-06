@@ -8,18 +8,18 @@ import SimiGo2Experimental
 import SimiGoRuntimeContract
 @testable import SimiGo
 
-/// Branch-Fork 能力回归（v1.4 转正）。
+/// Branch-Fork capability regression (promoted to stable in v1.4).
 ///
-/// 证据链：GDN 不可 rewind 但可 fork——磁盘 checkpoint 双架构（GDN 混合 +
-/// all-attention）、内存 `KVCache.copy()` 双向隔离、增量 prefill、与冷路径
-/// greedy 逐字一致、长程记忆保持。结论与边界见
-/// `docs/lessons/kv-fork-checkpoint-experiment-2026-09-17.md` 与
-/// `docs/decisions/BRANCH_FORK_PROTOCOL_DRAFT.md`。
+/// Evidence chain: GDN cannot rewind but can fork — on-disk checkpoint dual
+/// architecture (GDN hybrid + all-attention), in-memory `KVCache.copy()` two-way
+/// greedy output byte-identical to cold, long-range memory retained. Conclusions in
+/// `docs/lessons/kv-fork-checkpoint-experiment-2026-09-17.md` and
+/// `docs/decisions/BRANCH_FORK_PROTOCOL_DRAFT.md`.
 ///
-/// 三个用例：磁盘 fork 全链路（Runtime API + 官方遥测）、内存版 ownership、
-/// 生产分支协议（forkSessionBranch/delete/list + HTTP 端点 e2e）。
-/// 环境门控：`SIMIGO_FORK_EXP=1` 启用；`SIMIGO_FORK_MODEL` 覆盖模型
-/// （默认真机 qwen3_5_moe，指向标准注意力模型即跑 all-attention 对照）。
+/// Three cases: disk fork end to end (Runtime API + official telemetry), in-memory
+/// ownership, and the production branch protocol (forkSessionBranch/delete/list + HTTP e2e).
+/// Env gating: `SIMIGO_FORK_EXP=1` enables; `SIMIGO_FORK_MODEL` overrides the model
+/// (default real-machine qwen3_5_moe; a standard-attention model runs the all-attention control).
 final class BranchForkTests: XCTestCase {
 
     private static let recallNumber = "4711"
@@ -40,8 +40,8 @@ final class BranchForkTests: XCTestCase {
         .object(["role": .string("assistant"), "content": .string(text)])
     }
 
-    /// ~100 行确定性档案文本，渲染后 ≈3k tokens：让冷/分叉的 prefill 差可测；
-    /// 内嵌 recallNumber 供长程记忆探针。
+    /// ~100 lines of deterministic archive text, ≈3k tokens rendered: makes the cold/fork
+    /// prefill delta measurable; embeds recallNumber for the long-range memory probe.
     private static func baseCorpus() -> String {
         var lines: [String] = []
         for i in 0 ..< 100 {
@@ -58,7 +58,7 @@ final class BranchForkTests: XCTestCase {
         """
     }
 
-    /// 环境门控 + 模型路径（缺失即 skip，不污染常规测试跑）。
+    /// Env gating + model path (missing ⇒ skip, leaves regular test runs unpolluted).
     private static func requireModel() throws -> String {
         guard ProcessInfo.processInfo.environment["SIMIGO_FORK_EXP"] == "1" else {
             throw XCTSkip("Branch-Fork 回归：需 SIMIGO_FORK_EXP=1 且本机存在权重")
@@ -218,19 +218,19 @@ final class BranchForkTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
     }
 
-    // MARK: - 磁盘 fork 全链路（Runtime API + 官方遥测）
+    // MARK: - Disk fork end to end (Runtime API + official telemetry)
 
-    /// BETA-AUDIT-1 R4-A（P1-C1 动态注入实证）：现有 Beta 能不能安全失败？
+    /// BETA-AUDIT-1 R4-A (P1-C1 dynamic injection evidence): can today's Beta fail safely?
     ///
-    /// W2（新 cache + 旧/异 transcript meta，两文件各自合法）：
-    ///   → restore 静默成功（fail-open）——错位对被当正常 checkpoint。
-    /// W1（.safetensors 截断损坏）：
-    ///   → restore 抛出（fail-closed）。
-    /// meta 缺失：
-    ///   → restore 抛出（fail-closed）。
-    /// C1 契约测试（BETA-AUDIT-1 R5）：checkpoint 配对一致性——
-    /// 混代对/截断/缺失一律 fail-closed；语义残留（W2b）已登记为
-    /// 非阻塞见证。
+    /// W2 (new cache + old/alien transcript meta, both files individually valid):
+    ///   → restore succeeds silently (fail-open) — a mismatch is taken as a normal checkpoint.
+    /// W1 (truncated / corrupt .safetensors):
+    ///   → restore throws (fail-closed).
+    /// Missing meta:
+    ///   → restore throws (fail-closed).
+    /// C1 contract test (BETA-AUDIT-1 R5): checkpoint pairing consistency —
+    /// mixed-generation pairs / truncation / absence all fail closed; semantic
+    /// residue (W2b) is logged as a non-blocking witness.
     func testCheckpointPairMismatchFailsClosed() async throws {
         let modelPath = try Self.requireModel()
         let cfg = Self.greedyConfig()
@@ -259,7 +259,7 @@ final class BranchForkTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // 真实会话 + 真实 checkpoint
+        // Real session + real checkpoint
         let baseMessages: [SimiGo.JSONValue] = [Self.systemMsg, Self.user(Self.baseCorpus())]
         _ = try await gen("main", baseMessages)
         let real = try await gen(
@@ -274,7 +274,7 @@ final class BranchForkTests: XCTestCase {
         let cacheURL = dir.appendingPathComponent(
             NativeMLX.cacheFileName(for: mainKey) + ".safetensors")
 
-        // ---- W2 注入：伪造一个从未发生过的异 transcript（各自合法）----
+        // ---- W2 injection: forge an alien transcript that never existed (each valid) ----
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let realMeta = try decoder.decode(
@@ -293,8 +293,8 @@ final class BranchForkTests: XCTestCase {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(forgedMeta).write(to: metaURL, options: .atomic)
 
-        // ---- W2a 意外窗口（C1 修复验证）：陈旧 cacheSHA256 的 meta 配新
-        // 形态（= crash-between-files 的磁盘残留）。SHA 守卫必须拒绝混代对。
+        // ---- W2a unexpected window (C1 fix check): meta with a stale cacheSHA256 and the
+        // new shape (= crash-between-files residue). The SHA guard must refuse mixed pairs.
         var stalePairMeta = realMeta
         stalePairMeta.cacheSHA256 = String(repeating: "0", count: 64)
         stalePairMeta.checkpointGeneration = "stale-generation"
@@ -304,13 +304,13 @@ final class BranchForkTests: XCTestCase {
                 sessionId: "s", logicalBranchId: "main", from: dir)
             XCTFail("W2a：陈旧 SHA/代际的配对不应 restore（fail-closed 修复必须保持）")
         } catch {
-            // 期望：fail-closed（C1 修复生效）
+            // Expect: fail-closed (C1 fix in effect)
         }
 
-        // ---- W2b 语义残留（已登记，非阻塞）：伪造 transcript + 保留真实
-        // cacheSHA256/checkpointGeneration 的配对仍会 restore——SHA/代际
-        // 只证同 commit 配对，不证 transcript↔KV 语义一致。收口 = C1 的
-        // tokenCount 交叉核对（E4 Position 验证面）。见证性记录，不作断言。
+        // ---- W2b semantic residue (logged, non-blocking): a forged transcript keeping the
+        // real cacheSHA256/checkpointGeneration still restores — SHA/generation only prove
+        // same-commit pairing, not transcript↔KV semantic agreement. The fix is C1's
+        // tokenCount cross-check (E4 Position surface). Witness only, no assertion.
         try encoder.encode(forgedMeta).write(to: metaURL, options: .atomic)
         if let residual = try? await runtime.loadSessionCache(
             sessionId: "s", logicalBranchId: "main", from: dir) {
@@ -319,29 +319,29 @@ final class BranchForkTests: XCTestCase {
                 "W2b 残留见证：伪造 transcript 被静默 restore（已登记非阻塞）")
         }
 
-        // ---- W1 注入：截断 .safetensors（数据段损坏）----
-        // 动态发现：头部可解析 + 数组惰性映射 → 截断文件 restore 也不抛出，
-        // 损坏推迟到生成时的前向读取。与 W2 同属 fail-open 见证。
+        // ---- W1 injection: truncate the .safetensors (corrupt data section) ----
+        // Dynamic finding: header parses + arrays map lazily, so a truncated file does not
+        // throw; corruption surfaces at the forward read in generation — fail-open like W2.
         let originalCache = try Data(contentsOf: cacheURL)
         try Data(originalCache.prefix(originalCache.count / 2))
             .write(to: cacheURL)
-        // ---- C1 修复验证：截断 safetensors fail-closed（SHA/代际守卫）----
+        // ---- C1 fix check: truncated safetensors fail closed (SHA/generation guard) ----
         do {
             _ = try await runtime.loadSessionCache(
                 sessionId: "s", logicalBranchId: "main", from: dir)
             XCTFail("W1：截断 safetensors 不应静默 restore")
         } catch {
-            // 期望：fail-closed（C1 修复生效）
+            // Expect: fail-closed (C1 fix in effect)
         }
 
-        // ---- meta 缺失注入 ----
+        // ---- missing-meta injection ----
         try FileManager.default.removeItem(at: metaURL)
         do {
             _ = try await runtime.loadSessionCache(
                 sessionId: "s", logicalBranchId: "main", from: dir)
             XCTFail("meta 缺失应 fail-closed（restore 抛出）")
         } catch {
-            // 期望：fail-closed
+            // Expect: fail-closed
         }
     }
 
@@ -370,7 +370,7 @@ final class BranchForkTests: XCTestCase {
             ) { _ in }
         }
 
-        // base 冷生成 → 会话 default/s/base（ledger = 渲染 prompt + a0）
+        // base cold generation → session default/s/base (ledger = rendered prompt + a0)
         try await runtime.start(info, port: 18773)
         let baseMessages: [SimiGo.JSONValue] = [Self.systemMsg, Self.user(Self.baseCorpus())]
         let base = try await gen("base", baseMessages)
@@ -380,14 +380,14 @@ final class BranchForkTests: XCTestCase {
             base.usage?.promptTokens ?? 0, 2000,
             "base 语料应 ≥2k tokens，实际 \(base.usage?.promptTokens ?? 0)")
 
-        // checkpoint：base 轮结束的消息边界
+        // checkpoint: message boundary at the end of the base turn
         let snapshotURL = try await runtime.saveSessionCache(
             sessionId: "s", logicalBranchId: "base", to: dir)
         let snapSize = ((try? FileManager.default.attributesOfItem(
             atPath: snapshotURL.path))?[.size] as? NSNumber)?.intValue ?? 0
         XCTAssertGreaterThan(snapSize, 1_000_000, "checkpoint 应为 MB 级，实际 \(snapSize)B")
 
-        // 快照 cache 组成与架构一致：混合 GDN 带 MambaCache；all-attention 全 KVCache
+        // Snapshot cache matches arch: GDN hybrid has MambaCache, all-attention only KVCache.
         let configData = try? Data(contentsOf: URL(fileURLWithPath: modelPath + "/config.json"))
         let configObject = (try? JSONSerialization.jsonObject(with: configData ?? Data()))
             as? [String: Any]
@@ -405,7 +405,7 @@ final class BranchForkTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(attnCount, 8, "快照应携带全部 attention KV，实际 \(attnCount)")
         }
 
-        // 分支：checkpoint 复制到两个分支 storageKey 名下（磁盘反序列化 = 独立可变实例）
+        // Branch: checkpoint copied under both storageKeys (disk load = separate instance).
         let baseKey = "default/s/base"
         for branch in ["forkA", "forkB"] {
             let branchKey = "default/s/\(branch)"
@@ -416,7 +416,7 @@ final class BranchForkTests: XCTestCase {
             }
         }
 
-        // forkA：恢复 + 两轮续问
+        // forkA: restore + two follow-up turns
         let metaA = try await runtime.loadSessionCache(
             sessionId: "s", logicalBranchId: "forkA", from: dir)
         XCTAssertEqual(metaA.history.count, 3, "恢复的 history 应为 [system, corpus, a0]")
@@ -432,7 +432,7 @@ final class BranchForkTests: XCTestCase {
         )
         XCTAssertFalse(forkA2.text.isEmpty, "forkA 二轮生成不应为空")
 
-        // forkB：同一 checkpoint + 长程记忆探针
+        // forkB: same checkpoint + long-range memory probe
         _ = try await runtime.loadSessionCache(sessionId: "s", logicalBranchId: "forkB", from: dir)
         let questionB = "What number did I ask you to remember? Reply with only that number."
         let forkB = try await gen("forkB", withReply + [Self.user(questionB)])
@@ -440,13 +440,13 @@ final class BranchForkTests: XCTestCase {
             forkB.text.contains(Self.recallNumber),
             "forkB 应召回 \(Self.recallNumber)，实际：\(forkB.text)")
 
-        // 冷参照与冷重试（同 prompt 双路径）
+        // Cold reference and cold retry (same prompt, two paths)
         let coldA = try await gen("coldA", withReply + [Self.user(questionA)])
         let retr = try await gen("retr", withReply + [Self.user(questionB)])
 
         await runtime.stop()
 
-        // —— 验收（trace 窗口内按分支读取官方遥测）——
+        // ---- Acceptance (read official telemetry per branch within the trace window) ----
         let lines = try Self.traceLines(after: traceOffset)
 
         func modes(_ branch: String) -> [String] {
@@ -460,18 +460,18 @@ final class BranchForkTests: XCTestCase {
         }
 
         XCTAssertEqual(modes("base"), ["cold"], "base 首生成应为 cold")
-        // 池语义后：同内容的分支复制会被内容寻址 admission 命中（同一
-        // RepresentationRef 的 poolBind）→ restore，而非 cold。这正是 F3
-        // 经济学在复制分支上的体现。
+        // After pooling: a same-content branch copy hits content-addressed admission (the
+        // same RepresentationRef's poolBind) → restore, not cold. This is F3 economics
+        // showing up on copied branches.
         XCTAssertEqual(modes("coldA"), ["restore"], "coldA 同内容 → 池 restore")
         XCTAssertEqual(modes("retr"), ["restore"], "retr 同内容 → 池 restore")
-        // 账本修复链（ce9e056..6d01a13）后：恢复分支 bootstrap 出对齐账本，
-        // 走真正的暖 extend，不再 fragment-continuation。
+        // After the ledger fix chain (ce9e056..6d01a13): a restored branch bootstraps an
+        // aligned ledger and takes a true warm extend, no longer fragment-continuation.
         XCTAssertEqual(modes("forkA"), ["extend", "extend"], "恢复分支应暖 extend")
         XCTAssertEqual(modes("forkB"), ["extend"])
 
-        // checkpoint 账本 = base prompt + 生成尾部；官方 generationTokens 口径
-        // 可能不含结束 token（±2 容差，真正的截断是千级差距）。
+        // checkpoint ledger = base prompt + generated tail; the official generationTokens
+        // count may exclude the stop token (±2 tolerance; real truncation differs by 1000s).
         let baseLedger = (base.usage?.promptTokens ?? -1) + (base.usage?.generationTokens ?? -1)
         let forkALedger = Int(
             Self.field(in: lines, sessionKey: "s/forkA", "cacheTokens").first ?? "") ?? -1
@@ -497,34 +497,34 @@ final class BranchForkTests: XCTestCase {
             lines.contains { $0.contains("fork@common") },
             "不应出现活会话渲染分叉（fork-no-rewind）")
 
-        // 输出：greedy 下分支与冷路径逐字一致；同 prompt 冷重试代价高 3 倍以上
+        // Output: greedy branch is byte-identical to cold; same-prompt cold retry costs 3x+.
         XCTAssertEqual(
             forkA1.text, coldA.text,
             "forkA 与 coldA 输出应逐字一致\nforkA: \(forkA1.text)\ncoldA: \(coldA.text)")
         XCTAssertEqual(
             forkB.text, retr.text,
             "forkB 与 retr 输出应逐字一致\nforkB: \(forkB.text)\nretr: \(retr.text)")
-        // usage.cachedPromptTokens 在 restore 路径透传官方 0 值——池经济性
-        // 证据用 trace 的 cacheEff（完整命中 = 1.00）。
+        // usage.cachedPromptTokens passes through the official 0 on restore — pool economics
+        // is evidenced by the trace's cacheEff (full hit = 1.00).
         let retrCacheEff = Double(
             Self.field(in: lines, sessionKey: "s/retr", "cacheEff").first ?? "") ?? 0
         XCTAssertGreaterThanOrEqual(
             retrCacheEff, 0.9,
             "池 restore 应近满命中（delta 仅为最后一条消息），实际 cacheEff=\(retrCacheEff)")
-        // 原「fork TTFT < cold/3」断言退役：retr 已被池 restore（不再冷）。
-        // fork 经济学的代码级证据在 F3 电池 D3（实际 delta prefill < 200）。
-        // 这里保留 forkB 快于 base 真冷的单一 sanity。
+        // The old "fork TTFT < cold/3" assertion is retired: retr is already pool-restored.
+        // Code-level fork economics lives in battery F3 D3 (real delta prefill < 200).
+        // Here only a single sanity remains: forkB faster than base's true cold run.
         XCTAssertLessThan(
             forkB.usage?.ttftSeconds ?? .greatestFiniteMagnitude,
             base.usage?.ttftSeconds ?? .greatestFiniteMagnitude,
             "forkB 应快于 base 真冷")
     }
 
-    // MARK: - 内存版 ownership（KVCache.copy() 双向隔离）
+    // MARK: - In-memory ownership (`KVCache.copy()` two-way isolation)
 
-    /// 直接打官方层（自建 ModelContainer；32GB 机器单容器）：同一内存快照 →
-    /// 每 cache copy()（官方红线；state 为 struct 值语义直接共享）→ 两个 ChatSession。
-    /// 交错 A1 → A2 → B → A3 双向污染探测；官方 promptTokenCount 直证增量。
+    /// Hits the official layer (own ModelContainer; one container on a 32GB box): one
+    /// in-memory snapshot → each cache copy() (official red line; state is a struct shared
+    /// by value) → two ChatSessions. A1→A2→B→A3 probes pollution; promptTokenCount proves it.
     func testInMemoryForkCopyOwnership() async throws {
         let modelPath = try Self.requireModel()
         let container = try await LLMModelFactory.shared.loadContainer(
@@ -566,7 +566,7 @@ final class BranchForkTests: XCTestCase {
         try await base.saveCache(to: snapshotURL)
         let shared = try loadPromptCacheSnapshot(url: snapshotURL)
 
-        // 同一快照：cache 各自 copy()，state 按值共享
+        // Same snapshot: caches copy() separately, state shared by value
         let forkA = ChatSession(
             container, instructions: nil,
             promptCache: PromptCacheSnapshot(
@@ -582,13 +582,13 @@ final class BranchForkTests: XCTestCase {
             "Rewrite exactly this sentence and nothing else: The fork carries the prefix state."
         let questionB = "What number did I ask you to remember? Reply with only that number."
 
-        // 交错：A1 → A2（A 变异自身副本）→ B → A3（B 运行后 A 再续，反向探针）
+        // Interleaved: A1 → A2 (A mutates its own copy) → B → A3 (A resumes after B).
         let (a1, pA1) = try await drain(forkA, [.user(questionA)])
         let (a2, pA2) = try await drain(forkA, [.user("Append the word DONE to your previous answer.")])
         let (b1, pB1) = try await drain(forkB, [.user(questionB)])
         let (a3, pA3) = try await drain(forkA, [.user(questionB)])
 
-        // 冷参照：history 初始化器全量渲染
+        // Cold reference: the history initialiser renders everything
         let logicalHistory: [Chat.Message] = [
             .system(Self.systemContent),
             .user(Self.baseCorpus()),
@@ -603,7 +603,7 @@ final class BranchForkTests: XCTestCase {
             additionalContext: extra)
         let (cb, pCB) = try await drain(coldB, [.user(questionB)])
 
-        // 验收：逐字一致、双向隔离、增量、长程记忆
+        // Acceptance: byte-identical, two-way isolation, incremental, long-range memory
         XCTAssertEqual(a1, ca, "内存 forkA 与冷参照应逐字一致\nforkA: \(a1)\ncoldA: \(ca)")
         XCTAssertEqual(b1, cb, "内存 forkB 与冷参照应逐字一致\nforkB: \(b1)\ncoldB: \(cb)")
         XCTAssertTrue(a2.contains("DONE"), "A2 应延续 A 的回答，实际：\(a2)")
@@ -616,11 +616,11 @@ final class BranchForkTests: XCTestCase {
         print("[fork-cap][mem] promptTokens: forkA1=\(pA1) forkA2=\(pA2) forkB1=\(pB1) forkA3=\(pA3) coldA=\(pCA) coldB=\(pCB)")
     }
 
-    // MARK: - 生产分支协议（Runtime API + HTTP 端点 e2e）
+    // MARK: - Production branch protocol (Runtime API + HTTP endpoint e2e)
 
     /// forkSessionBranch / deleteSessionBranch / listSessionBranches +
-    /// /v1/branches/fork、/v1/branches/list、/v1/branches/delete 与 chat
-    /// `fork_from_branch` 内联触发的端到端。
+    /// End to end for /v1/branches/fork, /v1/branches/list, /v1/branches/delete and the
+    /// chat `fork_from_branch` inline trigger.
     func testForkSessionBranchProductionAPI() async throws {
         let modelPath = try Self.requireModel()
         let cfg = Self.greedyConfig()
@@ -644,29 +644,29 @@ final class BranchForkTests: XCTestCase {
             ) { _ in }
         }
 
-        // 源分支 main 正常生成（logical history = [system, corpus, a0]）
+        // Source branch main generates normally (logical history = [system, corpus, a0])
         let baseMessages: [SimiGo.JSONValue] = [Self.systemMsg, Self.user(Self.baseCorpus())]
         let base = try await gen("main", baseMessages)
         XCTAssertFalse(base.text.isEmpty, "base 生成不应为空")
         let withReply = baseMessages + [Self.assistant(base.text)]
 
-        // Runtime API：main → alt fork（v2.1.1 官方内存 fork：零磁盘
-        // round-trip，fork 即时产物只在内存）。
+        // Runtime API: main → alt fork (v2.1.1 official in-memory fork: zero disk
+        // round-trip; the fork product lives only in memory).
         let store = NativeMLX.defaultBranchCheckpointStore()
         let forkMeta = try await runtime.forkSessionBranch(
             sessionId: "s", sourceBranch: "main", targetBranch: "alt")
         XCTAssertEqual(forkMeta.history.count, 3, "fork 元数据应携带源分支 history")
 
-        // STEP-10 R2: fork 点随返回值携带（fork 事件描述符）；盘上
-        // 持久化由 child 首个成功轮的 per-turn 落盘完成。
+        // STEP-10 R2: the fork point rides on the return value (fork event descriptor);
+        // on-disk persistence happens at the child's first successful turn's per-turn save.
         let returnedForkPoint = try XCTUnwrap(
             forkMeta.forkPoint, "fork 返回值必须携带 fork 点")
         XCTAssertEqual(returnedForkPoint.sourceStorageKey, "default/s/main")
         XCTAssertEqual(returnedForkPoint.atMessage, 3)
         XCTAssertGreaterThan(returnedForkPoint.atToken, 0)
 
-        // STEP-10 R3: child 在 ExecutionBindingRegistry 绑定 fork 点的
-        // .residentKV RepresentationRef；parent 的池绑定不被 supersede。
+        // STEP-10 R3: the child binds the fork point's .residentKV RepresentationRef in
+        // ExecutionBindingRegistry; the parent's pool binding is not superseded.
         let altKey = try AgentExecutionKey(
             agentId: nil, sessionId: "s", logicalBranchId: "alt")
         let childBinding = try XCTUnwrap(
@@ -677,7 +677,7 @@ final class BranchForkTests: XCTestCase {
         XCTAssertEqual(childBinding.ref.boundLength, returnedForkPoint.atToken)
         XCTAssertNotEqual(childBinding.executionID, returnedForkPoint.sourceStorageKey)
 
-        // alt 分支续问：只算增量 + 记忆召回
+        // alt branch follow-up: increment only + memory recall
         let questionB = "What number did I ask you to remember? Reply with only that number."
         let alt = try await gen("alt", withReply + [Self.user(questionB)])
         XCTAssertTrue(
@@ -687,8 +687,8 @@ final class BranchForkTests: XCTestCase {
             alt.usage?.promptTokens ?? .max, 400,
             "alt 只应预填增量，实际 \(alt.usage?.promptTokens ?? -1)")
 
-        // v2.1.1 契约：child 首个成功轮的 per-turn 落盘产生 durable pair，
-        // meta 携带 forkPoint 溯源（pendingForkPoint 戳进 performSave）。
+        // v2.1.1 contract: the child's first successful turn's per-turn save yields a durable
+        // pair whose meta carries forkPoint lineage (pendingForkPoint stamped in performSave).
         let altMetaURL = store.appendingPathComponent(
             NativeMLX.cacheFileName(for: altKey.storageKey) + ".meta.json")
         let decoder = JSONDecoder()
@@ -701,12 +701,12 @@ final class BranchForkTests: XCTestCase {
         XCTAssertEqual(stampedForkPoint.atToken, returnedForkPoint.atToken)
         XCTAssertNotNil(stamped.checkpointGeneration, "落盘 meta 必须有 generation 证明")
 
-        // list：live 同时含 main 与 alt
+        // list: live holds both main and alt
         let listing = runtime.listSessionBranches(sessionId: "s")
         XCTAssertTrue(listing.liveBranches.contains("main"), "live 应含 main：\(listing.liveBranches)")
         XCTAssertTrue(listing.liveBranches.contains("alt"), "live 应含 alt：\(listing.liveBranches)")
 
-        // delete：回收 alt（KV 释放 + checkpoint 清理）
+        // delete: reclaim alt (KV freed + checkpoint cleaned)
         try await runtime.deleteSessionBranch(sessionId: "s", logicalBranchId: "alt")
         let altPrefix = NativeMLX.cacheFileName(for: "default/s/alt")
         let residue = ((try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [])
@@ -722,7 +722,7 @@ final class BranchForkTests: XCTestCase {
             runtime.listSessionBranches(sessionId: "s").liveBranches.contains("alt"),
             "delete 后 live 不应含 alt")
 
-        // HTTP e2e：fork 端点 → chat on 新分支 → list → delete 端点
+        // HTTP e2e: fork endpoint → chat on the new branch → list → delete endpoint
         let baseURL = "http://127.0.0.1:\(port)"
         func post(_ path: String, _ body: [String: Any]) async throws -> (Int, Data) {
             var request = URLRequest(url: URL(string: baseURL + path)!)
@@ -764,7 +764,7 @@ final class BranchForkTests: XCTestCase {
         ])
         XCTAssertEqual(deleteStatus, 200, "HTTP delete 应成功")
 
-        // e2e checkpoint 在默认 store，删除端点应已清理
+        // e2e checkpoint is in the default store; the delete endpoint should have cleaned it
         let e2ePrefix = NativeMLX.cacheFileName(for: "default/s/e2e")
         let e2eResidue = ((try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [])
             .filter { $0.hasPrefix(e2ePrefix) }
@@ -773,7 +773,7 @@ final class BranchForkTests: XCTestCase {
         await runtime.stop()
     }
 
-    // MARK: - 辅助
+    // MARK: - Helpers
 
     private static let traceLogURL = ManagedPaths.logs
         .appendingPathComponent("native_mlx_trace.log")
@@ -805,8 +805,8 @@ final class BranchForkTests: XCTestCase {
             .map(String.init)
     }
 
-    /// 解析官方 savePromptCache 写出的 safetensors 头（8B 小端长度 + JSON），
-    /// 返回按序的 cache 类名列表（meta "2.i" 键）。
+    /// Parse the safetensors header written by official savePromptCache (8B LE length + JSON),
+    /// returning the ordered cache class names (keyed "2.i" in the meta).
     private static func snapshotCacheClasses(at url: URL) throws -> [String] {
         let data = try Data(contentsOf: url)
         guard data.count > 24 else {
@@ -831,9 +831,9 @@ final class BranchForkTests: XCTestCase {
             .sorted { $0.key.compare($1.key, options: .numeric) == .orderedAscending }
             .map { $0.value }
     }
-    /// BETA-AUDIT-1 R5-C1（W2 注入实测）：crash-residue 形态——新一代
-    /// .safetensors 覆盖旧代配对（旧 meta 保留）→ restore 必须 fail-closed
-    /// （SHA 守卫拒绝混代对）。
+    /// BETA-AUDIT-1 R5-C1 (W2 injection measured): crash-residue shape — a new-generation
+    /// .safetensors overwrites the old pair (old meta kept) → restore must fail closed
+    /// (the SHA guard refuses mixed-generation pairs).
     func testCheckpointGenerationMismatchFailsClosed() async throws {
         let modelPath = try Self.requireModel()
         let cfg = Self.greedyConfig()
@@ -867,18 +867,18 @@ final class BranchForkTests: XCTestCase {
 
         let baseMessages: [SimiGo.JSONValue] = [Self.systemMsg, Self.user(Self.baseCorpus())]
         _ = try await gen(baseMessages)
-        // G1 配对：A 目录（G1 cache + G1 meta/SHA_A）
+        // G1 pair: directory A (G1 cache + G1 meta/SHA_A)
         _ = try await runtime.saveSessionCache(sessionId: "s", logicalBranchId: "main", to: dirA)
-        // 推进 session（G2 状态）
+        // advance the session (G2 state)
         _ = try await gen(baseMessages + [
             Self.assistant("OK"),
             Self.user("Add one more sentence."),
         ])
-        // G2 配对：B 目录（G2 cache + G2 meta/SHA_B）
+        // G2 pair: directory B (G2 cache + G2 meta/SHA_B)
         _ = try await runtime.saveSessionCache(sessionId: "s", logicalBranchId: "main", to: dirB)
 
-        // W2 注入：新 cache（G2）覆盖 A 目录，旧 meta（G1/SHA_A）保留——
-        // 即 crash-between-files 的磁盘残留形态。
+        // W2 injection: new cache (G2) overwrites directory A, old meta (G1/SHA_A) kept —
+        // i.e. the crash-between-files disk residue shape.
         let aCache = dirA.appendingPathComponent(
             NativeMLX.cacheFileName(for: "default/s/main") + ".safetensors")
         let bCache = dirB.appendingPathComponent(
@@ -886,18 +886,18 @@ final class BranchForkTests: XCTestCase {
         try FileManager.default.removeItem(at: aCache)
         try FileManager.default.copyItem(at: bCache, to: aCache)
 
-        // restore：SHA 守卫必须拒绝混代对（fail-closed）
+        // restore: the SHA guard must refuse the mixed pair (fail-closed)
         do {
             _ = try await runtime.loadSessionCache(
                 sessionId: "s", logicalBranchId: "main", from: dirA)
             XCTFail("混代对（G2 cache + G1 meta）不应静默 restore")
         } catch {
-            // 期望：fail-closed（SHA/generation 守卫）
+            // Expect: fail-closed (SHA/generation guard)
         }
     }
 
-    /// BETA-AUDIT-1 R5-C3（fork/source generation race seam）：fork 事务必须
-    /// 持 source generation gate 直到完成——长生成期间 fork 不得完成。
+    /// BETA-AUDIT-1 R5-C3 (fork/source generation race seam): the fork transaction must
+    /// hold the source generation gate until done — no fork may finish during a long generation.
     func testForkBlocksDuringSourceGeneration() async throws {
         let modelPath = try Self.requireModel()
         var longCfg = Self.greedyConfig()
@@ -925,14 +925,14 @@ final class BranchForkTests: XCTestCase {
         let baseMessages: [SimiGo.JSONValue] = [Self.systemMsg, Self.user(Self.baseCorpus())]
         _ = try await gen("main", baseMessages)
 
-        // 长生成占住 source generation gate（128 token 上限）
+        // A long generation holds the source generation gate (128 token cap)
         let longMessages = baseMessages + [
             Self.user("Count from 1 to 30, one number per line."),
         ]
         let genTask = Task { try await gen("main", longMessages) }
         try await Task.sleep(nanoseconds: 1_500_000_000)
 
-        // 并发 fork：事务必须阻塞在 source generation gate 上
+        // Concurrent fork: the transaction must block on the source generation gate
         let forkFinished = TestFlag()
         let forkTask = Task {
             defer { Task { await forkFinished.set(true) } }
@@ -945,7 +945,7 @@ final class BranchForkTests: XCTestCase {
             forkStillBlocked,
             "fork 不能在 source generation 持 gate 期间完成（skew window 复发）")
 
-        // generation 释放后 fork 才执行；forkPoint 必须记录 source 状态
+        // fork runs only after generation releases; forkPoint must record the source state
         let genResult = try await genTask.value
         XCTAssertFalse(genResult.text.isEmpty)
         let forkMeta = try await forkTask.value
@@ -958,7 +958,7 @@ final class BranchForkTests: XCTestCase {
 
 }
 
-/// 快照格式异常（官方 savePromptCache 约定被破坏时中断并给出上下文）。
+/// Snapshot format error (thrown with context if the savePromptCache contract breaks).
 private struct SnapshotFormatError: LocalizedError, CustomStringConvertible {
     let message: String
     init(_ message: String) { self.message = message }

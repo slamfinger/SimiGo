@@ -1,49 +1,49 @@
 import XCTest
 @testable import SimiGo
 
-/// #8 审计回归：JSONValue.any 逐元素转换必须与旧「data → JSONDecoder」
-/// 路径在**宽 JSON 类型空间**上逐值等价——生产请求的类型空间比手写断言
-/// 矩阵更宽，这里用差分法对每条语料同时跑两条路径并比对完整 JSONValue 树。
+/// #8 audit regression: JSONValue.any element-wise conversion must match the old "data →
+/// JSONDecoder" path value by value across the **wide JSON type space** — production requests
+/// span more types than a handwritten matrix: run both paths per corpus and diff the trees.
 ///
-/// 两条路径的机制差异正是风险所在：
-///   旧：重新序列化 → JSONDecoder（Bool 按 CFBoolean 身份判别，数字走 Double）
-///   新：NSNumber 条件转型（`as? Bool` 按 objCType 判别，再落 NSNumber→Double）
+/// The two paths differ mechanically, and that is exactly the risk:
+///   old: re-serialise → JSONDecoder (Bool judged by CFBoolean identity, numbers via Double)
+///   new: NSNumber conditional cast (`as? Bool` by objCType, then NSNumber→Double)
 final class MessagesConversionEquivalenceTests: XCTestCase {
-    /// 覆盖类型空间边界的语料。每条是一个 messages 数组的 JSON 文本。
+    /// Corpus covering the type space's edges. Each entry is the JSON text of a messages array.
     static let corpus: [String] = [
-        // 布尔在各位置（对象值 / 数组元素 / 深嵌套）
+        // Booleans in every position (object value / array element / deep nesting)
         #"[{"role":"user","flag":true},{"role":"user","flag":false},{"role":"user","nested":{"deep":[true,false,{"x":true}]}}]"#,
-        // 整数尺寸阶梯（含 Int32 边界、2^53±1 精度边界、Int64 max）
+        // Integer size ladder (Int32 edges, 2^53±1 precision edge, Int64 max)
         #"[{"n":0},{"n":1},{"n":-1},{"n":2147483647},{"n":2147483648},{"n":9007199254740991},{"n":9007199254740993},{"n":9223372036854775807}]"#,
-        // 浮点与指数
+        // Floats and exponents
         #"[{"f":1.5},{"f":-0.25},{"f":1e10},{"f":1.5e-10},{"f":0.1}]"#,
-        // 看似布尔的字符串与数字（必须保持 string/number，不得折叠）
+        // Strings and numbers that look boolean (must stay string/number, no collapsing)
         #"[{"s1":"true","s2":"false","s3":"0","s4":"1","n1":true,"n2":0}]"#,
-        // null 全位置
+        // null in every position
         #"[{"a":null,"b":{"c":null},"d":[null,null]},{"role":null,"content":null}]"#,
-        // 空容器与深嵌套（10 层）
+        // Empty containers and deep nesting (10 levels)
         #"[{"e1":{},"e2":[]},{"l":{"l":{"l":{"l":{"l":{"l":{"l":{"l":{"l":{"l":{"bottom":1}}}}}}}}}}}]"#,
-        // 混合类型数组
+        // Mixed-type arrays
         #"[{"mix":[1,"a",true,null,{},[],2.5,false]}]"#,
-        // Unicode / 转义 / emoji / 键名转义
+        // Unicode / escapes / emoji / escaped key names
         #"[{"中文键":"值🎉","esc":"引号\"反斜杠\\换行\n制表\t","key\\path":"v"}]"#,
-        // 数值字符串形态的 tool arguments（OpenAI wire 形态）
+        // tool arguments in numeric-string form (OpenAI wire shape)
         #"[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{\"x\":true,\"k\":[1,2]}"}}]}]"#,
-        // 非 object 元素（旧路径接受并转为标量 JSONValue）
+        // Non-object elements (the old path accepted them and produced scalar JSONValues)
         #"["plain",7,false,null,{"role":"user"}]"#,
-        // 大数组
+        // Large arrays
         "[" + (0..<64).map { #"{"i":\#($0),"pad":"x\#($0)"}"# }.joined(separator: ",") + "]",
     ]
 
-    /// 旧路径复刻（与改动前 HTTPServerChat 逐机制一致）：
+    /// Old-path replica (mechanism-identical to HTTPServerChat before the change):
     /// JSONSerialization.data(withJSONObject:) → JSONDecoder().decode([JSONValue])
     private func oldPath(_ rawMessages: [Any]) throws -> [JSONValue] {
         let messageData = try JSONSerialization.data(withJSONObject: rawMessages)
         return try JSONDecoder().decode([JSONValue].self, from: messageData)
     }
 
-    /// 新路径复刻（与改动后逐机制一致）：
-    /// json["messages"] as? [Any] → 逐元素 JSONValue.any
+    /// New-path replica (mechanism-identical after the change):
+    /// json["messages"] as? [Any] → JSONValue.any element by element
     private func newPath(_ rawMessages: [Any]) -> [JSONValue] {
         rawMessages.map { JSONValue.any($0) }
     }
@@ -63,8 +63,8 @@ final class MessagesConversionEquivalenceTests: XCTestCase {
         }
     }
 
-    /// JSONSerialization 输出的 NSNumber 子类空间（bool/int/double）显式对拍，
-    /// 不依赖 JSON 文本语料碰巧覆盖。
+    /// Explicitly cross-check the NSNumber subclass space (bool/int/double) that
+    /// JSONSerialization emits, rather than relying on the JSON text corpus to cover it.
     func testAnyConversionHandlesNSNumberVariants() {
         let direct: [Any] = [
             NSNumber(value: true), NSNumber(value: false),
@@ -80,7 +80,7 @@ final class MessagesConversionEquivalenceTests: XCTestCase {
         guard case .bool(false) = converted[1] else {
             return XCTFail("boolean NSNumber 必须转 .bool(false)，得 \(converted[1])")
         }
-        // 数值型 NSNumber（含 0）必须走 .number 分支，不得被 Bool 分支吞掉
+        // Numeric NSNumbers (including 0) must take the .number branch, never be swallowed by Bool
         for value in converted.dropFirst(2).dropLast() {
             guard case .number = value else { return XCTFail("数值 NSNumber 必须转 .number，得 \(value)") }
         }

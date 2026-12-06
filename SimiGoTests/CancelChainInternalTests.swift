@@ -7,16 +7,16 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 二.5 T-B（owner 2026-10-29 授权；2026-10-30 ADR 后语义更新）：取消链内部
-/// 的三段控制流。
+/// II.5 T-B (owner authorised 2026-10-29; updated after the 2026-10-30 ADR): three control
+/// flows inside the cancel chain.
 ///
-/// B1  peer close -> [PROTOCOL] peerClosed -> terminate -> **detach**：生成
-///     不被取消（无 cancel 回调、requestTask 不 cancel），本轮继续跑完；
-///     自然完成时可在 claim 后结算/提交，连接保持 fail-closed 不出站；
-///     被孤儿让位打断的轮次不结算。
+/// B1  peer close -> [PROTOCOL] peerClosed -> terminate -> **detach**: generation
+///     is not cancelled (no callback, requestTask not cancelled), the turn runs to completion;
+///     on natural completion it may settle/commit after claim; the connection stays fail-closed;
+///     turns interrupted by an orphan yielding do not settle.
 /// B2a the SSE heartbeat keeps a silent-but-live stream alive (handler wiring).
-/// B2b a heartbeat send error escalates to terminate -> **detach**（手动取消
-///     不经过此路径），with a deterministic RST peer instead of "wait 5 s and
+/// B2b a heartbeat send error escalates to terminate -> **detach** (manual cancel
+///     does not take this path), with a deterministic RST peer instead of "wait 5 s and
 ///     hope".
 ///
 /// These prove control flow, not that a real model stopped. B2b is allowed to
@@ -102,11 +102,11 @@ final class CancelChainInternalTests: XCTestCase {
 
         client.cancelReading()
 
-        // 结构化证据（2026-11-06 裁定）：谁被登记成孤儿，读服务端 detach 账本
-        // （`claimDetachSlot` 只由 `terminate(detach: true)` —— 也就是 peer close
-        // ——触发，所以 registered 递增本身就是“断连已被协议层接住”的证据）。
-        // 生命周期计数证明本轮只挂了一个请求，`native_mlx_trace.log` 只作事后
-        // 审计证据，不再参与判定。
+        // Structural evidence (2026-11-06 ruling): who got registered as an orphan is read from the
+        // server detach ledger (`claimDetachSlot` fires only in `terminate(detach: true)`, i.e.
+        // peer close), so a rising registered count proves the protocol layer took the disconnect.
+        // Lifecycle counts prove this turn hung one request; `native_mlx_trace.log` is only
+        // audit evidence only, no longer part of the verdict.
         let coordinator = RuntimeLifecycleCoordinator.shared
         let registered = await CancelPathWait.until(timeout: 10) {
             server.detachedSnapshot().registered > detachBaseline.registered

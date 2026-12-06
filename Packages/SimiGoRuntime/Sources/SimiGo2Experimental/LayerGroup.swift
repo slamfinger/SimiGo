@@ -9,10 +9,6 @@ public struct TensorEntry: Identifiable, Hashable, Sendable {
     public let shape: [Int]
     public let byteCount: Int64
 
-    public var absoluteByteRange: Range<Int64> {
-        absoluteDataOffset..<(absoluteDataOffset + byteCount)
-    }
-
     public var components: [String] {
         id.split(separator: ".").map(String.init)
     }
@@ -75,10 +71,6 @@ public struct LayerGroup: Identifiable, Hashable, Sendable, Codable {
         self.tensorCount = tensorCount
         self.byteCount = byteCount
         self.alwaysResident = alwaysResident
-    }
-
-    public var mebibytes: Double {
-        Double(byteCount) / (1024 * 1024)
     }
 }
 

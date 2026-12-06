@@ -31,10 +31,6 @@ public enum LOCALBTransportPolicy {
         }
     }
 
-    /// Environment opt-in for the legacy plaintext compatibility mode.
-    /// Honored ONLY on loopback binds; never on LAN.
-    public static let legacyTransportEnvValue = "legacy-http"
-
     public static func decide(
         bindHost: String,
         environment: [String: String] = ProcessInfo.processInfo.environment,

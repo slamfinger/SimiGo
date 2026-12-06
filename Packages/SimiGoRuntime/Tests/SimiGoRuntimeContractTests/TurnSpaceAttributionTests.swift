@@ -4,13 +4,13 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// 归属修复（L4 行1 A 段）的隔离自测。
+/// Isolation self-test for the attribution fix (L4 row 1, segment A).
 ///
-/// 两件事各证一次：
-/// 1 判据读内容：关键词没命中、摘要正文说清楚了，轮次也该进房间；
-/// 2 归属是会话证据的函数，不是轮次到达顺序的函数：多数晚到时，早先
-///   落成「其他」（或还没判）的轮次按当前证据补判，结果与全量重建同形，
-///   且判据没变的行不重写。
+/// Two things proven once each:
+/// 1 The criterion reads content: keywords miss, summary is clear, the turn still enters the room;
+/// 2 Attribution follows session evidence, not turn arrival order: when most arrive late,
+///   earlier "Other" (or unjudged) turns are re-judged from current evidence, as a rebuild,
+///   and rows whose criterion did not change are not rewritten.
 final class TurnSpaceAttributionTests: XCTestCase {
     private func tempURL(_ name: String) -> URL {
         URL(fileURLWithPath: NSTemporaryDirectory())
@@ -50,7 +50,7 @@ final class TurnSpaceAttributionTests: XCTestCase {
             expectedAnswerSHA256: TurnDigestText.sourceSHA256(answer))
     }
 
-    /// turn → [(space_id, assigned_by)]，按 space_id 排序。
+    /// turn → [(space_id, assigned_by)], sorted by space_id.
     private func assignments(
         _ db: ESISDatabase, session: String
     ) throws -> [Int: [(space: String, by: String)]] {
@@ -92,7 +92,7 @@ final class TurnSpaceAttributionTests: XCTestCase {
         }
     }
 
-    /// 三条中性轮 + 三条 SimiGo 轮。第三轮故意不单独判：补判要能把它接上。
+    /// Three neutral + three SimiGo turns. The third is unjudged on purpose: re-judging picks it.
     private func buildHealedSession(_ db: ESISDatabase, session: String) throws {
         for turn in 1...3 {
             try seedTurn(db, session: session, turn: turn,
@@ -110,7 +110,7 @@ final class TurnSpaceAttributionTests: XCTestCase {
         _ = try db.assignTurnSpace(sessionID: session, turnIndex: 6)
     }
 
-    // MARK: - 判据读内容
+    // MARK: - Criterion reads content
 
     func testDigestTextCarriesEvidenceWhenKeywordsMiss() throws {
         let (url, db) = try open("gist-evidence")
@@ -138,7 +138,7 @@ final class TurnSpaceAttributionTests: XCTestCase {
         XCTAssertEqual(rows[1]?.map(\.by), ["content"])
     }
 
-    // MARK: - 顺序无关
+    // MARK: - Order independence
 
     func testLateMajorityHealsEarlierOtherTurns() throws {
         let (url, db) = try open("late-majority")

@@ -65,22 +65,22 @@ final class StorageRetentionTests: XCTestCase {
         XCTAssertEqual(result.retainedReceipts, 1)
     }
 
-    /// #1 回归（差分）：未超预算时整个 sidecar 解码段被跳过——用「畸形
-    /// 但配对完好」的 receipt 探针，旧路径会在 decode 失败时立即删除它，
-    /// 新路径未超预算必须原样保留。
+    /// #1 regression (differential): under budget the sidecar decode section is skipped — a
+    /// "malformed but intact pair" receipt probe: the old path deletes it on decode failure,
+    /// the new path must keep it verbatim while under budget.
     func testUnderBudgetSkipsMetadataDecodeAndKeepsMalformedPairs() throws {
         let directory = try makeStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         let now = Date()
         try writeCheckpoint(directory, key: "a", date: now, cacheBytes: 40)
         try writeCheckpoint(directory, key: "b", date: now, cacheBytes: 40)
-        // 配对完好但 meta 是垃圾字节（decode 必失败的探针）
+        // Intact pair but meta is garbage bytes (a probe that must fail decode)
         let garbageBase = "garbage"
         try Data(repeating: 0, count: 30).write(
             to: directory.appendingPathComponent(garbageBase + ".safetensors"))
         try Data("not-json".utf8).write(
             to: directory.appendingPathComponent(garbageBase + ".meta.json"))
-        // 真 orphan（有 cache 无 meta）——配对清理与解码无关，必须照常
+        // Real orphan (cache with no meta) — pair cleanup is unrelated to decode and must proceed
         let orphanCache = directory.appendingPathComponent("orphan.safetensors")
         try Data(count: 10).write(to: orphanCache)
 
@@ -94,15 +94,15 @@ final class StorageRetentionTests: XCTestCase {
         XCTAssertEqual(result.removedForBudget, 0)
         XCTAssertEqual(result.removedOrphans, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphanCache.path))
-        // 探针：解码段未执行，畸形配对存活
+        // Probe: decode section did not run; malformed pair survives
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent(garbageBase + ".meta.json").path))
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent(garbageBase + ".safetensors").path))
     }
 
-    /// #1 回归（差分）：同一形态在超预算时必须进入解码段——畸形配对被
-    /// 清理，eviction 照旧。锁住「前置门只在未超预算时短路」的边界。
+    /// #1 regression (differential): over budget the same shape must enter decode — malformed
+    /// pairs get cleaned, eviction as before. Pin "pre-gate short-circuits only under budget".
     func testOverBudgetStillDecodesAndRemovesMalformedPairs() throws {
         let directory = try makeStore()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -133,8 +133,8 @@ final class StorageRetentionTests: XCTestCase {
         XCTAssertEqual(result.retainedReceipts, 1)
     }
 
-    /// #1 回归：预算恰好等于配对总量（边界 =）——eviction 条件是严格
-    /// 大于，此时必须走前置门短路且零清理。
+    /// #1 regression: budget exactly equals the pair total (boundary =) — eviction is strictly
+    /// greater, so the pre-gate must short-circuit with zero cleanup.
     func testExactBudgetBoundaryTakesPreBudgetExit() throws {
         let directory = try makeStore()
         defer { try? FileManager.default.removeItem(at: directory) }

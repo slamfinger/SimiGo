@@ -4,21 +4,21 @@ import XCTest
 
 @testable import SimiGo
 
-/// #90 B 受控子场景：字节上限在**运行时**的逐出路径（真实模型）。
+/// #90 B controlled sub-scenario: the byte cap's **runtime** eviction path (real model).
 ///
-/// 与主闭环（SessionAdoptionE2ETests）分开跑：本测只在显式设置
-/// `SIMIGO_LIVE_SESSION_MAX_BYTES` 时执行，并把该覆盖值写进断言与
-/// `[EVICT]` 读数行；产品默认预算（`sessionLimit`×固定状态 +
-/// `warmTokenBudget`×每 token 字节）不因此改变。缺省 XCTSkip。
+/// Runs apart from the main loop (SessionAdoptionE2ETests): this test runs only when
+/// `SIMIGO_LIVE_SESSION_MAX_BYTES` is set explicitly, and writes that override into assertions and
+/// the `[EVICT]` reading lines; the product default budget (`sessionLimit`×fixed state +
+/// `warmTokenBudget`×bytes per token) is unchanged. Default `XCTSkip`.
 ///
-/// 判据（与 owner 裁定对齐）：
-///  ① 上限按覆盖值生效：ledger 的 `ceilingBytes` 逐字等于覆盖值；
-///  ② 第二轮准入时 LRU 逐出真的发生：`plannedEvictions=1`、
-///     `residencyCeiling evicted=1`、`[MEM] session LRU evicted=1`；
-///  ③ 被逐出的分片对象已移除：再次请求第一会话时为 `mode=cold`
-///     （不出现跨会话 extend，也不出现自复用）；
-///  ④ 账本与物理足迹分开报告：`ledgerBytes` 是几何估算，footprint 是
-///     进程 phys_footprint；后者只打印不断言（两者不是同一个指标）。
+/// Criteria (aligned with the owner ruling):
+///  ① the cap takes effect at the override: the ledger's `ceilingBytes` equals it exactly;
+///  ② the second turn's admission really evicts by LRU: `plannedEvictions=1`,
+///     `residencyCeiling evicted=1`, `[MEM] session LRU evicted=1`;
+///  ③ the evicted shard object is gone: requesting the first session again gives `mode=cold`
+///     (no cross-session extend, no self-reuse);
+///  ④ ledger and physical footprint reported apart: `ledgerBytes` is geometry-estimated, footprint
+///     is process phys_footprint; it is printed only, never asserted (not the same metric).
 final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
 
     private static func modelPath() throws -> String {
@@ -47,7 +47,7 @@ final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
         Double(bytes) / Double(1024 * 1024)
     }
 
-    /// 每轮用新 nonce，避免任何持久化边界替本轮付账。
+    /// A new nonce each turn, so no persistence boundary pays for this turn.
     private func document(_ nonce: String, lines: Int = 220) -> String {
         var out = ["Run scope: \(nonce)"]
         for i in 0..<lines {
@@ -133,7 +133,7 @@ final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
         }
     }
 
-    /// 该窗口内最后一条会话遥测行的 `mode` 与键。
+    /// The `mode` and key of the last session telemetry line in that window.
     private func lastSessionMode(in lines: [String]) -> (key: String, mode: String)? {
         let pattern = #"session=([0-9a-zA-Z]+)/main .* mode=([a-z]+)"#
         for line in lines.reversed() where line.contains(" mode=") {
@@ -208,7 +208,7 @@ final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
         let docA = "Internal specification document:\n" + document("A-\(run)")
         let docB = "Internal specification document:\n" + document("B-\(run)")
 
-        // --- ① 第一会话：唯一驻留分片，占据约一半预算。 ---
+        // --- ① First session: the only resident shard, taking about half the budget. ---
         let mark1 = traceSize()
         let t1 = [message("user", docA), message("user", "Reply READY.")]
         _ = try await generate(runtime, session: s1, tag: "s1", messages: t1)
@@ -225,7 +225,7 @@ final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(first.ledgerBytes, ceiling, "单分片账本必须仍在上限内")
         XCTAssertEqual(lastSessionMode(in: window1)?.mode, "cold", "第一轮是冷 prefill")
 
-        // --- ② 第二会话：保护新请求 + 驻留 s1 超过上限 ⇒ 必须逐出 s1。 ---
+        // --- ② Second session: protect the new request; s1 over cap ⇒ s1 must be evicted. ---
         let mark2 = traceSize()
         let t2 = [message("user", docB), message("user", "Reply READY.")]
         _ = try await generate(runtime, session: s2, tag: "s2", messages: t2)
@@ -255,7 +255,7 @@ final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
         let mode2 = try XCTUnwrap(lastSessionMode(in: window2), "第二轮必须有会话遥测行")
         XCTAssertEqual(mode2.mode, "cold", "第二会话不应复用第一会话的分片")
 
-        // --- ③ 再请求第一会话：其分片已被移除 ⇒ 只能冷 prefill。 ---
+        // --- ③ Request the first session again: its shard is gone ⇒ cold prefill only. ---
         let mark3 = traceSize()
         let t3 = t1 + [message("assistant", "READY."), message("user", "Reply AGAIN.")]
         _ = try await generate(runtime, session: s1, tag: "s1b", messages: t3)

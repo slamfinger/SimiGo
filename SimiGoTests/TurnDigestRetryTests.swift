@@ -3,12 +3,12 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// R11 的 App 层回归：模型暂时没起来造成的一次失败，**不能**把这一轮当成
-/// 「做完了」。旧实现在失败分支直接 `finish(job)` 出队，t61 就这样在缺口里
-/// 躺到人点「开始」才补上。
+/// R11 App-layer regression: one failure because the model was not up yet must **not** be
+/// treated as "done". The old code called `finish(job)` in the failure branch, so t61
+/// sat in the gap until a human pressed "start".
 ///
-/// 手法与 `TurnDigestReceiptTests` 相同：`completeSession` 注入 URLProtocol
-/// stub，`SIMIGO_HOME` 指向临时根。这里看的是队列行为，不是回执。
+/// Same method as `TurnDigestReceiptTests`: `completeSession` injects a URLProtocol
+/// stub, `SIMIGO_HOME` points at a temp root. Here we check queue behavior, not the receipt.
 final class TurnDigestRetryTests: XCTestCase {
     private var previousHome: String?
     private var homeURL: URL!
@@ -140,7 +140,7 @@ final class TurnDigestRetryTests: XCTestCase {
         return try db.turnDigest(sessionID: session, turnIndex: turn) == nil ? 0 : 1
     }
 
-    /// 造一条真缺口：轮账上有、摘要没有。启动重建按的就是这份账。
+    /// Make a real gap: on the ledger, absent from the digest. Startup rebuild follows this ledger.
     private func seedUndigestedTurn(
         session: String,
         question: String = "问：模型没起来的那一轮怎么办",
@@ -171,7 +171,7 @@ final class TurnDigestRetryTests: XCTestCase {
     关键词：摘要 重试 队列 缺口
     """
 
-    /// 等到条件成立，超时就红。摘要任务要先等 1.5 s 空窗，给足余量。
+    /// Wait until it holds and fail red on timeout. A digest job first waits a 1.5 s window.
     private func waitUntil(
         _ what: String, timeout: TimeInterval = 25,
         file: StaticString = #filePath, line: UInt = #line,
@@ -238,7 +238,7 @@ final class TurnDigestRetryTests: XCTestCase {
 
 
 
-    /// 重复触发同一轮不产生第二份摘要：写入是 UPSERT，重试是安全的。
+    /// Re-triggering the same turn makes no second digest: the write is UPSERT, so retry is safe.
     func testRetryOfSameTurnWritesOneDigest() async throws {
         Stub.responder = { _ in (200, Self.modelBody(Self.goodAnswer)) }
         TurnDigestScheduler.schedule(

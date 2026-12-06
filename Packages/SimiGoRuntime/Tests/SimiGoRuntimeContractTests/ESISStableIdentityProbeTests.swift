@@ -2,11 +2,11 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 把身份从「路径」换成「条目名」，改名和改内容各测一次。
+/// Change identity from "path" to "item name"; test rename and content change each once.
 ///
-/// 现状：依赖身份 = `settlement:<id> -> file:work/<path>`，路径内嵌。
-/// 这里试另一种取法：身份 = `item:合同额`，路径只作来源写进 reason。
-/// 只量一件事：这样换过之后，改名会不会碰它、改内容会不会留下版本。
+/// Status quo: dependency identity = `settlement:<id> -> file:work/<path>`, path embedded.
+/// Try another scheme here: identity = `item:合同额`, path only recorded as provenance in reason.
+/// One thing measured: after the swap, does a rename touch it, a content change leave a version.
 ///
 ///   swift test --filter ESISStableIdentityProbeTests 2>&1 | grep '^STABLE_'
 final class ESISStableIdentityProbeTests: XCTestCase {
@@ -56,7 +56,7 @@ final class ESISStableIdentityProbeTests: XCTestCase {
         print("STABLE_\(name) " + parts.joined(separator: " "))
     }
 
-    // H1：身份 = 条目名，然后改名。看它动不动。
+    // H1: identity = item name, then rename. Watch whether it moves.
     func testH1RenameWithStableIdentity() throws {
         let (url, db) = try open("h1")
         defer { db.close(); cleanup(url) }
@@ -84,7 +84,7 @@ final class ESISStableIdentityProbeTests: XCTestCase {
         ])
     }
 
-    // H2：同一身份，内容改成 200 万，另起一个版本。谁判旧版本失效。
+    // H2: same identity, content becomes 2 million, a new version. Who invalidates the old one.
     func testH2ContentChangeWithStableIdentity() throws {
         let (url, db) = try open("h2")
         defer { db.close(); cleanup(url) }
@@ -98,7 +98,7 @@ final class ESISStableIdentityProbeTests: XCTestCase {
         try db.appendDependency(dependencyID: "item:合同额", contentAddress: v1,
                                 reason: "来源:file:work/doc.md")
 
-        // 人改口，ES 抽到新值，登记成同一身份的下一版。
+        // A human changes their mind; ES extracts the new value; same identity, next version.
         try Data("合同额：200万元\n".utf8).write(to: root.appendingPathComponent("doc.md"))
         let r = try db.settleWorkRootContents(rootID: "work", rootURL: root)
         let v2 = try db.writeObject(Data("合同额：200万元\n".utf8))
@@ -118,7 +118,7 @@ final class ESISStableIdentityProbeTests: XCTestCase {
         ])
     }
 
-    // H3：身份用内容地址，两个来源的同一段字会合并成一个身份。
+    // H3: identity = content address; the same text from two sources merges into one identity.
     func testH3ContentAddressAsIdentity() throws {
         let (url, db) = try open("h3")
         defer { db.close(); cleanup(url) }

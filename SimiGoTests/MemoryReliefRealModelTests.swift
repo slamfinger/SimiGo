@@ -3,31 +3,31 @@ import XCTest
 
 @testable import SimiGo
 
-/// 需求① 内存黄色（真实权重层）：挂起必须真实释放大模型驻留内存——
-/// 这是「推理结束后内存压力长时间黄色」缓解链的可观测终点的直接实测。
+/// Requirement ① memory yellow (real weights): suspend must really free the large model — a
+/// a direct measurement of the observable end of the "yellow after inference" relief chain.
 ///
-/// 门控与 LifecycleRaceTests 同约定：SIMIGO_LIFECYCLE_RACE=1 +
-/// SIMIGO_FORK_MODEL=<本机 MLX 权重目录>，缺省 XCTSkip 不污染常规跑。
+/// Gating as in LifecycleRaceTests: SIMIGO_LIFECYCLE_RACE=1 +
+/// SIMIGO_FORK_MODEL=<local MLX weights dir>, default XCTSkip keeps regular runs clean.
 ///
-/// 断言的不变量：
-///  ① start+生成后 footprint 达到模型驻留量级（证明权重真的在内存里）；
-///  ② suspendIfIdle 后 footprint 显著下降（≥ max(1GiB, 30%×loaded)）；
-///  ③ 挂起后新请求自动恢复并可继续生成（用户无感）；
-///  ④ stop() 后 footprint 回落至接近空闲基线。
-/// 实际数字打印为机器可读 [MEM-RELIEF] 行，供证据归档。
+/// Invariants asserted:
+///  ① after start+generation the footprint is at model scale (weights are truly resident);
+///  ② after suspendIfIdle the footprint drops markedly (≥ max(1GiB, 30%×loaded));
+///  ③ after suspend a new request auto-resumes and can keep generating (invisible to the user);
+///  ④ after stop() the footprint falls back to near the idle baseline.
+/// Real numbers print as machine-readable [MEM-RELIEF] lines for the evidence archive.
 final class MemoryReliefRealModelTests: XCTestCase {
 
     private static func requireModel() throws -> String {
-        // 主门控：既有 SIMIGO_* 环境约定（与 LifecycleRaceTests 一致）。
+        // Main gating: the existing SIMIGO_* env convention (same as LifecycleRaceTests).
         let env = ProcessInfo.processInfo.environment
         if env["SIMIGO_LIFECYCLE_RACE"] == "1",
            let path = env["SIMIGO_FORK_MODEL"], !path.isEmpty,
            FileManager.default.fileExists(atPath: path + "/config.json") {
             return path
         }
-        // 备用门控：显式本机证据运行配置文件（xcodebuild test 不注入 env、
-        // build-for-testing 又受无关 SPM/yyjson 链接缺陷阻断时的唯一通道）。
-        // 文件不存在 ⇒ 缺省 XCTSkip，不污染常规跑。
+        // Fallback gating: an explicit local-evidence run config file (the only channel when
+        // xcodebuild test injects no env and build-for-testing hits an SPM/yyjson link defect).
+        // File absent ⇒ default XCTSkip, leaves regular runs clean.
         let cfg = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".simigo/memory-relief-run.json")
         if let data = try? Data(contentsOf: cfg),
@@ -99,9 +99,9 @@ final class MemoryReliefRealModelTests: XCTestCase {
             await restoreConfig()
         }
 
-        // 隔离启动：显式注入一次性验证过的传输身份（不触碰本机真实
-        // LOCALB 主机状态；本测直接驱动 runtime.generate，不经受保护 HTTP 路由，
-        // 因此无需请求授权协调器）。
+        // Isolated start: inject a one-off verified transport identity (not touching the real
+        // LOCALB host state; this drives runtime.generate directly, not protected HTTP routes,
+        // route, so no request-authorisation coordinator is needed).
         func makeIsolatedIdentity() throws -> LOCALBTransportIdentityHandle {
             let keychainDirectory =
                 LOCALBTestIsolation.makeKeychainDirectory("memrelief")
@@ -128,19 +128,19 @@ final class MemoryReliefRealModelTests: XCTestCase {
                 localbRequestAuthorization: nil
             )
 
-            // 生成一轮：权重确定驻留（未加载不驻留、生成必触达）。
+            // Generate one turn: weights certainly resident (generation always touches them).
             let r1 = try await gen(runtime, "warm", "只回复:OK")
             XCTAssertFalse(r1.text.isEmpty)
             let loaded = RuntimeTuning.footprintBytes()
 
-            // 打开测试缝隙：任务空即可挂起（生产语义 nil 不受影响）。
+            // Open the seam: idle task allows suspend (production nil unaffected).
             #if DEBUG
             RuntimeTuning.suspendIdleTimeoutOverrideSeconds = 0
             #endif
             let suspended = await runtime.suspendIfIdle()
             XCTAssertTrue(suspended, "空闲且缝隙打开时必须挂起成功")
 
-            // 挂起释放窗口：允许 allocator 回收有延迟，观察 ≤10s。
+            // Suspend-free window: allocator reclaim may lag; observe for ≤10s.
             var afterSuspend = loaded
             for _ in 0..<10 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -167,11 +167,11 @@ final class MemoryReliefRealModelTests: XCTestCase {
                 "释放量应达到驻留内存的量级信号"
             )
 
-            // 挂起后自动恢复：用户下一次请求无感重建。
+            // Auto-resume after suspend: the user's next request rebuilds invisibly.
             let r2 = try await gen(runtime, "resume", "只回复:BACK")
             XCTAssertFalse(r2.text.isEmpty, "挂起后新请求必须自动恢复并成功")
 
-            // stop 终态：驻留回落。
+            // stop final state: residency falls back.
             await runtime.stop()
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             let afterStop = RuntimeTuning.footprintBytes()

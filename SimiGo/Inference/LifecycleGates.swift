@@ -263,9 +263,7 @@ actor SessionGenerationGate {
             return
         }
 
-        waiters[key, default: []].append(
-            Waiter(id: id, continuation: continuation)
-        )
+        waiters[key, default: []].append(Waiter(id: id, continuation: continuation))
     }
 
     private func cancel(id: UUID, key: AgentExecutionKey) {

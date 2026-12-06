@@ -4,33 +4,33 @@ import SimiGoRuntimeContract
 
 @testable import SimiGo
 
-/// 二.5 T-C（owner 2026-10-29 授权；2026-10-30 ADR 后退役）：真实模型、流式
-/// Responses、断连后同会话同输入重试的取消—重试观察实验。
+/// II.5 T-C (owner authorised 2026-10-29; retired after the 2026-10-30 ADR): real model,
+/// streaming Responses, cancel–retry after a disconnect with the same session and input.
 ///
-/// 2026-10-30 ADR 把客户端断连从「取消」改为「detach 跑完」，本套件的硬断言
-/// （断连后恰一次 `[CANCEL]` + 一次 `cancelCommitSkip` + 重试是第 2 次进入
-/// 引擎）只对 ADR 之前的二进制成立。默认跳过；仅当显式设置
-/// `TC_MEASURE_CANCEL_SEMANTICS=1` 时才作为历史仪器运行。它的读数不用于
-/// 关闭 #121/#93/#135/#136 中的任何一条。
+/// The 2026-10-30 ADR changed client disconnect from "cancel" to "detach and run on"; this
+/// suite's hard assertions (exactly one `[CANCEL]` + one `cancelCommitSkip` after disconnect, retry
+/// entering the engine as the 2nd attempt) hold only for pre-ADR binaries. Skipped by default;
+/// it runs as a historical instrument only when `TC_MEASURE_CANCEL_SEMANTICS=1` is set. Its
+/// readings do not close any of #121/#93/#135/#136.
 ///
-/// 原硬断言只覆盖完整性（规格 §4.6）：取消轮不产生完成行/结算/answered demand；
-/// 恰一次 `[CANCEL]` 与一次 `cancelCommitSkip`；重试确实进入引擎（第 2 条
-/// `prefillStep`）并在完成后恰产生 1 条答案结算 + 绑定 + 摘要；可选第三次
-/// 请求证明重试结果可复用。
+/// The original hard assertions cover integrity only (§4.6): a cancelled turn produces no
+/// done line/settlement/answered demand; exactly one `[CANCEL]` and one `cancelCommitSkip`;
+/// the retry really enters the engine (2nd `prefillStep`), and on completion produces exactly one
+/// answer settlement + binding + digest; an optional third request proves the result reusable.
 ///
-/// 观察项（只记录，不做 PASS/FAIL、不设门限）：取消→回调、回调→放弃提交的
-/// 墙钟；T4 之后是否还有 prefill 行；重试的 `reuse=`/`cacheHitTokens=`/
-/// `cacheEff=`/`mode=`/`promptTokens=`；取消轮缺失的缓存读数标明「不可用」，
-/// 不补造、不用重试读数替代；session key 是否一致仅记录（W3 #93 / G9 未裁定）。
+/// Observations (recorded only, no PASS/FAIL, no thresholds): cancel→callback and callback→
+/// abandon-commit wall clocks; whether prefill lines still appear after T4; the retry's `reuse=`/
+/// `cacheHitTokens=`/`cacheEff=`/`mode=`/`promptTokens=`; cache readings missing on the cancelled
+/// turn marked "unavailable", never fabricated or substituted; session key match is only recorded.
 ///
-/// **为什么本套件仍然读 trace 文本（2026-11-06 裁定）**：它是针对 ADR 之前
-/// 二进制回放的历史仪器，默认跳过，读数不用于关闭任何未关闭项。它要断言的
-/// 恰恰是「旧二进制在当时输出了什么」，而结构化观测面（
+/// **Why this suite still reads trace text (2026-11-06 ruling)**: it is a historical instrument
+/// for replaying pre-ADR binaries, skipped by default, its readings closing no open item. What it
+/// must assert is exactly "what the old binary printed then", and the structured surface
 /// `RuntimeLifecycleCoordinator.snapshot()` / `state/runtime.json` /
-/// `NativeMLXObservation` / `NativeMLXPrefixPool.events(after:)`）在那些
-/// 二进制上并不存在。产品源码不读日志这条纪律不受影响，由
-/// `tools/check_trace_is_evidence_only.sh` 守着；面向当前产品的取消/断连判定
-/// 已迁到 `CancelPathStubHTTPTests` / `CancelChainInternalTests` 的结构化读数。
+/// (`NativeMLXObservation` / `NativeMLXPrefixPool.events(after:)`) does not exist on them.
+/// "product code never reads logs" still holds, kept by `tools/check_trace_is_evidence_only.sh`;
+/// cancel/disconnect judgement for the current product has moved to structured readings in
+/// `CancelPathStubHTTPTests` / `CancelChainInternalTests`.
 final class RealModelStreamingCancelRetryE2ETests: XCTestCase {
 
     private let port = 18_242

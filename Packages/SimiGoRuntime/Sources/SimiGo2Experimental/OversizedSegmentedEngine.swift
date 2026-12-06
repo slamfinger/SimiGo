@@ -70,6 +70,7 @@ public struct OversizedEngineTurn: Sendable {
 public enum OversizedEngineError: Error, LocalizedError {
     case unsupportedModelType(String)
     case notLoaded
+    case invalidTensorIndex
     case residencyDivergence(String)
 
     public var errorDescription: String? {
@@ -78,6 +79,8 @@ public enum OversizedEngineError: Error, LocalizedError {
             return "unsupported model type for the oversized segmented engine: \(t)"
         case .notLoaded:
             return "engine not loaded — call load() first"
+        case .invalidTensorIndex:
+            return "model.safetensors.index.json has no usable weight_map"
         case .residencyDivergence(let detail):
             return "residency reconciliation divergence: \(detail)"
         }
@@ -132,8 +135,8 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
 
     /// FM-03: lifecycle/generation serialization. The product guards
     /// single-flight at the UI layer; this lock makes the ENGINE itself
-    /// concurrency-safe for direct callers (generate / newSession /
-    /// restoreSession are serialized against each other).
+    /// concurrency-safe for direct callers (generate / newSession are
+    /// serialized against each other).
     private let lifecycleSerialLock = AsyncLock()
 
     // ResidencyController (consistency with the fitting-model path): segment
@@ -148,7 +151,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
     // transaction). C_model is calibrated at T0 for THIS engine; epsilon is
     // a beta value and requires calibration review before GA.
     private var cModelBytes: Int64 = 0
-    private let reconcileEpsilonBytes: Int64 = 64 * 1024 * 1024
     public private(set) var residencyReconcileChecks = 0
     public private(set) var residencyReconcileDivergences = 0
     public private(set) var residencyReconcileRecoveries = 0
@@ -161,8 +163,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         guard let residency else { return false }
         return residency.auditReplay().residentGroupIDs == residency.residentGroupIDs
     }
-    public var residencyTransferCount: Int { residency?.transferLog.count ?? 0 }
-
     public init(
         modelDirectory: URL,
         unitLayers: Int = OversizedSegmentedEngine.defaultUnitLayers,
@@ -251,7 +251,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             with: Data(contentsOf: modelDirectory.appendingPathComponent("model.safetensors.index.json"))
         ) as? [String: Any]
         guard let weightMap = index?["weight_map"] as? [String: String] else {
-            throw O3CError.invalidTensorIndex
+            throw OversizedEngineError.invalidTensorIndex
         }
         let reader = try PerTensorSafetensorsReader(
             modelDirectory: modelDirectory, weightMap: weightMap
@@ -277,8 +277,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         })
 
         let configObject = try JSONSerialization.jsonObject(with: configData) as? [String: Any]
-        let totalLayers =
-            (configObject?["num_hidden_layers"] as? Int)
+        let totalLayers = (configObject?["num_hidden_layers"] as? Int)
             ?? ((configObject?["text_config"] as? [String: Any])?["num_hidden_layers"] as? Int)
             ?? 48
         self.totalLayers = totalLayers
@@ -422,17 +421,15 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             },
             purge: { Memory.clearCache() }
         )
-        let residency = ResidencyController(
-            inventory: inventory, materializer: materializer
-        )
+        let residency = ResidencyController(inventory: inventory, materializer: materializer)
         self.residency = residency
 
         // Admit the persistent floor through the controller (logged loads).
         let floorUnitIDs = Set(units.prefix(floorUnits).map { unitID($0) })
         if !floorUnitIDs.isEmpty {
-            _ = try await residency.admit(
+            try await residency.admit(
                 requiredGroupIDs: floorUnitIDs,
-                budget: ResidencyBudgetPolicy(fixedBytes: groupBudgetBytes)
+                budgetBytes: groupBudgetBytes
             )
         }
 
@@ -490,8 +487,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
     public func generate(
         messages: [EngineChatMessage],
         maxNewTokens: Int,
-        nextInputTokens: [Int]?? = nil,
-        stopTokenIDs: Set<Int> = [],
         onToken: (@Sendable (OversizedEngineGauge, String) -> Void)? = nil
     ) async throws -> OversizedEngineTurn {
         guard model != nil, reader != nil, let tokenizer else {
@@ -500,11 +495,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         await lifecycleSerialLock.lock()
         defer { lifecycleSerialLock.unlock() }
         var nextInput: [Int]
-        if let explicit = nextInputTokens {
-            // Explicitly provided (including empty) — e.g. the strict
-            // bootstrap replay in the self-test.
-            nextInput = explicit ?? []
-        } else if currentState == nil || coordinator == nil {
+        if currentState == nil || coordinator == nil {
             let prefix = try promptTokenIDs(for: messages)
             currentState = try await ensureSession(prefix: prefix)
             try tokenLedger?.append(OversizedTokenLedgerEntry(
@@ -526,29 +517,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         return try await executeTurn(
             state: state, backend: stateBackend, nextInput: nextInput,
             messages: messages, maxNewTokens: maxNewTokens,
-            stopTokenIDs: stopTokenIDs, onToken: onToken
-        )
-    }
-
-    /// Strict replay of the bootstrap turn: consumes the CURRENT bound
-    /// representation (the position-0 prefix after restoreSession(to: 0))
-    /// with an EMPTY next input — bit-identical to the original bootstrap.
-    @discardableResult
-    public func replayBootstrapTurn(
-        maxNewTokens: Int,
-        stopTokenIDs: Set<Int> = [],
-        onToken: (@Sendable (OversizedEngineGauge, String) -> Void)? = nil
-    ) async throws -> OversizedEngineTurn {
-        guard model != nil, reader != nil, tokenizer != nil else {
-            throw OversizedEngineError.notLoaded
-        }
-        guard let state = currentState, let stateBackend else {
-            throw OversizedEngineError.notLoaded
-        }
-        return try await executeTurn(
-            state: state, backend: stateBackend, nextInput: [],
-            messages: [], maxNewTokens: maxNewTokens,
-            stopTokenIDs: stopTokenIDs, onToken: onToken
+            onToken: onToken
         )
     }
 
@@ -558,7 +527,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         nextInput: [Int],
         messages: [EngineChatMessage],
         maxNewTokens: Int,
-        stopTokenIDs: Set<Int> = [],
         onToken: (@Sendable (OversizedEngineGauge, String) -> Void)? = nil
     ) async throws -> OversizedEngineTurn {
         guard let residency = self.residency else {
@@ -586,9 +554,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             eval(hidden)
 
             if residentLayers > 0 {
-                hidden = model.forwardLayerRange(
-                    hidden, layerRange: 0..<residentLayers, cache: nil
-                )
+                hidden = model.forwardLayerRange(hidden, layerRange: 0..<residentLayers, cache: nil)
                 eval(hidden)
             }
 
@@ -604,9 +570,9 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
                 // (logged) and evicts whatever no longer fits the group
                 // budget; INV-1 is audited after every transition.
                 let gid = unitID(unit)
-                _ = try await residency.admit(
+                try await residency.admit(
                     requiredGroupIDs: [gid],
-                    budget: ResidencyBudgetPolicy(fixedBytes: groupBudgetBytes)
+                    budgetBytes: groupBudgetBytes
                 )
                 self.residencyINV1Checks += 1
                 if !self.residencyINV1Holds {
@@ -632,7 +598,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
                         residencyINV1Failures += 1
                     }
                 }
-                _ = unitIndex
             }
 
             let logits = model.projectOutput(hidden)[0, -1]
@@ -640,7 +605,6 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
             let next = logits.argMax().item(Int.self)
             generated.append(next)
             ids.append(next)
-            if stopTokenIDs.contains(next) { break }
 
             let duration = tokenStart.duration(to: clock.now)
             let ms = Double(duration.components.seconds) * 1000
@@ -668,9 +632,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         // (consumeBinding -> logical advance -> bind) left a window where a
         // bind failure produced "logical advanced / representation missing".
         let advancedPosition = ExecutionPosition(state.position.value + 1)
-        backend.bind(
-            executionID: state.id, position: advancedPosition, prefix: ids
-        )
+        backend.bind(executionID: state.id, position: advancedPosition, prefix: ids)
         let advanced = try await coordinator!.continueExecution(
             state,
             continuation: ExecutionContinuation(
@@ -848,50 +810,7 @@ public final class OversizedSegmentedEngine: @unchecked Sendable {
         sessionInfo = nil
     }
 
-    /// Logical restore to an earlier turn position (the coordinator re-binds
-    /// the surviving representation at that position; segments re-materialize
-    /// on demand at the next forward).
-    public func restoreSession(to position: Int) async throws {
-        await lifecycleSerialLock.lock()
-        defer { lifecycleSerialLock.unlock() }
-        guard let coordinator, let stateBackend, let state = currentState else {
-            throw OversizedEngineError.notLoaded
-        }
-        currentState = try await coordinator.restore(
-            state,
-            request: ExecutionRestoreRequest(
-                targetPosition: ExecutionPosition(Int64(position)),
-                continuation: ExecutionContinuation(
-                    nextInput: "", continuationID: "S-restore-\(position)")
-            )
-        )
-        // Token ledger restore marker: records the rollback point so the
-        // audit trail shows the rewind (append-only — the superseded tail is
-        // retained and flagged, not deleted). The marker's prefixLength is
-        // derived from the BACKEND's re-bound representation at the restored
-        // position (I-L3 source of truth — coordinator.restore re-binds the
-        // historical prefix before returning), and the ledger independently
-        // re-verifies it against the backend at append.
-        tokenLedger?.markSuperseded(beyond: position, executionID: state.id)
-        let restoredPrefixLength = try stateBackend.boundPrefixLength(
-            executionID: currentState!.id, position: currentState!.position
-        )
-        try tokenLedger?.append(OversizedTokenLedgerEntry(
-            executionID: currentState!.id,
-            position: Int(currentState!.position.value),
-            kind: .restoreMarker,
-            prefixLength: restoredPrefixLength
-        ))
-        sessionInfo = OversizedSessionInfo(
-            executionID: currentState!.id.rawValue,
-            position: Int(currentState!.position.value),
-            turns: Int(currentState!.position.value),
-            records: coordinator.recordCount
-        )
-    }
-
-    /// The oversized eviction: release every streamed layer's weights
-    /// (persistent floor stays).
+    /// The oversized eviction: release every streamed layer's weights (persistent floor stays).
     public func releaseAllSegments() throws {
         guard let model else { throw OversizedEngineError.notLoaded }
         var placeholders: [String: MLXArray] = [:]

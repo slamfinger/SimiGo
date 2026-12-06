@@ -1,9 +1,9 @@
 import XCTest
 @testable import SimiGo
 
-/// #6 encode-once 回归：ParsedToolCall.argumentsJSON 从计算属性改为构造时
-/// 渲染一次的缓存。锁三件事——渲染结果与按需序列化一致（wire 不变）、
-/// 空参数 "{}"、Codable 契约保持 id/name/arguments 三字段。
+/// #6 encode-once regression: ParsedToolCall.argumentsJSON changed from a computed property to a
+/// cache rendered once at construction. Three things locked — rendered output equals on-demand
+/// serialization (wire unchanged), empty args "{}", and Codable keeping id/name/arguments.
 final class TypesBridgeTests: XCTestCase {
     func testArgumentsJSONMatchesOnDemandSerialization() {
         let call = ParsedToolCall(
@@ -53,8 +53,8 @@ final class TypesBridgeTests: XCTestCase {
         XCTAssertEqual(back.argumentsJSON, call.argumentsJSON)
     }
 
-    /// argumentsJSON 存储化之前的存档数据（恰好三字段）必须可解码——
-    /// 解码路径派生 argumentsJSON，不依赖未知键。
+    /// Archived data from before argumentsJSON became stored (exactly three fields) must decode —
+    /// the decode path derives argumentsJSON and relies on no unknown keys.
     func testDecodesLegacyThreeFieldPayload() throws {
         let legacy = #"{"id":"call_9","name":"echo","arguments":{"q":"v","n":2}}"#
         let call = try JSONDecoder().decode(
@@ -62,17 +62,17 @@ final class TypesBridgeTests: XCTestCase {
         XCTAssertEqual(call.id, "call_9")
         XCTAssertEqual(call.name, "echo")
         XCTAssertEqual(call.arguments["q"], .string("v"))
-        // 渲染结果必须 round-trip 回原 arguments（键序不进契约）
+        // Rendered output must round-trip to the original arguments (key order is not contractual)
         let decoded = try JSONDecoder().decode(
             [String: JSONValue].self, from: Data(call.argumentsJSON.utf8))
         XCTAssertEqual(decoded, call.arguments)
     }
 
-    // MARK: - messageText（W1：message content 的唯一规范文本形态）
+    // MARK: - messageText (W1: the single canonical text form of message content)
 
-    /// 核心不变量：同一语义的两种 wire 表示（string / parts 数组）必须收敛为
-    /// 同一串字节。IS 取值、prefill 规模估算、KV 前缀对账三处若读到不同形态，
-    /// multipart 接入就进不了治理（2026-10-28 真实模型窗口实证 est=0 + IS 早退）。
+    /// Core invariant: two wire representations of the same semantics (string / parts array) must
+    /// converge to the same bytes. If IS readout, prefill sizing, and KV prefix reconciliation
+    /// see different forms, multipart ingress never enters governance (2026-10-28: est=0, IS exit).
     func testMessageTextCollapsesBothWireShapes() {
         let plain = JSONValue.string("你好，世界")
         let multipart = JSONValue.array([
@@ -105,7 +105,7 @@ final class TypesBridgeTests: XCTestCase {
             JSONValue.object(["type": .string("text"), "text": .string("t")]).messageText, "t")
     }
 
-    /// 分组键两侧同形，否则同一会话换一种 content 表示就裂成两个 IS scope。
+    /// Both sides of the grouping key share one shape, else one session splits into two IS scopes.
     func testInformationScopeIsRepresentationInvariant() {
         let system: JSONValue = .object([
             "role": .string("system"), "content": .string("你是助手")

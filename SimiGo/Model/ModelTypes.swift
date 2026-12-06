@@ -248,7 +248,7 @@ nonisolated public struct KVCacheSettings: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Model Capability Contract（P1-1）
+// MARK: - Model Capability Contract (P1-1)
 
 /// Capability states: unsupported = known unsupported; unverified = not yet verified.
 /// Absence of evidence must not imply unsupported (SimiGo does not guess).
@@ -416,7 +416,7 @@ nonisolated public extension ModelCapabilityContract {
     }
 }
 
-// MARK: - Generation Usage Report（P1-2）
+// MARK: - Generation Usage Report (P1-2)
 
 /// Token ledger sourced from the official GenerateCompletionInfo, so the usage
 /// fields in Responses/Chat report measured tokens rather than estimates.

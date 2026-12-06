@@ -2,11 +2,11 @@ import Foundation
 import XCTest
 @testable import SimiGoRuntimeContract
 
-/// 真正的对照组：文字信息本身，不带媒介。
+/// The real control: the text information itself, with no medium.
 ///
-/// docx 抽取只是「怎么把字弄进来」的一种方式；会话导入是另一种，而且没有
-/// 文件、没有路径、没有根。这组只问一件事：把依赖落在**那段文字**上，
-/// 它能不能被依赖、能不能被复用、什么时候会失效。
+/// docx extraction is just one way to "get the words in"; conversation import is another, with no
+/// file, no path, no root. This group asks one thing: put the dependency on **that text** —
+/// can it be depended on, reused, and when does it invalidate.
 ///
 ///   swift test --filter ESISImportedConversationProbeTests 2>&1 | grep '^IMPORT_'
 final class ESISImportedConversationProbeTests: XCTestCase {
@@ -15,7 +15,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         .deletingLastPathComponent()
         .appendingPathComponent("Fixtures/format-swap")
 
-    /// 与 docx 抽出来的字逐字相同（含行尾换行）。
+    /// Byte-for-byte identical to the text extracted from docx (including trailing newline).
     private let importedText = "合同额：100万元\n"
 
     private func tempURL(_ name: String) -> URL {
@@ -57,7 +57,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         return try db.recordNativeSettlement(settled, stateID: stateID)
     }
 
-    /// 导入一轮会话，返回 user 行的对象地址。
+    /// Import one conversation turn, return the object address of the user line.
     @discardableResult
     private func importRound(_ db: ESISDatabase, session: String, text: String,
                              reply: String) throws -> String {
@@ -74,7 +74,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         print("IMPORT_\(name) " + parts.joined(separator: " "))
     }
 
-    // G1：导入一段会话文字，把结算的依赖落在它上面。全程没有文件。
+    // G1: import conversation text and put the settlement dependency on it. No file throughout.
     func testG1DependOnImportedConversation() throws {
         let (url, db) = try open("g1")
         defer { db.close(); cleanup(url) }
@@ -99,7 +99,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         ])
     }
 
-    // G2：同一段字，一种从 docx 抽、一种从会话导入——是不是同一个地址。
+    // G2: same text, one from docx, one from conversation import — same address?
     func testG2SameTextTwoOrigins() throws {
         let (url, db) = try open("g2")
         defer { db.close(); cleanup(url) }
@@ -121,7 +121,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         ])
     }
 
-    // G3：同一段字导入两次（两个会话）——对象几个、索引几条。
+    // G3: same text imported twice (two conversations) — how many objects, how many index rows.
     func testG3ImportTwiceSameText() throws {
         let (url, db) = try open("g3")
         defer { db.close(); cleanup(url) }
@@ -137,7 +137,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         ])
     }
 
-    // G4：会话里改口——同一句话改成 200 万。旧依赖有没有被碰。
+    // G4: a change of mind — the same sentence becomes 2 million. Is the old dependency touched?
     func testG4ConversationRestated() throws {
         let (url, db) = try open("g4")
         defer { db.close(); cleanup(url) }
@@ -160,7 +160,7 @@ final class ESISImportedConversationProbeTests: XCTestCase {
         ])
     }
 
-    // G5：同一个结算两种来源——删掉文件，会话那条还在。
+    // G5: same settlement, two sources — delete the file, the conversation one remains.
     func testG5FileGoneConversationStays() throws {
         let (url, db) = try open("g5")
         defer { db.close(); cleanup(url) }

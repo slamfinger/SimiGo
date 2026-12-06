@@ -23,8 +23,7 @@ public final class AsyncLock: @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let lockBecameFree = mutex.withLock { () -> Bool in
                 if !locked {
-                    // The holder unlocked between our check and this
-                    // registration: take the lock directly.
+                    // The holder unlocked between our check and this registration.
                     locked = true
                     return true
                 }

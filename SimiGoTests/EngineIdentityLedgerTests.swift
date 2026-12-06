@@ -128,19 +128,19 @@ final class EngineIdentityLedgerTests: XCTestCase {
         XCTAssertNil(row.pinnedRef, "a launch row carries no pin unless one was supplied")
         XCTAssertNotNil(row.launchArgsSha256)
 
-        // 入口摘要可独立复算，不是账本自说自话。
+        // The entry digest can be recomputed independently; the ledger is not talking to itself.
         let entry = try XCTUnwrap(row.entry)
         XCTAssertEqual(
             entry.sha256,
             try NativeMLX.sha256HexOfFile(at: URL(fileURLWithPath: row.realpath)))
-        // size 与 mtime 同样可独立复算：账本写的就是文件系统上的值，不是自说自话。
+        // size and mtime are equally recomputable: the ledger writes filesystem values, not claims.
         let attrsOnDisk = try FileManager.default.attributesOfItem(atPath: row.realpath)
         XCTAssertEqual(
             entry.size, attrsOnDisk[.size] as? Int, "entry size is the file's size")
         let modifiedOnDisk = try XCTUnwrap(attrsOnDisk[.modificationDate] as? Date)
         XCTAssertEqual(entry.mtime, EngineIdentityLedger.timestamp(modifiedOnDisk))
 
-        // 库集合：两枚真文件，按名排序；symlink 别名不重复计。
+        // Library set: two real files, sorted by name; symlink aliases are not counted twice.
         XCTAssertEqual(row.libs.map(\.name), ["libggml.0.dylib", "libimpl.0.dylib"])
         XCTAssertNotEqual(
             row.libs.first?.sha256, row.libs.last?.sha256,
@@ -157,7 +157,7 @@ final class EngineIdentityLedgerTests: XCTestCase {
         let a = try makeFakeEngine(name: "a", versionLine: same, payload: "AAA")
         let b = try makeFakeEngine(name: "b", versionLine: same, payload: "BBB")
 
-        // spec §5.2：指向另一枚二进制 → entry.sha256 与 resolver 都变。
+        // spec §5.2: pointing at another binary → both entry.sha256 and the resolver change.
         EngineIdentityLedger.record(
             reason: EngineIdentityLedger.Reason.launch, executablePath: a, resolver: "custom")
         EngineIdentityLedger.record(
@@ -198,7 +198,7 @@ final class EngineIdentityLedgerTests: XCTestCase {
             row.resolver,
             "install does not go through the four fallback levels, so it names none (spec §2)")
 
-        // 可见性挂在既有 env 载荷上，不新开路由。
+        // Visibility rides on the existing env payload; no new route.
         let latest = try XCTUnwrap(EngineIdentityLedger.latestRow())
         XCTAssertEqual(latest["reason"] as? String, "install-verify")
         XCTAssertEqual(latest["pinned_ref"] as? String, pin)
@@ -231,7 +231,7 @@ final class EngineIdentityLedgerTests: XCTestCase {
         XCTAssertTrue(rows[1].libs.isEmpty)
         XCTAssertNil(rows[1].versionRaw)
 
-        // 解析器同样不猜：没有 version/build/commit 字样就是 nil。
+        // The parser does not guess either: no version/build/commit marker means nil.
         XCTAssertNil(EngineIdentityLedger.parseVersion("no self-report here"))
         let partial = try XCTUnwrap(EngineIdentityLedger.parseVersion("commit deadbeef only"))
         XCTAssertNil(partial.version)
@@ -329,7 +329,7 @@ final class EngineIdentityLedgerTests: XCTestCase {
             name: "resolver", versionLine: "version: 1.2.3-dev (build 5, commit ddd4444)",
             payload: "resolver")
 
-        // 第一级：customExecutable 非空 → "custom"。
+        // Level one: customExecutable non-empty → "custom".
         let custom = BackendConfig(
             name: "llama.cpp", customExecutable: bin, args: BackendConfig.llama.args,
             healthEndpoint: "/health", startupTimeout: 60, kind: .gguf)
@@ -337,15 +337,15 @@ final class EngineIdentityLedgerTests: XCTestCase {
         XCTAssertEqual(custom.executableResolution.path, bin)
         XCTAssertEqual(custom.executable, bin, "`executable` must keep its old meaning")
 
-        // 非 GGUF：没有引擎可解析，path 为空 ⇒ ProcessRuntime 不写账本行。
+        // Non-GGUF: no engine to resolve, path empty ⇒ ProcessRuntime writes no ledger row.
         let mlx = BackendConfig(
             name: "mlx", args: BackendConfig.llama.args,
             healthEndpoint: "/health", startupTimeout: 60, kind: .mlx)
         XCTAssertEqual(mlx.executableResolution.path, "")
         XCTAssertEqual(mlx.executable, "")
 
-        // 第二~四级取决于这台机器上的实际状态（spec §7.2），所以只断言取值在枚举内。
-        // 断言「一定落到某一级」就是把没测的事写成结论。
+        // Levels 2-4 depend on this machine's state (spec §7.2); only assert the value is in range.
+        // Asserting "it must land on some level" writes an untested thing down as a conclusion.
         let fallback = BackendConfig(
             name: "llama.cpp", args: BackendConfig.llama.args,
             healthEndpoint: "/health", startupTimeout: 60, kind: .gguf)
