@@ -31,7 +31,7 @@ Lifecycle + Performance convergence 验证的下一 beta 增量。不是"性能�
 **验证状态**：CPU-only 回归 98/98 演进全程绿；Full Gate **111 executed /
 8 skipped / 0 failures @440.6s**（BranchFork、PrefixPoolDailyPathE2E、
 OversizedRuntimeE2E、GenerationLifecycleRace 全部实跑）。全程矩阵见
-`docs/audit/PERF_CONVERGENCE_20260929.md`。
+`ES-IS-research:docs/research/experiments/PERF_CONVERGENCE_20260929.md`。
 
 **引擎依赖 provenance**：`SimiGo2Experimental` 为本地包
 （`../SimiGo-Lab/simigo2-experimental`，无 revision pin）。beta.4 binary

@@ -121,7 +121,7 @@ HuggingFace model cache                        OUT OF SCOPE
 Receipt:
 
 ```text
-docs/audit/BETA_STORAGE_1_20260929.md
+ES-IS-research:docs/research/records/BETA_STORAGE_1_20260929.md
 ```
 
 No further storage-subsystem expansion is required for Beta: no UI, TTL,

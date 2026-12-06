@@ -6,7 +6,7 @@ import MLXHuggingFace
 @testable import SimiGo
 
 /// Roll-forward Phase A measurement experiment (exploration doc
-/// `docs/experiments/BRANCH_FORK_ROLLFORWARD_EXPLORATION_20260918.md` §5 Phase A,
+/// `ES-IS-research:docs/research/experiments/BRANCH_FORK_ROLLFORWARD_EXPLORATION_20260918.md` §5 Phase A,
 /// 2026-09-18).
 ///
 /// Goal: check whether checkpoint-recovery can serve as a **divergence-isolated
