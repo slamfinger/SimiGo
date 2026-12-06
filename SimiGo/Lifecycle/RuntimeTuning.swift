@@ -321,15 +321,34 @@ nonisolated enum RuntimeTuning {
     /// Per-generation KV token limit (official maxKVSize); nil = ctx only.
     static var maxKVSize: Int? = nil
 
-    /// Prefill step: 2048 for every turn.
+    /// Prefill step follows the tokens this turn actually prefills, not the
+    /// depth of the session. A warm turn under digest substitution prefills only
+    /// its delta — 1.2k-34k tokens in this machine's trace — so it keeps 2048;
+    /// keyed on depth, the same warm turns used to drop to 1024/512 (49 and 22
+    /// turns in the 12-02..12-04 trace), which is the slowdown, not a guard.
     ///
-    /// The ladder (<64k 2048, 64-96k 1024, >96k 512) came from a 121k one-shot
-    /// cold prefill on 32GB. Digest substitution keeps the rendered prefix
-    /// bounded, so a turn prefills only the delta since the last request; the
-    /// observed range on this machine is 1.4k-10.7k tokens, and the 1024/512
-    /// tiers never fire. 2048 is the working step, and a deep one-shot prompt is
-    /// the engine's chunking problem, not a reason to slow every turn down.
-    static let prefillStepSize = 2048
+    /// The tiers still apply to a genuine cold prefill, where the whole prompt
+    /// is the chunk: 2048 there costs page thrash and 6G+ swap at 66.2k depth
+    /// (54 tok/s) while 1024 holds 173-187 tok/s with flat memory. Thresholds
+    /// are frozen (RUNTIME_RELIABILITY_BACKLOG, P3); only the input changed from
+    /// context depth to this turn's work.
+    static func prefillStepSize(prefillTokens: Int) -> Int {
+        switch prefillStepTier(prefillTokens: prefillTokens) {
+        case 0: return 2048
+        case 1: return 1024
+        default: return 512
+        }
+    }
+
+    /// Tier index behind the frozen thresholds. The sizing side asks for it to
+    /// know whether a byte-based estimate could land in the wrong tier.
+    static func prefillStepTier(prefillTokens: Int) -> Int {
+        switch prefillTokens {
+        case ..<64_000: return 0
+        case ..<96_000: return 1
+        default: return 2
+        }
+    }
 
     #if DEBUG
     /// Test seam (nil by default, leaving production semantics unchanged): lifecycle
@@ -340,8 +359,8 @@ nonisolated enum RuntimeTuning {
     #endif
 
     /// Conservative lower bound on prefill throughput (tok/s), selected by context
-    /// tier — 64k/96k on depth, because this prices a future cold rebuild of the
-    /// whole context.
+    /// tier — these tiers price a future cold rebuild of the whole context, so
+    /// they stay on depth even though the step no longer follows it.
     ///
     /// A single flat constant overestimates long contexts, and an overestimate only
     /// lengthens the yellow memory-pressure window. Which tier applies is decided

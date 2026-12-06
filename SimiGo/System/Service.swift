@@ -1248,11 +1248,11 @@ public final class Service: ObservableObject {
     /// Restart the selected backend without dropping the listener.
     ///
     /// A restart reloads a backend; the gateway owns the port and the accepted
-    /// connections. `stop()` closes both, so every restart of a local model cut
-    /// an in-flight cloud stream — and the local branch then refused to come back,
+    /// connections. `stop()` closes both, so restarting a local model cut an
+    /// in-flight cloud stream — and the local branch then never came back,
     /// because `startSelected()` re-entered `start(path:)` under the same
-    /// `isRestarting` flag that guards it. The `internalStart*` paths unload the
-    /// engine and install the new backend in place; a changed port still rebinds
+    /// `isRestarting` flag that guards it. `internalStart*` unloads the engine
+    /// and installs the new backend in place; a changed port still rebinds
     /// inside `ensureHostListening`.
     public func restartSelected() async {
         guard isRunning, !isRestarting, !isStarting else { return }
@@ -1260,14 +1260,17 @@ public final class Service: ObservableObject {
         isRestarting = true
         defer { isRestarting = false }
 
-        switch hostMode {
-        case .informationSpace:
+        if backendSelection == .cloudAPI {
+            // A cloud selection has no local weights to reload: a restart re-probes
+            // the provider and keeps serving its routes on the host.
+            await internalStartCloudAPI()
+        } else if hostMode == .informationSpace {
             await internalStartInformationSpaceService()
-        case .model:
+        } else if hostMode == .model {
             await internalStart(path: modelPath)
-        case .idle:
-            await startSelected()
         }
+        // `.idle` cannot reach here: the guard above needs `isRunning`, and
+        // `.idle` is only ever set together with `isRunning = false`.
     }
 
     /// The resident gateway listener starts once: model changes swap only its backend.
@@ -1296,6 +1299,10 @@ public final class Service: ObservableObject {
     private func internalStartInformationSpaceService() async {
         // Returning to the host backend unloads the local engine; the listener stays put.
         await stopLocalEngine()
+        // The host serves no model, so discovery and the runtime state file must
+        // stop naming one. A restart used to clear this inside `stop()`.
+        ModelArbitration.fail()
+        RuntimeStateReporter.shared.clearContext()
         guard let host = await ensureHostListening() else {
             status = "❌ 信息空间服务启动失败"
             isRunning = false
@@ -1320,9 +1327,8 @@ public final class Service: ObservableObject {
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
         // Turn accounting and timing need no model: complete on open, no user Start.
         TurnDigestScheduler.backfillSourceTimesAtLaunch()
-        // Turns that have a digest and no topic semantics stay a gap until asked
-        // again. The sweep asks them all, on the local model, while the engine idles.
-        TurnDigestScheduler.startTopicGapSweep()
+        // One-off: replay historical turns that have a digest and no semantics.
+        TopicSemanticsBackfill.runIfRequested()
     }
 
     /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
@@ -1439,10 +1445,6 @@ public final class Service: ObservableObject {
             // Next open restores from this: in-memory weights cannot survive a launch,
             // the selected engine must persist, else round one is "not loaded".
             AppConfig.lastLocalModelID = servingID
-            // The historical topic sweep names `local`, so it can only run once a
-            // model is actually serving. A launch kick lands before this moment and
-            // finds nothing; this is the moment the sweep becomes possible.
-            TurnDigestScheduler.startTopicGapSweep()
             // Switching model or engine costs one cold prefill: weights change, prefix
             // pool clears. Physics, not a defect; outside the digest folding account:
             // "cold this round" and "digest did not fold" stay separate facts.

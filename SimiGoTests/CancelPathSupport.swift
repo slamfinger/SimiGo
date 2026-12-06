@@ -28,7 +28,7 @@ enum CancelPathWait {
 // MARK: - Digest scheduler isolation
 
 enum DigestSchedulerTestGuard {
-    private static var previousTopicSemantics: (@Sendable (String, String?) async throws -> Bool)?
+    private static var previousTopicSemantics: (@Sendable (String) async throws -> Bool)?
 
     private final class RefusingURLProtocol: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool { true }
@@ -63,7 +63,7 @@ enum DigestSchedulerTestGuard {
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = nil
         previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
-        TurnDigestScheduler.processTopicSemantics = { _, _ in false }
+        TurnDigestScheduler.processTopicSemantics = { _ in false }
     }
 
     static func tearDown() async throws {
