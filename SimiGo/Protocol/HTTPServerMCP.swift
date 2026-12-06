@@ -88,9 +88,18 @@ extension HTTPServer {
         if isLoopbackPeer, presented == nil { return ESISDatabase.ownerNamespace }
         guard isTLS || isLoopbackPeer else { throw HTTPServerError.clientTransportNotTrusted }
         guard let presented,
-              presented.scheme.caseInsensitiveCompare("Bearer") == .orderedSame,
-              presented.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+              presented.scheme.caseInsensitiveCompare("Bearer") == .orderedSame
         else { throw HTTPServerError.clientAuthenticationRequired }
+        // Every OpenAI-compatible client requires an API-key field, so a local one
+        // usually sends a placeholder ("nokey", "sk-local", …). A loopback peer
+        // that sends no credential is already the owner; a placeholder is that same
+        // caller with the field filled in, and refusing it only makes the client
+        // unusable. A well-formed Client token is still a credential: if it is not
+        // registered, the request fails closed below rather than becoming owner.
+        let looksLikeClientToken =
+            presented.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
+        if isLoopbackPeer, !looksLikeClientToken { return ESISDatabase.ownerNamespace }
+        guard looksLikeClientToken else { throw HTTPServerError.clientAuthenticationRequired }
         let token = presented.token
         let clientID = SettlementIdentityBinding.digest(token)
         let db = try openESISDatabase(databaseURL)
