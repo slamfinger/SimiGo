@@ -291,6 +291,23 @@ final class TurnDigestRetryTests: XCTestCase {
         XCTAssertNil(TurnDigestScheduler.chatText(Data(#"{"choices":[]}"#.utf8)))
     }
 
+    /// A side call reads the model id off a chat row, and legacy rows carry the
+    /// prefix the ingress already strips. The question the lookup must answer is
+    /// "which wire serves this row's model", so the row id has to be normalized
+    /// first — otherwise the model never matches the table and every retry lands
+    /// on the chat face's "use /v1/responses" refusal.
+    func testLegacyRowModelNormalizesToThePublishedRoute() {
+        let row = "cloud:deepseek-v4.1-flash-1017"
+        XCTAssertEqual(ModelRouteID.normalize(row), "deepseek-v4.1-flash-1017")
+        XCTAssertTrue(ModelRouteID.isCloud(ModelRouteID.normalize(row)))
+        // Shapes that must survive normalization untouched.
+        for id in ["ornith-ai/Ornith-1.5-35B-A3B-MLX-4bit",
+                   "models/gemini-3.7-flash",
+                   "deepseek-v4.1-flash-1017"] {
+            XCTAssertEqual(ModelRouteID.normalize(id), id)
+        }
+    }
+
 
 
 }

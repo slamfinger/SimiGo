@@ -998,18 +998,17 @@ enum TurnDigestScheduler {
     }
 
     /// Model id → the wire that serves it, read from `/v1/models`, which publishes
-    /// one entry per route. Cached for the process: the table changes only when the
-    /// operator changes declarations, and a stale entry then costs one refused call.
-    private static let wireState = DispatchQueue(label: "simigo.digest.wires")
-    private static var wireByModel: [String: String] = [:]
-    private static var wiresLoaded = false
-
+    /// one entry per route. Read per side call, not cached: the read is local and
+    /// costs a few milliseconds, while a cached table goes stale the moment the
+    /// operator declares a model and then answers "model not found" for every
+    /// retry on the chat face. A wrong table is worse than a re-read.
     static func wire(for model: String?) async -> String? {
-        guard let model, !model.isEmpty else { return nil }
-        let cached: String? = wireState.sync { wiresLoaded ? wireByModel[model] : nil }
-        if let known = cached {
-            return known
-        }
+        guard let raw = model, !raw.isEmpty else { return nil }
+        // A route id never carries a provider prefix, but rows written before the
+        // rename were stored as `cloud:<id>` and the ledger is append-only. The same
+        // normalizer the ingress uses keeps that row's side call on the wire that
+        // serves it, instead of a chat fallback refused on every retry.
+        let model = ModelRouteID.normalize(raw)
         var request = URLRequest(url: resolveEndpoint(
             environment: ProcessInfo.processInfo.environment,
             configuredPort: AppConfig.apiPort, path: "/v1/models"))
@@ -1024,10 +1023,6 @@ enum TurnDigestScheduler {
         for entry in entries {
             guard let id = entry["id"] as? String else { continue }
             table[id] = (entry["simigo"] as? [String: Any])?["wire"] as? String ?? "chat"
-        }
-        wireState.sync {
-            wireByModel = table
-            wiresLoaded = true
         }
         return table[model]
     }
@@ -1333,6 +1328,9 @@ enum TurnDigestScheduler {
     /// is the only non-guessing choice: the host has no resident model of its own,
     /// so an unnamed call would land on the host pseudo id and be refused.
     private static func complete(_ prompt: String, model: String?) async throws -> String {
+        // The body must name the route the provider knows, so the prefix stripped
+        // for the wire lookup is stripped for the request as well.
+        let model = model.map(ModelRouteID.normalize)
         let wire = await wire(for: model) ?? "chat"
         var request = URLRequest(url: endpoint(wire: wire))
         request.httpMethod = "POST"
