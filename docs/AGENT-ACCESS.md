@@ -72,7 +72,19 @@
 
 **当前分支状态（2026-11-28 双后端路由）：** 受管治理已扩展到本地 Runtime 与 OpenAI-compatible Cloud API 两条上游。两者共用同一认证 Client 命名空间、IS demand 检索、Brief、来源上下文、权威结算与 Digest 路径；差异限于模型身份、KV 表示和缓存读数。本地 Runtime 保有其已实现的 ES/KV 能力；Cloud API 不获得本地 KV、branch 或 ES 快照续接权限。该分支的具体行为见 §4。
 
-### 2.1.2 本地模型发现：`data` 里那些非 `cloud:` 的 id 从哪来
+### 2.1.2 Agent 形状放在文件里，不在代码里
+
+SimiGo 的核心只认规则（需求、摘要、结算），不为某个客户端写分支。客户端专属的只有"哪个 user 块是它自己的脚手架"，这一件事存在
+`~/.simigo/prompt/agent_shapes.json`（`SIMIGO_AGENT_PROFILES` 可改路径）。
+
+文件由**该 Agent 的第一次请求**写出：开头 `replace` 写明两处替换位置——`digest` 是重建前缀写入的块头，`prefix` 是每个 Agent 名下承载前缀的键名；
+之后每个 Agent 一条，含 `env_prefixes` / `non_question_prefixes` / `compaction_request_prefixes`，以及这次请求量出来的 `sys` / `tools` / `user` / `reply`
+四段（`chars` 与开头 80 字）。条目已存在就**不再改写**：那是使用者的文件，手改不会被下一轮覆盖。
+
+读取规则：文件里写了的键**以文件为准**（不同就用改后的）；没写的键沿用内置表（codex / zcode / qoder 三条实测形状），所以不建这个文件的老机器行为不变——
+原滋原味。文件按 mtime 重读，改完下一轮生效，不是每轮解析。
+
+### 2.1.3 本地模型发现：`data` 里那些带 `/` 的 id 从哪来
 
 发现不绑定某一个目录。SimiGo 扫两类位置：
 
@@ -88,7 +100,8 @@
 `state` 是 `loaded` / `loading` / `on_disk`。`on_disk` 的本地 id 不能直接推理：先
 `POST /v1/simigo/models/load {"id": "<id>"}`（202），再轮询 `/v1/models` 到它变
 `loaded`。换本地模型就是换引擎：MLX 与 llama.cpp 互斥、旧引擎先卸载，代价是一次冷
-prefill。`cloud:` id 不是切换，只是把请求交给 SimiGo 已注册的转发路由。
+prefill。云端模型名（不带 `/`，无前缀）不是切换，只是把请求交给 SimiGo 已注册的
+转发路由；`local` 是「本机当前加载的那个」的别名，由 SimiGo 解析，客户端不必猜名字。
 
 ### 2.2 每轮自动发生什么
 
@@ -405,7 +418,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 
 | 原 MCP 职责 | SimiGo 原生主路径 |
 | --- | --- |
-| 模型选择与推理 | `GET /v1/models` 发现模型；`POST /v1/chat/completions` 或 `POST /v1/responses` 用 `model` 选择本地或 `cloud:<provider-model>` |
+| 模型选择与推理 | `GET /v1/models` 发现模型；`POST /v1/chat/completions` 或 `POST /v1/responses` 用 `model` 选择模型：云端写模型名本身，本地写 `org/name` 或 `local` |
 | `simigo_is_search` | 每个受管问答自动运行 IS demand 检索；需要独立检查时使用 `GET/POST /v1/simigo/search` |
 | `simigo_project_brief` | Brief 索引自动进入受管问答上下文；精确读取使用 `GET /v1/simigo/brief?section=...` |
 | `simigo_es_begin / settle / fail / discard` | 由 SimiGo 的请求、执行与结算路径管理；模型调用方不再手工拼接生命周期 |
@@ -472,13 +485,13 @@ curl -s $BASE/v1/models | jq '.simigo'
 
 本节描述双后端路由的代码行为。功能分支尚未合并或发行；安装版能力以对应发行物验收记录为准。
 
-- 同一 SimiGo HTTP listener 接收 Chat Completions / Responses。缺省 `model` 走当前本地模型；`model=cloud:<provider-model>` 走已配置的 Cloud API provider。两种请求进入同一 InformationTurn、IS demand、来源片段注入、权威结算和 Digest 替换路径。
+- 同一 SimiGo HTTP listener 接收 Chat Completions / Responses。缺省 `model` 走当前本地模型；`model=<provider-model>` 走已配置的 Cloud API provider，路由只看 id 形态（含 `/` 为本地，否则云端），不需要任何前缀。两种请求进入同一 InformationTurn、IS demand、来源片段注入、权威结算和 Digest 替换路径。
 - Cloud API 模型不取得本地 KV / branch / ES continuation 权限；带有本地快照续接语义的字段继续 fail-closed。普通 IS 检索范围（例如 owner 的 `root_ids`）不是 KV 快照权限，仍由共同的 IS 检索路径校验和使用。
 - 当前 Brief 的稳定章节索引会随 IS 上下文自动注入本轮提示；不依赖 MCP 握手。需要精确正文时，Agent 可直接请求受保护的 `GET /v1/simigo/brief?section=<section-number>`，或用 `?query=<term>` 取匹配章节。默认 `GET /v1/simigo/brief` 返回章节索引。响应始终限定在 HTTP 认证身份的 Brief 命名空间，并要求 `.informationRead` 权限。
 - `GET /v1/models` 顶层 `simigo.capabilities.is.brief` 会公布 Brief 的直接读取能力、`index/section/query` 三种读法及 `authenticated_client` 作用域，供 Agent 自发现；MCP 能力仍保留为兼容项。
 - `GET /v1/simigo/search` / `POST /v1/simigo/search` 是同一 InformationLoop 的 HTTP 检索面；普通 Chat / Responses 请求本身也会自动检索 IS 并把已校验片段注入模型上下文。Agent 不需要 MCP 就能完成常规 IS 检索、Brief 读取和模型回答结算。MCP 工具保留为向后兼容入口，不再是 Cloud API / 本地 API 接入 IS 的前置依赖。
 - Chat Completions 与 Responses 继续经主线 L41 `IngressNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
-- 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为 `cloud:<provider-model>`，不会伪装成当前本地权重身份。
+- 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为其模型名本身，不会伪装成当前本地权重身份。
 - Digest 规则：摘要恒为确定性机械抽提——零模型调用、毫秒级、不占 backend，不区分「本地模型是否空闲」。不存在「本地模型生成高质量摘要」，也不存在「机械先落、模型后到再升级」的候补（升级会把已折好的前缀打断一次）。机械摘要经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。
 
 待验收边界：该功能分支需要 macOS/Xcode CI 与真实本地模型、真实 Cloud API 的双路 E2E 验收。代码修改和测试用例不等同于构建通过、真机通过或发行完成。

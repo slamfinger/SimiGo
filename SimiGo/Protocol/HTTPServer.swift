@@ -2857,9 +2857,9 @@ public final class HTTPServer: @unchecked Sendable {
     /// name; `resolveRequestedModel` probes configured providers first, and a name
     /// nobody lists is refused.
     ///
-    /// A `cloud:` prefix is stripped before directory lookup and the strip is logged:
-    /// cloud uses the bare model name, so one rename must not reject an entire round.
-    /// Routing checks for `/` in the id, not the prefix (see `ModelRouteID`).
+    /// The id is taken as the route. A `cloud:` prefix left in an old config is
+    /// stripped (`ModelRouteID.normalize`) so a rename never rejects a round;
+    /// routing itself tests for `/`, not for a prefix.
     func requestedModelID(from json: [String: Any]) -> String? {
         guard json.keys.contains("model") else { return modelId }
         guard let raw = json["model"] as? String else { return nil }

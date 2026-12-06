@@ -2,7 +2,7 @@
 """agent_prompt_probe — 用一份**真实客户端请求**判定：这个 agent 的置换点在哪。
 
 换一个 Agent 不用改 SimiGo：抓一份它的请求，跑这个脚本，把结论写进
-~/.simigo/agent_context_profiles.json 一条即可。脚本只读，不发请求、不写库。
+~/.simigo/prompt/agent_shapes.json 一条即可。脚本只读，不发请求、不写库。
 
 用法:
     agent_prompt_probe.py <capture.json>          # 请求体 / {"body":…} / 消息数组
@@ -20,7 +20,7 @@ import json
 import os
 import sys
 
-PROFILES = os.path.expanduser("~/.simigo/agent_context_profiles.json")
+PROFILES = os.path.expanduser("~/.simigo/prompt/agent_shapes.json")
 DEFAULT_MARKERS = ["<environment_context>", "<system-reminder>"]
 
 
@@ -30,11 +30,13 @@ def markers():
     except Exception:
         return DEFAULT_MARKERS, ["(builtin)"]
     out, names = [], []
-    for profile in data.get("profiles", []):
-        for marker in profile.get("env_prefixes", []):
+    for agent, entry in data.items():
+        if agent == "replace" or not isinstance(entry, dict):
+            continue
+        for marker in entry.get("env_prefixes", []):
             if marker not in out:
                 out.append(marker)
-                names.append(profile.get("agent", "?"))
+                names.append(agent)
     return (out or DEFAULT_MARKERS), (names or ["(builtin)"])
 
 

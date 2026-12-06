@@ -3,21 +3,16 @@ import Foundation
 /// Routing criterion for a model id. Single source of truth: app-side protocol parsing,
 /// settings panel, engine selection, and in-package IS route attribution all read it.
 ///
-/// Cloud uses the model name itself (`deepseek-v4.1-flash-1017`); a local model is
-/// the HuggingFace `org/name` form, e.g. `mlx-community/Qwen3-Coder-30B-A3B-4bit`,
-/// rebuilt from the cache directory `models--<org>--<repo>` by splitting on `--`
-/// and joining with `/`. Routing needs only a `/` test: no `cloud:` prefix or lookup.
+/// A cloud id is the provider's model name itself (`deepseek-v4.1-flash-1017`); a
+/// local id is the HuggingFace `org/name` form, e.g.
+/// `mlx-community/Qwen3-Coder-30B-A3B-4bit`, rebuilt from the cache directory
+/// `models--<org>--<repo>` by splitting on `--` and joining with `/`. Routing is
+/// one `/` test and no lookup: a client never has to know which side it is on.
 ///
-/// The colon in `cloud:` makes codex's OTEL reject the entire tag, e.g. `
-/// `metrics histogram [codex.turn.token_usage] failed: tag value contains
-/// invalid characters: cloud:deepseek-v4.1-flash-1017`: token usage, turn counts,
-/// and hook latency metrics are all dropped; the goal: count only tokens saved.
-/// The colon in a URL path must be escaped as `%3A`; the hazard then disappears.
-///
-/// `cloud:` ids stay accepted: `normalize` strips `cloud:`, resolves the directory,
-/// records a trace, and a rename never rejects a round or invalidates reuse.
-/// IS history unaffected: `chat_messages.model` / `turn_digests.model` are append-only,
-/// never rewritten; model digest required by 5 reuse contracts matches no cloud id.
+/// `cloud:` is no longer published: the colon made codex's OTEL drop the whole
+/// metric tag. It is still *read* — `normalize` strips it — because rows and
+/// configs written before the rename are append-only, and a strip keeps one model
+/// family from splitting into two.
 public enum ModelRouteID {
     /// IS host pseudo-model id: not a model, cannot infer, belongs to neither side.
     public static let informationSpace = "simigo-information-space"
