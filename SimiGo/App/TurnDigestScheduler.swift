@@ -589,9 +589,8 @@ enum TurnDigestScheduler {
         _ = try db.assignTurnSpace(sessionID: session, turnIndex: turn)
     }
 
-    static var processTopicSemantics: @Sendable (String, String?) async throws -> Bool = {
-        sessionID, model in
-        try await TopicSemanticCoordinator.processNext(sessionID: sessionID, model: model)
+    static var processTopicSemantics: @Sendable (String) async throws -> Bool = { sessionID in
+        try await TopicSemanticCoordinator.processNext(sessionID: sessionID)
     }
 
     // MARK: - Topic semantics queue
@@ -603,37 +602,21 @@ enum TurnDigestScheduler {
     // idle, so it never takes the engine from a human's turn.
 
     private static let topicState = DispatchQueue(label: "simigo.topic-semantics")
-    /// A queued session and, when the pass is part of the historical sweep, the route
-    /// it must name. `nil` means the turn's own model — the live path.
-    private static var topicPending: [(session: String, model: String?)] = []
+    private static var topicPending: [String] = []
     private static var topicQueued = Set<String>()
     private static var topicWorking = false
-    /// The sweep stops for this process at the first failure: the ledger keeps the
-    /// gap, and retrying a turn the model already refused would hammer the engine.
-    private static var topicGapBlocked = false
-    private static var topicGapDone = 0
     /// Test-only: counts handoffs so a test can assert the digest job did not await.
     static var topicHandoffsForTesting = 0
 
     /// Hand one session to the topic queue. Never blocks, never throws: the durable
     /// ledger (`turnsNeedingTopicSemantics`) is the source of truth, so a dropped
     /// handoff costs a later pass, not a lost turn.
-    static func requestTopicSemantics(sessionID: String, model: String? = nil) {
+    static func requestTopicSemantics(sessionID: String) {
         let start: Bool = topicState.sync {
             topicHandoffsForTesting += 1
             guard topicQueued.insert(sessionID).inserted else { return false }
-            topicPending.append((sessionID, model))
+            topicPending.append(sessionID)
             if topicWorking { return false }
-            topicWorking = true
-            return true
-        }
-        if start { Task.detached(priority: .utility) { await drainTopics() } }
-    }
-
-    /// Start the historical sweep without waiting for a live turn to empty the queue.
-    static func startTopicGapSweep() {
-        let start: Bool = topicState.sync {
-            guard !topicWorking else { return false }
             topicWorking = true
             return true
         }
@@ -642,21 +625,14 @@ enum TurnDigestScheduler {
 
     private static func drainTopics() async {
         while true {
-            let next: (session: String, model: String?)? = topicState.sync {
+            let next: String? = topicState.sync {
                 guard !topicPending.isEmpty else {
+                    topicWorking = false
                     return nil
                 }
                 return topicPending.removeFirst()
             }
-            guard let job = next else {
-                // Queue is empty. The ledger still owes a word on every turn that has
-                // a digest and no semantics; hand the next one over on the local route
-                // so the historical sweep costs no cloud call. Nothing to hand over
-                // means the sweep is finished (or has no local model to run on).
-                if enqueueNextTopicGap() { continue }
-                topicState.sync { topicWorking = false }
-                return
-            }
+            guard let sessionID = next else { return }
             // Idle-only, and never parked. A worker that waits inside a busy stretch
             // is "live" to every observer for the whole wait while doing nothing —
             // teardown then cannot tell a stalled queue from a working one — and the
@@ -664,52 +640,20 @@ enum TurnDigestScheduler {
             // free the worker, and probe again shortly.
             guard isInferenceIdle() else {
                 topicState.sync {
-                    topicPending.append(job)
+                    topicPending.append(sessionID)
                     topicWorking = false
                 }
                 scheduleTopicRetry()
                 return
             }
             do {
-                let processed = try await processTopicSemantics(job.session, job.model)
-                if job.model != nil, processed {
-                    topicGapDone += 1
-                    if topicGapDone % 50 == 0 {
-                        Service.log("[topic-gap] 本地大模型补语义 \(topicGapDone) 轮，"
-                                    + "会话 \(RuntimeTraceLogger.short(job.session))")
-                    }
-                }
+                _ = try await processTopicSemantics(sessionID)
             } catch {
-                Service.log("[topics] \(job.session) 话题语义未落库，保留持久缺口：\(error)",
+                Service.log("[topics] \(sessionID) 话题语义未落库，保留持久缺口：\(error)",
                             level: .warning)
-                if job.model != nil {
-                    topicState.sync { topicGapBlocked = true }
-                }
             }
-            topicState.sync { topicQueued.remove(job.session) }
+            topicState.sync { topicQueued.remove(sessionID) }
         }
-    }
-
-    /// One turn per pass: the ledger re-reads the next gap, so nothing is held in
-    /// memory and a sweep cut short by a human turn resumes where it stopped.
-    private static func enqueueNextTopicGap() -> Bool {
-        let maySweep: Bool = topicState.sync { !topicGapBlocked }
-        guard maySweep,
-              // Alias resolves only while a local model is serving; a sweep with no
-              // engine behind it would refuse one turn per pass for nothing.
-              let local = ModelHubCatalog.resolveAlias(ModelRouteID.localAlias)
-        else { return false }
-        guard let db = try? ESISDatabase(
-                url: ManagedPaths.databaseURL, createIfNeeded: false),
-              let gap = try? db.turnsNeedingTopicSemantics(limit: 1).first
-        else { return false }
-        db.close()
-        let accepted: Bool = topicState.sync {
-            guard topicQueued.insert(gap.sessionID).inserted else { return false }
-            topicPending.append((gap.sessionID, local))
-            return true
-        }
-        return accepted
     }
 
     /// One non-blocking probe: is the engine free right now?

@@ -1312,9 +1312,8 @@ public final class Service: ObservableObject {
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
         // Turn accounting and timing need no model: complete on open, no user Start.
         TurnDigestScheduler.backfillSourceTimesAtLaunch()
-        // Turns that have a digest and no topic semantics stay a gap until asked
-        // again. The sweep asks them all, on the local model, while the engine idles.
-        TurnDigestScheduler.startTopicGapSweep()
+        // One-off: replay historical turns that have a digest and no semantics.
+        TopicSemanticsBackfill.runIfRequested()
     }
 
     /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
@@ -1431,10 +1430,6 @@ public final class Service: ObservableObject {
             // Next open restores from this: in-memory weights cannot survive a launch,
             // the selected engine must persist, else round one is "not loaded".
             AppConfig.lastLocalModelID = servingID
-            // The historical topic sweep names `local`, so it can only run once a
-            // model is actually serving. A launch kick lands before this moment and
-            // finds nothing; this is the moment the sweep becomes possible.
-            TurnDigestScheduler.startTopicGapSweep()
             // Switching model or engine costs one cold prefill: weights change, prefix
             // pool clears. Physics, not a defect; outside the digest folding account:
             // "cold this round" and "digest did not fold" stay separate facts.

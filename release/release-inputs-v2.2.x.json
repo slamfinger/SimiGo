@@ -857,6 +857,10 @@
       "output": "SimiGo/App/TopicSemanticCoordinator.swift"
     },
     {
+      "path": "SimiGo/App/TopicSemanticsBackfill.swift",
+      "output": "SimiGo/App/TopicSemanticsBackfill.swift"
+    },
+    {
       "path": "SimiGo/App/TurnDigestScheduler.swift",
       "output": "SimiGo/App/TurnDigestScheduler.swift"
     },
