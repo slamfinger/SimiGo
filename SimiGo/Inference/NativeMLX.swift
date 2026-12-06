@@ -364,52 +364,17 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return tokenizer.encode(text: text, addSpecialTokens: false).count
     }
 
-    /// Tokenize only when the byte upper bound could move this request into
-    /// another prefill-step tier. Long warm sessions with small deltas stay on
-    /// the cheap path even when their total cached context is large.
-    nonisolated static func shouldRefinePrefillContextEstimate(
-        roughContextTokens: Int,
-        maximumContentTokenUpperBound: Int
+    /// The step tiers are keyed on tokens, but the cheap work estimate is
+    /// bytes/4: CJK runs ~3 bytes per character at ~1 token each, so a 64k-token
+    /// prompt can estimate 48k and never downshift. Tokenize only when the byte
+    /// upper bound could move this turn into another tier.
+    nonisolated static func shouldTokenizePrefillWork(
+        roughPrefillTokens: Int,
+        maximumPrefillTokens: Int
     ) -> Bool {
-        guard maximumContentTokenUpperBound > roughContextTokens else { return false }
-        return prefillStepTier(for: maximumContentTokenUpperBound)
-            != prefillStepTier(for: roughContextTokens)
-    }
-
-    /// Tier identity only. Keep the experimental step-size file read out of the
-    /// sizing preflight; the actual configured step is still selected once later.
-    private nonisolated static func prefillStepTier(for contextTokens: Int) -> Int {
-        switch contextTokens {
-        case ..<64_000: return 0
-        case ..<96_000: return 1
-        default: return 2
-        }
-    }
-
-    /// Use a tokenizer-derived content-token lower bound only when it changes
-    /// the selected prefill-step tier. Chat-template tokens are not included;
-    /// the engine's own prefill telemetry remains the actual rendered count.
-    /// For reused sessions, the cached prefix is an engine count and only the
-    /// incoming delta content is tokenized.
-    nonisolated static func refinedPrefillContextEstimate(
-        roughContextTokens: Int,
-        cacheTokensBefore: Int?,
-        tokenizedIncomingContentLowerBound: Int?,
-        cachedPrefixIsMeasured: Bool
-    ) -> Int {
-        guard let tokenizedIncomingContentLowerBound else { return roughContextTokens }
-        let cachedPrefixTokens = cachedPrefixIsMeasured
-            ? max(0, cacheTokensBefore ?? 0) : 0
-        let contentLowerBoundContext =
-            cachedPrefixTokens + max(0, tokenizedIncomingContentLowerBound)
-        guard contentLowerBoundContext > roughContextTokens else { return roughContextTokens }
-        let roughStep = RuntimeTuning.prefillStepSize(
-            contextTokens: roughContextTokens
-        )
-        let contentLowerBoundStep = RuntimeTuning.prefillStepSize(
-            contextTokens: contentLowerBoundContext
-        )
-        return contentLowerBoundStep != roughStep ? contentLowerBoundContext : roughContextTokens
+        guard maximumPrefillTokens > roughPrefillTokens else { return false }
+        return RuntimeTuning.prefillStepTier(prefillTokens: roughPrefillTokens)
+            != RuntimeTuning.prefillStepTier(prefillTokens: maximumPrefillTokens)
     }
 
     /// A tool-schema identity is reusable only after a generation using that
@@ -2113,7 +2078,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // giant payloads are precisely checked via tokenizer—if lower bound exceeds context limit,
         // they are rejected. Otherwise, an over-context prompt enters doomed prefill,
         // leading to monotonic throughput degradation as KV grows.
-        var contentTokenLowerBoundForSafety: Int? = nil
         if let budget = Self.contextSafetyBudget(
             config: config,
             base: baseConfig,
@@ -2126,7 +2090,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     tools: tools,
                     container: container
                 )
-                contentTokenLowerBoundForSafety = demand
                 if demand > budget {
                     // Storm first record keeps a full REJECT line;
                     // subsequent member records are suppressed, aggregated tail line from burstSuppressed closes out.
@@ -2606,14 +2569,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
         let cacheTokensBefore = await managed.session.cacheProgress()?.main
 
-        // Prefill step size is selected based on the final context size of
-        // the turn (see RuntimeTuning for tier benchmarks).
-        // GenerateParameters is a value type; stepSize must be chosen
-        // before assignment to managed.session, otherwise the tier selection
-        // has no effect.
-        // For warm sessions, the cache prefix length uses the engine‑measured
-        // token count; for cold sessions, it is estimated from the full
-        // message body.
+        // GenerateParameters is a value type: stepSize must be set before the
+        // session takes it. For warm sessions the cache prefix length is the
+        // engine-measured token count; for cold sessions it is estimated from
+        // the full message body.
         let incomingDeltaMessages = Array(messages.dropFirst(newMessageStart))
         let usesMeasuredCachedPrefix =
             reusedSession
@@ -2625,50 +2584,24 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             messages: estimateMessages, tools: estimateTools)
         let cachedPrefixTokens = usesMeasuredCachedPrefix
             ? max(0, cacheTokensBefore ?? 0) : 0
-        let roughContextEstimate = cachedPrefixTokens + incomingBytes / 4
-        let maximumContentTokenUpperBound = cachedPrefixTokens + incomingBytes
-
-        var tokenizedIncomingContentLowerBound: Int?
-        if Self.shouldRefinePrefillContextEstimate(
-            roughContextTokens: roughContextEstimate,
-            maximumContentTokenUpperBound: maximumContentTokenUpperBound
+        // A warm session already holds `cachedPrefixTokens` in KV; only the
+        // remainder is prefilled, so the step follows that work (see
+        // RuntimeTuning) rather than the session's depth.
+        let roughPrefillTokens = incomingBytes / 4
+        var prefillTokens = roughPrefillTokens
+        if Self.shouldTokenizePrefillWork(
+            roughPrefillTokens: roughPrefillTokens,
+            maximumPrefillTokens: incomingBytes
         ) {
-            if !usesMeasuredCachedPrefix, let contentTokenLowerBoundForSafety {
-                // The context-safety gate already paid for this content-token
-                // count. Reuse it rather than tokenizing the same full prompt twice.
-                tokenizedIncomingContentLowerBound = contentTokenLowerBoundForSafety
-            } else {
-                tokenizedIncomingContentLowerBound = await Self.contentTokenDemand(
-                    messages: estimateMessages,
-                    tools: estimateTools,
-                    container: container
-                )
-            }
+            prefillTokens = await Self.contentTokenDemand(
+                messages: estimateMessages, tools: estimateTools, container: container)
         }
-        let contextEstimate = Self.refinedPrefillContextEstimate(
-            roughContextTokens: roughContextEstimate,
-            cacheTokensBefore: cacheTokensBefore,
-            tokenizedIncomingContentLowerBound: tokenizedIncomingContentLowerBound,
-            cachedPrefixIsMeasured: usesMeasuredCachedPrefix
-        )
-        params.prefill.stepSize = RuntimeTuning.prefillStepSize(
-            contextTokens: contextEstimate
-        )
-        // rebuild visibility: selecting the tier declares the turn's
-        // expectation—when combined with a turn‑end cacheEff=0.00, this
-        // provides a complete evidence chain for a render‑fork rebuild.
-        let estimateSource: String
-        if tokenizedIncomingContentLowerBound == nil {
-            estimateSource = "bytes4"
-        } else if contextEstimate == roughContextEstimate {
-            estimateSource = "content-lower-bound-confirmed"
-        } else {
-            estimateSource = "content-lower-bound-adjusted"
-        }
+        let contextEstimate = cachedPrefixTokens + prefillTokens
+        params.prefill.stepSize = RuntimeTuning.prefillStepSize(prefillTokens: prefillTokens)
         traceLogger.trace(
-            "[MLX] prefillStep=\(params.prefill.stepSize.map(String.init) ?? "512")"
-                + " est=\(contextEstimate) rough=\(roughContextEstimate)"
-                + " source=\(estimateSource) reuse=\(reusedSession)"
+            "[MLX] prefillStep=\(params.prefill.stepSize.map(String.init) ?? "default")"
+                + " work=\(prefillTokens) est=\(contextEstimate)"
+                + " reuse=\(reusedSession)"
         )
         Self.tracePromptComposition(messages: messages, tools: tools, requestId: requestId)
         if MessageSignatureDiagnostics.enabled,

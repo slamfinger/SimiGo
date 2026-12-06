@@ -75,63 +75,6 @@ final class KVCacheSettingsTests: XCTestCase {
             decoded.kvCache, KVCacheSettings(strategy: "affine4", maxTokens: 8192))
     }
 
-    func testPrefillEstimateOnlyTokenizesWhenByteBoundCanCrossATier() {
-        XCTAssertFalse(NativeMLX.shouldRefinePrefillContextEstimate(
-            roughContextTokens: 15_999,
-            maximumContentTokenUpperBound: 63_999))
-        XCTAssertTrue(NativeMLX.shouldRefinePrefillContextEstimate(
-            roughContextTokens: 60_000,
-            maximumContentTokenUpperBound: 64_000))
-        XCTAssertFalse(NativeMLX.shouldRefinePrefillContextEstimate(
-            roughContextTokens: 100_000,
-            maximumContentTokenUpperBound: 110_000))
-    }
-
-    func testPrefillEstimateRefinesMaterialUnderestimateForWarmSession() {
-        let refined = NativeMLX.refinedPrefillContextEstimate(
-            roughContextTokens: 60_000,
-            cacheTokensBefore: 50_000,
-            tokenizedIncomingContentLowerBound: 18_000,
-            cachedPrefixIsMeasured: true)
-        XCTAssertEqual(refined, 68_000)
-    }
-
-    func testPrefillEstimateKeepsCheapEstimateWhenTokenizerDoesNotCrossStepTier() {
-        let estimate = NativeMLX.refinedPrefillContextEstimate(
-            roughContextTokens: 60_000,
-            cacheTokensBefore: 50_000,
-            tokenizedIncomingContentLowerBound: 12_000,
-            cachedPrefixIsMeasured: true)
-        XCTAssertEqual(estimate, 60_000)
-    }
-
-    func testPrefillEstimateCorrectsSmallDeltaThatCrossesNinetySixKTier() {
-        let estimate = NativeMLX.refinedPrefillContextEstimate(
-            roughContextTokens: 90_000,
-            cacheTokensBefore: 80_000,
-            tokenizedIncomingContentLowerBound: 20_000,
-            cachedPrefixIsMeasured: true)
-        XCTAssertEqual(estimate, 100_000)
-    }
-
-    func testColdPrefillEstimateDoesNotAddAStaleCachePrefix() {
-        let estimate = NativeMLX.refinedPrefillContextEstimate(
-            roughContextTokens: 40_000,
-            cacheTokensBefore: 30_000,
-            tokenizedIncomingContentLowerBound: 70_000,
-            cachedPrefixIsMeasured: false)
-        XCTAssertEqual(estimate, 70_000)
-    }
-
-    func testPrefillEstimateUsesFullPromptWhenCachedPrefixProgressIsUnknown() {
-        let estimate = NativeMLX.refinedPrefillContextEstimate(
-            roughContextTokens: 20_000,
-            cacheTokensBefore: nil,
-            tokenizedIncomingContentLowerBound: 70_000,
-            cachedPrefixIsMeasured: false)
-        XCTAssertEqual(estimate, 70_000)
-    }
-
     func testToolSchemaFingerprintIgnoresObjectKeyOrder() throws {
         let first = try JSONDecoder().decode(
             JSONValue.self,
@@ -172,13 +115,24 @@ final class KVCacheSettingsTests: XCTestCase {
             NativeMLX.toolSchemaFingerprint([changed]))
     }
 
-    func testPrefillEstimateFallsBackToCheapEstimateWithoutTokenizerResult() {
-        let estimate = NativeMLX.refinedPrefillContextEstimate(
-            roughContextTokens: 60_000,
-            cacheTokensBefore: 50_000,
-            tokenizedIncomingContentLowerBound: nil,
-            cachedPrefixIsMeasured: true)
-        XCTAssertEqual(estimate, 60_000)
+    func testPrefillStepFollowsTheTurnsWorkNotSessionDepth() {
+        // The ladder is frozen; what changed is its input. Warm deltas on a deep
+        // session stay at 2048; only a one-shot chunk downshifts.
+        XCTAssertEqual(RuntimeTuning.prefillStepSize(prefillTokens: 1_404), 2048)
+        XCTAssertEqual(RuntimeTuning.prefillStepSize(prefillTokens: 34_360), 2048)
+        XCTAssertEqual(RuntimeTuning.prefillStepSize(prefillTokens: 66_200), 1024)
+        XCTAssertEqual(RuntimeTuning.prefillStepSize(prefillTokens: 121_000), 512)
+    }
+
+    func testPrefillWorkIsTokenizedOnlyWhenBytesCouldCrossATier() {
+        // 64k CJK tokens is ~192k bytes, so bytes/4 alone would say 48k and keep
+        // 2048 where the ladder wants 1024.
+        XCTAssertTrue(NativeMLX.shouldTokenizePrefillWork(
+            roughPrefillTokens: 48_000,
+            maximumPrefillTokens: 192_000))
+        XCTAssertFalse(NativeMLX.shouldTokenizePrefillWork(
+            roughPrefillTokens: 10_000,
+            maximumPrefillTokens: 40_000))
     }
 
 }
