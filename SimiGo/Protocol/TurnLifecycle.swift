@@ -114,8 +114,8 @@ extension HTTPServer {
                 agentId: agentId,
                 messages: messages,
                 sessionID: informationScope,
-                queryOverride: Self.lastUserText(currentInput)
-                    ?? Self.lastUserText(messages),
+                queryOverride: Self.lastGenuineUserText(currentInput)
+                    ?? Self.lastGenuineUserText(messages),
                 clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                 toolChoice: toolChoice,
                 tools: tools,
