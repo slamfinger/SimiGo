@@ -1109,10 +1109,6 @@
       "output": "SimiGo/Protocol/ManagedContinuationEntry.swift"
     },
     {
-      "path": "SimiGo/Protocol/PromptShapeProbe.swift",
-      "output": "SimiGo/Protocol/PromptShapeProbe.swift"
-    },
-    {
       "path": "SimiGo/Protocol/ResponsesPassthrough.swift",
       "output": "SimiGo/Protocol/ResponsesPassthrough.swift"
     },
