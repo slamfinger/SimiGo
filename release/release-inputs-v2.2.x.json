@@ -1985,10 +1985,6 @@
       "output": "release/release-inputs-v2.2.x.json"
     },
     {
-      "path": "tools/agent_context_profiles.json",
-      "output": "tools/agent_context_profiles.json"
-    },
-    {
       "path": "tools/agent_prefix_audit.py",
       "output": "tools/agent_prefix_audit.py"
     },
