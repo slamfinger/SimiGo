@@ -1312,6 +1312,8 @@ public final class Service: ObservableObject {
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
         // Turn accounting and timing need no model: complete on open, no user Start.
         TurnDigestScheduler.backfillSourceTimesAtLaunch()
+        // One-off: replay historical turns that have a digest and no semantics.
+        TopicSemanticsBackfill.runIfRequested()
     }
 
     /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
