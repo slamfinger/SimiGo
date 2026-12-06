@@ -1245,21 +1245,32 @@ public final class Service: ObservableObject {
         await start(path: path)
     }
 
+    /// Restart the selected backend without dropping the listener.
+    ///
+    /// A restart reloads a backend; the gateway owns the port and the accepted
+    /// connections. `stop()` closes both, so restarting a local model cut an
+    /// in-flight cloud stream — and the local branch then never came back,
+    /// because `startSelected()` re-entered `start(path:)` under the same
+    /// `isRestarting` flag that guards it. `internalStart*` unloads the engine
+    /// and installs the new backend in place; a changed port still rebinds
+    /// inside `ensureHostListening`.
     public func restartSelected() async {
         guard isRunning, !isRestarting, !isStarting else { return }
 
         isRestarting = true
         defer { isRestarting = false }
 
-        let restartingInformationSpace = hostMode == .informationSpace
-        await stop()
-        if restartingInformationSpace {
-            await internalStartInformationSpaceService()
-        } else if backendSelection == .cloudAPI {
+        if backendSelection == .cloudAPI {
+            // A cloud selection has no local weights to reload: a restart re-probes
+            // the provider and keeps serving its routes on the host.
             await internalStartCloudAPI()
-        } else {
-            await startSelected()
+        } else if hostMode == .informationSpace {
+            await internalStartInformationSpaceService()
+        } else if hostMode == .model {
+            await internalStart(path: modelPath)
         }
+        // `.idle` cannot reach here: the guard above needs `isRunning`, and
+        // `.idle` is only ever set together with `isRunning = false`.
     }
 
     /// The resident gateway listener starts once: model changes swap only its backend.
@@ -1288,6 +1299,10 @@ public final class Service: ObservableObject {
     private func internalStartInformationSpaceService() async {
         // Returning to the host backend unloads the local engine; the listener stays put.
         await stopLocalEngine()
+        // The host serves no model, so discovery and the runtime state file must
+        // stop naming one. A restart used to clear this inside `stop()`.
+        ModelArbitration.fail()
+        RuntimeStateReporter.shared.clearContext()
         guard let host = await ensureHostListening() else {
             status = "❌ 信息空间服务启动失败"
             isRunning = false
@@ -1601,7 +1616,6 @@ public final class Service: ObservableObject {
         isRestarting = true
         defer { isRestarting = false }
 
-        await stop()
         await internalStart(path: path)
     }
 
