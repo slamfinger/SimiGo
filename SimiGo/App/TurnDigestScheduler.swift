@@ -1378,16 +1378,20 @@ enum TurnDigestScheduler {
         case "responses":
             var body: [String: Any] = [
                 "input": prompt,
-                "max_output_tokens": 600,
                 "temperature": 0.2,
                 "stream": false,
             ]
             if let model, !model.isEmpty { body["model"] = model }
+            // A reasoning model spends this budget before it writes a word: a small
+            // cap returns `status=incomplete` with no text at all. The local engine
+            // is ours to bound; a cloud route answers within its own default.
+            if local { body["max_output_tokens"] = 600 }
             return body
         case "anthropic":
+            // Anthropic requires the field; it is protocol data, not a policy.
             var body: [String: Any] = [
                 "messages": [["role": "user", "content": prompt]],
-                "max_tokens": 600,
+                "max_tokens": 4096,
                 "temperature": 0.2,
                 "stream": false,
             ]
@@ -1396,14 +1400,17 @@ enum TurnDigestScheduler {
         default:
             var body: [String: Any] = [
                 "messages": [["role": "user", "content": prompt]],
-                "max_tokens": 600,
                 "temperature": 0.2,
             ]
             if let model, !model.isEmpty { body["model"] = model }
             // Guards keyword degeneration: coder model summarizing repeats the keyword
-            // line until the budget is spent and tags go missing (badFormat). The knob
-            // belongs to the local engine; a cloud route refuses undeclared fields.
-            if local { body["repeat_penalty"] = 1.15 }
+            // line until the budget is spent and tags go missing (badFormat). Both
+            // knobs belong to the local engine; a cloud route refuses undeclared
+            // fields and answers within its own default.
+            if local {
+                body["max_tokens"] = 600
+                body["repeat_penalty"] = 1.15
+            }
             return body
         }
     }
