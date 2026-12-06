@@ -17,6 +17,7 @@
 		C1632AF03028D80300D1EF95 /* MLXHuggingFace in Frameworks */ = {isa = PBXBuildFile; productRef = C1632AEF3028D80300D1EF95 /* MLXHuggingFace */; };
 		C1632B132FB5000000D1EF95 /* SimiGo2Experimental in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B112FB5000000D1EF95 /* SimiGo2Experimental */; };
 		C1632B142FB5000000D1EF95 /* SimiGoRuntimeContract in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B122FB5000000D1EF95 /* SimiGoRuntimeContract */; };
+		C1632B312FB5000000D1EF95 /* ExternalBrain in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B302FB5000000D1EF95 /* ExternalBrain */; };
 		C1632B162FB5000000D1EF95 /* LOCALBCore in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B152FB5000000D1EF95 /* LOCALBCore */; };
 		C1632B262FB5000000D1EF95 /* SimiGoCollection in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B252FB5000000D1EF95 /* SimiGoCollection */; };
 		C1632B202FB5000000D1EF95 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = C1632AE63028D60C00D1EF95 /* MLX */; };
@@ -69,6 +70,7 @@
 				C1632AF03028D80300D1EF95 /* MLXHuggingFace in Frameworks */,
 				C1632B132FB5000000D1EF95 /* SimiGo2Experimental in Frameworks */,
 				C1632B142FB5000000D1EF95 /* SimiGoRuntimeContract in Frameworks */,
+				C1632B312FB5000000D1EF95 /* ExternalBrain in Frameworks */,
 				C1632B162FB5000000D1EF95 /* LOCALBCore in Frameworks */,
 				C1632B262FB5000000D1EF95 /* SimiGoCollection in Frameworks */,
 			);
@@ -145,6 +147,7 @@
 				C1632AEF3028D80300D1EF95 /* MLXHuggingFace */,
 				C1632B112FB5000000D1EF95 /* SimiGo2Experimental */,
 				C1632B122FB5000000D1EF95 /* SimiGoRuntimeContract */,
+				C1632B302FB5000000D1EF95 /* ExternalBrain */,
 				C1632B152FB5000000D1EF95 /* LOCALBCore */,
 				C1632B252FB5000000D1EF95 /* SimiGoCollection */,
 			);
@@ -605,6 +608,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C1632B102FB5000000D1EF95 /* XCLocalSwiftPackageReference "SimiGoRuntime" */;
 			productName = SimiGoRuntimeContract;
+		};
+		C1632B302FB5000000D1EF95 /* ExternalBrain */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C1632B102FB5000000D1EF95 /* XCLocalSwiftPackageReference "SimiGoRuntime" */;
+			productName = ExternalBrain;
 		};
 		C1632B152FB5000000D1EF95 /* LOCALBCore */ = {
 			isa = XCSwiftPackageProductDependency;
