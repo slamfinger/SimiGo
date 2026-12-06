@@ -337,9 +337,7 @@ enum LocalBManagementEntry {
         let port = Int(env["SIMIGO_LOCALB_SERVE_PORT"] ?? "")
             ?? InferenceNodeDefaults.apiPort
         let info = ModelInfo(path: modelPath, kind: .mlx)
-        let runtime = NativeMLX(
-            info: info, config: ModelConfig.fromModel(modelPath)
-        )
+        let runtime = NativeMLX(info: info, config: ModelConfig.fromModel(modelPath))
         servingRuntime = runtime
         try await runtime.startWithLOCALB(
             info,
@@ -528,9 +526,7 @@ enum LocalBManagementEntry {
         // Restart-equivalent read: a fresh registry store + coordinator over
         // the same root, public surface only.
         let freshStore = LOCALBRegistryStore(
-            rootURL: LOCALBHostRuntime.registryRoot(
-                in: LOCALBHostRuntime.defaultHostDirectory()
-            )
+            rootURL: LOCALBHostRuntime.registryRoot(in: LOCALBHostRuntime.defaultHostDirectory())
         )
         let freshCoordinator = LOCALBPairingCoordinator(registryStore: freshStore)
         let reloaded = try freshCoordinator.listClients(checkpoint: written)
@@ -591,9 +587,7 @@ enum LocalBManagementEntry {
             written, in: LOCALBHostRuntime.defaultHostDirectory()
         )
         let freshStore = LOCALBRegistryStore(
-            rootURL: LOCALBHostRuntime.registryRoot(
-                in: LOCALBHostRuntime.defaultHostDirectory()
-            )
+            rootURL: LOCALBHostRuntime.registryRoot(in: LOCALBHostRuntime.defaultHostDirectory())
         )
         let freshCoordinator = LOCALBPairingCoordinator(registryStore: freshStore)
         let reloaded = try freshCoordinator.listClients(checkpoint: written)
@@ -686,9 +680,7 @@ enum LocalBManagementEntry {
             FileHandle.standardError.write(Data("mgmt-emit-failed\n".utf8))
             return
         }
-        FileHandle.standardError.write(
-            Data("mgmt-role-done role=\(object["role"] ?? "?")\n".utf8)
-        )
+        FileHandle.standardError.write(Data("mgmt-role-done role=\(object["role"] ?? "?")\n".utf8))
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
     }
 }

@@ -1086,6 +1086,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
             logMemory("settled")
 
+            // Finalization scan: calls still pending here can no longer receive a
+            // late client result, so record them as anomalies before teardown.
+            toolGovernance.reportOrphans(requestId: "finalize")
+
             // The previous gate is terminal after beginShutdown(). A stopped
             // NativeMLX instance may be started again, so publish a fresh gate
             // only after every old operation and resource release has drained.
@@ -1974,6 +1978,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             task.cancel()
             throw registrationError
         }
+
+        // The task is registered, so every exit from here is its teardown: note the
+        // end before returning, after RELEASED on a cancel (traced as an invariant).
+        defer { RuntimeLifecycleCoordinator.shared.noteRequestTaskEnded(requestID: requestId) }
 
         let result = try await withTaskCancellationHandler(
             operation: { try await task.value },

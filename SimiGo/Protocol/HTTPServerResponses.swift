@@ -3723,10 +3723,7 @@ extension HTTPServer {
                !parts[0].isEmpty,
                !parts[1].isEmpty {
 
-                return (
-                    String(parts[0]),
-                    String(parts[1])
-                )
+                return (String(parts[0]), String(parts[1]))
             }
         }
 

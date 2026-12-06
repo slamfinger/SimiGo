@@ -815,22 +815,6 @@ enum TurnDigestScheduler {
         replayPendingAssignments(db, label: "摘要写入后")
     }
 
-    /// The owner brief shapes what the local summarizer understands before its
-    /// output lands in ES/IS. Read per job so a rewritten brief applies to the
-    /// next digest; any failure degrades to no background instead of blocking.
-    /// Internal (not private): the warm-digest path in the chat handler builds
-    /// the same prompt with the same background, one source of truth.
-    static func briefBackground() -> String? {
-        guard let db = try? ESISDatabase(
-            url: ManagedPaths.databaseURL, createIfNeeded: false) else { return nil }
-        defer { db.close() }
-        let kind = ESISDatabase.scopedKind("brief", scope: ESISDatabase.ownerNamespace)
-        guard let note = try? db.currentProjectNote(kind: kind) else { return nil }
-        let claim = note.claim.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !claim.isEmpty else { return nil }
-        return "note \(note.noteID.prefix(8)) · 记录 \(note.recordedAt)\n\(claim)"
-    }
-
     /// Replay pending once and log the result. Report abandoned too: `abandoned` rows
     /// never move on their own, so logging only when `retried > 0` hides them.
     private static func replayPendingAssignments(

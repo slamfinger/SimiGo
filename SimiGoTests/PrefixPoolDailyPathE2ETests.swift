@@ -20,6 +20,14 @@ import SimiGoRuntimeContract
 final class PrefixPoolDailyPathE2ETests: XCTestCase {
     private let port = 18_231
 
+    /// The pool's event archive is process-wide: start each run from an empty
+    /// ledger so `events(after:)` in this test cannot replay an earlier run's
+    /// events. The persistent pool state on disk is untouched.
+    override func setUp() async throws {
+        try await super.setUp()
+        NativeMLXPrefixPool.shared.resetEventLedger()
+    }
+
     /// LOCALB-authorized E2E host (owner ruling, option (a)): assigned per
     /// test before runtime.start so every protected request passes the real
     /// B1 transport gate and B3 proof gate.

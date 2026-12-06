@@ -79,6 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The recovery cutoff must predate every listener opened by this process.
         // Bootstrap runs in the background, so sampling Date() inside it could
         // otherwise abandon a request that arrived during startup.
+        // Lifecycle self-check: asserts the transition table on a scratch
+        // coordinator, so a broken table shows up at launch, in Release too.
+        RuntimeLifecycleCoordinator.demoSelfCheck()
         let processLaunchStartedAt = Date()
         StatusBarCoordinator.shared.start()
         if FirstRunWizard.isNeeded() {

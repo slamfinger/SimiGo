@@ -1238,10 +1238,7 @@ public final class HTTPServer: @unchecked Sendable {
         )
         compatListener.newConnectionHandler = {
             [weak self] connection in
-            self?.accept(
-                connection,
-                transportSecurity: .plaintextCompatibility()
-            )
+            self?.accept(connection, transportSecurity: .plaintextCompatibility())
         }
         compatListener.stateUpdateHandler = { state in
             switch state {
@@ -2083,9 +2080,7 @@ public final class HTTPServer: @unchecked Sendable {
 
         return Task { [weak self, weak context] in
             while !Task.isCancelled {
-                try? await Task.sleep(
-                    nanoseconds: UInt64(interval * 1_000_000_000)
-                )
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
 
                 guard !Task.isCancelled else { return }
 
@@ -2569,10 +2564,7 @@ public final class HTTPServer: @unchecked Sendable {
         let prefix =
             String(trimmed.prefix(64))
 
-        let digest =
-            SHA256.hash(
-                data: Data(trimmed.utf8)
-            )
+        let digest = SHA256.hash(data: Data(trimmed.utf8))
             .map {
                 String(
                     format: "%02x",
