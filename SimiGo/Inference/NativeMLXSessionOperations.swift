@@ -616,44 +616,24 @@ extension NativeMLX {
             // The child binds the fork point's `.residentKV` representation
             // (`boundLength` = fork-point token count); the parent does not bind,
             // so its pool boundary binding is not superseded (single live row).
-            // Flag off: `contentHash` identifies this fork event (source + target
-            // + boundary); it is not a dedup claim.
-            // With `SIMIGO_FORK_CONTENT_ADDRESSING=1`, `ref` derives from the content
-            // commitment of the overwritten prefix message chain
-            // (`ForkPointAddress`, the same encoding as the path-pool export):
-            // same digest chain tail (same content prefix) → same `ref`
-            // regardless of session or branch; it carries no session identity.
-            let ref: RepresentationRef
-            if RuntimeTuning.forkContentAddressingEnabled {
-                let address = ForkPointAddress.digest(messages: sourceManaged.history.map {
-                    (role: $0.role.rawValue, content: $0.content)
-                })
-                ref = RepresentationRef(
-                    kind: .residentKV,
-                    modelIdentity: modelName(from: modelPath),
-                    kvLayoutIdentity: sourceManaged.kvFingerprint ?? "none",
-                    renderIdentity: "chat-daily",
-                    contentHash: address.boundaryHash,
-                    boundLength: forkTokenCount,
-                    contentDigest: address.contentDigest)
-            } else {
-                var forkHasher = SHA256()
-                for piece in [
-                    sourceKey.storageKey, targetKey.storageKey, String(forkTokenCount),
-                ] {
-                    forkHasher.update(data: Data(piece.utf8))
-                }
-                ref = RepresentationRef(
-                    kind: .residentKV,
-                    modelIdentity: modelName(from: modelPath),
-                    kvLayoutIdentity: sourceManaged.kvFingerprint ?? "none",
-                    renderIdentity: "chat-daily",
-                    contentHash: forkHasher.finalize().withUnsafeBytes {
-                        $0.load(as: UInt64.self)
-                    },
-                    boundLength: forkTokenCount,
-                    contentDigest: "")
+            // `contentHash` identifies this fork event (source + target + boundary);
+            // it is not a dedup claim.
+            var forkHasher = SHA256()
+            for piece in [
+                sourceKey.storageKey, targetKey.storageKey, String(forkTokenCount),
+            ] {
+                forkHasher.update(data: Data(piece.utf8))
             }
+            let ref = RepresentationRef(
+                kind: .residentKV,
+                modelIdentity: modelName(from: modelPath),
+                kvLayoutIdentity: sourceManaged.kvFingerprint ?? "none",
+                renderIdentity: "chat-daily",
+                contentHash: forkHasher.finalize().withUnsafeBytes {
+                    $0.load(as: UInt64.self)
+                },
+                boundLength: forkTokenCount,
+                contentDigest: "")
 
             // Transaction boundary: the child binding is registered only after
             // the physical fork succeeds, so a failed fork leaves no relation and

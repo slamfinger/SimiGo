@@ -614,7 +614,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             cacheTokensBefore: 40, cacheEfficiency: 0.36, reuseMode: "rebuild",
             ttftSeconds: 1.2, promptSeconds: 0.8, deltaMessages: 1,
             reused: false, completion: "complete", forkCommonTokens: 12,
-            forkLedgerTokens: 20, route: "trim_fork", kvStrategy: "affine4")
+            forkLedgerTokens: 20, route: "prefix_extend", kvStrategy: "affine4")
         MessageSignatureDiagnostics.recordMissing(
             stage: "B6", requestID: "req-reuse", sessionID: "session-private",
             reason: "answer_reuse", previousStage: "B5")
@@ -633,7 +633,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             $0["stage"] as? String == "B6" && $0["request_id"] as? String == "req-stable"
         })
         XCTAssertEqual(b6["cache_hit_tokens"] as? Int, 45)
-        XCTAssertEqual(b6["route"] as? String, "trim_fork")
+        XCTAssertEqual(b6["route"] as? String, "prefix_extend")
         let missing = try XCTUnwrap(payloads.first { $0["request_id"] as? String == "req-reuse" })
         XCTAssertEqual(missing["missing"] as? Bool, true)
         let logged = collector.lines.joined(separator: "\n")

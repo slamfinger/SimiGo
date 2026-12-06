@@ -2175,9 +2175,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // Route B prefix pool hit round: this session's representation comes from the shared pool snapshot (already reconciled),
         // so roll-forward does not need to perform conditional restore on it.
         var poolRestoredTurn = false
-        /// For a reuse miss, this round forks the rewritten prefix onto the warm session;
-        /// the engine's token-LCP policy trims (if trimmable) or internally rebuilds (for GDN models).
-        var trimForkedTurn = false
         /// Ownership transfer: this round took over a live shard from another request-level identity key (transfer, not shared alias).
         /// On cancel, evict this round's shard together with same-origin aliases.
         var adoptedForeignShard = false
@@ -2397,66 +2394,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     " delta=\(incoming.count - adopted.session.history.count)"
                 )
                 observation.noteSessionAdopt()
-            } else if RuntimeTuning.trimReuseEnabled,
-                      let existing,
-                      existing.kvFingerprint == kvFingerprint {
-                // A message-level prefix gate failure (rewrite frontier replacement, or
-                // a compaction that shrinks the transcript) must not discard warm KV
-                // for a cold rebuild: the warm session is forked onto the rewritten
-                // transcript instead. The engine's PromptCacheReusePolicy uses token-LCP
-                // to decide — a cache that supports trimming (full attention) trims to
-                // the common prefix and prefills only the divergent tail, while GDN
-                // models (maxTrimCount=0) rebuild internally. For media or no-transcript
-                // states the fork falls back to the .history cold path. The model family
-                // is never hardcoded here: maxTrimCount is the engine's own gate. The
-                // gate also does not require incoming.count > existing.history.count,
-                // because compaction replaces old turns with a brief and shrinks the
-                // count; count=false falls to cold rebuild.
-                // fork+token-LCP holds for both growth and shrinkage.
-                managed = await forkWarmDonor(
-                    existing.managed.session, incoming: incoming, messages: messages,
-                    mapKey: mapKey, executionKey: executionKey, requestId: requestId,
-                    kvFingerprint: kvFingerprint, thinkingDisabled: thinkingDisabled)
-                reusedSession = true
-                trimForkedTurn = true
-                observation.noteTrimFork()
-                traceLogger.trace(
-                    "[MLX] trimFork key=\(executionKey.traceKey)" +
-                    " history=\(incoming.count - 1) incoming=\(incoming.count)" +
-                    " warmHistory=\(existing.history.count)")
-            } else if RuntimeTuning.trimReuseEnabled,
-                      existing == nil,
-                      AgentExecutionKey.isRequestScopedSession(executionKey.storageKey),
-                      let donor = takeTrimForkDonor(
-                        incoming: incoming,
-                        kvFingerprint: kvFingerprint,
-                        thinkingDisabled: thinkingDisabled,
-                        owner: executionKey,
-                        ownerKey: mapKey,
-                        requestId: requestId) {
-                // Cross-request fallback for history-less clients: such clients rewrite the full transcript
-                // each round and carry a new request-level key, so adoption always notShorter and same-key fallback
-                // has no existing session. Select the most recently active metadata-compatible shard whose first message
-                // (client system shard) is byte-identical; fork it to this round's transcript; the engine token-LCP
-                // decides trim or rebuild, and GDN (maxTrimCount=0) behaves identically to cold rebuild.
-                // The first-message gate prevents different clients from borrowing each other's representations.
-                // SIMIGO_TRIM_REUSE gate: when off, this branch is never entered; default behavior remains byte-identical.
-                let warmHistory = donor.session.history.count
-                managed = await forkWarmDonor(
-                    donor.session.session, incoming: incoming, messages: messages,
-                    mapKey: mapKey, executionKey: executionKey, requestId: requestId,
-                    kvFingerprint: kvFingerprint, thinkingDisabled: thinkingDisabled)
-                reusedSession = true
-                trimForkedTurn = true
-                observation.noteTrimFork()
-                let fromTail = donor.fromKey.split(separator: "#").first?
-                    .split(separator: "-").last.map { String($0.suffix(6)) }
-                    ?? String(donor.fromKey.suffix(6))
-                traceLogger.trace(
-                    "[MLX] trimFork key=\(executionKey.traceKey)" +
-                    " from=\(fromTail)" +
-                    " history=\(incoming.count - 1) incoming=\(incoming.count)" +
-                    " warmHistory=\(warmHistory) note=cross-request donor")
             } else {
                 let history = Array(incoming.dropLast())
                 let session = ChatSession(
@@ -2532,7 +2469,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // (reused session + tool tail). When the env flag is off, the check
         // is constant false, preserving byte‑identical behavior.
         let restoreRiskFires = RuntimeTuning.branchCheckpointsEnabled
-            && reusedSession && !poolRestoredTurn && !trimForkedTurn
+            && reusedSession && !poolRestoredTurn
             && ExecutionPolicy.rollforwardRisk(lastJSON: managed.historyJSON.last)
         if restoreRiskFires {
             switch ExecutionPolicy.conditionalRestoreGate(
@@ -2739,7 +2676,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             diagnosticReachedB5 = true
             let route = poolRestoredTurn ? "prefix_pool"
                 : adoptedForeignShard ? "session_adopt"
-                : trimForkedTurn ? "trim_fork"
                 : reusedSession ? "prefix_extend" : "cold_rebuild"
             let mismatchIndex = existing.flatMap {
                 Self.firstPrefixMismatch($0.history, of: incoming)
@@ -3004,14 +2940,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     cacheReuseMode = "cold"
                 } else if info.cachedPromptTokenCount >= info.totalPromptTokenCount {
                     cacheReuseMode = "exact"
-                } else if trimForkedTurn {
-                    // fork warm session + engine token‑LCP trim that
-                    // actually reused a prefix (0 < cached < total). The
-                    // fact is captured as trimForkedTurn derived from
-                    // official readings, not a fabricated upstream mode
-                    // string. When fork falls back to rebuild (cached <= 0),
-                    // it is already classified as "cold" above.
-                    cacheReuseMode = "rewind"
                 } else {
                     cacheReuseMode = "prefix"
                 }
@@ -3320,7 +3248,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             diagnosticRecordedB6 = true
             let diagnosticRoute = poolRestoredTurn ? "prefix_pool"
                 : adoptedForeignShard ? "session_adopt"
-                : trimForkedTurn ? "trim_fork"
                 : reusedSession ? "prefix_extend" : "cold_rebuild"
             MessageSignatureDiagnostics.recordMetrics(
                 requestID: requestId,
@@ -3632,112 +3559,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             )
             return nil
         }
-        return (claimed, chosen.key)
-    }
-
-    /// A-leverage shared fork step: fork the donor’s warm representation onto the current rewrite transcription,
-    /// and register the child under mapKey. Trim/rebuild decisions are made by the engine token-LCP (maxTrimCount);
-    /// this layer does not hard-code model families. This step is shared by same-key A-leverage and cross-request donors.
-    private func forkWarmDonor(
-        _ donor: ChatSession,
-        incoming: [Chat.Message],
-        messages: [JSONValue],
-        mapKey: String,
-        executionKey: AgentExecutionKey,
-        requestId: String,
-        kvFingerprint: String?,
-        thinkingDisabled: Bool
-    ) async -> ManagedSession {
-        let rewrittenPrefix = Array(incoming.dropLast())
-        let forked = await donor.fork(history: rewrittenPrefix)
-        let managed = ManagedSession(
-            session: forked,
-            history: rewrittenPrefix,
-            historyJSON: Array(messages.dropLast()),
-            kvFingerprint: kvFingerprint,
-            thinkingDisabled: thinkingDisabled
-        )
-        managed.executionKey = executionKey
-        managed.inFlightRequestId = requestId
-        state.withLock { $0.sessions[mapKey] = managed }
-        return managed
-    }
-
-    /// A-leverage cross-request donor (SIMIGO_TRIM_REUSE gate): after a miss, pick the most recently active request-level shard
-    /// with compatible metadata and verbatim-equal first message; detach the original key (ownership transfer,
-    /// same critical-section shape as adoptLiveSession). Do not register under ownerKey: the caller forks and registers
-    /// the child; the donor representation is consumed by the fork, and the original key is released immediately
-    /// to avoid two warm KV entries under swap pressure. Prefix placeholder false intentionally borrows only
-    /// the metadata judgment of SessionAdoption: notShorter/notStrictPrefix = all length/prefix checks pass before adoption.
-    private func takeTrimForkDonor(
-        incoming: [Chat.Message],
-        kvFingerprint: String?,
-        thinkingDisabled: Bool,
-        owner: AgentExecutionKey,
-        ownerKey: String,
-        requestId: String
-    ) -> (session: ManagedSession, fromKey: String)? {
-        let incomingFirst = incoming.first
-        let table: [(
-            key: String, entry: ManagedSession, historyCount: Int,
-            firstMessageMatches: Bool, kvFingerprint: String?,
-            thinkingDisabled: Bool?, inFlightRequestId: String?,
-            agentId: String?, lastActivity: Date
-        )] = state.withLock { state in
-            state.sessions.compactMap { key, entry in
-                guard key != ownerKey else { return nil }
-                guard AgentExecutionKey.isRequestScopedSession(
-                    entry.executionKey?.storageKey ?? key
-                ) else { return nil }
-                let first = entry.history.first
-                let matches = first != nil && incomingFirst != nil
-                    && first?.role == incomingFirst?.role
-                    && first?.content == incomingFirst?.content
-                return (
-                    key: key, entry: entry, historyCount: entry.history.count,
-                    firstMessageMatches: matches,
-                    kvFingerprint: entry.kvFingerprint,
-                    thinkingDisabled: entry.thinkingDisabled,
-                    inFlightRequestId: entry.inFlightRequestId,
-                    agentId: entry.executionKey?.agentId,
-                    lastActivity: entry.lastActivity
-                )
-            }
-        }
-        guard !table.isEmpty else { return nil }
-        let request = SessionAdoption.Request(
-            incomingCount: incoming.count,
-            kvFingerprint: kvFingerprint,
-            thinkingDisabled: thinkingDisabled,
-            agentId: owner.agentId
-        )
-        let chosen = table.filter { item in
-            TrimForkDonor.isDonorEligible(
-                SessionAdoption.Candidate(
-                    key: item.key,
-                    historyCount: item.historyCount,
-                    historyIsStrictPrefixOfIncoming: false,
-                    kvFingerprint: item.kvFingerprint,
-                    thinkingDisabled: item.thinkingDisabled,
-                    inFlightRequestId: item.inFlightRequestId,
-                    agentId: item.agentId,
-                    lastActivity: item.lastActivity
-                ),
-                for: request,
-                firstMessageMatches: item.firstMessageMatches
-            )
-        }.max { $0.lastActivity < $1.lastActivity }
-        guard let chosen else { return nil }
-        let claimed: ManagedSession? = state.withLock { state in
-            guard let entry = state.sessions[chosen.key],
-                  entry === chosen.entry,
-                  entry.inFlightRequestId == nil,
-                  // The owner key must be idle: same lock-held recheck as in adoptLiveSession.
-                  state.sessions[ownerKey] == nil else { return nil }
-            state.sessions.removeValue(forKey: chosen.key)
-            return entry
-        }
-        guard let claimed else { return nil }
         return (claimed, chosen.key)
     }
 

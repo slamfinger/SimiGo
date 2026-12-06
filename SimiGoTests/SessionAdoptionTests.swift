@@ -600,54 +600,6 @@ final class SessionAdoptionTests: XCTestCase {
             retainedLedgerTokens: 4_096, cacheProcessedTokens: 4_096), .keepResident)
     }
 
-    // MARK: - A-lever cross-request donor criteria (TrimForkDonor)
-
-    func testDonorAcceptsMetadataPassWithShorterIncoming() {
-        // qoder shape: incoming=2 < history=4 → notShorter (history-less clients rewrite fully
-        // each turn), metadata all pass + first message equal → donor, hand to engine token-LCP.
-        XCTAssertTrue(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false),
-            for: request(incomingCount: 2), firstMessageMatches: true))
-    }
-
-    func testDonorAcceptsRewrittenPrefix() {
-        // Mid-section rewrite → notStrictPrefix, metadata all pass → donor (trim/rebuild is the
-        // engine's call; the donor gate does not rule on prefixes).
-        XCTAssertTrue(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false),
-            for: request(incomingCount: 5), firstMessageMatches: true))
-    }
-
-    func testDonorRejectsFirstMessageMismatch() {
-        // Different clients' system shards never lend (isolation beats reuse gain).
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false),
-            for: request(incomingCount: 2), firstMessageMatches: false))
-    }
-
-    func testDonorRejectsMetadataIncompatibility() {
-        let r = request(incomingCount: 2)
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false),
-            for: request(incomingCount: 2, agentId: "other"),
-            firstMessageMatches: true))
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false, inFlightRequestId: "x"),
-            for: r, firstMessageMatches: true))
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false, kvFingerprint: "other"),
-            for: r, firstMessageMatches: true))
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false, thinkingDisabled: true),
-            for: r, firstMessageMatches: true))
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false, agentId: nil),
-            for: r, firstMessageMatches: true))
-        XCTAssertFalse(TrimForkDonor.isDonorEligible(
-            candidate(historyCount: 4, isStrictPrefix: false, thinkingDisabled: nil),
-            for: r, firstMessageMatches: true))
-    }
-
     // MARK: - helpers
 
     private func makeModelDirectory(config: [String: Any]) throws -> String {

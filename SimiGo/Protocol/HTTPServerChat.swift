@@ -3238,31 +3238,6 @@ extension HTTPServer {
         return "info-" + digest.prefix(32)
     }
 
-    /// Env-gated raw prompt dump (off by default, diagnostics only): writes the
-    /// client's pre-render messages + tools to <managed>/logs/prompt_dump_<req>.json,
-    /// so prefix structure (system / tool schemas / consumption contract / user-
-    /// injected context) is measured, not inferred. SIMIGO_DUMP_PROMPT=1 turns it on.
-    static func dumpPromptIfEnabled(_ json: [String: Any], requestId: String) {
-        guard ProcessInfo.processInfo.environment["SIMIGO_DUMP_PROMPT"] == "1" else { return }
-        var payload: [String: Any] = [:]
-        payload["messages"] = json["messages"]
-        payload["tools"] = json["tools"]
-        payload["model"] = json["model"]
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
-        // Goes through ManagedPaths, not home: diagnostic artifacts must follow
-        // SIMIGO_HOME too. homeDirectoryForCurrentUser lets any SIMIGO_HOME override
-        // (isolation harness, non-standard install) slip past, so dumps land in the real
-        // ~/.simigo/logs and an isolated audit counts them as this process's writes.
-        let dir = ManagedPaths.logs
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let short = RuntimeTraceLogger.short(requestId)
-        let url = dir.appendingPathComponent("prompt_dump_\(short).json")
-        try? data.write(to: url)
-        RuntimeTraceLogger.shared.trace(
-            "[PROMPT_DUMP] r=\(short) bytes=\(data.count) file=\(url.lastPathComponent)")
-    }
-
     // MARK: - Chat Completions / Streaming
 
     /// A chat-wire cloud model is relayed, not translated: the client's own body
@@ -3391,8 +3366,6 @@ extension HTTPServer {
                 status: 400, on: context.connection, context: context)
             return
         }
-
-        Self.dumpPromptIfEnabled(json, requestId: context.requestId)
 
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
