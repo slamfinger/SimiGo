@@ -1282,10 +1282,26 @@ extension HTTPServer {
             return nil
         }
 
+        // The frozen snapshot may replay a demand whose retrieval bytes are the
+        // same but whose basis moved (a client commit between turns). Settling
+        // that older demand records the advancement under a demand id the next
+        // exact repeat will never compute, so every repeat regenerates. Same
+        // re-bind rule as the chat wire: only when the retrieval result is
+        // byte-identical, and only onto a demand that can still be advanced.
+        let (settleResolution, rebound) = try turn.loop.settlementResolution(
+            rendered: turn.renderedResolution, candidate: turn.candidateResolution,
+            sameRenderedBytes: turn.renderedBlockMatchesCandidate)
+        if rebound {
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_REBIND] wire=responses session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "from=\(RuntimeTraceLogger.short(turn.renderedResolution.demandID)) "
+                    + "to=\(RuntimeTraceLogger.short(settleResolution.demandID)) basis=resultSHA256")
+        }
+
         if let settlementID {
-            guard !turn.renderedResolution.demandID.isEmpty,
-                !turn.renderedResolution.retrievalSettlementID.isEmpty,
-                let linkedStateID = stateID ?? turn.renderedResolution.stateID,
+            guard !settleResolution.demandID.isEmpty,
+                !settleResolution.retrievalSettlementID.isEmpty,
+                let linkedStateID = stateID ?? settleResolution.stateID,
                 !linkedStateID.isEmpty else {
                 RuntimeTraceLogger.shared.trace(
                     "[SETTLE_SKIP] wire=responses reason=incomplete_continuation_identity "
@@ -1301,8 +1317,8 @@ extension HTTPServer {
                         eligibility: turn.eligibility, requestID: turn.requestID),
                     settlementID: settlementID, stateID: linkedStateID,
                     modelIdentity: turn.modelIdentity,
-                    demandID: turn.renderedResolution.demandID,
-                    retrievalSettlementID: turn.renderedResolution.retrievalSettlementID,
+                    demandID: settleResolution.demandID,
+                    retrievalSettlementID: settleResolution.retrievalSettlementID,
                     actions: ["responses.completion"], query: turn.query)
             } catch {
                 RuntimeTraceLogger.shared.trace(
@@ -1319,7 +1335,7 @@ extension HTTPServer {
         do {
             let committed = try turn.loop.settleTurn(
                 generatedText: text,
-                resolution: turn.renderedResolution,
+                resolution: settleResolution,
                 stateID: "chat-\(UUID().uuidString.lowercased())",
                 parentStateID: turn.parentStateID,
                 position: turn.position,

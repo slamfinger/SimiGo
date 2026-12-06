@@ -1185,18 +1185,31 @@ public struct InformationLoop {
     /// the rendered demand, preserving the historical reject. This mirrors the
     /// reuse gate's rule that freshness reads the current candidate, not the
     /// frozen snapshot (see `reusableAnswer`).
+    /// `sameRenderedBytes` says today's retrieval renders the same block the
+    /// model was given, which a replay freeze reports as "candidate unchanged".
+    /// That matters because the retrieval *result* digest also carries how many
+    /// candidates were examined and why the list is empty: one more chat row in
+    /// scope changes it without changing a single rendered byte. Requiring the
+    /// two digests to match would then keep the advancement on a demand the next
+    /// exact repeat never computes, and every repeat would regenerate.
     public func settlementResolution(
-        rendered: Resolution, candidate: Resolution?
+        rendered: Resolution, candidate: Resolution?, sameRenderedBytes: Bool = false
     ) throws -> (resolution: Resolution, rebound: Bool) {
         guard !rendered.demandID.isEmpty, !rendered.retrievalSettlementID.isEmpty,
               let candidate, !candidate.demandID.isEmpty,
               candidate.demandID != rendered.demandID,
-              !rendered.resultSHA256.isEmpty,
-              candidate.resultSHA256 == rendered.resultSHA256
-        else { return (rendered, false) }
-        guard try database.informationDemand(demandID: rendered.demandID)?.state == "SUPERSEDED",
               try database.informationDemand(demandID: candidate.demandID)?.state == "RESOLVED"
         else { return (rendered, false) }
+        let renderedState = try database.informationDemand(demandID: rendered.demandID)?.state
+        // Two ways the rendered bytes are still today's bytes:
+        // 1. the retry superseded the rendered demand and the result is identical;
+        // 2. a replay freeze handed back an already-answered demand and the
+        //    candidate renders the same block.
+        let supersededRetry = renderedState == "SUPERSEDED"
+            && !rendered.resultSHA256.isEmpty
+            && candidate.resultSHA256 == rendered.resultSHA256
+        let frozenReplay = renderedState == "ADVANCED" && sameRenderedBytes
+        guard supersededRetry || frozenReplay else { return (rendered, false) }
         return (candidate, true)
     }
 
