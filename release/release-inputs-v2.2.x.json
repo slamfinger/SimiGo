@@ -1041,6 +1041,10 @@
       "output": "SimiGo/Observability/TraceLogger.swift"
     },
     {
+      "path": "SimiGo/Protocol/AgentShapeProfile.swift",
+      "output": "SimiGo/Protocol/AgentShapeProfile.swift"
+    },
+    {
       "path": "SimiGo/Protocol/AnthropicMessagesStream.swift",
       "output": "SimiGo/Protocol/AnthropicMessagesStream.swift"
     },
@@ -1167,6 +1171,10 @@
     {
       "path": "SimiGoTests/AgentExecutionKeyTests.swift",
       "output": "SimiGoTests/AgentExecutionKeyTests.swift"
+    },
+    {
+      "path": "SimiGoTests/AgentShapeProfileTests.swift",
+      "output": "SimiGoTests/AgentShapeProfileTests.swift"
     },
     {
       "path": "SimiGoTests/AnthropicMessagesTests.swift",
@@ -1975,10 +1983,6 @@
     {
       "path": "release/release-inputs-v2.2.x.json",
       "output": "release/release-inputs-v2.2.x.json"
-    },
-    {
-      "path": "tools/agent_context_profiles.json",
-      "output": "tools/agent_context_profiles.json"
     },
     {
       "path": "tools/agent_prefix_audit.py",

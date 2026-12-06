@@ -569,6 +569,12 @@ extension HTTPServer {
             let ms = DispatchTime.now().uptimeNanoseconds &- perfT0.uptimeNanoseconds
             perfMarks.append("\(label)=\(ms / 1_000_000)ms")
         }
+        // First sight of an Agent: record the prompt it actually sends, once, in
+        // `prompt/agent_shapes.json`. The table never adapts to a client on its
+        // own; it hands the measurement to whoever edits that file.
+        AgentShapeTable.shared.observe(
+            agent: agentId ?? "default",
+            sections: Self.promptSections(messages: messages, tools: tools))
         if json["turn_index"] != nil {
             throw MCPToolError.invalidArguments(
                 "turn_index is server-owned and must not be supplied by the client")
@@ -2196,28 +2202,12 @@ extension HTTPServer {
     · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
     """
 
-    /// Which client shapes inject their own preamble as `user` messages. This is
-    /// data, not code: adding an agent is one entry in
-    /// `~/.simigo/agent_context_profiles.json` after probing its real request
-    /// with `tools/agent_prompt_probe.py` — the substitution rule never changes.
-    /// Falls back to the two prefixes real traffic carries (codex
-    /// `<environment_context>`, zcode `<system-reminder>`).
+    /// Which client shapes inject their own preamble as `user` messages. The
+    /// answer lives in `AgentShapeTable`, so adding an agent is one entry in
+    /// `<managed root>/prompt/agent_shapes.json`, which the first request from
+    /// that agent writes for you — no code path changes.
     static var clientVolatilePrefixMarkers: [String] {
-        if let raw = ProcessInfo.processInfo.environment["SIMIGO_CLIENT_PREFIX_MARKERS"] {
-            let list = raw.split(separator: ",")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            if !list.isEmpty { return list }
-        }
-        let path = ("~/.simigo/agent_context_profiles.json" as NSString)
-            .expandingTildeInPath
-        if let data = FileManager.default.contents(atPath: path),
-           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let profiles = root["profiles"] as? [[String: Any]] {
-            let markers = profiles.flatMap { ($0["env_prefixes"] as? [String]) ?? [] }
-            if !markers.isEmpty { return markers }
-        }
-        return ["<environment_context>", "<system-reminder>"]
+        AgentShapeTable.shared.volatileMarkers
     }
 
     /// True when every message in `[from, to)` is a user message whose text is a
@@ -3027,29 +3017,53 @@ extension HTTPServer {
     }
 
 
-    /// The client's own compaction preamble. Stable across all nine compactions
-    /// observed on 2026-12-05 (04:55–15:10 UTC): a user message that opens with
-    /// this sentence is the carrier the fork must replace, never a real question.
+    /// The four sections of one request, as the shape file records them: what the
+    /// client sends as system, as tools, as the user block, and what came back as
+    /// the reply. Measurement only — nothing is enforced against it.
+    static func promptSections(
+        messages: [JSONValue], tools: [JSONValue]?
+    ) -> AgentPromptSections {
+        func text(role: String) -> String {
+            messages.last { $0.object?["role"]?.string == role }?
+                .object?["content"]?.messageText ?? ""
+        }
+        let names = (tools ?? []).compactMap { tool -> String? in
+            guard let object = tool.object else { return nil }
+            return object["name"]?.string
+                ?? object["function"]?.object?["name"]?.string
+                ?? object["type"]?.string
+        }
+        return AgentPromptSections(
+            system: AgentPromptSection(text(role: "system")),
+            tools: AgentPromptSection(names.joined(separator: ",")),
+            user: AgentPromptSection(text(role: "user")),
+            reply: AgentPromptSection(text(role: "assistant")))
+    }
+
+    /// The client's own compaction summary: a user message that opens with this
+    /// sentence is the carrier the fork must replace, never a real question. The
+    /// opener is a registered shape, not a literal here.
     static func isClientCompactionSummary(_ text: String) -> Bool {
-        text.hasPrefix("Another language model started to solve this problem")
+        AgentShapeTable.shared.isNonQuestion(text)
     }
 
     /// The client's own compaction request. It is served like any completion,
     /// but it is not a conversation turn: its "question" is the compactor's
     /// instruction and its "answer" is the summary that replaces the history.
     static func isClientCompactionRequest(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .hasPrefix("You are performing a CONTEXT CHECKPOINT COMPACTION")
+        AgentShapeTable.shared.opensCompactionRequest(text)
     }
 
     /// Last user message that is a real demand: not an envelope-only block and
     /// not the client's compaction summary riding behind the question.
     static func lastGenuineQuestionIndex(in messages: [JSONValue]) -> Int? {
-        messages.indices.last { index in
+        let carriers = AgentShapeTable.shared.nonQuestionPrefixes
+        return messages.indices.last { index in
             guard messages[index].object?["role"]?.string == "user" else { return false }
             let text = messages[index].object?["content"]?.questionText ?? ""
+            let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return !InformationLoop.envelopeStripped(text).isEmpty
-                && !isClientCompactionSummary(text)
+                && !carriers.contains { body.hasPrefix($0) }
                 && !isRebuildBlock(text)
         }
     }

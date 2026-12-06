@@ -1146,6 +1146,16 @@ extension HTTPServer {
         }?.object?["content"]?.messageText
     }
 
+    /// The last user message that is a real demand. A client that appends its own
+    /// compaction summary behind the in-flight question makes the tail message the
+    /// summary; anchoring retrieval on it records the summary as this turn's
+    /// question and drops the real one. Carriers come from the shape table, so a
+    /// client whose tail is always the question reads exactly as before.
+    static func lastGenuineUserText(_ messages: [JSONValue]) -> String? {
+        guard let index = lastGenuineQuestionIndex(in: messages) else { return nil }
+        return messages[index].object?["content"]?.messageText
+    }
+
     /// A tool-continuation turn must not be short-circuited by an answer settled
     /// for the user message that led into it. `currentInputMessages` is in chat
     /// form, where a Responses `function_call_output` item arrives as `role:
@@ -1639,8 +1649,8 @@ extension HTTPServer {
                     messages: continuationMessages,
                     sessionID: responsesInformationScope(
                         parsed: parsed, json: json, headers: headers),
-                    queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                        ?? Self.lastUserText(parsed.canonicalMessages),
+                    queryOverride: Self.lastGenuineUserText(parsed.currentInputMessages)
+                        ?? Self.lastGenuineUserText(parsed.canonicalMessages),
                     clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                     toolChoice: parsed.config.toolChoice, tools: parsed.tools,
                     toolContinuation: Self.isToolContinuation(parsed))
@@ -2070,6 +2080,9 @@ extension HTTPServer {
 
     /// The request body is the client's own object, re-serialized only so the wire
     /// table can decide the path. Field-by-field rebuilding is what lost `custom`.
+    /// `model` is the one field rewritten: the client names a SimiGo route, the
+    /// upstream knows only its own name, so forwarding the route verbatim asked a
+    /// provider for a model it never published.
     static func passthroughRequest(
         json: [String: Any],
         profile: CloudAPIProfile,
@@ -2086,7 +2099,9 @@ extension HTTPServer {
         case .responses, .chat:
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        var body = json
+        body["model"] = profile.model
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 
@@ -2331,8 +2346,8 @@ extension HTTPServer {
                         messages: hoistedContinuationMessages,
                         sessionID: responsesInformationScope(
                             parsed: parsed, json: json, headers: headers),
-                        queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                            ?? Self.lastUserText(parsed.canonicalMessages),
+                        queryOverride: Self.lastGenuineUserText(parsed.currentInputMessages)
+                            ?? Self.lastGenuineUserText(parsed.canonicalMessages),
                         clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                         toolChoice: parsed.config.toolChoice, tools: parsed.tools,
                         toolContinuation: Self.isToolContinuation(parsed))
@@ -2520,8 +2535,8 @@ extension HTTPServer {
                         messages: continuationMessages,
                         sessionID: responsesInformationScope(
                             parsed: parsed, json: json, headers: headers),
-                        queryOverride: Self.lastUserText(parsed.currentInputMessages)
-                            ?? Self.lastUserText(parsed.canonicalMessages),
+                        queryOverride: Self.lastGenuineUserText(parsed.currentInputMessages)
+                            ?? Self.lastGenuineUserText(parsed.canonicalMessages),
                         clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                         toolChoice: parsed.config.toolChoice, tools: parsed.tools,
                         toolContinuation: Self.isToolContinuation(parsed))
