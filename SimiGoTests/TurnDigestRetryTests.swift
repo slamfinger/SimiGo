@@ -263,6 +263,34 @@ final class TurnDigestRetryTests: XCTestCase {
         XCTAssertEqual(try db.count("turn_digests"), 1, "同一轮只有一份摘要")
     }
 
+    // MARK: - One side call, three wires
+
+    /// Each face carries the answer in its own shape; the side call must read the
+    /// one it asked on, or a route with a different wire reads as an empty answer.
+    func testSideCallReadsEachWireShape() {
+        let responses = Data("""
+        {"status":"completed","output":[
+          {"type":"reasoning","summary":[]},
+          {"type":"message","content":[{"type":"output_text","text":"摘要：甲"}]},
+          {"type":"message","content":[{"type":"output_text","text":"；关键词：乙"}]}]}
+        """.utf8)
+        XCTAssertEqual(TurnDigestScheduler.responsesText(responses), "摘要：甲；关键词：乙")
+
+        let anthropic = Data("""
+        {"content":[{"type":"text","text":"摘要：甲"},
+                    {"type":"tool_use","id":"t","name":"n","input":{}},
+                    {"type":"text","text":"；关键词：乙"}]}
+        """.utf8)
+        XCTAssertEqual(TurnDigestScheduler.anthropicText(anthropic), "摘要：甲；关键词：乙")
+
+        let chat = Data(#"{"choices":[{"message":{"role":"assistant","content":"摘要：甲"}}]}"#.utf8)
+        XCTAssertEqual(TurnDigestScheduler.chatText(chat), "摘要：甲")
+
+        // A body with no text part is empty, not a silent empty digest.
+        XCTAssertNil(TurnDigestScheduler.responsesText(Data(#"{"output":[]}"#.utf8)))
+        XCTAssertNil(TurnDigestScheduler.chatText(Data(#"{"choices":[]}"#.utf8)))
+    }
+
 
 
 }

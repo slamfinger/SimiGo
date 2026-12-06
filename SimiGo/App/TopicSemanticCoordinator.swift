@@ -6,8 +6,8 @@ import SimiGoRuntimeContract
 /// attribution only flows through the mainline `topic_assignments`.
 enum TopicSemanticCoordinator {
     static var interpreter: TopicSemanticInterpreter = LocalModelTopicSemanticInterpreter()
-    static var generate: @Sendable (String) async throws -> String = { prompt in
-        try await TurnDigestScheduler.generateTopicSemantic(prompt)
+    static var generate: @Sendable (String, String?) async throws -> String = { prompt, model in
+        try await TurnDigestScheduler.generateTopicSemantic(prompt, model: model)
     }
 
     @discardableResult
@@ -104,7 +104,11 @@ enum TopicSemanticCoordinator {
 
 private struct LocalModelTopicSemanticInterpreter: TopicSemanticInterpreter {
     func interpret(_ request: TopicSemanticRequest) async throws -> TopicSemanticInterpretation {
-        let raw = try await TopicSemanticCoordinator.generate(TopicSemanticWire.prompt(request))
+        // The route comes from the turn this prompt is about: naming it is the only
+        // non-guessing choice, since the host serves no model of its own.
+        let raw = try await TopicSemanticCoordinator.generate(
+            TopicSemanticWire.prompt(request),
+            TurnDigestScheduler.sourceRoute(turnRef: request.turnRef))
         return try TopicSemanticWire.parse(raw, topics: request.topics)
     }
 }
