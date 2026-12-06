@@ -1245,19 +1245,27 @@ public final class Service: ObservableObject {
         await start(path: path)
     }
 
+    /// Restart the selected backend without dropping the listener.
+    ///
+    /// A restart reloads a backend; the gateway owns the port and the accepted
+    /// connections. `stop()` closes both, so every restart of a local model cut
+    /// an in-flight cloud stream — and the local branch then refused to come back,
+    /// because `startSelected()` re-entered `start(path:)` under the same
+    /// `isRestarting` flag that guards it. The `internalStart*` paths unload the
+    /// engine and install the new backend in place; a changed port still rebinds
+    /// inside `ensureHostListening`.
     public func restartSelected() async {
         guard isRunning, !isRestarting, !isStarting else { return }
 
         isRestarting = true
         defer { isRestarting = false }
 
-        let restartingInformationSpace = hostMode == .informationSpace
-        await stop()
-        if restartingInformationSpace {
+        switch hostMode {
+        case .informationSpace:
             await internalStartInformationSpaceService()
-        } else if backendSelection == .cloudAPI {
-            await internalStartCloudAPI()
-        } else {
+        case .model:
+            await internalStart(path: modelPath)
+        case .idle:
             await startSelected()
         }
     }
@@ -1606,7 +1614,6 @@ public final class Service: ObservableObject {
         isRestarting = true
         defer { isRestarting = false }
 
-        await stop()
         await internalStart(path: path)
     }
 

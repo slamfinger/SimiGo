@@ -321,27 +321,15 @@ nonisolated enum RuntimeTuning {
     /// Per-generation KV token limit (official maxKVSize); nil = ctx only.
     static var maxKVSize: Int? = nil
 
-    /// Prefill step follows the tokens this request actually prefills, not the
-    /// cached depth. A warm turn on a 120k session prefills only its delta (a few
-    /// thousand tokens) and keeps 2048; the measurements below describe a one-shot
-    /// cold prefill, where the whole prompt is the chunk.
+    /// Prefill step: 2048 for every turn.
     ///
-    /// Cold 121k prefill on 32GB with 19.3GB weights resident: 512 = 188 tok/s;
-    /// 1024 = 399 early / 221 mid; 2048 = 510 early without concurrency but <48
-    /// after concurrent tasks (page thrash, swap 6G+); 4096 = 94. The bottleneck is
-    /// memory capacity, not batch: a small chunk saturates bandwidth, a chunk that
-    /// is itself huge downshifts to preserve memory. Digest substitution keeps the
-    /// rendered prefix bounded, so an over-96k chunk means a genuine one-shot
-    /// prompt, not a warm delta.
-    ///
-    /// Ladder on prefill tokens: <64k -> 2048, 64-96k -> 1024, >96k -> 512.
-    static func prefillStepSize(prefillTokens: Int) -> Int? {
-        switch prefillTokens {
-        case ..<64_000: return 2048
-        case ..<96_000: return 1024
-        default: return 512
-        }
-    }
+    /// The ladder (<64k 2048, 64-96k 1024, >96k 512) came from a 121k one-shot
+    /// cold prefill on 32GB. Digest substitution keeps the rendered prefix
+    /// bounded, so a turn prefills only the delta since the last request; the
+    /// observed range on this machine is 1.4k-10.7k tokens, and the 1024/512
+    /// tiers never fire. 2048 is the working step, and a deep one-shot prompt is
+    /// the engine's chunking problem, not a reason to slow every turn down.
+    static let prefillStepSize = 2048
 
     #if DEBUG
     /// Test seam (nil by default, leaving production semantics unchanged): lifecycle
@@ -352,8 +340,8 @@ nonisolated enum RuntimeTuning {
     #endif
 
     /// Conservative lower bound on prefill throughput (tok/s), selected by context
-    /// tier — the same 64k/96k thresholds as `prefillStepSize`, applied to depth
-    /// because this prices a future cold rebuild of the whole context.
+    /// tier — 64k/96k on depth, because this prices a future cold rebuild of the
+    /// whole context.
     ///
     /// A single flat constant overestimates long contexts, and an overestimate only
     /// lengthens the yellow memory-pressure window. Which tier applies is decided

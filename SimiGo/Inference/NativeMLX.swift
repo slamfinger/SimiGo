@@ -2648,14 +2648,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             cachedPrefixIsMeasured: usesMeasuredCachedPrefix
         )
         // A warm session already holds `cachedPrefixTokens` in KV; only the
-        // remainder is prefilled, so the step follows the work, not the depth.
+        // remainder is prefilled. The step is fixed: the delta never reaches the
+        // depth tiers that the old ladder was measured on.
         let prefillTokens = max(0, contextEstimate - cachedPrefixTokens)
-        params.prefill.stepSize = RuntimeTuning.prefillStepSize(
-            prefillTokens: prefillTokens
-        )
-        // rebuild visibility: selecting the tier declares the turn's
-        // expectation—when combined with a turn‑end cacheEff=0.00, this
-        // provides a complete evidence chain for a render‑fork rebuild.
+        params.prefill.stepSize = RuntimeTuning.prefillStepSize
+        // Rebuild visibility: which estimate priced the turn, so a turn-end
+        // cacheEff=0.00 can be read against the budget that admitted it.
         let estimateSource: String
         if tokenizedIncomingContentLowerBound == nil {
             estimateSource = "bytes4"
@@ -2665,7 +2663,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             estimateSource = "content-lower-bound-adjusted"
         }
         traceLogger.trace(
-            "[MLX] prefillStep=\(params.prefill.stepSize.map(String.init) ?? "512")"
+            "[MLX] prefillStep=\(params.prefill.stepSize.map(String.init) ?? "default")"
                 + " work=\(prefillTokens) est=\(contextEstimate) rough=\(roughContextEstimate)"
                 + " source=\(estimateSource) reuse=\(reusedSession)"
         )
