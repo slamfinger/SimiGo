@@ -16,7 +16,7 @@ final class TurnDigestReceiptTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
-    private var previousTopicSemantics: (@Sendable (String, String?) async throws -> Bool)!
+    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)!
 
     private final class DigestStubURLProtocol: URLProtocol {
         nonisolated(unsafe) static var responder: ((URLRequest) -> (Int, String))?
@@ -98,7 +98,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         previousIdleQuietPeriod = TurnDigestScheduler.idleQuietPeriodForTesting
         previousAdmissionLivenessForTesting = TurnDigestScheduler.admissionLivenessForTesting
         previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
-        TurnDigestScheduler.processTopicSemantics = { _, _ in false }
+        TurnDigestScheduler.processTopicSemantics = { _ in false }
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = { (active: 0, waiting: 0) }
         TurnDigestScheduler.resetQueueForTesting()
@@ -235,11 +235,11 @@ final class TurnDigestReceiptTests: XCTestCase {
     /// After the digest lands, trigger topic semantics; mechanical tier too, never a model call.
     func testDigestCompletionTriggersTopicSemanticsForItsSession() async throws {
         try seedUndigestedTurn(session: "s-topic-success")
-        TurnDigestScheduler.processTopicSemantics = { sessionID, _ in
+        TurnDigestScheduler.processTopicSemantics = { sessionID in
             XCTAssertEqual(sessionID, "s-topic-success")
             return true
         }
-        defer { TurnDigestScheduler.processTopicSemantics = { _, _ in true } }
+        defer { TurnDigestScheduler.processTopicSemantics = { _ in true } }
 
         let receipt = await TurnDigestScheduler.fillMissing(limit: 1) { _, _ in }
 
@@ -252,10 +252,10 @@ final class TurnDigestReceiptTests: XCTestCase {
     /// Topic semantic failure does not roll back the digest: the gap stays for the next round.
     func testTopicSemanticFailureDoesNotInvalidateWrittenDigest() async throws {
         try seedUndigestedTurn(session: "s-topic-failure")
-        TurnDigestScheduler.processTopicSemantics = { _, _ in
+        TurnDigestScheduler.processTopicSemantics = { _ in
             throw NSError(domain: "topic-test", code: 1)
         }
-        defer { TurnDigestScheduler.processTopicSemantics = { _, _ in true } }
+        defer { TurnDigestScheduler.processTopicSemantics = { _ in true } }
 
         TurnDigestScheduler.schedule(
             sessionID: "s-topic-failure", turnIndex: 1,

@@ -12,7 +12,7 @@ final class TurnDigestAttributionTests: XCTestCase {
     private var previousSession: URLSession!
     private var previousIdleQuietPeriod: TimeInterval?
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
-    private var previousTopicSemantics: (@Sendable (String, String?) async throws -> Bool)?
+    private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)?
     private var previousMechanical: String?
     private var previousLocalModelAvailable: Bool?
     private var previousLocalInferenceBusy: Bool?
@@ -71,7 +71,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         """
         unsetenv("SIMIGO_DIGEST_MECHANICAL")
         previousTopicSemantics = TurnDigestScheduler.processTopicSemantics
-        TurnDigestScheduler.processTopicSemantics = { _, _ in false }
+        TurnDigestScheduler.processTopicSemantics = { _ in false }
     }
 
     override func tearDown() async throws {

@@ -1312,9 +1312,6 @@ public final class Service: ObservableObject {
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
         // Turn accounting and timing need no model: complete on open, no user Start.
         TurnDigestScheduler.backfillSourceTimesAtLaunch()
-        // Turns that have a digest and no topic semantics stay a gap until asked
-        // again. The sweep asks them all, on the local model, while the engine idles.
-        TurnDigestScheduler.startTopicGapSweep()
     }
 
     /// `loadingID` is the `/v1/models` id a switch was accepted for. It is the
