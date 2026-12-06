@@ -72,7 +72,19 @@
 
 **当前分支状态（2026-11-28 双后端路由）：** 受管治理已扩展到本地 Runtime 与 OpenAI-compatible Cloud API 两条上游。两者共用同一认证 Client 命名空间、IS demand 检索、Brief、来源上下文、权威结算与 Digest 路径；差异限于模型身份、KV 表示和缓存读数。本地 Runtime 保有其已实现的 ES/KV 能力；Cloud API 不获得本地 KV、branch 或 ES 快照续接权限。该分支的具体行为见 §4。
 
-### 2.1.2 本地模型发现：`data` 里那些带 `/` 的 id 从哪来
+### 2.1.2 Agent 形状放在文件里，不在代码里
+
+SimiGo 的核心只认规则（需求、摘要、结算），不为某个客户端写分支。客户端专属的只有"哪个 user 块是它自己的脚手架"，这一件事存在
+`~/.simigo/prompt/agent_shapes.json`（`SIMIGO_AGENT_PROFILES` 可改路径）。
+
+文件由**该 Agent 的第一次请求**写出：开头 `replace` 写明两处替换位置——`digest` 是重建前缀写入的块头，`prefix` 是每个 Agent 名下承载前缀的键名；
+之后每个 Agent 一条，含 `env_prefixes` / `non_question_prefixes` / `compaction_request_prefixes`，以及这次请求量出来的 `sys` / `tools` / `user` / `reply`
+四段（`chars` 与开头 80 字）。条目已存在就**不再改写**：那是使用者的文件，手改不会被下一轮覆盖。
+
+读取规则：文件里写了的键**以文件为准**（不同就用改后的）；没写的键沿用内置表（codex / zcode / qoder 三条实测形状），所以不建这个文件的老机器行为不变——
+原滋原味。文件按 mtime 重读，改完下一轮生效，不是每轮解析。
+
+### 2.1.3 本地模型发现：`data` 里那些带 `/` 的 id 从哪来
 
 发现不绑定某一个目录。SimiGo 扫两类位置：
 

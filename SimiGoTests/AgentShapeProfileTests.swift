@@ -18,9 +18,8 @@ final class AgentShapeProfileTests: XCTestCase {
     /// that only declares new openers must not lose the measured defaults.
     func testFileEntryKeepsBuiltInKeysItDoesNotDeclare() throws {
         let path = try write("""
-        {"version": 1, "profiles": [
-          {"agent": "codex", "non_question_prefixes": ["Reading the plan:"]}
-        ]}
+        {"replace": {"digest": "[SimiGo rebuild]", "prefix": "env_prefixes"},
+         "codex": {"non_question_prefixes": ["Reading the plan:"]}}
         """)
         let table = AgentShapeTable(path: path)
         let codex = try XCTUnwrap(table.profiles().first { $0.agent == "codex" })
@@ -37,14 +36,59 @@ final class AgentShapeProfileTests: XCTestCase {
     /// either spelling reaches the same field.
     func testAnchorsBlockSetsNonQuestionOpeners() throws {
         let path = try write("""
-        {"version": 1, "profiles": [
-          {"agent": "qoder", "env_prefixes": ["<system-reminder>"],
-           "anchors": {"non_question_prefixes": ["Summary ahead:"]}}
-        ]}
+        {"qoder": {"env_prefixes": ["<system-reminder>"],
+                   "anchors": {"non_question_prefixes": ["Summary ahead:"]}}}
         """)
         let table = AgentShapeTable(path: path)
         XCTAssertTrue(table.isNonQuestion("Summary ahead: earlier work"))
         XCTAssertFalse(table.isNonQuestion("继续"))
+    }
+
+    /// The first request from an Agent writes its own block: the header names the
+    /// two positions, the entry carries the measured prompt, and the shape the
+    /// built-ins already knew survives the round trip through the file.
+    func testFirstSightWritesTheAgentBlockOnce() throws {
+        let directory = NSTemporaryDirectory() + "agent-shapes-\(UUID().uuidString)"
+        let path = directory + "/prompt/agent_shapes.json"
+        let sections = AgentPromptSections(
+            system: AgentPromptSection("sys prompt\nsecond line"),
+            tools: AgentPromptSection("shell,apply_patch"),
+            user: AgentPromptSection("<environment_context>\ncwd=/tmp"),
+            reply: AgentPromptSection(""))
+        let table = AgentShapeTable(path: path)
+        table.observe(agent: "codex", sections: sections)
+
+        let root = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: try Data(contentsOf: URL(fileURLWithPath: path))
+            ) as? [String: Any])
+        XCTAssertEqual((root["replace"] as? [String: String])?["prefix"], "env_prefixes")
+        XCTAssertEqual(
+            (root["replace"] as? [String: String])?["digest"], "[SimiGo rebuild]")
+        let codex = try XCTUnwrap(root["codex"] as? [String: Any])
+        XCTAssertEqual(codex["env_prefixes"] as? [String], ["<environment_context>"])
+        let user = try XCTUnwrap(codex["user"] as? [String: Any])
+        XCTAssertEqual(user["head"] as? String, "<environment_context> cwd=/tmp")
+        XCTAssertEqual(user["chars"] as? Int, 30)
+        for agent in AgentShapeTable.builtIn.map(\.agent) {
+            XCTAssertNotNil(root[agent], "\(agent) must be visible in the file")
+        }
+
+        // The entry now belongs to the user: a later request measures again but
+        // must not rewrite what a hand edit may already carry.
+        table.observe(
+            agent: "codex",
+            sections: AgentPromptSections(
+                system: AgentPromptSection("different"), tools: AgentPromptSection(""),
+                user: AgentPromptSection(""), reply: AgentPromptSection("")))
+        let again = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: try Data(contentsOf: URL(fileURLWithPath: path))
+            ) as? [String: Any])
+        let sameCodex = try XCTUnwrap(again["codex"] as? [String: Any])
+        XCTAssertEqual(
+            (sameCodex["user"] as? [String: Any])?["head"] as? String,
+            "<environment_context> cwd=/tmp")
     }
 
     /// A client that appends its own compaction summary behind the in-flight

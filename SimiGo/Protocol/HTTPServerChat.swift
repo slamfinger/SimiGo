@@ -569,6 +569,12 @@ extension HTTPServer {
             let ms = DispatchTime.now().uptimeNanoseconds &- perfT0.uptimeNanoseconds
             perfMarks.append("\(label)=\(ms / 1_000_000)ms")
         }
+        // First sight of an Agent: record the prompt it actually sends, once, in
+        // `prompt/agent_shapes.json`. The table never adapts to a client on its
+        // own; it hands the measurement to whoever edits that file.
+        AgentShapeTable.shared.observe(
+            agent: agentId ?? "default",
+            sections: Self.promptSections(messages: messages, tools: tools))
         if json["turn_index"] != nil {
             throw MCPToolError.invalidArguments(
                 "turn_index is server-owned and must not be supplied by the client")
@@ -2198,8 +2204,8 @@ extension HTTPServer {
 
     /// Which client shapes inject their own preamble as `user` messages. The
     /// answer lives in `AgentShapeTable`, so adding an agent is one entry in
-    /// `~/.simigo/agent_context_profiles.json` after probing its real request
-    /// with `tools/agent_prompt_probe.py` — no code path changes.
+    /// `<managed root>/prompt/agent_shapes.json`, which the first request from
+    /// that agent writes for you — no code path changes.
     static var clientVolatilePrefixMarkers: [String] {
         AgentShapeTable.shared.volatileMarkers
     }
@@ -3010,6 +3016,29 @@ extension HTTPServer {
         return flat.count <= limit ? flat : String(flat.prefix(limit)) + "…"
     }
 
+
+    /// The four sections of one request, as the shape file records them: what the
+    /// client sends as system, as tools, as the user block, and what came back as
+    /// the reply. Measurement only — nothing is enforced against it.
+    static func promptSections(
+        messages: [JSONValue], tools: [JSONValue]?
+    ) -> AgentPromptSections {
+        func text(role: String) -> String {
+            messages.last { $0.object?["role"]?.string == role }?
+                .object?["content"]?.messageText ?? ""
+        }
+        let names = (tools ?? []).compactMap { tool -> String? in
+            guard let object = tool.object else { return nil }
+            return object["name"]?.string
+                ?? object["function"]?.object?["name"]?.string
+                ?? object["type"]?.string
+        }
+        return AgentPromptSections(
+            system: AgentPromptSection(text(role: "system")),
+            tools: AgentPromptSection(names.joined(separator: ",")),
+            user: AgentPromptSection(text(role: "user")),
+            reply: AgentPromptSection(text(role: "assistant")))
+    }
 
     /// The client's own compaction summary: a user message that opens with this
     /// sentence is the carrier the fork must replace, never a real question. The

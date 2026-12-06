@@ -1,8 +1,9 @@
 import Foundation
+import SimiGoRuntimeContract
 import Synchronization
 
-/// One Agent's request shape, measured from its own traffic. An Agent is an entry
-/// in `~/.simigo/agent_context_profiles.json`, not a code path: the digest path
+/// One Agent's request shape, measured from its own traffic. An Agent is a key
+/// in `<managed root>/prompt/agent_shapes.json`, not a code path: the digest path
 /// asks this table which user blocks are the client's own scaffolding rather than
 /// a question. Registering a new client is a probe plus one entry.
 nonisolated struct AgentShapeProfile: Sendable, Equatable {
@@ -16,10 +17,49 @@ nonisolated struct AgentShapeProfile: Sendable, Equatable {
     let compactionRequestPrefixes: [String]
 }
 
+/// One section of a client's request as it was actually sent: how big it is and
+/// how it opens. Measurement only — nothing here is compared or enforced.
+nonisolated struct AgentPromptSection: Sendable, Equatable {
+    let chars: Int
+    let head: String
+
+    init(_ text: String, limit: Int = 80) {
+        let flat = text.split(whereSeparator: \.isNewline)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        chars = text.count
+        head = flat.count <= limit ? flat : String(flat.prefix(limit)) + "…"
+    }
+
+    var json: [String: Any] { ["chars": chars, "head": head] }
+}
+
+/// A request in the four sections every agent wire carries. Written once per
+/// Agent so the file starts as a copy of the client's real prompt instead of an
+/// empty template.
+nonisolated struct AgentPromptSections: Sendable, Equatable {
+    let system: AgentPromptSection
+    let tools: AgentPromptSection
+    let user: AgentPromptSection
+    let reply: AgentPromptSection
+
+    static let empty = AgentPromptSections(
+        system: AgentPromptSection(""), tools: AgentPromptSection(""),
+        user: AgentPromptSection(""), reply: AgentPromptSection(""))
+
+    var json: [String: Any] {
+        ["sys": system.json, "tools": tools.json,
+         "user": user.json, "reply": reply.json]
+    }
+
+    /// The same four keys, named as the request carries them.
+    static let keys = ["sys", "tools", "user", "reply"]
+}
+
 /// Shape table shared by every wire. The file is parsed once per modification of
-/// `agent_context_profiles.json`; a lookup costs one `stat`. The prefixes are
-/// literal, so the union across shapes is exact and no per-request Agent
-/// identification is needed to answer "is this text a question".
+/// `agent_shapes.json`; a lookup costs one `stat`. The prefixes are literal, so
+/// the union across shapes is exact and no per-request Agent identification is
+/// needed to answer "is this text a question".
 nonisolated final class AgentShapeTable: @unchecked Sendable {
     static let shared = AgentShapeTable()
 
@@ -52,9 +92,21 @@ nonisolated final class AgentShapeTable: @unchecked Sendable {
         "Another language model started to solve this problem"
     ]
 
+    /// The two positions SimiGo rewrites, named at the top of the file so an
+    /// editor knows what it is editing: `digest` is the block header a rebuilt
+    /// prefix is written under, `prefix` is the per-Agent key holding the carrier
+    /// prefixes. Neither is a client name, so neither changes per Agent.
+    static let replaceAnchors: [String: String] = [
+        "digest": ESISDatabase.forkRebuildHeader,
+        "prefix": "env_prefixes",
+    ]
+
     private struct State {
         var profiles: [AgentShapeProfile]
         var stamp: Date?
+        /// Agents already offered to the file in this process: the write is one
+        /// stat plus one read, and a turn never repeats it.
+        var recorded: Set<String> = []
     }
 
     private let state = Mutex(State(profiles: AgentShapeTable.builtIn))
@@ -67,8 +119,8 @@ nonisolated final class AgentShapeTable: @unchecked Sendable {
                   !override.isEmpty {
             self.path = override
         } else {
-            self.path = ("~/.simigo/agent_context_profiles.json" as NSString)
-                .expandingTildeInPath
+            self.path = ManagedPaths.managedRoot()
+                .appendingPathComponent("prompt/agent_shapes.json").path
         }
     }
 
@@ -123,19 +175,43 @@ nonisolated final class AgentShapeTable: @unchecked Sendable {
         }
     }
 
-    /// Reads `profiles` from the JSON document, each entry layered over the
-    /// built-in shape of the same Agent. A hand-edited entry that omits a key
-    /// therefore keeps the measured default instead of silently losing it — a
-    /// half-filled entry must not disable a client's compaction handling.
-    /// `anchors` is the measured-shape block; its `non_question_prefixes` sets the
-    /// same field the flat key sets.
+    /// Records an Agent's prompt anatomy the first time that Agent is seen, so the
+    /// file a human edits is what the client really sends. An entry that already
+    /// exists belongs to the user: it is never rewritten, so a hand edit is not
+    /// undone by the next turn. Best effort — a read-only home must not fail a
+    /// request.
+    func observe(agent: String, sections: AgentPromptSections) {
+        let name = agent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let seen = state.withLock { current -> Bool in
+            !current.recorded.insert(name).inserted
+        }
+        guard !seen else { return }
+        var document = Self.document(at: path)
+        guard document[name] == nil else { return }
+        document["replace"] = Self.replaceAnchors
+        for profile in Self.builtIn where document[profile.agent] == nil {
+            document[profile.agent] = Self.entry(profile, sections: .empty)
+        }
+        let known = Self.builtIn.first { $0.agent.caseInsensitiveCompare(name) == .orderedSame }
+            ?? AgentShapeProfile(
+                agent: name, envPrefixes: [], nonQuestionPrefixes: [],
+                compactionRequestPrefixes: [])
+        document[name] = Self.entry(known, sections: sections)
+        Self.write(document, to: path)
+    }
+
+    /// Reads the file. Every top-level key except `replace` is an Agent name;
+    /// its entry layers over the built-in shape of the same Agent, so a
+    /// hand-edited entry that omits a key keeps the measured default instead of
+    /// silently losing it — a half-filled entry must not disable a client's
+    /// compaction handling. The `sys`/`tools`/`user`/`reply` keys are the probe's
+    /// measurement of that Agent's prompt and are not read here.
     static func load(_ path: String) -> [AgentShapeProfile]? {
-        guard let data = FileManager.default.contents(atPath: path),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let entries = root["profiles"] as? [[String: Any]]
-        else { return nil }
-        let profiles = entries.compactMap { entry -> AgentShapeProfile? in
-            guard let agent = entry["agent"] as? String, !agent.isEmpty else { return nil }
+        let profiles = document(at: path).compactMap { key, value -> AgentShapeProfile? in
+            guard key != "replace", let entry = value as? [String: Any] else { return nil }
+            let agent = entry["agent"] as? String ?? key
+            guard !agent.isEmpty else { return nil }
             let base = builtIn.first {
                 $0.agent.caseInsensitiveCompare(agent) == .orderedSame
             } ?? AgentShapeProfile(
@@ -153,5 +229,55 @@ nonisolated final class AgentShapeTable: @unchecked Sendable {
                         ?? base.compactionRequestPrefixes)
         }
         return profiles.isEmpty ? nil : profiles
+    }
+
+    private static func entry(
+        _ profile: AgentShapeProfile, sections: AgentPromptSections
+    ) -> [String: Any] {
+        var entry: [String: Any] = [
+            "env_prefixes": profile.envPrefixes,
+            "non_question_prefixes": profile.nonQuestionPrefixes,
+            "compaction_request_prefixes": profile.compactionRequestPrefixes,
+        ]
+        for (key, value) in sections.json { entry[key] = value }
+        return entry
+    }
+
+    /// The document as JSON, or an empty object when there is no readable file.
+    private static func document(at path: String) -> [String: Any] {
+        guard let data = FileManager.default.contents(atPath: path),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [:] }
+        return root
+    }
+
+    private static func write(_ document: [String: Any], to path: String) {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // `replace` first: the two positions are what an editor looks for, and a
+        // key-sorted document would bury them after the Agent names. Every other
+        // key is alphabetical so two runs produce the same bytes.
+        let order = ["replace"] + document.keys.filter { $0 != "replace" }.sorted()
+        let body = order.compactMap { key -> String? in
+            guard let value = document[key],
+                  let data = try? JSONSerialization.data(
+                    withJSONObject: value, options: [.prettyPrinted, .sortedKeys]),
+                  let text = String(data: data, encoding: .utf8)
+            else { return nil }
+            let indented = text.split(separator: "\n")
+                .map { "  " + $0 }
+                .joined(separator: "\n")
+            return "  \(quote(key)) : \(indented.trimmingCharacters(in: .whitespaces))"
+        }
+        let json = "{\n" + body.joined(separator: ",\n") + "\n}\n"
+        try? Data(json.utf8).write(to: url, options: .atomic)
+    }
+
+    private static func quote(_ key: String) -> String {
+        let escaped = key
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
     }
 }
