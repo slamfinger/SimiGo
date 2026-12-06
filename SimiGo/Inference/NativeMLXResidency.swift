@@ -257,26 +257,6 @@ nonisolated enum SessionAdoption {
 
 /// Cross-request fallback donor criteria (pure function; falsifiable at the test layer).
 ///
-/// After a message-level adoption miss (notShorter), the metadata gate must hold
-/// and the first message (client system shard) must match verbatim before
-/// token-LCP decides trim/rebuild. SessionAdoption's metadata verdict is reused:
-/// prefix placeholder false, notShorter/notStrictPrefix mean all length/prefix
-/// checks passed; other verdicts are metadata mismatch and rejected; the
-/// first-message gate stops cross-client shard borrowing (isolation outranks reuse).
-enum TrimForkDonor {
-    static func isDonorEligible(
-        _ candidate: SessionAdoption.Candidate,
-        for request: SessionAdoption.Request,
-        firstMessageMatches: Bool
-    ) -> Bool {
-        guard firstMessageMatches else { return false }
-        switch SessionAdoption.eligibility(candidate, for: request) {
-        case .notShorter, .notStrictPrefix: return true
-        default: return false
-        }
-    }
-}
-
 /// Which shard to evict on cancellation (pure function, falsifiable in tests).
 ///
 /// Cancellation must not produce a valid commit (invariant 10) governs the ledger;

@@ -237,16 +237,6 @@ nonisolated enum RuntimeTuning {
     static let branchCheckpointsEnabled =
         ProcessInfo.processInfo.environment["SIMIGO_BRANCH_CHECKPOINTS"] == "1"
 
-    /// Fork-site representation refs derive from the content promise over the
-    /// covering prefix message chain (`ForkPointAddress`); fork points use the
-    /// digest-chain tail content hash. Same content prefix yields the same ref
-    /// regardless of session/branch; refs do not mix source/target storageKey. Off
-    /// preserves byte-identical behavior (ref is the fork event identity hash, not a
-    /// content declaration). `SIMIGO_FORK_CONTENT_ADDRESSING=1` is research-only;
-    /// normal operation must not enable it. Default off.
-    static let forkContentAddressingEnabled =
-        ProcessInfo.processInfo.environment["SIMIGO_FORK_CONTENT_ADDRESSING"] == "1"
-
     /// Clone-cost probe (research experiment, off by default).
     ///
     /// When enabled, adoption samples monotonic clock and footprint around
@@ -255,18 +245,6 @@ nonisolated enum RuntimeTuning {
     /// Readings go to `~/.simigo/clone_cost_probe/readings.jsonl` and trace.
     static let cloneCostProbeEnabled =
         ProcessInfo.processInfo.environment["SIMIGO_CLONE_COST_PROBE"] == "1"
-
-    /// On reuseMiss (replaced rewritten prefix), fork the warm session onto the
-    /// rewritten transcript; the engine token-LCP policy trims to the common prefix,
-    /// prefilling only the divergent tail. A trimmable cache yields a sub-second
-    /// delta; GDN maxTrimCount=0 triggers an internal rebuild. Default off preserves
-    /// the cold-rebuild path. `SIMIGO_TRIM_REUSE=1` enables it for research control
-    /// only. This computed property reads env each time: research flags must be
-    /// togglable per test, while a static let caches first access and pollutes across
-    /// cases. Model family is not hardcoded; maxTrimCount is authoritative.
-    static var trimReuseEnabled: Bool {
-        ProcessInfo.processInfo.environment["SIMIGO_TRIM_REUSE"] == "1"
-    }
 
     /// Request wall-clock budget, default 60,000 ms.
     /// A missing request header must not disable budget governance; `0` is only a
@@ -367,29 +345,8 @@ nonisolated enum RuntimeTuning {
         switch contextTokens {
         case ..<64_000: return 2048
         case ..<96_000: return 1024
-        default:
-            // >96K step override. Priority: file ~/.simigo/prefill_step_exp (read on
-            // every generation, so it can switch mid-run for interleaved comparison) >
-            // startup env SIMIGO_PREFILL_STEP_EXP > production default 512. Invalid
-            // values fall back to 512.
-            if let step = expStepOverride() { return step }
-            return 512
+        default: return 512
         }
-    }
-
-    /// Gate resolution: file > environment variable > nil (production semantics).
-    /// The file is read per generation, so deleting it restores production semantics.
-    static func expStepOverride() -> Int? {
-        let url = URL(fileURLWithPath: NSString(string: "~/.simigo/prefill_step_exp").expandingTildeInPath)
-        if let s = try? String(contentsOf: url, encoding: .utf8),
-           let v = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)), v > 0 {
-            return v
-        }
-        if let exp = ProcessInfo.processInfo.environment["SIMIGO_PREFILL_STEP_EXP"],
-           let step = Int(exp), step > 0 {
-            return step
-        }
-        return nil
     }
 
     #if DEBUG
