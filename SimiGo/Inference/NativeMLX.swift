@@ -136,11 +136,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         /// metadata on every child performSave because fork provenance is a permanent
         /// lineage attribute of the branch, not just of the first persist.
         var pendingForkPoint: BranchForkPoint? = nil
-        /// Runtime-only field (not persisted) holding the previous turn completion's
-        /// vendor mode and cacheEff. Nil after restart forces conservative hedging:
-        /// unknown state must not skip restore.
-        var lastCompletionMode: String?
-        var lastCompletionCacheEff: Double?
         /// Thinking configuration at creation. nil means not recorded; cross-request
         /// adoption must reject because unknown is not compatible. Same-key reuse
         /// uses the existing kvFingerprint gate; this field adds a criterion for
@@ -2539,18 +2534,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         let restoreRiskFires = RuntimeTuning.branchCheckpointsEnabled
             && reusedSession && !poolRestoredTurn && !trimForkedTurn
             && ExecutionPolicy.rollforwardRisk(lastJSON: managed.historyJSON.last)
-        let hedgeSkip = restoreRiskFires
-            && RuntimeTuning.expHedgeSkipEnabled
-            && managed.lastCompletionMode == "extend"
-            && (managed.lastCompletionCacheEff ?? 0) >= RuntimeTuning.expHedgeSkipThreshold
-        if hedgeSkip {
-            traceLogger.trace(
-                "[MLX] action=hedgeSkip key=\(executionKey.traceKey)"
-                + " lastMode=\(managed.lastCompletionMode ?? "-")"
-                + " lastEff=\(managed.lastCompletionCacheEff.map { String(format: "%.2f", $0) } ?? "-")"
-                + " threshold=\(RuntimeTuning.expHedgeSkipThreshold)")
-        }
-        if restoreRiskFires, !hedgeSkip {
+        if restoreRiskFires {
             switch ExecutionPolicy.conditionalRestoreGate(
                 configuration: restorePolicy,
                 incoming: messages,
@@ -3305,10 +3289,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         observation.noteEngineTokens(prompt: promptTokens, cacheHit: reportedCacheHit,
                                      generation: generationTokens, mode: reportedMode,
                                      reused: reusedSession)
-        // Record the previous turn's completion shape as input for the hedge-skip decision.
-        managed.lastCompletionMode = reportedMode
-        managed.lastCompletionCacheEff = reportedCacheEff
-
         // T-1: termination reason is only given by vendor's info event; without it
         // there is no evidence. Treat as `unconfirmed`. Both protocol layer and
         // settlement gate share this decision; missing signal must never equal natural end.
