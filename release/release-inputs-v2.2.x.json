@@ -269,6 +269,14 @@
       "output": "Packages/SimiGoRuntime/README.md"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift",
+      "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/GatewayExternalSource.swift",
+      "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/GatewayExternalSource.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/AsyncLock.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/AsyncLock.swift"
     },
@@ -497,6 +505,10 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TurnDigest.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/ForkPointAddressTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/ForkPointAddressTests.swift"
     },
@@ -575,6 +587,10 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/EngineRecipeTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/EngineRecipeTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalMaterialStorageTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalMaterialStorageTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalTurnContractTests.swift",
@@ -699,6 +715,10 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalQuerySemanticsTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalQuerySemanticsTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalRelevanceGateTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalRelevanceGateTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementAuthorityTests.swift",
@@ -1039,6 +1059,10 @@
     {
       "path": "SimiGo/Protocol/DigestPrefixCompaction.swift",
       "output": "SimiGo/Protocol/DigestPrefixCompaction.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/ExternalResearch.swift",
+      "output": "SimiGo/Protocol/ExternalResearch.swift"
     },
     {
       "path": "SimiGo/Protocol/HTTPServer.swift",

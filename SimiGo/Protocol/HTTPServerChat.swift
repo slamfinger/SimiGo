@@ -149,6 +149,10 @@ extension HTTPServer {
         /// refresh. nil when substitution is OFF or there is no genuine need.
         var presubstitution: PresubstitutionRender?
         var consumptionContractV0Requested = false
+        /// A replay freeze handed back an earlier demand, and today's retrieval
+        /// renders the same block. Settlement then binds the candidate demand so
+        /// the next exact repeat finds the answer it just produced.
+        var renderedBlockMatchesCandidate = false
     }
 
     static let consumptionContractV0SystemInstruction =
@@ -882,6 +886,7 @@ extension HTTPServer {
             && toolChoice?.mode == ToolChoiceMode.none
             && (tools?.isEmpty ?? true)
             && !toolContinuation
+        turn.renderedBlockMatchesCandidate = !snapshot.candidateChanged
         // Rendering array only: `original` keeps the client bytes for anchoring,
         // `augmented` is what the engine sees. The contract is attached before the
         // pre-substitution snapshot so a post-admission re-render reproduces it.
@@ -2448,7 +2453,8 @@ extension HTTPServer {
             // demand mid-generation; re-bind to the current candidate only when
             // the retrieval basis is byte-identical, else fail closed (reject).
             let (settleResolution, rebound) = try turn.loop.settlementResolution(
-                rendered: turn.renderedResolution, candidate: turn.candidateResolution)
+                rendered: turn.renderedResolution, candidate: turn.candidateResolution,
+                sameRenderedBytes: turn.renderedBlockMatchesCandidate)
             if rebound {
                 RuntimeTraceLogger.shared.trace(
                     "[SETTLE_REBIND] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
