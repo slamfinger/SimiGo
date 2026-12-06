@@ -15,6 +15,10 @@ let package = Package(
     products: [
         .library(name: "SimiGo2Experimental", targets: ["SimiGo2Experimental"]),
         .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
+        // The external information source (#389) is a separate, zero-dependency
+        // module. The runtime-contract package does not import it; the app
+        // shell wires it, and without gateway configuration the tool is not listed.
+        .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
     ],
     dependencies: [
         .package(url: "https://github.com/slamfinger/mlx-swift", revision: "7cfb117f4dbda72f5b8c97a9e1393b729657030c"),
@@ -44,9 +48,16 @@ let package = Package(
                 .product(name: "MLXNN", package: "mlx-swift")
             ]
         ),
+        .target(
+            name: "ExternalBrain"
+        ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",
             dependencies: ["SimiGoRuntimeContract"]
+        ),
+        .testTarget(
+            name: "ExternalBrainTests",
+            dependencies: ["ExternalBrain"]
         ),
         .testTarget(
             name: "SimiGo2ExperimentalTests",

@@ -3866,3 +3866,86 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return (Int(sqlite3_column_int64(stmt, 0)), block, json)
     }
 }
+
+/// One externally fetched citation as the gateway verified it.
+public struct ExternalMaterialSource: Codable, Equatable, Sendable {
+    public let url: String
+    public let title: String
+    public let fetchedAt: Date
+
+    public init(url: String, title: String, fetchedAt: Date) {
+        self.url = url
+        self.title = title
+        self.fetchedAt = fetchedAt
+    }
+}
+
+extension ESISDatabase {
+    /// Store one external-web answer as a settled object, not a chat turn.
+    ///
+    /// The material is capped at L2: the payload names `source_kind=external-web`
+    /// and carries the endpoint, identity and per-URL fetch time, but it is a
+    /// settlement of what the gateway retrieved, never local generation
+    /// evidence. `chat_messages` stays untouched. The fact body is registered
+    /// as a plain-text object, so a later turn finds and cites it as an
+    /// unjudged source; no settlement summary is written.
+    @discardableResult
+    public func recordExternalMaterial(
+        question: String,
+        answer: String,
+        sources: [ExternalMaterialSource],
+        endpoint: String,
+        identity: String,
+        taskID: String,
+        settledAt: Date = Date(),
+        requestedAt: Date? = nil
+    ) throws -> String {
+        let normalizedQuestion = question.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        let normalizedAnswer = answer.trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard !normalizedQuestion.isEmpty, !normalizedAnswer.isEmpty else {
+            throw DatabaseError.sql(
+                "recordExternalMaterial: question and answer must be non-empty")
+        }
+        guard !sources.isEmpty else {
+            throw DatabaseError.sql(
+                "recordExternalMaterial: at least one verified source is required")
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var lines = [
+            "Question: \(normalizedQuestion)",
+            "Answer: \(normalizedAnswer)",
+            "",
+            "source_kind=external-web",
+            "endpoint=\(endpoint)",
+            "identity=\(identity)",
+            "task_id=\(taskID)",
+            "received_at=\(formatter.string(from: settledAt))",
+        ]
+        if let requestedAt {
+            lines.append("requested_at=\(formatter.string(from: requestedAt))")
+        }
+        for source in sources {
+            lines.append(
+                "source=\(source.url) | \(source.title) | fetched_at="
+                    + formatter.string(from: source.fetchedAt))
+        }
+        let text = lines.joined(separator: "\n")
+        let settled = try SettlementAuthority.authorize(
+            generatedText: text,
+            contractJSON: InformationLoop.chatResultContractJSON,
+            verifiedBindings: [:],
+            settledAt: settledAt)
+        // `recordNativeSettlement` registers the payload's fact body inside its
+        // transaction, but only if that object already exists — so write it
+        // first. Without it the material would be stored and never findable.
+        if let object = try? JSONSerialization.jsonObject(
+                with: settled.validatedPayload) as? [String: Any],
+           let content = object["content"] as? String, !content.isEmpty {
+            _ = try ensureObject(Data(content.utf8))
+        }
+        return try recordNativeSettlement(settled, stateID: nil)
+    }
+}

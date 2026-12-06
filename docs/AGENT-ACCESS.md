@@ -261,11 +261,15 @@ Responses 与 `/v1/completions` 目前不暴露该字段：Responses 的 reasoni
 | `simigo_es_fail` | `state_id`、`detail` | 追加式记录失败；**永不产生结算**，也不改变执行状态 |
 | `simigo_es_discard` | `state_id` | 退役一个 active 且未结算的执行（→ `discarded`）；默认 `es_list` 不再列出，可用 `include_discarded=true` 审计；被丢弃者不可 resume/settle/当父状态；已结算历史不可丢弃 |
 | `simigo_chat_round` | `session_id`、`request_id`、`user`、`assistant`、`turn_index` | 把外部模型写的一轮问答以 external 来源写入会话，并在同一次调用里提升为 `committed`；幂等键是（session, request） |
+| `simigo_external_research` | `query`（可选 `max_sources` 1–10） | 经本地网关 `POST /v1/research` 取一次外部材料，带出处写入 IS（`source_kind=external-web`）；仅在配置网关时出现；不增加 `chat_messages` 行 |
 
-> **本表非穷举（2026-11-16 注记）**：本表登记的是接入合同关心的工具。`/mcp` 当时实际暴露
-> **15 个**工具（2026-11-21 增补 `simigo_es_discard`），本表列 **12 行**；未列入的 `simigo_chat_correct`、`simigo_project_brief`、
-> `simigo_project_note` 属会话更正与项目简报面，其合同由另一条线负责，本表不代为补全，
-> 只在此登记漂移。原标题「十个工具」是死数且已过期，故改为不计数——**工具个数不进标题**。
+> **本表非穷举（2026-11-16 注记）**：本表只登记接入合同关心的工具，行数少于 `/mcp` 实际暴露的
+> 工具数；未列入的 `simigo_chat_correct`、`simigo_project_brief`、`simigo_project_note`
+> 属会话更正与项目简报面，其合同由另一条线负责，本表不代为补全，只在此登记漂移。
+> 工具个数是死数，不进标题也不写进注记。
+
+外脑配置：`SIMIGO_GATEWAY_URL` + `SIMIGO_GATEWAY_TOKEN`，或 `~/.simigo/external-brain.json`
+（`{"base_url": "...", "token": "..."}`）。未配置时该工具不出现在工具表里。
 
 ### 3.2.1 轮次账本（`turn_index`）
 

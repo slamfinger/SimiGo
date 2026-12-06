@@ -463,6 +463,7 @@ extension HTTPServer {
 
     static var mcpToolDefinitions: [[String: Any]] {
         mcpToolDefinitionsBase + reviewChannelToolDefinitions
+            + (ExternalResearch.isConfigured ? [ExternalResearch.toolDefinition] : [])
     }
 
     private static var mcpToolDefinitionsBase: [[String: Any]] {
@@ -1262,6 +1263,11 @@ extension HTTPServer {
         switch name {
         case "simigo_is_search":
             return try Self.runInformationSearch(
+                arguments: arguments, databaseURL: databaseURL,
+                clientIdentityID: clientIdentityID)
+
+        case "simigo_external_research":
+            return try ExternalResearch.run(
                 arguments: arguments, databaseURL: databaseURL,
                 clientIdentityID: clientIdentityID)
 
