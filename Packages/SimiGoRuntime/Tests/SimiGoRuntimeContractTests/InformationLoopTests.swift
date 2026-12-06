@@ -322,20 +322,22 @@ final class InformationLoopTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
 
-        let lowScoreLines = (0..<1_200).map { "needle filler-\($0)" }
-        try write((lowScoreLines + ["needle alpha"]).joined(separator: "\n"),
+        // Every line clears the two-term admission floor; the last one carries
+        // one term more, so it must still displace the earlier matches.
+        let lowScoreLines = (0..<1_200).map { "needle alpha filler-\($0)" }
+        try write((lowScoreLines + ["needle alpha beta"]).joined(separator: "\n"),
                   to: root, name: "many-matches.md")
         _ = try db.settleWorkRootContents(
             rootID: "top-k-root", rootURL: root, carryText: true)
 
         let resolution = try InformationLoop(database: db).resolve(.init(
             sessionID: "top-k-session", requestIdentity: "top-k-request",
-            query: "needle alpha", rootIDs: ["top-k-root"],
+            query: "needle alpha beta", rootIDs: ["top-k-root"],
             includeChat: false, limit: 3))
 
         XCTAssertEqual(resolution.hits.count, 3)
         XCTAssertEqual(resolution.hits.map(\.lineNo), [1_201, 1, 2])
-        XCTAssertTrue(resolution.hits[0].lineText.contains("alpha"),
+        XCTAssertTrue(resolution.hits[0].lineText.contains("beta"),
                       "the higher-scoring late candidate must displace earlier lower-scoring matches")
     }
 

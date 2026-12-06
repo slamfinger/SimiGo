@@ -197,7 +197,10 @@ public struct InformationLoop {
     }
 
     private static let resultSchema = "simigo.information-demand/v3"
-    static let rankingSchema = "source-tier-v1"
+    /// v2 adds the two-term admission floor: a stored v1 result may hold a hit
+    /// the current evaluator would refuse, so it must be re-evaluated, not
+    /// served as a cache match.
+    static let rankingSchema = "source-tier-v2"
 
     /// Resolve a demand against the current information space.
     ///
@@ -302,7 +305,24 @@ public struct InformationLoop {
             }
             return lhs.item.lineNo < rhs.item.lineNo
         }
-        func appendScored(_ item: Item, score: Int) {
+        let keywords = Self.keywords(in: query)
+        // One shared term is a coincidence, not evidence of relevance. A
+        // twelve-term question once injected 5.6 KB of a PDF object stream
+        // because the page number `4021` matched `4021 0 obj`; the question
+        // as a whole had nothing to do with it. A citation now has to carry
+        // at least two of the question's terms. A one-term question keeps the
+        // floor at one: there is nothing else to corroborate it with.
+        //
+        // The floor applies to raw line scans only. A settlement summary or a
+        // project note is already a judgment; a line in a file, a chat body or
+        // a turn digest is not, and one word in common there is a coincidence.
+        let requiredCitationScore = keywords.count >= 2 ? 2 : 1
+        var belowGateCandidates = 0
+        func appendScored(_ item: Item, score: Int, judged: Bool = false) {
+            guard judged || score >= requiredCitationScore else {
+                belowGateCandidates += 1
+                return
+            }
             scored.append((item, score))
             // Compact in batches to keep append overhead low. The retained
             // population never exceeds 2 * limit + 1, and final ordering is
@@ -314,7 +334,6 @@ public struct InformationLoop {
                 }
             }
         }
-        let keywords = Self.keywords(in: query)
         // Fingerprint of this question: once the same question is stored as a chat
         // row it is an echo, not injectable external fact. Injection candidates are
         // dropped by content hash and turn ledger `question_sha256`; see chat loop below.
@@ -469,7 +488,7 @@ public struct InformationLoop {
                         itemID: "object:\(note.objectID)", kind: "note",
                         locator: locator, lineNo: idx + 1,
                         lineText: snippet.text, sourceSHA256: note.objectID),
-                                 score: snippet.score)
+                                 score: snippet.score, judged: true)
                 }
                 // When a hit spans lines or sits in an overlong line, the quote window cannot be
                 // extracted; the judgment is still emitted: it is a judgment, not an optional fact.
@@ -480,7 +499,7 @@ public struct InformationLoop {
                         itemID: "object:\(note.objectID)", kind: "note",
                         locator: locator, lineNo: 1,
                         lineText: String(head.prefix(240)),
-                        sourceSHA256: note.objectID), score: 1)
+                        sourceSHA256: note.objectID), score: 1, judged: true)
                 }
             }
         markPhase("notes")
@@ -523,7 +542,9 @@ public struct InformationLoop {
                         itemID: "object:\(row.objectID)", kind: itemKind,
                         locator: itemLocator,
                         lineNo: idx + 1, lineText: snippet.text,
-                        sourceSHA256: row.objectID), score: snippet.score)
+                        sourceSHA256: row.objectID),
+                                score: snippet.score,
+                                judged: itemKind != "object")
                 }
             }
         }
@@ -665,7 +686,8 @@ public struct InformationLoop {
                 lineNo: 1, lineText: snippet.text,
                 sourceSHA256: row.summarySHA256,
                 derivationType: row.derivationType,
-                sourceSettlementID: row.sourceSettlementID), score: snippet.score)
+                sourceSettlementID: row.sourceSettlementID),
+                        score: snippet.score, judged: true)
         }
 
         // Deterministic ranking: more distinct keywords first, then stable
@@ -675,7 +697,8 @@ public struct InformationLoop {
         let items = Array(scored.prefix(limit).map(\.item))
         let emptyReason = Self.emptyReason(
             hits: items, keywords: keywords,
-            candidates: candidatesExamined, echoExcluded: echoExcluded)
+            candidates: candidatesExamined + belowGateCandidates,
+            echoExcluded: echoExcluded)
 
         // Every component is represented as a JSON value, not interpolated into
         // a delimiter grammar. The stream digests below are independently
