@@ -186,6 +186,9 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
     var modelEntry: [String: Any] {
         var simigo: [String: Any] = [
             "runtime": "cloud_api",
+            // Which face carries this model: an agent must reach it on that wire,
+            // and so must SimiGo's own side calls.
+            "wire": profile.wire.rawValue,
             "kv_representation": "unsupported",
             "local_kv_continuation": false,
         ]
