@@ -339,6 +339,18 @@ extension HTTPServer {
     private func handleSimigoChatRoundRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
+        try await handleSimigoToolBridgeRequest(
+            request, context: context,
+            tool: "simigo_chat_round", errorCode: "ROUND_WRITE_FAILED")
+    }
+
+    /// The HTTP door onto one MCP tool. A client that speaks plain HTTP — no MCP
+    /// configuration, no tool registry — asks and reports through the same
+    /// implementation the tool path uses, so the two cannot drift.
+    private func handleSimigoToolBridgeRequest(
+        _ request: HTTPRequest, context: ConnectionContext,
+        tool: String, errorCode: String
+    ) async throws {
         guard !request.body.isEmpty,
             let arguments = try? JSONSerialization.jsonObject(with: request.body)
                 as? [String: Any]
@@ -351,17 +363,15 @@ extension HTTPServer {
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
             let result = try HTTPServer.runMCPTool(
-                name: "simigo_chat_round",
-                arguments: arguments,
-                clientIdentityID: scope)
+                name: tool, arguments: arguments, clientIdentityID: scope)
             sendJSON(result, status: 200, on: context.connection, context: context)
         } catch let error as MCPToolError {
             sendJSON(
-                ["error": "ROUND_WRITE_FAILED", "detail": String(describing: error)],
+                ["error": errorCode, "detail": String(describing: error)],
                 status: 400, on: context.connection, context: context)
         } catch {
             sendJSON(
-                ["error": "ROUND_WRITE_FAILED", "detail": String(describing: error)],
+                ["error": errorCode, "detail": String(describing: error)],
                 status: 500, on: context.connection, context: context)
         }
     }
@@ -1139,6 +1149,21 @@ extension HTTPServer {
             "is": [
                 "state": "supported",
                 "search": ["methods": ["GET", "POST"], "path": "/v1/simigo/search"] as [String: Any],
+                // The same doors an MCP client gets, without the tool registry:
+                // a plain-HTTP agent reports what it produced and claims a
+                // settled result through these two.
+                "settle": [
+                    "method": "POST", "path": "/v1/simigo/es/settle",
+                    "opens": "simigo_es_settle",
+                ] as [String: Any],
+                "consume": [
+                    "method": "POST", "path": "/v1/simigo/es/consume",
+                    "opens": "simigo_es_consume",
+                ] as [String: Any],
+                "round": [
+                    "method": "POST", "path": "/v1/simigo/chats/rounds",
+                    "opens": "simigo_chat_round",
+                ] as [String: Any],
                 "brief": [
                     "method": "GET", "path": "/v1/simigo/brief",
                     "reads": ["index", "section", "query"],
@@ -1350,6 +1375,16 @@ extension HTTPServer {
 
         case ("POST", "/v1/simigo/chats/rounds"):
             try await handleSimigoChatRoundRequest(request, context: context)
+
+        case ("POST", "/v1/simigo/es/settle"):
+            try await handleSimigoToolBridgeRequest(
+                request, context: context,
+                tool: "simigo_es_settle", errorCode: "SETTLE_FAILED")
+
+        case ("POST", "/v1/simigo/es/consume"):
+            try await handleSimigoToolBridgeRequest(
+                request, context: context,
+                tool: "simigo_es_consume", errorCode: "CONSUME_FAILED")
 
         case ("GET", "/v1/simigo/env"):
             try await handleSimigoEnvRequest(request, context: context)

@@ -229,16 +229,23 @@ extension HTTPServer {
         noteID: String
     ) -> [JSONValue] {
         let marker = "[SimiGo IS 消费协议]"
-        guard !claim.isEmpty,
-              var first = messages.first?.object,
+        guard !claim.isEmpty else { return messages }
+        guard var first = messages.first?.object,
               let role = first["role"]?.string,
               role == "developer" || role == "system",
               let content = first["content"]
-        else { return messages }
+        else {
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] skipped reason=no_instruction_block")
+            return messages
+        }
         let body = content.messageText
         guard !body.contains(marker) else { return messages }
         first["content"] = .string(
             body + "\n\n" + marker + " note_id: " + noteID + "\n" + claim)
+        RuntimeTraceLogger.shared.trace(
+            "[CONTRACT] applied note=\(RuntimeTraceLogger.short(noteID)) "
+                + "bytes=\(claim.utf8.count)")
         var rendered = messages
         rendered[0] = .object(first)
         return rendered
