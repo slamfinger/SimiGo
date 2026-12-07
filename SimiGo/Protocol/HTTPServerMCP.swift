@@ -118,6 +118,18 @@ extension HTTPServer {
         return sessionID.hasPrefix(prefix) ? sessionID : prefix + sessionID
     }
 
+    /// The name a round is filed under when its writer names no session. A
+    /// session scopes retrieval; it is not a credential, so its absence must
+    /// not refuse the write. One name per authenticated identity keeps turns
+    /// countable, and the reply carries it so the client can pass it back.
+    static func derivedSessionID(clientIdentityID: String?) -> String {
+        guard let clientIdentityID,
+              clientIdentityID != ESISDatabase.ownerNamespace else {
+            return "rounds-owner"
+        }
+        return "rounds-" + clientIdentityID.prefix(8)
+    }
+
     /// One ownership rule for HTTP and MCP settlement reads/declarations.
     /// First-party Owner may still read legacy records whose identity column is
     /// NULL; external Clients never inherit that compatibility exception.
@@ -649,12 +661,12 @@ extension HTTPServer {
                     + "terminal for this attempt and must not silently fall back to "
                     + "generation. Success returns the verified value, derived consumer "
                     + "ES/settlement IDs, and model_calls=0. request_id makes retries "
-                    + "idempotent within this continuity.",
+                    + "idempotent within this continuity. No engine is named: a settled "
+                    + "IS value is reusable across models, so model/tokenizer are not "
+                    + "parameters of this door.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
-                        "model": ["type": "string"],
-                        "tokenizer": ["type": "string"],
                         "session_id": ["type": "string"],
                         "request_id": ["type": "string"],
                         "current_demand_id": ["type": "string"],
@@ -808,7 +820,7 @@ extension HTTPServer {
                         "provider": ["type": "string"],
                         "boundary": ["type": "string"],
                     ],
-                    "required": ["session_id", "request_id", "user", "assistant"],
+                    "required": ["request_id", "user", "assistant"],
                 ],
             ],
             [
@@ -834,7 +846,7 @@ extension HTTPServer {
                         "reason": ["type": "string"],
                         "actor": ["type": "string"],
                     ],
-                    "required": ["session_id", "request_id", "text", "reason", "actor"],
+                    "required": ["request_id", "text", "reason", "actor"],
                 ],
             ],
             [
@@ -1115,8 +1127,10 @@ extension HTTPServer {
             } else {
                 let owned = Set(try db.chatSessionIDs(clientIdentityID: clientIdentityID))
                 chatSessionIDs = requestedChatSessionIDs.filter { owned.contains($0) }
-                // A foreign-only explicit subset must not fall back to identity-wide.
-                includeChat = requestedIncludeChat && !chatSessionIDs.isEmpty
+                // A session names a scope, not a switch. A name this identity has
+                // not written yet must not turn chat retrieval off; the read stays
+                // inside the caller's own identity either way.
+                includeChat = requestedIncludeChat
             }
         } else {
             // Explicit nil is the retained direct/legacy continuity helper path.
@@ -1460,10 +1474,8 @@ extension HTTPServer {
                 try Self.declareReuseContract(db, from: arguments))
 
         case "simigo_es_consume":
-            // Provenance only; the reuse decision is made on the demand basis,
-            // the declared sources and the dependency closure.
-            let model = (try strictOptionalString(arguments, "model")) ?? ""
-            let tokenizer = (try strictOptionalString(arguments, "tokenizer")) ?? ""
+            // No engine takes part: the reuse decision is made on the demand
+            // basis, the declared sources and the dependency closure.
             let sessionID = try strictOptionalString(arguments, "session_id")
             let continuityID: String?
             if clientIdentityID == nil {
@@ -1569,10 +1581,6 @@ extension HTTPServer {
             if try db.executionStatePosition(consumerStateID) != nil {
                 let storedContinuity = try db.executionStateContinuityID(consumerStateID)
                 let mismatches: [String] = [
-                    try db.executionStateModelIdentity(consumerStateID) == model
-                        ? nil : "model",
-                    try db.executionStateTokenizerIdentity(consumerStateID) == tokenizer
-                        ? nil : "tokenizer",
                     try db.executionStateParentID(consumerStateID) == sourceStateID
                         ? nil : "parent_state",
                     try db.executionStateClientIdentityID(consumerStateID)
@@ -1599,8 +1607,6 @@ extension HTTPServer {
                         consumerStateID: consumerStateID,
                         consumerParentStateID: sourceStateID,
                         consumerPosition: consumerPosition,
-                        consumerModelIdentity: model,
-                        consumerIdentity: .init(model: model, tokenizer: tokenizer),
                         sessionID: sessionID,
                         continuityID: continuityID,
                         clientIdentityID: clientIdentityID,
@@ -2382,7 +2388,11 @@ extension HTTPServer {
                     scope: identity,
                     clientIdentityID: identity,
                     assignmentKey: try requiredString(arguments, "assignment_key"),
-                    sessionID: try requiredString(arguments, "session_id"),
+                    // A session names a scope; it is not a credential. A caller
+                    // that cannot name one is filed under the name it
+                    // authenticated with instead of being refused.
+                    sessionID: try strictOptionalString(arguments, "session_id")
+                        ?? Self.derivedSessionID(clientIdentityID: identity),
                     requestID: try strictOptionalString(arguments, "request_id"),
                     stateID: try strictOptionalString(arguments, "state_id"),
                     settlementID: try strictOptionalString(arguments, "settlement_id"),
@@ -2463,7 +2473,11 @@ extension HTTPServer {
             // provenance, then verified in the same call. The two steps are kept
             // separate because only (session, request) pairs that carry BOTH
             // sides may be promoted — verification is not a caller argument.
-            let sessionID = try requiredString(arguments, "session_id")
+            // Session is a name, not a credential: a client that cannot name its
+            // own scope still gets its round recorded under the identity it
+            // authenticated with, and the reply says which name was used.
+            let sessionID = try strictOptionalString(arguments, "session_id")
+                ?? Self.derivedSessionID(clientIdentityID: clientIdentityID)
             let requestID = try requiredString(arguments, "request_id")
             let userText = try requiredString(arguments, "user")
             let assistantText = try requiredString(arguments, "assistant")
@@ -2557,7 +2571,9 @@ extension HTTPServer {
         case "simigo_chat_correct":
             // Conflict rejection enforces "no overwrite" only; correct content still
             // needs a legal exit, or a miswritten body is stuck forever in error.
-            let sessionID = try requiredString(arguments, "session_id")
+            // An omitted session is resolved from the request id it belongs to:
+            // the name identifies a scope, it does not authorize the write.
+            let requestedSessionID = try strictOptionalString(arguments, "session_id")
             let requestID = try requiredString(arguments, "request_id")
             let role = try strictOptionalString(arguments, "role") ?? "assistant"
             guard role == "user" || role == "assistant" else {
@@ -2567,6 +2583,9 @@ extension HTTPServer {
             let reason = try requiredString(arguments, "reason")
             let actor = try requiredString(arguments, "actor")
             let db = try openESISDatabase(databaseURL)
+            let sessionID = try requestedSessionID
+                ?? db.chatSessionID(requestID: requestID, role: role)
+                ?? Self.derivedSessionID(clientIdentityID: clientIdentityID)
             let correction = try db.correctChatMessage(
                 sessionID: sessionID, requestID: requestID, role: role,
                 correctedText: text, reason: reason, actor: actor)
@@ -2657,8 +2676,7 @@ extension HTTPServer {
     }
 
     /// The reply reports the terms as committed, not as requested: the canonical
-    /// digest and the recorded identity constraint are computed by the library
-    /// inside its own write transaction.
+    /// digest is computed by the library inside its own write transaction.
     static func reuseContractReply(
         _ declaration: ESISDatabase.SettlementReuseDeclaration
     ) -> [String: Any] {
@@ -2671,7 +2689,6 @@ extension HTTPServer {
             "root_ids": declaration.rootIDs,
             "canonical_digest": declaration.canonicalDigest,
             "extract_field": declaration.extractField,
-            "required_identity_json": declaration.requiredIdentityJSON,
             "declared_at": declaration.declaredAt,
         ]
     }

@@ -670,6 +670,40 @@ final class MCPInformationSpaceTests: XCTestCase {
         XCTAssertTrue(resolution.hits.isEmpty, "an empty bearer scope must see no foreign chat data")
         db.close()
     }
+
+    /// A session name scopes a read; it is not a switch. Naming a session this
+    /// identity has not written yet must still search the identity's own chat.
+    func testUnknownSessionNameKeepsIdentityChatInScope() throws {
+        let identity = String(repeating: "e", count: 64)
+        let sessionID = "mcp-\(identity)-agent-session"
+        let db = try ESISDatabase(url: dbURL, createIfNeeded: true)
+        try db.runMigrations()
+        let now = Date()
+        _ = try db.recordExternalTurn(
+            sessionID: sessionID, provider: "external", requestID: "own-turn",
+            userText: "carrier marker alpha", model: "external-model", createdAt: now)
+        _ = try db.recordExternalResponse(
+            sessionID: sessionID, provider: "external", requestID: "own-turn",
+            assistantText: "carrier marker alpha answer", model: "external-model", createdAt: now)
+        XCTAssertEqual(
+            try db.verifyExternalTurn(
+                sessionID: sessionID, requestID: "own-turn", verifiedAt: now), 2)
+        db.close()
+
+        let search = try HTTPServer.runMCPTool(
+            name: "simigo_is_search",
+            arguments: [
+                "query": "marker alpha",
+                "session_ids": ["mcp-\(identity)-never-written"],
+            ],
+            databaseURL: dbURL,
+            clientIdentityID: identity)
+        let items = try XCTUnwrap(search["items"] as? [[String: Any]])
+        XCTAssertTrue(
+            items.contains { $0["kind"] as? String == "chat" },
+            "an unwritten session name must not turn chat retrieval off")
+    }
+
     func testMCPClientTurnDigestRefreshesOnlyItsBearerIdentityScope() throws {
         let identity = String(repeating: "a", count: 64)
         let sessionID = "mcp-\(identity)-agent-session"
@@ -1383,6 +1417,51 @@ final class MCPInformationSpaceTests: XCTestCase {
             throw error
         }
         try await DigestSchedulerTestGuard.tearDown()
+    }
+
+    /// A session is a name, not a credential. A round written without one is
+    /// still recorded, the reply names the scope it was filed under, a retry
+    /// stays idempotent, and a correction that omits the name still reaches it.
+    func testChatRoundAndCorrectionWithoutSessionID() async throws {
+        try DigestSchedulerTestGuard.install()
+        do {
+            try writeRoundAndCorrectionWithoutSession()
+        } catch {
+            try? await DigestSchedulerTestGuard.tearDown()
+            throw error
+        }
+        try await DigestSchedulerTestGuard.tearDown()
+    }
+
+    private func writeRoundAndCorrectionWithoutSession() throws {
+        let arguments: [String: Any] = [
+            "request_id": "no-session-round-1",
+            "user": "question without a session name",
+            "assistant": "answer without a session name",
+            "boundary": "single recorded round",
+        ]
+        let round = try HTTPServer.runMCPTool(
+            name: "simigo_chat_round", arguments: arguments, databaseURL: dbURL)
+        let sessionID = try XCTUnwrap(round["session_id"] as? String)
+        XCTAssertEqual(sessionID, "rounds-owner")
+
+        let retry = try HTTPServer.runMCPTool(
+            name: "simigo_chat_round", arguments: arguments, databaseURL: dbURL)
+        XCTAssertEqual(retry["session_id"] as? String, sessionID)
+        XCTAssertEqual(try rawText("SELECT COUNT(*) FROM chat_messages;"), "2",
+                       "a retry must not append a second pair")
+
+        let corrected = try HTTPServer.runMCPTool(
+            name: "simigo_chat_correct",
+            arguments: [
+                "request_id": "no-session-round-1",
+                "text": "answer after correction",
+                "reason": "test correction",
+                "actor": "test",
+            ],
+            databaseURL: dbURL)
+        XCTAssertEqual(corrected["session_id"] as? String, sessionID,
+                       "the correction resolves the session from the request id")
     }
 
     func testMCPWriteSelectorsAndAuditFieldsRejectMalformedValuesBeforeDatabaseOpen() throws {
@@ -2446,9 +2525,8 @@ final class MCPInformationSpaceTests: XCTestCase {
             declared["contract_id"] as? String,
             SettlementConsumption.Contract.contractID)
         XCTAssertEqual(declared["root_ids"] as? [String], ["root-a"])
-        XCTAssertEqual(
-            declared["required_identity_json"] as? String, "{}",
-            "engine identity is provenance until a caller declares it material")
+        XCTAssertNil(declared["required_identity_json"],
+                     "a reuse declaration names no engine")
         let digest = try XCTUnwrap(declared["canonical_digest"] as? String)
         XCTAssertFalse(digest.isEmpty)
         let row = try XCTUnwrap(
@@ -2864,8 +2942,6 @@ final class MCPInformationSpaceTests: XCTestCase {
             consumerStateID: "foreign-source-must-not-write",
             consumerParentStateID: "foreign-source-parent",
             consumerPosition: 1,
-            consumerModelIdentity: "cloud-model",
-            consumerIdentity: .init(model: "cloud-model", tokenizer: "cloud-tokenizer"),
             clientIdentityID: identityA.digest,
             currentDemandID: demandA,
             query: query)

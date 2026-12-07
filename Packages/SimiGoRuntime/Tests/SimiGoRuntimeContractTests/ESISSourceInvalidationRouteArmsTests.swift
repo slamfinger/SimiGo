@@ -139,8 +139,6 @@ final class ESISSourceInvalidationRouteArmsTests: XCTestCase {
         let outcome = try SettlementConsumption.consume(db: f.db, request: .init(
             sourceSettlementID: source,
             consumerStateID: state,
-            consumerModelIdentity: identity.model,
-            consumerIdentity: identity,
             query: query,
             rootIDs: ["work"]))
         guard case .consumed(let value) = outcome else {

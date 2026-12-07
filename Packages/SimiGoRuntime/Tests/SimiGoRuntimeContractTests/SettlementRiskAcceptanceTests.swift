@@ -355,7 +355,6 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
     ) -> SettlementConsumption.Request {
         .init(
             sourceSettlementID: source, consumerStateID: consumer,
-            consumerModelIdentity: consumerIdentity.model, consumerIdentity: consumerIdentity,
             query: "alpha facts", rootIDs: ["work"],
             acceptInvalidatedDependency: accept)
     }

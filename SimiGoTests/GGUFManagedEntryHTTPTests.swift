@@ -684,8 +684,7 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             // consumption authority. With nil here, the same opt-in is answered
             // `.consumptionAuthorityUnavailable`, which from outside looks like a llama.cpp
             // backend property — exactly the shape visible in CI before R-16.
-            settlementConsumption: makeSettlementConsumptionHandler(
-                modelPath: effectiveModelPath),
+            settlementConsumption: makeSettlementConsumptionHandler(),
             informationTurnProducer: {
                 InformationTurnProducer(modelIdentity: identity.model, identity: identity)
             },
@@ -1166,12 +1165,10 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         let consumerSettlement = try XCTUnwrap(payload["consumer_settlement_id"] as? String)
         XCTAssertNotEqual(payload["consumer_es_state_id"] as? String, consumerSettlement)
 
-        // llama.cpp exports no prefix representation, and the derived unit says
-        // so in the store: consumer namespace only, no producer claim, no `kv.*`.
+        // A consumed unit names no engine and no representation: no producer
+        // claim, no consumer claim, no `kv.*`.
         let db = try ESISDatabase(url: ManagedPaths.databaseURL)
         let bindings = try db.settlementBindings(settlementID: consumerSettlement)
-        XCTAssertNotNil(bindings[SettlementIdentityBinding.consumerModelKey])
-        XCTAssertNil(bindings[SettlementIdentityBinding.modelKey])
-        XCTAssertTrue(bindings.keys.allSatisfy { !$0.hasPrefix("kv.") })
+        XCTAssertTrue(bindings.isEmpty)
     }
 }

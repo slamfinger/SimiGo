@@ -19,22 +19,17 @@ import SimiGoRuntimeContract
 //     "root_ids": ["work"],              // optional; absent = all indexed roots
 //     "allow_recompute": false,          // explicit permission to recompute
 //     "accept_invalidated_dependency": false, // explicit freshness/lineage risk acceptance
-//     "identity": {                      // optional assertion, never authority
-//       "model_identity": "...",
-//       "tokenizer_identity": "..."
-//     }
 //   }
 //
 // Absence of the field leaves the ordinary Responses path byte-identical. A
 // present-but-unusable payload is refused — it never degrades back to an
-// ordinary generation. The runtime's OWN model identity is the consumer; a
-// client assertion is only compared against it.
+// ordinary generation. No engine is named and none is compared: the consumed
+// value is a settled IS result, reusable as-is.
 //
 // Terminals:
 //   * authority not wired            -> 503 SETTLEMENT_CONSUMPTION_AUTHORITY_UNAVAILABLE
 //   * streaming path                 -> 501 SETTLEMENT_CONSUMPTION_UNSUPPORTED_ON_STREAM
 //   * malformed payload              -> 422 SETTLEMENT_CONSUMPTION_REFUSED / invalid_entry
-//   * identity assertion mismatch    -> 422 ... / identity_mismatch
 //   * named source refused           -> 422 ... / <stable refusal code>
 //   * infrastructure / unknown       -> 500 SETTLEMENT_CONSUMPTION_ENGINE_ERROR
 //   * success                        -> 200 + settlement_consumption
@@ -56,10 +51,6 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
     /// Explicit acceptance of freshness/lineage risk. Integrity failures remain
     /// non-bypassable; omission preserves the fail-closed default.
     public let acceptInvalidatedDependency: Bool
-    /// The identity pair the caller EXPECTS to consume under. Optional and
-    /// purely an assertion: the consumed identity is always re-derived from
-    /// this runtime's model snapshot.
-    public let identityAssertion: SettlementIdentityBinding.Identity?
 
     public init(
         sourceSettlementID: String,
@@ -70,8 +61,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
         query: String,
         rootIDs: [String] = [],
         allowRecompute: Bool = false,
-        acceptInvalidatedDependency: Bool = false,
-        identityAssertion: SettlementIdentityBinding.Identity? = nil
+        acceptInvalidatedDependency: Bool = false
     ) {
         self.sourceSettlementID = sourceSettlementID
         self.contractID = contractID
@@ -82,7 +72,6 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
         self.rootIDs = rootIDs
         self.allowRecompute = allowRecompute
         self.acceptInvalidatedDependency = acceptInvalidatedDependency
-        self.identityAssertion = identityAssertion
     }
 
     public enum ParseError: Error, Equatable, CustomStringConvertible {
@@ -155,16 +144,6 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
             acceptInvalidatedDependency = number.boolValue
         }
 
-        var assertion: SettlementIdentityBinding.Identity?
-        if let rawIdentity = object["identity"] {
-            guard let identity = rawIdentity as? [String: Any] else {
-                throw ParseError.invalidField("identity (must be an object)")
-            }
-            assertion = SettlementIdentityBinding.Identity(
-                model: try requiredString(identity, "model_identity"),
-                tokenizer: try requiredString(identity, "tokenizer_identity"))
-        }
-
         return SettlementConsumptionEntry(
             sourceSettlementID: source,
             contractID: contractID,
@@ -174,8 +153,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
             query: query,
             rootIDs: roots,
             allowRecompute: allowRecompute,
-            acceptInvalidatedDependency: acceptInvalidatedDependency,
-            identityAssertion: assertion)
+            acceptInvalidatedDependency: acceptInvalidatedDependency)
     }
 
     private static func requiredString(
@@ -258,8 +236,6 @@ public enum SettlementConsumptionFailure: Error, Sendable, Equatable {
     case unavailable
     /// The typed payload itself is unusable.
     case invalidEntry(String)
-    /// The caller's identity assertion disagrees with this runtime's identity.
-    case identityMismatch
     /// The named source / contract / demand was refused. `code` is a stable
     /// machine-readable reason.
     case refused(code: String, detail: String)
@@ -278,12 +254,6 @@ extension SettlementConsumptionFailure {
                 message: "Settlement consumption refused: \(detail)",
                 errorKind: "SETTLEMENT_CONSUMPTION_REFUSED",
                 reasonCode: "invalid_entry")
-        case .identityMismatch:
-            return ContinuationTerminal(
-                status: 422,
-                message: "Settlement consumption refused: consumer identity assertion does not match this runtime",
-                errorKind: "SETTLEMENT_CONSUMPTION_REFUSED",
-                reasonCode: "identity_mismatch")
         case .refused(let code, let detail):
             return ContinuationTerminal(
                 status: 422,
@@ -372,18 +342,12 @@ public typealias SettlementConsumptionHandler =
 // MARK: - Production adapter (carrier-neutral wiring)
 
 /// The one native consumption authority. It is deliberately NOT named after a
-/// carrier: the transaction it drives re-derives the consumer identity from the
-/// model snapshot at `modelPath` and never touches an engine's KV, so MLX and
-/// llama.cpp both wire this same handler. Identity is not the gate here either —
-/// `ISAdmission.admit` keeps producer/consumer identity as provenance, and the
-/// physical KV bind site is the only place that turns it into a strict gate.
-func makeSettlementConsumptionHandler(
-    modelPath: String
-) -> SettlementConsumptionHandler {
+/// carrier: the transaction it drives names no engine and never touches a KV,
+/// so MLX and llama.cpp both wire this same handler.
+func makeSettlementConsumptionHandler() -> SettlementConsumptionHandler {
     return { entry in
         try await MainActor.run {
-            try ProducerIdentity.consumeSettlement(
-                entry: entry, modelPath: modelPath)
+            try ProducerIdentity.consumeSettlement(entry: entry)
         }
     }
 }

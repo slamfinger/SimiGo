@@ -311,8 +311,6 @@ final class RefusalSideEffectTests: XCTestCase {
         .init(
             sourceSettlementID: source,
             consumerStateID: consumer,
-            consumerModelIdentity: identity.model,
-            consumerIdentity: identity,
             contractID: SettlementConsumption.Contract.contractID,
             demandClass: SettlementConsumption.Contract.demandClass,
             contractVersion: contractVersion,

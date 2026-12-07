@@ -1861,6 +1861,21 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
+    /// The session a stored line was filed under, found by request id when the
+    /// caller names no session. A correction that omits the name must still
+    /// reach the row it describes; the request id is what identifies the round.
+    public func chatSessionID(requestID: String, role: String) throws -> String? {
+        let stmt = try prepare("""
+        SELECT session_id FROM chat_messages
+        WHERE request_id=? AND role=? ORDER BY id DESC LIMIT 1;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, requestID)
+        try bind(stmt, 2, role)
+        guard try stepRowOrDone(stmt) else { return nil }
+        return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
+    }
+
     /// Deletes this turn's derived summary, keywords, and stale room/retry intent;
     /// returns the turn number, or nil when no turn-ledger mapping exists.
     private func invalidateTurnDigest(

@@ -96,12 +96,9 @@ final class SettlementConsumptionTests: XCTestCase {
         allowRecompute: Bool = false,
         identity: SettlementIdentityBinding.Identity? = nil
     ) -> SettlementConsumption.Request {
-        let consumerIdentity = identity ?? self.identity
         return .init(
             sourceSettlementID: source,
             consumerStateID: consumer,
-            consumerModelIdentity: consumerIdentity.model,
-            consumerIdentity: consumerIdentity,
             contractID: contractID,
             demandClass: demandClass,
             contractVersion: contractVersion,
@@ -169,9 +166,9 @@ final class SettlementConsumptionTests: XCTestCase {
         let receipt = try XCTUnwrap(
             fixture.db.settlementReceipt(result.consumerSettlementID))
         XCTAssertEqual(receipt.validationStatus, "DERIVED_CONSUMPTION")
-        XCTAssertEqual(
-            receipt.bindings[SettlementIdentityBinding.consumerModelKey],
-            SettlementIdentityBinding.digest(identity.model))
+        // A consumed unit names no engine: IS records the value, not the model
+        // that read it back.
+        XCTAssertTrue(receipt.bindings.isEmpty)
         XCTAssertNil(receipt.bindings[SettlementIdentityBinding.modelKey])
         XCTAssertNil(receipt.bindings[KVBindingKey.poolKey])
         XCTAssertNil(receipt.bindings[KVBindingKey.fingerprintKey])
@@ -358,23 +355,22 @@ final class SettlementConsumptionTests: XCTestCase {
         XCTAssertEqual(try fixture.db.count("settlement_consumptions"), 0)
     }
 
-    // MARK: - 6. identity is provenance / contract mismatch
+    // MARK: - 6. no engine is named / contract mismatch
 
     func testCrossModelConsumptionIsAllowed() throws {
         let fixture = try makeFixture("identity-contract")
         defer { cleanup(fixture) }
         let source = try makeSource(fixture)
 
-        // Producer identity remains stored as provenance, but the default reuse
-        // contract does not require the consumer to run the same engine.
+        // Consumption names no engine at all, so a different model on the other
+        // side of the same settled value changes nothing.
         let crossModel = try consumed(SettlementConsumption.consume(
             db: fixture.db,
             request: request(source: source, identity: otherIdentity)))
         XCTAssertEqual(crossModel.value, "alpha beta gamma")
         let childBindings = try fixture.db.settlementBindings(
             settlementID: crossModel.consumerSettlementID)
-        XCTAssertEqual(childBindings[SettlementIdentityBinding.consumerModelKey],
-                       SettlementIdentityBinding.digest(otherIdentity.model))
+        XCTAssertTrue(childBindings.isEmpty)
 
         // Unsupported contract version is a refusal, not a recompute.
         XCTAssertThrowsError(try SettlementConsumption.consume(
@@ -585,9 +581,7 @@ final class SettlementConsumptionTests: XCTestCase {
             fixture.db.settlementReceipt(second.consumerSettlementID))
         XCTAssertEqual(derived.validationStatus, "DERIVED_CONSUMPTION")
         XCTAssertFalse(derived.bindings.keys.contains(SettlementIdentityBinding.modelKey))
-        XCTAssertEqual(
-            derived.bindings[SettlementIdentityBinding.consumerModelKey],
-            SettlementIdentityBinding.digest(identity.model))
+        XCTAssertTrue(derived.bindings.isEmpty)
 
         // One model generation, two consumptions.
         XCTAssertEqual(try fixture.db.validSettlementCount(), 1)

@@ -10,7 +10,7 @@ import Foundation
 /// what was consumed, why reuse was allowed, and who consumed it.
 ///
 /// Fail-closed order (all inside one `BEGIN IMMEDIATE`):
-///   1. named source re-admission (exists, digest, valid, closure, identity)
+///   1. named source re-admission (exists, digest, valid, closure)
 ///   2. reuse contract terms (id, class, version, extraction)
 ///   3. canonical input digest over the CURRENT settled file contents
 ///   4. idempotency lookup on (source, consumer, demand)
@@ -33,11 +33,6 @@ public enum SettlementConsumption {
         public let consumerStateID: String
         public let consumerParentStateID: String?
         public let consumerPosition: Int
-        /// Provenance only. An empty string means the consuming engine was not
-        /// named, which is the normal case for a cloud agent: it has no local
-        /// tokenizer to declare, and the reuse decision does not depend on one.
-        public let consumerModelIdentity: String
-        public let consumerIdentity: SettlementIdentityBinding.Identity
         /// Transport provenance only; it is not the cross-session owner.
         public let sessionID: String?
         public let continuityID: String?
@@ -74,8 +69,6 @@ public enum SettlementConsumption {
             consumerStateID: String,
             consumerParentStateID: String? = nil,
             consumerPosition: Int = 1,
-            consumerModelIdentity: String = "",
-            consumerIdentity: SettlementIdentityBinding.Identity = .absent,
             sessionID: String? = nil,
             continuityID: String? = nil,
             clientIdentityID: String? = ESISDatabase.ownerNamespace,
@@ -96,8 +89,6 @@ public enum SettlementConsumption {
             self.consumerStateID = consumerStateID
             self.consumerParentStateID = consumerParentStateID
             self.consumerPosition = consumerPosition
-            self.consumerModelIdentity = consumerModelIdentity
-            self.consumerIdentity = consumerIdentity
             self.sessionID = sessionID
             self.continuityID = continuityID
             self.clientIdentityID = clientIdentityID
@@ -281,11 +272,10 @@ public enum SettlementConsumption {
 
             // 1. Re-admit the NAMED source inside the write transaction. A
             // refusal here (missing/tampered/invalid/dependency) is final. No
-            // engine-identity comparison takes part in this decision: identity is
-            // provenance, and an IS result is reusable across models by design.
+            // engine is named and none is compared: a settled IS value is
+            // reusable across models by design.
             let admitted = try ISAdmission.admit(
                 db: db, settlementID: request.sourceSettlementID,
-                consumer: request.consumerIdentity,
                 valueField: declaration.extractField,
                 acceptInvalidated: request.acceptInvalidatedDependency)
             try afterAdmission?()
@@ -401,11 +391,9 @@ public enum SettlementConsumption {
                     }
                 }
                 // A repeat is not an unchecked cache hit: re-admit the derived
-                // settlement under this caller's identity (it binds the consumer
-                // that produced it) and return only the value that verifies.
+                // settlement and return only the value that verifies.
                 let repeatAdmitted = try ISAdmission.admit(
                     db: db, settlementID: existing.consumerSettlementID,
-                    consumer: request.consumerIdentity,
                     valueField: declaration.extractField,
                     acceptInvalidated: request.acceptInvalidatedDependency)
                 // An explicit retry may accept freshness/lineage risk discovered
@@ -447,13 +435,12 @@ public enum SettlementConsumption {
                 consumerState: .init(
                     id: request.consumerStateID,
                     parentID: request.consumerParentStateID,
-                    modelIdentity: request.consumerModelIdentity,
+                    modelIdentity: "",
                     position: request.consumerPosition,
                     continuationID: UUID().uuidString,
                     anchor: admitted.payloadDigest,
                     createdAt: request.consumedAt,
                     nextInput: admitted.recoveredValue),
-                consumerIdentity: request.consumerIdentity,
                 sessionID: request.sessionID,
                 continuityID: request.continuityID,
                 clientIdentityID: request.clientIdentityID,
@@ -467,7 +454,6 @@ public enum SettlementConsumption {
                 contractID: declaration.contractID,
                 demandClass: declaration.demandClass,
                 contractVersion: declaration.contractVersion,
-                requiredIdentityJSON: declaration.requiredIdentityJSON,
                 extractField: declaration.extractField,
                 basisJSON: basisJSON,
                 consumedAt: request.consumedAt)
@@ -524,8 +510,6 @@ public enum SettlementConsumption {
             "contract_id": declaration.contractID,
             "demand_class": declaration.demandClass,
             "contract_version": declaration.contractVersion,
-            "required_identity": declaration.requiredIdentityJSON,
-            "identity_verdict": "ok",
             "extract_field": declaration.extractField,
             "model_calls": 0,
         ]

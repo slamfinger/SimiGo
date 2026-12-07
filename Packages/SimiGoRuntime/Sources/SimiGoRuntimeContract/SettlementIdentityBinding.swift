@@ -18,11 +18,6 @@ public enum SettlementIdentityBinding {
     /// them disjoint from contract constraint bindings written by the native gate.
     public static let modelKey = "producer.model_identity"
     public static let tokenizerKey = "producer.tokenizer_identity"
-    /// A derived consumption is not model output: it binds the engine that
-    /// consumed the value, under a namespace that can never be read as a
-    /// producer claim.
-    public static let consumerModelKey = "consumer.model_identity"
-    public static let consumerTokenizerKey = "consumer.tokenizer_identity"
 
     /// The identity a producer publishes as provenance. These are the product's
     /// own identity strings (`modelIdentity(fromPath:)` /
@@ -89,13 +84,6 @@ public enum SettlementIdentityBinding {
         [modelKey: digest(identity.model), tokenizerKey: digest(identity.tokenizer)]
     }
 
-    /// The binding rows a DERIVED_CONSUMPTION row carries: the consuming
-    /// engine's identity, never a producer claim.
-    public static func consumerBindings(for identity: Identity) -> [String: String] {
-        [consumerModelKey: digest(identity.model),
-         consumerTokenizerKey: digest(identity.tokenizer)]
-    }
-
     /// Explicit identity-dependent comparison only. This is not the general IS
     /// admission predicate. When a task declares producer identity as a semantic
     /// dependency, an absent or mismatched binding remains a fail-closed refusal.
@@ -132,47 +120,6 @@ public enum SettlementIdentityBinding {
         }
         return Verdict(status: .ok, code: nil,
                        detail: "settlement bound to this model and tokenizer",
-                       boundModel: true, boundTokenizer: true)
-    }
-
-    /// Explicit identity-dependent comparison for a DERIVED_CONSUMPTION row.
-    /// This remains provenance metadata by default; use this comparison as a
-    /// refusal condition only when the consuming engine is a declared dependency.
-    public static func evaluateConsumer(
-        recorded: [String: String], consumer: Identity
-    ) -> Verdict {
-        guard consumer.isSpecified else {
-            return Verdict(status: .blocked, code: Refusal.consumerAbsent.rawValue,
-                           detail: "consumer identity is not resolved; an unnamed engine cannot continue a derived result",
-                           boundModel: false, boundTokenizer: false)
-        }
-        let absentDigest = digest(Identity.absent.model)
-        guard let model = recorded[consumerModelKey], !model.isEmpty,
-            model != absentDigest
-        else {
-            return Verdict(status: .blocked, code: Refusal.modelAbsent.rawValue,
-                           detail: "derived settlement carries no \(consumerModelKey) binding",
-                           boundModel: false, boundTokenizer: false)
-        }
-        guard model == digest(consumer.model) else {
-            return Verdict(status: .blocked, code: Refusal.modelMismatch.rawValue,
-                           detail: "derived settlement was consumed by a different model identity",
-                           boundModel: false, boundTokenizer: false)
-        }
-        guard let tokenizer = recorded[consumerTokenizerKey], !tokenizer.isEmpty,
-            tokenizer != absentDigest
-        else {
-            return Verdict(status: .blocked, code: Refusal.tokenizerAbsent.rawValue,
-                           detail: "derived settlement carries no \(consumerTokenizerKey) binding",
-                           boundModel: true, boundTokenizer: false)
-        }
-        guard tokenizer == digest(consumer.tokenizer) else {
-            return Verdict(status: .blocked, code: Refusal.tokenizerMismatch.rawValue,
-                           detail: "derived settlement was consumed by a different tokenizer identity",
-                           boundModel: true, boundTokenizer: false)
-        }
-        return Verdict(status: .ok, code: nil,
-                       detail: "derived settlement bound to this consumer model and tokenizer",
                        boundModel: true, boundTokenizer: true)
     }
 
