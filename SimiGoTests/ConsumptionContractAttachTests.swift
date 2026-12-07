@@ -19,9 +19,8 @@ final class ConsumptionContractAttachTests: XCTestCase {
         value.object?["content"]?.messageText ?? ""
     }
 
-    /// codex (`developer`), zcode and qoder (`system`) all resend their
-    /// instructions at index 0; the contract rides that block so nothing else in
-    /// the array moves.
+    /// A client that sends `instructions` gets a system block at index 0; the
+    /// contract rides it so nothing else in the array moves.
     func testContractAppendsToInstructionBlockWithoutMovingTheArray() {
         for role in ["developer", "system"] {
             let original = messages([role, "user", "assistant", "tool"])
@@ -51,11 +50,22 @@ final class ConsumptionContractAttachTests: XCTestCase {
             "one marker, one contract")
     }
 
-    /// A legacy transcript whose first element is a question has no instruction
-    /// block to append to. Synthesizing one would insert a message the agent
-    /// never sent, so the array is left exactly as the client made it.
-    func testContractIsSkippedWhenTheFirstBlockIsNotAnInstruction() {
+    /// qoder, zcode and the desktop codex client send no `instructions`: their
+    /// first element is their own `user` block. That block is resent
+    /// byte-identically every turn, so it is the anchor they have; the contract
+    /// rides it rather than inserting a message the agent never sent.
+    func testContractRidesALeadingUserBlock() {
         let original = messages(["user", "assistant"])
+        let rendered = HTTPServer.consumingContractMessages(
+            original, claim: claim, noteID: "note-1")
+        XCTAssertEqual(rendered.count, original.count, "shape unchanged")
+        XCTAssertTrue(text(rendered[0]).hasPrefix("block-0\n\n[SimiGo IS 消费协议]"))
+        XCTAssertEqual(rendered[1], original[1], "tail untouched")
+    }
+
+    /// A first element with no text surface cannot carry the block.
+    func testContractIsSkippedWithoutAContentBlock() {
+        let original: [JSONValue] = [.object(["role": .string("assistant")])]
         XCTAssertEqual(
             HTTPServer.consumingContractMessages(original, claim: claim, noteID: "note-1"),
             original)

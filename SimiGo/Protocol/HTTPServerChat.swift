@@ -204,22 +204,17 @@ extension HTTPServer {
         return rendered
     }
 
-    /// The IS consumption contract is a reader discipline the *agent's own*
-    /// instruction block carries, not a message SimiGo inserts.
+    /// The IS consumption contract rides the first message the agent sends.
     ///
-    /// Three reasons the instruction block is the only honest anchor:
-    /// 1. The cloud model has no IS tool. Anything it must know before asking
-    ///    "what is in the space" has to arrive with the instructions it already
-    ///    reads, or it never reads it.
-    /// 2. A synthesized `system` message the agent did not send is an array-shape
-    ///    change; the engine sees new bytes at a new position and prefills cold.
-    ///    Appending to a block the agent already resends keeps every other byte
-    ///    where it was — one prefix shift, then constant.
-    /// 3. codex (`developer`), zcode and qoder (`system`) all put their
-    ///    instructions at index 0 and resend them byte-identically. Anything else
-    ///    at index 0 (a legacy transcript starting with `user`) is left alone:
-    ///    no block, no contract, rather than an appended message the agent would
-    ///    not recognise as its own.
+    /// The cloud model has no IS tool, so anything it must know before asking
+    /// "what is in the space" has to arrive with the bytes it already reads. The
+    /// anchor is not a role: a client that sends `instructions` gets a `system`
+    /// message at index 0 from the adapter, while qoder, zcode and the desktop
+    /// codex client send no `instructions` at all and open with a `user` block
+    /// (environment, AGENTS.md, first question). Both kinds resend that first
+    /// block byte-identically, so appending to it shifts the prefix once and
+    /// then leaves it constant. A synthesized extra message would move every
+    /// following byte and force a cold prefill, so none is inserted.
     ///
     /// The text is read from `contract@owner`, never hardcoded here; re-recording
     /// the contract is the intended way to change what agents are told.
@@ -232,11 +227,12 @@ extension HTTPServer {
         guard !claim.isEmpty else { return messages }
         guard var first = messages.first?.object,
               let role = first["role"]?.string,
-              role == "developer" || role == "system",
+              role == "developer" || role == "system" || role == "user",
               let content = first["content"]
         else {
+            let role = messages.first?.object?["role"]?.string ?? "none"
             RuntimeTraceLogger.shared.trace(
-                "[CONTRACT] skipped reason=no_instruction_block")
+                "[CONTRACT] skipped reason=no_instruction_block role=\(role)")
             return messages
         }
         let body = content.messageText
