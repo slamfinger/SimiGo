@@ -309,7 +309,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         ))
         window.title = "设置"
         window.styleMask.remove(.resizable) // matches .windowResizability(.contentSize)
-        window.setContentSize(NSSize(width: 420, height: 700))
+        window.setContentSize(NSSize(width: 420, height: 600))
         window.center()
         window.delegate = self
         window.isReleasedWhenClosed = false

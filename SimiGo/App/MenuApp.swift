@@ -59,13 +59,24 @@ struct MenuPanelView: View {
                     MenuRowButton(title: "（未发现本地模型）", icon: "tray", leading: 12) {}
                 }
                 ForEach(locals, id: \.id) { choice in
+                    // A local row is the switch itself: the first click mounts the
+                    // weights, the second click unmounts them (llama exits, MLX
+                    // releases the model) and hands the port back to the IS host.
+                    let loaded = svc.isRunning && svc.hostMode == .model
+                        && ModelArbitration.current.loaded == choice.id
                     MenuRowButton(
                         title: localRowTitle(choice),
-                        icon: choice.state == "loaded" ? "checkmark.circle.fill" : "cpu",
+                        icon: loaded ? "stop.circle.fill" : "cpu",
                         leading: 12,
                         disabled: isChangingNetworkMode
                     ) {
-                        Task { @MainActor in await svc.chooseModel(id: choice.id) }
+                        Task { @MainActor in
+                            if loaded {
+                                await svc.stopModelService()
+                            } else {
+                                await svc.chooseModel(id: choice.id)
+                            }
+                        }
                     }
                 }
             }
@@ -83,12 +94,6 @@ struct MenuPanelView: View {
 
                 Divider().padding(.vertical, 2)
             }
-
-            MenuRowButton(title: "复制 API 地址", icon: "doc.on.doc") {
-                copyAPIEndpoint()
-            }
-
-            Divider().padding(.vertical, 2)
 
             MenuRowButton(title: "设置...", icon: "gearshape") {
                 StatusBarCoordinator.shared.openSettingsWindow()
@@ -292,26 +297,6 @@ struct MenuPanelView: View {
     }
 
     // MARK: - Model
-
-    // MARK: - Copy Endpoint
-
-    @MainActor
-    private func copyAPIEndpoint() {
-        let endpoint = svc.inferenceAPIBaseURL
-
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(endpoint, forType: .string)
-
-        let oldStatus = svc.status
-        svc.status = "✅ API 地址已复制"
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-
-            guard svc.status == "✅ API 地址已复制" else { return }
-            svc.status = oldStatus
-        }
-    }
 
     // MARK: - Quit
 
