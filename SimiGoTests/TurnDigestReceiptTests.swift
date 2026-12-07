@@ -109,7 +109,7 @@ final class TurnDigestReceiptTests: XCTestCase {
 
     override func tearDown() async throws {
         DigestStubURLProtocol.responder = { _ in (503, "digest-stub-teardown-guard") }
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         guard drained else {
             XCTFail("digest drain must finish before SIMIGO_HOME is restored")
             throw NSError(
@@ -200,7 +200,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         TurnDigestScheduler.schedule(
             sessionID: "s-l3-drain", turnIndex: 1,
             question: question, answer: "答：汛前三天")
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         XCTAssertTrue(drained)
         let db = try openDatabase()
         defer { db.close() }
@@ -260,7 +260,7 @@ final class TurnDigestReceiptTests: XCTestCase {
         TurnDigestScheduler.schedule(
             sessionID: "s-topic-failure", turnIndex: 1,
             question: "问：闸门什么时候开", answer: "答：汛前三天")
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         XCTAssertTrue(drained)
         let db = try openDatabase()
         defer { db.close() }

@@ -330,7 +330,7 @@ public final class ESISDatabase {
     /// A failed rollback makes the transaction state unknowable to callers.
     /// Mark the connection unusable before attempting close; deinit can retry
     /// sqlite3_close_v2 if SQLite still has outstanding statements.
-    private func retireHandleAfterRollbackFailure() {
+    private func retireHandleAfterRollback() {
         closeLock.lock()
         defer { closeLock.unlock() }
         handleIsRetired = true
@@ -1333,7 +1333,7 @@ public final class ESISDatabase {
         if try schemaVersion() < 10 {
             try transaction {
                 try rawExec( ESISDatabase.v10)
-                _ = try backfillSettlementSummariesInTransaction()
+                _ = try backfillSettleSummariesTx()
                 try recordMigrationRow(10, "simigo-settlement-summaries-v10")
             }
         }
@@ -2124,7 +2124,7 @@ public final class ESISDatabase {
                     ambiguousSettlementIDs.append(String(cString: value))
                 }
                 let affected = try transitiveDependents(seeds: ambiguousSettlementIDs)
-                try markSettlementsInvalidInTransaction(
+                try markSettlesInvalidTx(
                     affected, cause: "root-scope-format-migration-v42")
                 try rawExec( """
                 UPDATE retrieval_settlements SET status='invalidated'
@@ -2498,7 +2498,7 @@ public final class ESISDatabase {
                         SELECT RAISE(ABORT, 'settlement source item bindings are append-only');
                     END;
                 """)
-                try backfillExternalSourceDependenciesV50()
+                try backfillExtSourceDepsV50()
                 if try columnExists("settlement_bindings", "source_dependency_id") == false {
                     try rawExec("""
                     ALTER TABLE settlement_bindings
@@ -3140,7 +3140,7 @@ public final class ESISDatabase {
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
-    private func backfillExternalSourceDependenciesV50() throws {
+    private func backfillExtSourceDepsV50() throws {
         let stmt = try prepare("""
         SELECT root_id, relative_path, content_digest,
                COALESCE(indexed_at, CURRENT_TIMESTAMP)
@@ -3175,7 +3175,7 @@ public final class ESISDatabase {
                 try bind(insert, 1, dependencyID)
                 try bind(insert, 2, row.createdAt)
             }
-            try appendExternalSourceLocationEventInTransaction(
+            try appendExtSourceLocEventTx(
                 dependencyID: dependencyID, rootID: row.rootID,
                 relativePath: row.relativePath, contentDigest: row.contentDigest,
                 action: "attach", reason: "schema-v50-path-backfill")
@@ -3818,7 +3818,7 @@ public final class ESISDatabase {
 
     /// Append a revision only when the value address differs from LAST.
     /// Re-observing an unchanged source item is a no-op, not a new revision.
-    func appendDependencyIfChangedInTransaction(
+    func appendDepIfChangedTx(
         dependencyID: String, contentAddress: String, reason: String,
         sourceTime: String? = nil
     ) throws -> (revision: Int, changed: Bool) {
@@ -3834,12 +3834,12 @@ public final class ESISDatabase {
     /// Record one real source-byte observation against the stable dependency.
     /// A changed address advances the dependency revision and updates its latest
     /// location snapshot; the old location/revision rows remain in history.
-    func recordExternalSourceContentObservationInTransaction(
+    func recordExtSourceContentObsTx(
         dependencyID: String, rootID: String, relativePath: String,
         contentAddress: String, sourceDigest: String, reason: String,
         sourceTime: String? = nil
     ) throws -> (revision: Int, changed: Bool) {
-        guard let current = try latestExternalSourceLocationForDependency(
+        guard let current = try latestExtSourceLocForDep(
             dependencyID: dependencyID),
               current.action == "attach",
               current.rootID == rootID,
@@ -3851,11 +3851,11 @@ public final class ESISDatabase {
            let existing = try currentDependency(dependencyID) {
             return (existing.revision, false)
         }
-        let result = try appendDependencyIfChangedInTransaction(
+        let result = try appendDepIfChangedTx(
             dependencyID: dependencyID, contentAddress: contentAddress,
             reason: reason, sourceTime: sourceTime)
         if current.contentDigest != Optional(sourceDigest) {
-            try appendExternalSourceLocationEventInTransaction(
+            try appendExtSourceLocEventTx(
                 dependencyID: dependencyID, rootID: rootID,
                 relativePath: relativePath, contentDigest: sourceDigest,
                 action: "attach", reason: reason)
@@ -4049,7 +4049,7 @@ public final class ESISDatabase {
             handle,
             resultCode: result,
             message: "ROLLBACK failed after transaction error [\(originalMessage)]: \(rollbackMessage)")
-        retireHandleAfterRollbackFailure()
+        retireHandleAfterRollback()
         return failure
     }
 
@@ -4102,7 +4102,7 @@ public final class ESISDatabase {
 
     /// Stop long InformationLoop SELECTs promptly when their caller is cancelled.
     /// The hook exists only to make the cancellation boundary deterministic in tests.
-    func checkInformationScanCancellation() throws {
+    func checkInfoScanCancellation() throws {
         beforeInformationScanRowForTesting?()
         if withUnsafeCurrentTask(body: { $0?.isCancelled ?? false }) {
             throw CancellationError()
@@ -4170,7 +4170,7 @@ public final class ESISDatabase {
     }
 
     /// Number of prepared statements still owned by this connection.
-    func preparedStatementCountForTesting() -> Int {
+    func preparedStmtCountForTesting() -> Int {
         var count = 0
         var statement = sqlite3_next_stmt(handle, nil)
         while let current = statement {
@@ -4238,7 +4238,7 @@ try apply(stmt)
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    private func settlementExecutionStateBranchID(_ settlementID: String) throws -> String? {
+    private func settleExecStateBranchID(_ settlementID: String) throws -> String? {
         let stmt = try prepare("""
         SELECT e.branch_id
           FROM settlements s
@@ -4369,7 +4369,7 @@ try apply(stmt)
     /// but it must not publish a receipt if either the state upsert or settlement
     /// insertion fails.
     @discardableResult
-    public func recordNativeSettlementWithExecutionState(
+    public func recordNativeSettleExecState(
         _ settled: SettlementAuthority.SettledResult,
         state: GraphState
     ) throws -> UUID {
@@ -4608,7 +4608,7 @@ try apply(stmt)
     }
 
     @discardableResult
-    public func recordNativeSettlementWithIdentity(
+    public func recordNativeSettleWithID(
         _ settled: SettlementAuthority.SettledResult,
         stateID: String,
         identity: SettlementIdentityBinding.Identity,
@@ -4618,7 +4618,7 @@ try apply(stmt)
         settlementDependencies: [SettlementDependency] = [],
         acceptInvalidatedDependency: Bool = false
     ) throws -> UUID {
-        try recordNativeSettlementWithIdentityAndAdvancement(
+        try recordNativeSettleWithIDAndAdv(
             settled, stateID: stateID, identity: identity,
             childState: childState, advancement: nil,
             kvRepresentation: kvRepresentation,
@@ -4644,7 +4644,7 @@ try apply(stmt)
     /// everything else is refused or becomes an explicitly declared new
     /// revision. A declaration never merges two submissions by text alone.
     @discardableResult
-    public func recordNativeSettlementWithIdentityAndAdvancement(
+    public func recordNativeSettleWithIDAndAdv(
         _ settled: SettlementAuthority.SettledResult,
         stateID: String,
         identity: SettlementIdentityBinding.Identity,
@@ -4696,11 +4696,11 @@ try apply(stmt)
                     settlementEdges: normalizedSettlementDependencies)
                 {
                     // Refuse a replay whose settlement or upstream closure was invalidated since the original settle.
-                    _ = try validatedSettlementDependencyObjectID(
+                    _ = try validatedSettleDepObjectID(
                         hit.settlementID.uuidString,
                         acceptInvalidated: acceptInvalidatedDependency, notices: &riskNotices)
                     if let advancement {
-                        let originalRetrieval = try latestAdvancementRetrievalSettlementID(
+                        let originalRetrieval = try latestAdvRetrievalSettleID(
                             settlementID: hit.settlementID.uuidString)
                         guard originalRetrieval == advancement.retrievalSettlementID else {
                             throw SettlementIdentityError.identityConflict(
@@ -4742,7 +4742,7 @@ try apply(stmt)
                 }
                 if dependency.scope == .branchLocal {
                     let consumerBranchID = try executionStateBranchID(stateID)
-                    let producerBranchID = try settlementExecutionStateBranchID(dependency.settlementID)
+                    let producerBranchID = try settleExecStateBranchID(dependency.settlementID)
                     guard let consumerBranchID, let producerBranchID,
                           consumerBranchID == producerBranchID else {
                         throw DatabaseError.sql(
@@ -4750,7 +4750,7 @@ try apply(stmt)
                     }
                 }
                 settlementDependencyObjectIDs[dependency] =
-                    try validatedSettlementDependencyObjectID(
+                    try validatedSettleDepObjectID(
                         dependency.settlementID,
                         acceptInvalidated: acceptInvalidatedDependency, notices: &riskNotices)
             }
@@ -4816,7 +4816,7 @@ try apply(stmt)
                     reason: dependency.kind)
             }
             if let advancement {
-                advancementID = try insertInformationAdvancementRows(.init(
+                advancementID = try insertInfoAdvRows(.init(
                     demandID: advancement.demandID, stateID: advancement.stateID,
                     settlementID: settlementID,
                     retrievalSettlementID: advancement.retrievalSettlementID,
@@ -5160,7 +5160,7 @@ try apply(stmt)
         return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
-    private func latestAdvancementRetrievalSettlementID(settlementID: String) throws -> String? {
+    private func latestAdvRetrievalSettleID(settlementID: String) throws -> String? {
         let stmt = try prepare("""
         SELECT retrieval_settlement_id FROM information_advancements
         WHERE settlement_id=?
@@ -5215,7 +5215,7 @@ try apply(stmt)
             try bind(stmt, 12, settled.contractID)
             try bind(stmt, 13, settled.contractDigest)
         }
-        try recordSettlementValidityEventInTransaction(
+        try recordSettleValidityEventTx(
             settlementID: settlementID, validity: "valid", cause: nil,
             at: Self.stamp(settled.settledAt))
         _ = try appendIndexEntryInTransaction(
@@ -5304,7 +5304,7 @@ try apply(stmt)
     /// The immutable `final` snapshot object this settlement committed with, or
     /// nil when the row predates snapshot capture. The value is never backfilled,
     /// so an absent reference is reported as absent rather than synthesized.
-    public func settlementInputSnapshotObjectID(settlementID: String) throws -> String? {
+    public func settleInputSnapshotObjectID(settlementID: String) throws -> String? {
         let stmt = try prepare("SELECT input_snapshot_object_id FROM settlements WHERE settlement_id=?;")
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, settlementID)
@@ -5431,7 +5431,7 @@ try apply(stmt)
                 plan.settled, settlementID: settlementID, stateID: plan.childState.id,
                 inputSnapshotObjectID: finalObjectID)
             try insertIdentityBindingRows(settlementID: settlementID, identity: plan.identity)
-            try insertManagedContinuationDependencies(
+            try insertManagedContDeps(
                 settlementID: settlementID,
                 anchorSettlementID: plan.anchorSettlementID,
                 sourceDependencies: plan.sourceDependencies,
@@ -5446,7 +5446,7 @@ try apply(stmt)
     /// P2-only dependency writer. The caller already owns BEGIN IMMEDIATE, so
     /// source revision reconciliation, relationship insertion and settlement
     /// commit are one indivisible unit.
-    private func insertManagedContinuationDependencies(
+    private func insertManagedContDeps(
         settlementID: String,
         anchorSettlementID: String,
         sourceDependencies: [SnapshotContract.DeclaredEntry],
@@ -5459,7 +5459,7 @@ try apply(stmt)
             guard seen.insert(entry.identity.identifier).inserted else { continue }
             switch entry.kind {
             case .file:
-                try insertManagedContinuationFileBinding(
+                try insertManagedContFileBinding(
                     settlementID: settlementID, entry: entry)
             case .settlement:
                 guard let dependencyID = entry.settlementID,
@@ -5467,7 +5467,7 @@ try apply(stmt)
                     throw DatabaseError.sql(
                         "managed continuation has a settlement source without an identifier")
                 }
-                try insertManagedContinuationSettlementEdge(
+                try insertManagedContSettleEdge(
                     from: settlementID, to: dependencyID,
                     kind: "managed-continuation-source")
             }
@@ -5478,7 +5478,7 @@ try apply(stmt)
         // source revisions, while ES parent_id still preserves progression lineage.
         // On an unchanged-input continuation, keep the authoritative IS edge.
         if !recomputed {
-            try insertManagedContinuationSettlementEdge(
+            try insertManagedContSettleEdge(
                 from: settlementID, to: anchorSettlementID,
                 kind: "managed-continuation-anchor")
         }
@@ -5487,7 +5487,7 @@ try apply(stmt)
     /// Attach one used file to this settlement. The file inventory is refreshed
     /// from the exact P1/P2-verified snapshot digest; if that revision changed,
     /// every older dependent is invalidated before this new edge is inserted.
-    private func insertManagedContinuationFileBinding(
+    private func insertManagedContFileBinding(
         settlementID: String,
         entry: SnapshotContract.DeclaredEntry
     ) throws {
@@ -5513,9 +5513,9 @@ try apply(stmt)
         let previousDigest = try externalFileDigest(rootID: rootID, relativePath: relativePath)
         if existingFileID != nil, previousDigest != Optional(entry.digest) {
             let affected = try affectedClosure(rootID: rootID, relativePath: relativePath)
-            try invalidateRetrievalSettlementsInTransaction(
+            try invalidateRetrievalSettlesTx(
                 rootID: rootID, relativePath: relativePath, oldDigest: previousDigest ?? "")
-            try markSettlementsInvalidInTransaction(
+            try markSettlesInvalidTx(
                 affected, cause: "managed-source-revision:\(rootID)/\(relativePath)")
         }
 
@@ -5545,7 +5545,7 @@ try apply(stmt)
         guard let fileID = try externalFileID(rootID: rootID, relativePath: relativePath) else {
             throw DatabaseError.sql("managed continuation source inventory row was not committed")
         }
-        let sourceDependencyID = try ensureExternalSourceDependencyInTransaction(
+        let sourceDependencyID = try ensureExtSourceDepTx(
             rootID: rootID, relativePath: relativePath)
         try execBinding("""
         INSERT INTO settlement_bindings(
@@ -5563,7 +5563,7 @@ try apply(stmt)
 
         if let address = try fileContentObject(rootID: rootID, relativePath: relativePath),
            address == entry.digest, try objectRow(address) != nil {
-            _ = try recordExternalSourceContentObservationInTransaction(
+            _ = try recordExtSourceContentObsTx(
                 dependencyID: sourceDependencyID, rootID: rootID,
                 relativePath: relativePath, contentAddress: address,
                 sourceDigest: entry.digest,
@@ -5573,13 +5573,13 @@ try apply(stmt)
 
     /// Validate the upstream receipt and record both the recursive invalidation
     /// edge and the append-only content-addressed dependency revision.
-    private func insertManagedContinuationSettlementEdge(
+    private func insertManagedContSettleEdge(
         from: String, to: String, kind: String
     ) throws {
         guard !from.isEmpty, !to.isEmpty, from != to else {
             throw DatabaseError.sql("managed continuation settlement dependency is invalid")
         }
-        let objectID = try validatedSettlementDependencyObjectID(to)
+        let objectID = try validatedSettleDepObjectID(to)
         try execBinding("""
         INSERT INTO dependency_edges(from_settlement, to_settlement, kind)
         SELECT ?,?,?
@@ -5682,7 +5682,7 @@ try apply(stmt)
                     sqlite3_column_text(locationStmt, 3).map { String(cString: $0) }))
             }
             for location in currentLocations {
-                try appendExternalSourceLocationEventInTransaction(
+                try appendExtSourceLocEventTx(
                     dependencyID: location.dependencyID,
                     rootID: location.rootID,
                     relativePath: location.relativePath,
@@ -7116,11 +7116,11 @@ try apply(stmt)
     public func recordSpaceAssignmentFailure(
         sessionID: String, turnIndex: Int, error: Error, now: Date = Date()
     ) throws {
-        _ = try recordSpaceAssignmentFailureDisposition(
+        _ = try recordSpaceAssignFailure(
             sessionID: sessionID, turnIndex: turnIndex, error: error, now: now)
     }
 
-    private func recordSpaceAssignmentFailureDisposition(
+    private func recordSpaceAssignFailure(
         sessionID: String, turnIndex: Int, error: Error, now: Date
     ) throws -> SpaceAssignmentFailureDisposition {
         try ensureRoomSchema()
@@ -7407,7 +7407,7 @@ try apply(stmt)
                 do {
                     // Deterministic seam for correction in the assignment-failure/receipt gap.
                     beforeSpaceAssignmentFailureRecordForTesting?(row.session, row.turn)
-                    switch try recordSpaceAssignmentFailureDisposition(
+                    switch try recordSpaceAssignFailure(
                         sessionID: row.session, turnIndex: row.turn, error: error, now: now
                     ) {
                     case .retryRecorded:
@@ -8610,7 +8610,7 @@ try apply(stmt)
                 try bind(stmt, 7, "IS_RETRIEVAL")
                 try bind(stmt, 8, resultObjectID)
             }
-            try recordSettlementValidityEventInTransaction(
+            try recordSettleValidityEventTx(
                 settlementID: settlementID, validity: "valid", cause: nil, at: now)
             _ = try appendIndexEntryInTransaction(
                 identity: "settlement:\(settlementID)", objectID: resultObjectID)
@@ -8722,14 +8722,14 @@ try apply(stmt)
             // after its file bytes were re-read and matched to the expected
             // index digest. This all runs before inserting current item bindings.
             for scope in write.sourceItemScopes {
-                try insertVerifiedSourceItemScopeInTransaction(scope)
+                try insertVerifiedSourceScopeTx(scope)
             }
             for binding in write.sourceBindings {
-                try insertVerifiedSourceBindingInTransaction(
+                try insertVerifiedSourceBindingTx(
                     settlementID: settlementID, binding: binding)
             }
             for cited in write.citedSettlements {
-                try insertCitedSettlementEdgeInTransaction(
+                try insertCitedSettleEdgeTx(
                     fromSettlement: settlementID, toSettlement: cited)
             }
         }
@@ -8742,7 +8742,7 @@ try apply(stmt)
     /// one query-keyword scope. Old item identities absent from this exact scope
     /// receive an append-only ABSENT value revision; only their dependency closure
     /// is invalidated. This must never be called for an unavailable or stale file.
-    private func insertVerifiedSourceItemScopeInTransaction(
+    private func insertVerifiedSourceScopeTx(
         _ observation: SourceItemScopeObservation
     ) throws {
         let stmt = try prepare("""
@@ -8783,7 +8783,7 @@ try apply(stmt)
             present.insert(key)
         }
 
-        let dependencyID = try ensureExternalSourceDependencyInTransaction(
+        let dependencyID = try ensureExtSourceDepTx(
             rootID: observation.rootID, relativePath: observation.relativePath)
         let fileValueAddress: String
         if let carriedAddress = try fileContentObject(
@@ -8792,7 +8792,7 @@ try apply(stmt)
         } else {
             fileValueAddress = try ensureObject(Data(observation.expectedDigest.utf8))
         }
-        _ = try recordExternalSourceContentObservationInTransaction(
+        _ = try recordExtSourceContentObsTx(
             dependencyID: dependencyID, rootID: observation.rootID,
             relativePath: observation.relativePath,
             contentAddress: fileValueAddress,
@@ -8828,12 +8828,12 @@ try apply(stmt)
             ])
             let address = try ensureObject(Data(tombstone.utf8))
             let itemDependencyID = "source-item:\(sourceItemID)"
-            let result = try appendDependencyIfChangedInTransaction(
+            let result = try appendDepIfChangedTx(
                 dependencyID: itemDependencyID, contentAddress: address,
                 reason: "source-item-absent")
             if result.changed {
                 let affected = try affectedClosure(sourceItemID: sourceItemID)
-                try markSettlementsInvalidInTransaction(
+                try markSettlesInvalidTx(
                     affected, cause: "source-item-absent:\(sourceItemID)")
             }
         }
@@ -8844,7 +8844,7 @@ try apply(stmt)
     /// preserve their history and invalidate their consumers.
     /// Callers must have an observed byte read and a verified file digest;
     /// missing or unavailable files do not qualify.
-    func markAllSourceItemsAbsentInTransaction(
+    func markAllSourceItemsAbsentTx(
         dependencyID: String, reason: String
     ) throws -> [String] {
         let stmt = try prepare("""
@@ -8870,12 +8870,12 @@ try apply(stmt)
             ])
             let address = try ensureObject(Data(tombstone.utf8))
             let itemDependencyID = "source-item:\(sourceItemID)"
-            let result = try appendDependencyIfChangedInTransaction(
+            let result = try appendDepIfChangedTx(
                 dependencyID: itemDependencyID, contentAddress: address,
                 reason: reason)
             if result.changed {
                 let affected = try affectedClosure(sourceItemID: sourceItemID)
-                try markSettlementsInvalidInTransaction(
+                try markSettlesInvalidTx(
                     affected, cause: "\(reason):\(sourceItemID)")
                 invalidated.formUnion(affected)
             }
@@ -8885,7 +8885,7 @@ try apply(stmt)
 
     /// Caller owns the transaction. Inserts one source binding only after the
     /// indexed revision still matches the digest the retrieval actually read.
-    private func insertVerifiedSourceBindingInTransaction(
+    private func insertVerifiedSourceBindingTx(
         settlementID: String, binding: SourceBinding
     ) throws {
         let stmt = try prepare("""
@@ -8911,12 +8911,12 @@ try apply(stmt)
                 expectedDigest: binding.expectedDigest, actualDigest: digest)
         }
 
-        let dependencyID = try ensureExternalSourceDependencyInTransaction(
+        let dependencyID = try ensureExtSourceDepTx(
             rootID: binding.rootID, relativePath: binding.relativePath)
         if let address = try fileContentObject(
             rootID: binding.rootID, relativePath: binding.relativePath)
         {
-            _ = try recordExternalSourceContentObservationInTransaction(
+            _ = try recordExtSourceContentObsTx(
                 dependencyID: dependencyID, rootID: binding.rootID,
                 relativePath: binding.relativePath, contentAddress: address,
                 sourceDigest: binding.expectedDigest,
@@ -8959,13 +8959,13 @@ try apply(stmt)
                 throw DatabaseError.sql("source item identity could not be resolved")
             }
             let itemDependencyID = "source-item:\(sourceItemID)"
-            let itemObservation = try appendDependencyIfChangedInTransaction(
+            let itemObservation = try appendDepIfChangedTx(
                 dependencyID: itemDependencyID,
                 contentAddress: itemAddress,
                 reason: "source-item-observation")
             if itemObservation.changed {
                 let affected = try affectedClosure(sourceItemID: sourceItemID)
-                try markSettlementsInvalidInTransaction(
+                try markSettlesInvalidTx(
                     affected, cause: "source-item-revision:\(sourceItemID)")
             }
             let itemRevision = itemObservation.revision
@@ -9020,10 +9020,10 @@ try apply(stmt)
     /// Caller owns the transaction. Validates the cited settlement under the
     /// same write lock that records the edge, so an upstream invalidation can
     /// neither precede the check nor slip in before the edge exists.
-    private func insertCitedSettlementEdgeInTransaction(
+    private func insertCitedSettleEdgeTx(
         fromSettlement: String, toSettlement: String, kind: String = "citation"
     ) throws {
-        let address = try validatedSettlementDependencyObjectID(toSettlement)
+        let address = try validatedSettleDepObjectID(toSettlement)
         try execBinding("""
         INSERT INTO dependency_edges(from_settlement, to_settlement, kind)
         SELECT ?,?,?
@@ -9099,7 +9099,7 @@ try apply(stmt)
     ) throws -> String {
         let advancementID = UUID().uuidString
         return try transactionResult {
-            try insertInformationAdvancementRows(write, advancementID: advancementID)
+            try insertInfoAdvRows(write, advancementID: advancementID)
         }
     }
 
@@ -9107,7 +9107,7 @@ try apply(stmt)
     /// Chat, advancement, the session link and summary are committed together
     /// against that exact valid settlement.
     @discardableResult
-    public func commitChatTurnWithExistingSettlement(
+    public func commitChatTurnWithSettle(
         _ chatTurn: ChatTurnCommit, settlementID: String, stateID: String,
         modelIdentity: String, demandID: String, retrievalSettlementID: String,
         actions: [String], query: String
@@ -9127,13 +9127,13 @@ try apply(stmt)
                 throw DatabaseError.sql("Responses retrieval settlement is missing, invalid or not an IS retrieval")
             }
             let assistantID = try insertChatTurnRows(chatTurn)
-            _ = try insertInformationAdvancementRows(.init(
+            _ = try insertInfoAdvRows(.init(
                 demandID: demandID, stateID: stateID, settlementID: settlementID,
                 retrievalSettlementID: retrievalSettlementID,
                 actions: actions, result: producer.payload))
             try insertChatSessionLink(
                 sessionID: chatTurn.sessionID, stateID: stateID, modelIdentity: modelIdentity)
-            _ = try recordSettlementSummaryInTransaction(
+            _ = try recordSettleSummaryTx(
                 settlementID: settlementID, sessionID: chatTurn.sessionID,
                 query: query, settledAt: chatTurn.createdAt)
             return assistantID
@@ -9143,7 +9143,7 @@ try apply(stmt)
     /// Caller owns the transaction so advancement can commit atomically with the
     /// settlement and child state that produced it.
     @discardableResult
-    func insertInformationAdvancementRows(
+    func insertInfoAdvRows(
         _ write: InformationAdvancementWrite,
         advancementID: String = UUID().uuidString
     ) throws -> String {
@@ -9439,7 +9439,7 @@ try apply(stmt)
 
         // A derived result is citable downstream, but only with its provenance.
         // The summary reads the consumption row written above.
-        _ = try recordSettlementSummaryInTransaction(
+        _ = try recordSettleSummaryTx(
             settlementID: consumerSettlementID, sessionID: nil,
             query: plan.query, settledAt: plan.consumedAt)
 
@@ -9710,7 +9710,7 @@ try apply(stmt)
 
     /// Tokenizer identity fixed when an MCP execution state is first begun.
     /// Nil means legacy or non-MCP state; MCP settle/resume must fail closed.
-    public func executionStateTokenizerIdentity(_ stateID: String) throws -> String? {
+    public func execStateTokenizerIdentity(_ stateID: String) throws -> String? {
         let stmt = try prepare("""
         SELECT tokenizer_identity FROM execution_states WHERE state_id=?;
         """)
@@ -10280,7 +10280,7 @@ try apply(stmt)
     /// Append one location event. Store location history as path snapshots,
     /// not a foreign key to external_files: deleting or rebuilding the inventory
     /// must never erase the identity's observed locations.
-    private func appendExternalSourceLocationEventInTransaction(
+    private func appendExtSourceLocEventTx(
         dependencyID: String, rootID: String, relativePath: String,
         contentDigest: String?, action: String, reason: String
     ) throws {
@@ -10303,7 +10303,7 @@ try apply(stmt)
         }
     }
 
-    private func latestExternalSourceLocationForFile(
+    private func latestExtSourceLocForFile(
         rootID: String, relativePath: String
     ) throws -> (dependencyID: String, contentDigest: String?, action: String)? {
         let stmt = try prepare("""
@@ -10322,7 +10322,7 @@ try apply(stmt)
             sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "")
     }
 
-    private func latestExternalSourceLocationForDependency(
+    private func latestExtSourceLocForDep(
         dependencyID: String
     ) throws -> (rootID: String, relativePath: String, contentDigest: String?, action: String)? {
         let stmt = try prepare("""
@@ -10340,7 +10340,7 @@ try apply(stmt)
             sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? "")
     }
 
-    func ensureExternalSourceDependencyInTransaction(
+    func ensureExtSourceDepTx(
         rootID: String, relativePath: String
     ) throws -> String {
         let fileStmt = try prepare("""
@@ -10355,7 +10355,7 @@ try apply(stmt)
         }
         let status = sqlite3_column_text(fileStmt, 0).map { String(cString: $0) } ?? "present"
         let digest = sqlite3_column_text(fileStmt, 1).map { String(cString: $0) }
-        if let current = try latestExternalSourceLocationForFile(
+        if let current = try latestExtSourceLocForFile(
             rootID: rootID, relativePath: relativePath), current.action == "attach" {
             return current.dependencyID
         }
@@ -10370,7 +10370,7 @@ try apply(stmt)
             try bind(stmt, 1, dependencyID)
             try bind(stmt, 2, Self.stamp(Date()))
         }
-        try appendExternalSourceLocationEventInTransaction(
+        try appendExtSourceLocEventTx(
             dependencyID: dependencyID, rootID: rootID, relativePath: relativePath,
             contentDigest: digest, action: "attach", reason: "first-observation")
         return dependencyID
@@ -10382,7 +10382,7 @@ try apply(stmt)
         rootID: String, relativePath: String
     ) throws -> String {
         try transactionResult {
-            try ensureExternalSourceDependencyInTransaction(
+            try ensureExtSourceDepTx(
                 rootID: rootID, relativePath: relativePath)
         }
     }
@@ -10403,7 +10403,7 @@ try apply(stmt)
             throw DatabaseError.sql("moveExternalSourceDependency requires identity and reason")
         }
         try transaction {
-            guard let current = try latestExternalSourceLocationForDependency(
+            guard let current = try latestExtSourceLocForDep(
                 dependencyID: dependencyID), current.action == "attach" else {
                 throw DatabaseError.sql("source dependency has no current location")
             }
@@ -10417,7 +10417,7 @@ try apply(stmt)
                 throw DatabaseError.sql("source move destination is unavailable")
             }
             if current.rootID == toRootID && current.relativePath == toRelativePath { return }
-            let occupied = try latestExternalSourceLocationForFile(
+            let occupied = try latestExtSourceLocForFile(
                 rootID: toRootID, relativePath: toRelativePath)
             if let occupied, occupied.action == "attach",
                occupied.dependencyID != dependencyID {
@@ -10441,7 +10441,7 @@ try apply(stmt)
                     throw DatabaseError.sql(
                         "source move destination identity is already pinned by a settlement")
                 }
-                try appendExternalSourceLocationEventInTransaction(
+                try appendExtSourceLocEventTx(
                     dependencyID: occupied.dependencyID,
                     rootID: toRootID, relativePath: toRelativePath,
                     contentDigest: occupied.contentDigest, action: "detach",
@@ -10449,13 +10449,13 @@ try apply(stmt)
             }
             // Preserve the last observed digest on the new attach event. If the
             // destination's bytes differ, the next actual read will observe that
-            // difference through recordExternalSourceContentObservationInTransaction.
+            // difference through recordExtSourceContentObsTx.
             // A digest mismatch here alone is not proof that a pinned item changed.
-            try appendExternalSourceLocationEventInTransaction(
+            try appendExtSourceLocEventTx(
                 dependencyID: dependencyID, rootID: current.rootID,
                 relativePath: current.relativePath, contentDigest: current.contentDigest,
                 action: "detach", reason: detail)
-            try appendExternalSourceLocationEventInTransaction(
+            try appendExtSourceLocEventTx(
                 dependencyID: dependencyID, rootID: toRootID,
                 relativePath: toRelativePath, contentDigest: current.contentDigest,
                 action: "attach", reason: detail)
@@ -10587,7 +10587,7 @@ try apply(stmt)
             throw DatabaseError.sql("linkSettlementToExternalFile: source file not indexed: \(relativePath)")
         }
         try transaction {
-            let sourceDependencyID = try ensureExternalSourceDependencyInTransaction(
+            let sourceDependencyID = try ensureExtSourceDepTx(
                 rootID: rootID, relativePath: relativePath)
             try execBinding("""
             INSERT INTO settlement_bindings(
@@ -10602,7 +10602,7 @@ try apply(stmt)
                 try bind(stmt, 5, sourceDependencyID)
             }
             if let address = try fileContentObject(rootID: rootID, relativePath: relativePath) {
-                _ = try recordExternalSourceContentObservationInTransaction(
+                _ = try recordExtSourceContentObsTx(
                     dependencyID: sourceDependencyID, rootID: rootID,
                     relativePath: relativePath, contentAddress: address,
                     sourceDigest: try externalFileDigest(
@@ -10616,7 +10616,7 @@ try apply(stmt)
     /// depended-on settlement cascades to its (transitive) dependents.
     ///
     /// Low-level entry: it performs no lifecycle check, so prefer the two
-    /// internal writers (`insertInformationAdvancementRows` for
+    /// internal writers (`insertInfoAdvRows` for
     /// information-demand, `recordSettlementConsumption` for
     /// settlement-consumption) on the paths they own. Repeating the same
     /// (from, to, kind) is a no-op, which keeps in-degree equal to the number of
@@ -10626,9 +10626,9 @@ try apply(stmt)
         scope: SettlementDependency.Scope = .sharedBase
     ) throws {
         try transaction {
-            let consumerBranch = try settlementExecutionStateBranchID(fromSettlement)
+            let consumerBranch = try settleExecStateBranchID(fromSettlement)
             if scope == .branchLocal {
-                let producerBranch = try settlementExecutionStateBranchID(toSettlement)
+                let producerBranch = try settleExecStateBranchID(toSettlement)
                 guard let consumerBranch, let producerBranch,
                       consumerBranch == producerBranch else {
                     throw DatabaseError.sql(
@@ -10696,9 +10696,9 @@ try apply(stmt)
     /// insertion, and a later invalidation follows the persisted edge.
     ///
     /// Default fail-closed entry: refuses on any unmet precondition.
-    private func validatedSettlementDependencyObjectID(_ settlementID: String) throws -> String {
+    private func validatedSettleDepObjectID(_ settlementID: String) throws -> String {
         var notices: [SettlementRiskNotice] = []
-        return try validatedSettlementDependencyObjectID(
+        return try validatedSettleDepObjectID(
             settlementID, acceptInvalidated: false, notices: &notices)
     }
 
@@ -10711,7 +10711,7 @@ try apply(stmt)
     /// a deliberate, risk-acknowledged write may proceed against a preserved but
     /// stale result. Default false preserves the original fail-closed behavior.
     /// The one gate core shared by the IS read side (ISAdmission.admit) and the
-    /// consumption write side (validatedSettlementDependencyObjectID): one
+    /// consumption write side (validatedSettleDepObjectID): one
     /// evaluation, one order — admission row (present, not MIGRATED_LEGACY),
     /// sealed payload digest, own validity, then the full upstream closure.
     /// Integrity findings stop immediately with the row nil and the refusal
@@ -10770,7 +10770,7 @@ try apply(stmt)
         return (row, nil)
     }
 
-    private func validatedSettlementDependencyObjectID(
+    private func validatedSettleDepObjectID(
         _ settlementID: String,
         acceptInvalidated: Bool,
         notices: inout [SettlementRiskNotice]
@@ -10825,7 +10825,7 @@ try apply(stmt)
     /// This per-settlement form is the semantic reference; resolve consults
     /// the batch form `provenanceMismatchAffectedSet()` once per stream, and
     /// the contract anchor asserts the two agree member-for-member.
-    func summaryProvenanceMatchesCurrentSources(settlementID: String) throws -> Bool {
+    func summaryProvenanceMatches(settlementID: String) throws -> Bool {
         let upstreams = try upstreamDependencyClosure(ofSettlement: settlementID)
         let ids = [settlementID] + upstreams
         let placeholders = ids.map { _ in "?" }.joined(separator: ",")
@@ -10853,13 +10853,13 @@ try apply(stmt)
         return try stepRowOrDone(stmt) == false
     }
 
-    /// Batch form of `summaryProvenanceMatchesCurrentSources`: every settlement
+    /// Batch form of `summaryProvenanceMatches`: every settlement
     /// whose own provenance — or any upstream dependency's — is pinned to a
     /// source item whose content address no longer matches the indexed digest.
     /// One latest-event aggregation and one reverse closure for the whole
     /// stream, instead of one closure + aggregation per summary.
     ///
-    /// Membership is exactly `!summaryProvenanceMatchesCurrentSources(id)`:
+    /// Membership is exactly `!summaryProvenanceMatches(id)`:
     /// a mismatched seed reaches a settlement iff that settlement's upstream
     /// closure (from→to, unfiltered) contains the seed, so walking the same
     /// edges backwards (to→from, unfiltered) from every seed enumerates
@@ -10969,7 +10969,7 @@ try apply(stmt)
         // valid even though its source is being invalidated.
         return try transactionResult {
             let ids = try affectedClosure(rootID: rootID, relativePath: relativePath)
-            try markSettlementsInvalidInTransaction(
+            try markSettlesInvalidTx(
                 ids, cause: "source-file:\(rootID)/\(relativePath)")
             return ids
         }
@@ -10977,12 +10977,12 @@ try apply(stmt)
 
     /// Caller owns the transaction. Flips only valid rows so repeated
     /// invalidation is idempotent and never rewrites an earlier timestamp.
-    func markSettlementsInvalidInTransaction(_ ids: [String],
+    func markSettlesInvalidTx(_ ids: [String],
                                                      cause: String) throws {
         guard !ids.isEmpty else { return }
         let now = Self.stamp(Date())
         for id in ids {
-            try recordSettlementValidityEventInTransaction(
+            try recordSettleValidityEventTx(
                 settlementID: id, validity: "invalid", cause: cause, at: now)
             // A bridged retrieval row is the demand-side view of the same
             // settlement. Leaving it 'valid' would advertise reuse to every
@@ -11000,7 +11000,7 @@ try apply(stmt)
     /// state. This is the only way validity changes; the settlement row itself
     /// is never rewritten for it. The ledger is the record and
     /// `settlement_current_validity` is the derived read.
-    private func recordSettlementValidityEventInTransaction(
+    private func recordSettleValidityEventTx(
         settlementID: String, validity: String, cause: String?, at stamp: String
     ) throws {
         try execBinding("""
@@ -11029,9 +11029,9 @@ try apply(stmt)
     /// `executeInformationDemand`. Rows written by `recordInformationRetrieval`
     /// carry `v2:<demand hash>`, which contains neither needle, so they are
     /// invalidated through their bridged settlement instead (see
-    /// `markSettlementsInvalidInTransaction`). Both routes are needed while
+    /// `markSettlesInvalidTx`). Both routes are needed while
     /// legacy databases exist; neither is a substitute for the other.
-    func invalidateRetrievalSettlementsInTransaction(
+    func invalidateRetrievalSettlesTx(
         rootID: String, relativePath: String, oldDigest: String
     ) throws {
         // File-content rows contribute their previous digest to the canonical
@@ -11130,7 +11130,7 @@ try apply(stmt)
         // between the closure read and BEGIN IMMEDIATE.
         return try transactionResult {
             let ids = try transitiveDependents(seeds: [settlementID])
-            try markSettlementsInvalidInTransaction(
+            try markSettlesInvalidTx(
                 ids, cause: "upstream:\(settlementID)")
             return ids
         }
@@ -11496,7 +11496,7 @@ try apply(stmt)
     ) throws -> SettlementSummaryRecord? {
         var record: SettlementSummaryRecord?
         try transaction {
-            record = try recordSettlementSummaryInTransaction(
+            record = try recordSettleSummaryTx(
                 settlementID: settlementID, sessionID: sessionID,
                 query: query, settledAt: settledAt)
         }
@@ -11504,7 +11504,7 @@ try apply(stmt)
     }
 
     /// Caller owns the transaction.
-    private func recordSettlementSummaryInTransaction(
+    private func recordSettleSummaryTx(
         settlementID: String,
         sessionID: String?,
         query: String,
@@ -11632,7 +11632,7 @@ try apply(stmt)
     /// Stream every valid, model-produced summary in the requested scope. Unlike
     /// the bounded snapshot API below, this path has no recency cap: a matching
     /// older conclusion remains part of InformationLoop's complete input basis.
-    func forEachCitableSettlementSummary(
+    func forEachCitableSettleSummary(
         sessionID: String?, clientIdentityID: String? = nil,
         _ body: (SettlementSummaryRecord) throws -> Void
     ) throws {
@@ -11658,7 +11658,7 @@ try apply(stmt)
         try bind(stmt, 2, clientIdentityID)
         try bind(stmt, 3, clientIdentityID)
         while try stepRowOrDone(stmt) {
-            try checkInformationScanCancellation()
+            try checkInfoScanCancellation()
             func text(_ i: Int32) -> String {
                 sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
             }
@@ -11776,13 +11776,13 @@ try apply(stmt)
     public func backfillSettlementSummaries() throws -> Int {
         var count = 0
         try transaction {
-            count = try backfillSettlementSummariesInTransaction()
+            count = try backfillSettleSummariesTx()
         }
         return count
     }
 
     /// Caller owns the transaction.
-    private func backfillSettlementSummariesInTransaction() throws -> Int {
+    private func backfillSettleSummariesTx() throws -> Int {
         let stmt = try prepare("""
         SELECT s.settlement_id, s.settled_at, s.validation_status
         FROM settlements s
@@ -11819,7 +11819,7 @@ try apply(stmt)
                 sessionID = sqlite3_column_text(ctx, 1).map { String(cString: $0) }
             }
             try reset(ctx)
-            if let record = try recordSettlementSummaryInTransaction(
+            if let record = try recordSettleSummaryTx(
                 settlementID: row.id, sessionID: sessionID, query: query,
                 settledAt: parseISO8601(row.settledAt) ?? Date()),
                 record.summary.isEmpty == false {
@@ -12134,7 +12134,7 @@ try apply(stmt)
                     try bind(stmt, 9, "MIGRATED_LEGACY")
                     try bind(stmt, 10, payloadObject)
                 }
-                try recordSettlementValidityEventInTransaction(
+                try recordSettleValidityEventTx(
                     settlementID: c.id.uuidString, validity: "valid", cause: nil,
                     at: Self.stamp(c.createdAt))
                 _ = try appendIndexEntryInTransaction(

@@ -1086,7 +1086,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// server-side from the canonical method and route path through
     /// localbRoutePolicy(forMethod:routePath:) — the same table is used
     /// for challenge issuance and for request authorization.
-    public func configureLOCALBRequestAuthorization(
+    public func configureLOCALBRequestAuth(
         coordinator: LOCALBPairingCoordinator,
         trustedCheckpoint: @escaping () throws -> LOCALBRegistryCheckpoint
     ) {
@@ -1219,7 +1219,7 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Lifecycle
 
-    private func startPlaintextCompatibilityListener(
+    private func startPlaintextCompatListener(
         on port: NWEndpoint.Port
     ) throws {
         guard plaintextCompatListener == nil else { return }
@@ -1401,7 +1401,7 @@ public final class HTTPServer: @unchecked Sendable {
            let compatPort = localbPlaintextCompatibilityPort {
             // This local endpoint is required for on-device inference in LAN mode.
             // Let synchronous construction/bind errors fail Runtime startup.
-            try startPlaintextCompatibilityListener(on: compatPort)
+            try startPlaintextCompatListener(on: compatPort)
         }
 
         var bonjourServiceType = "_http._tcp"
@@ -1758,7 +1758,7 @@ public final class HTTPServer: @unchecked Sendable {
         if result.detached {
             // Orphans are registered here: detach removes the connection from
             // `connections`, so retry requests cannot find the orphan through it;
-            // must yield inside prefill loop (see yieldDetachedOrphansForContention).
+            // must yield inside prefill loop (see yieldDetachedOrphans).
             connectionLock.withLock {
                 detachedOrphans[context.key] = context
             }
@@ -1908,7 +1908,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// provable and the retry can reuse the memory pool to compute only the rest.
     /// `incomingDigest` is the new contender not yet enqueued (the yield runs before
     /// acquire); same-question retries do not yield (see orphanShouldYield).
-    nonisolated func yieldDetachedOrphansForContention(incomingDigest: String?) {
+    nonisolated func yieldDetachedOrphans(incomingDigest: String?) {
         let orphans = connectionLock.withLock { Array(detachedOrphans.values) }
         for orphan in orphans {
             if orphanShouldYield(orphan, incomingDigest: incomingDigest) {
@@ -1993,8 +1993,8 @@ public final class HTTPServer: @unchecked Sendable {
         context.armPeerCloseWatchWhileWaiting()
         // This request is about to take the engine window: an in-flight orphan yields at
         // prefill, rather than finishing a paid prefill and then being killed (see below).
-        // yieldDetachedOrphansForContention).
-        yieldDetachedOrphansForContention(
+        // yieldDetachedOrphans).
+        yieldDetachedOrphans(
             incomingDigest: RequestBudgetController.shared.promptDigest(
                 requestID: context.requestId))
         let started = Date()
@@ -2348,7 +2348,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// Callers must REJECT the request — never strip the header and let
     /// it fall through to a default identity, which would change the
     /// execution semantics while appearing to succeed.
-    nonisolated static func localbIdentitySelectionViolation(
+    nonisolated static func localbIdentityViolation(
         in headers: [String: String]
     ) -> String? {
         for name in localbIdentitySelectionHeaders().sorted() {
@@ -2447,7 +2447,7 @@ public final class HTTPServer: @unchecked Sendable {
         // never silently stripped, because stripping would let it run
         // under a different (default) identity while appearing to
         // succeed.
-        if let offendingHeader = Self.localbIdentitySelectionViolation(
+        if let offendingHeader = Self.localbIdentityViolation(
             in: request.headers
         ) {
             throw HTTPServerError.localbRequestRejected(
@@ -2944,7 +2944,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// These fields rely on a local runtime's branch/KV authority. A request
     /// routed to a Cloud API model must not accidentally exercise that local
     /// authority under a different model identity.
-    func requestUsesLocalSnapshotFeatures(
+    func usesLocalSnapshotFeatures(
         _ json: [String: Any],
         requestedModelID: String
     ) -> Bool {

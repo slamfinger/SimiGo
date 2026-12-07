@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // runs on every later start.
             StatusBarCoordinator.shared.showWizardIfMissingMarker()
         }
-        StatusBarCoordinator.shared.startInformationSpaceHostIfIdle()
+        StatusBarCoordinator.shared.startInfoSpaceHostIfIdle()
         // Autonomous, idempotent bootstrap: the graph/schema layer first, then
         // the FULL generation environment (managed tree, llama.cpp, hf,
         // blank-database guarantee, LOCALB state). Every step is idempotent, an
@@ -138,7 +138,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.showWizardIfMissingMarker()
-                    self?.startInformationSpaceHostIfIdle()
+                    self?.startInfoSpaceHostIfIdle()
                 }
             }
             .store(in: &cancellables)
@@ -156,7 +156,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
 
     /// Normal launch starts the model-less Information Space host; it stays down during
     /// the first-run wizard; activation on completion or installer relaunch starts it.
-    func startInformationSpaceHostIfIdle() {
+    func startInfoSpaceHostIfIdle() {
         guard !FirstRunWizard.isNeeded(), !svc.isRunning else { return }
         // An XCTest host app must not occupy the product port.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,

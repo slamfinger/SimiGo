@@ -276,7 +276,7 @@ public enum ManagedContinuation {
             // else proceeds and is refused inside P2's write transaction.
             if try committedFingerprint(db: db, stateID: owner) == fingerprint.digest {
                 guard let settlementID = try db.latestSettlementID(forStateID: owner),
-                      let finalID = try db.settlementInputSnapshotObjectID(settlementID: settlementID)
+                      let finalID = try db.settleInputSnapshotObjectID(settlementID: settlementID)
                 else {
                     throw ESISDatabase.DatabaseError.sql(
                         "ManagedContinuation replay: committed owner has no final snapshot")
@@ -473,7 +473,7 @@ public enum ManagedContinuation {
     static func priorDeclaredInputDigest(
         db: ESISDatabase, settlementID: String
     ) throws -> String? {
-        guard let objectID = try db.settlementInputSnapshotObjectID(settlementID: settlementID)
+        guard let objectID = try db.settleInputSnapshotObjectID(settlementID: settlementID)
         else { return nil }
         let (prior, _) = try verifiedSnapshotPair(db: db, finalSnapshotID: objectID)
         return prior.declaredInputDigest
@@ -495,7 +495,7 @@ public enum ManagedContinuation {
             throw ESISDatabase.DatabaseError.sql(
                 "ManagedContinuation replay: owner settlement is invalid or bound to another state")
         }
-        guard let objectID = try db.settlementInputSnapshotObjectID(settlementID: settlementID)
+        guard let objectID = try db.settleInputSnapshotObjectID(settlementID: settlementID)
         else { return nil }
         let (priorFinal, priorDeclared) = try verifiedSnapshotPair(
             db: db, finalSnapshotID: objectID)

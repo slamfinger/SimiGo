@@ -75,8 +75,8 @@ final class TurnDigestAttributionTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsIdleForTesting()
         guard drained else {
             XCTFail("digest drain must finish before SIMIGO_HOME is restored")
             throw NSError(
@@ -146,7 +146,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 1,
             question: first.question, answer: first.answer)
-        var drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        var drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         XCTAssertTrue(drained, "drain 必须自行排空")
         XCTAssertEqual(Stub.hits, 0, "摘要不得发起模型调用")
 
@@ -156,7 +156,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 2,
             question: second.question, answer: second.answer)
-        drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         XCTAssertTrue(drained, "drain 必须自行排空")
         XCTAssertEqual(Stub.hits, 0, "云路由的轮也不调模型：摘要是机械的")
 
@@ -166,7 +166,7 @@ final class TurnDigestAttributionTests: XCTestCase {
         TurnDigestScheduler.schedule(
             sessionID: session, turnIndex: 3,
             question: third.question, answer: third.answer)
-        drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         XCTAssertTrue(drained, "drain 必须自行排空")
 
         let db = try openDatabase()

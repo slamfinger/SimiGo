@@ -297,7 +297,7 @@ extension NativeMLX {
 
     /// Regression witness only. Return a strong reference so ObjectIdentifier
     /// reuse cannot make a removed session look like its replacement.
-    func integrationActiveSessionWitness(
+    func integrationSessionWitness(
         agentId: String? = nil,
         sessionId: String,
         logicalBranchId: String
@@ -408,7 +408,7 @@ extension NativeMLX {
     /// Cleanup failures are explicitly traced rather than silently swallowed;
     /// they cannot resurrect a stale checkpoint because canonical names are
     /// already absent.
-    private func discardQuarantinedCheckpointFiles(
+    private func discardQuarantinedFiles(
         _ files: [QuarantinedCheckpointFile], operation: String
     ) -> Int {
         var failures = 0
@@ -441,7 +441,7 @@ extension NativeMLX {
         return directory
     }
 
-    nonisolated static func enforceDefaultBranchCheckpointRetention(
+    nonisolated static func enforceCheckpointRetention(
         retaining activeKeys: Set<String>
     ) {
         guard RuntimeTuning.branchCheckpointsEnabled else { return }
@@ -649,7 +649,7 @@ extension NativeMLX {
                 + " bindingGen=\(childBinding.generation)"
                 + " refHash=\(String(ref.contentHash, radix: 16))")
             lineage.recordFork(parent: sourceKey.storageKey, child: targetKey.storageKey)
-            let checkpointCleanupFailures = discardQuarantinedCheckpointFiles(
+            let checkpointCleanupFailures = discardQuarantinedFiles(
                 quarantinedCheckpointFiles, operation: "fork:\(targetKey.traceKey)")
             traceLogger.trace(
                 "[MLX] branchForkCheckpointCleanup pending=\(checkpointCleanupFailures)")
@@ -735,7 +735,7 @@ extension NativeMLX {
             // Memory-prefix ownership is the complete execution storage key,
             // not a branch label such as "main" shared by many sessions.
             let memPoolReleased = PrefixMemoryPool.shared.purge(esStateID: key.storageKey)
-            let checkpointCleanupFailures = discardQuarantinedCheckpointFiles(
+            let checkpointCleanupFailures = discardQuarantinedFiles(
                 quarantinedCheckpointFiles, operation: "delete:\(key.traceKey)")
             traceLogger.trace(
                 "[MLX] branchDelete session=\(key.traceKey)"

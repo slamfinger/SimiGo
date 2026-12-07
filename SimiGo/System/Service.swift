@@ -1206,7 +1206,7 @@ public final class Service: ObservableObject {
         refreshCloudAPIProvider()
         // Cloud API is a request route on the shared product HTTPServer, not
         // a competing listener. The IS host keeps it available with no local weights.
-        await internalStartInformationSpaceService()
+        await internalStartInfoSpaceService()
         if isRunning {
             RuntimeStateReporter.shared.setContext(
                 backend: "Cloud API",
@@ -1225,7 +1225,7 @@ public final class Service: ObservableObject {
 
         isStarting = true
         defer { isStarting = false }
-        await internalStartInformationSpaceService()
+        await internalStartInfoSpaceService()
     }
 
     private func startLocal(expectedKind: ModelKind) async {
@@ -1261,7 +1261,7 @@ public final class Service: ObservableObject {
             // the provider and keeps serving its routes on the host.
             await internalStartCloudAPI()
         } else if hostMode == .informationSpace {
-            await internalStartInformationSpaceService()
+            await internalStartInfoSpaceService()
         } else if hostMode == .model {
             await internalStart(path: modelPath)
         }
@@ -1292,7 +1292,7 @@ public final class Service: ObservableObject {
         }
     }
 
-    private func internalStartInformationSpaceService() async {
+    private func internalStartInfoSpaceService() async {
         // Returning to the host backend unloads the local engine; the listener stays put.
         await stopLocalEngine()
         // The host serves no model, so discovery and the runtime state file must
@@ -1318,7 +1318,7 @@ public final class Service: ObservableObject {
         // runtime, fail, and restart the listener every 10 s.
         await refreshModelChoices()
         // Failed incremental attribution retries persist across restarts.
-        TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
+        TurnDigestScheduler.replayRoomAssignmentsAtLaunch()
         // Summary backlog is memory-only: lost on exit, rebuilt from gaps in the store.
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
         // Turn accounting and timing need no model: complete on open, no user Start.
@@ -1421,7 +1421,7 @@ public final class Service: ObservableObject {
             hostMode = .model
             status = "● 运行中 (\(statusLabel))"
             // Failed incremental attribution retries persist across restarts.
-            TurnDigestScheduler.replayPendingRoomAssignmentsAtLaunch()
+            TurnDigestScheduler.replayRoomAssignmentsAtLaunch()
             // Summary backlog is memory-only: lost on exit, rebuilt from store gaps.
             TurnDigestScheduler.replayPendingDigestsAtLaunch()
             // Turn accounting and timing need no model: complete on open, no Start.
@@ -1486,7 +1486,7 @@ public final class Service: ObservableObject {
         // keep claiming one is.
         ModelArbitration.fail()
         Self.log("↩️ 模型未启动，回落到信息空间服务：\(reason)", level: .warning)
-        await internalStartInformationSpaceService()
+        await internalStartInfoSpaceService()
         if hostMode == .informationSpace {
             status = "● 运行中 (信息空间服务) — 模型启动失败：\(reason)"
         } else {
@@ -1500,7 +1500,7 @@ public final class Service: ObservableObject {
 
     // MARK: Model Config Persistence
 
-    public func saveCurrentConfigAsModelDefault() {
+    public func saveConfigAsModelDefault() {
         guard !modelPath.isEmpty else {
             Self.log("⚠️ 当前没有模型，无法保存模型配置", level: .warning)
             return

@@ -196,7 +196,7 @@ nonisolated public final class OversizedRuntime: Runtime, @unchecked Sendable {
                     plaintextCompatibilityPort: node.localCompatibilityPort
                 )
                 if let localbRequestAuthorization {
-                    listener.configureLOCALBRequestAuthorization(
+                    listener.configureLOCALBRequestAuth(
                         coordinator: localbRequestAuthorization.coordinator,
                         trustedCheckpoint: localbRequestAuthorization
                             .trustedCheckpoint

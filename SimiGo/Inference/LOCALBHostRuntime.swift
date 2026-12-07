@@ -204,7 +204,7 @@ enum LOCALBHostRuntime {
                 identity: context.transportIdentity,
                 plaintextCompatibilityPort: plaintextCompatibilityPort
             )
-            server.configureLOCALBRequestAuthorization(
+            server.configureLOCALBRequestAuth(
                 coordinator: context.pairingCoordinator(),
                 trustedCheckpoint: { try context.currentTrustedCheckpoint() }
             )

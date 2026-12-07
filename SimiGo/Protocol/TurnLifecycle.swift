@@ -81,7 +81,7 @@ extension HTTPServer {
         var pendingTurn: HTTPServer.InformationTurn?
         var outcome = TurnOutcome.failed("not_started")
         defer {
-            terminalizePendingInformationTurn(pendingTurn, terminal: nil, context: context)
+            terminalizePendingInfoTurn(pendingTurn, terminal: nil, context: context)
             context.markGenerationFinished()
             context.finishLifecycle(success: outcome.success, failureReason: outcome.reason)
         }

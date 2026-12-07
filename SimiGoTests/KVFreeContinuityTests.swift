@@ -383,7 +383,7 @@ final class KVFreeContinuityTests: XCTestCase {
         XCTAssertEqual(try reopened.executionStatePosition(childID), 2)
 
         let finalID = try XCTUnwrap(
-            reopened.settlementInputSnapshotObjectID(settlementID: settlementID))
+            reopened.settleInputSnapshotObjectID(settlementID: settlementID))
         let final = try SnapshotContract.Final.decode(try reopened.readObject(finalID))
         XCTAssertTrue(final.replayable)
         let declared = try SnapshotContract.Declared.decode(

@@ -692,7 +692,7 @@ public final class RequestBudgetController: @unchecked Sendable {
         try? FileManager.default.removeItem(at: Self.calibrationURL)
     }
 
-    func recordCalibrationSampleForTesting(
+    func recordCalibSampleForTesting(
         identity: RequestBudgetIdentity, bucket: String,
         tokens: Int, seconds: Double, at: Date
     ) {

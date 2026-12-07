@@ -825,11 +825,11 @@ struct Settings: View {
         // MARK: - Actions
         HStack(spacing: 12) {
             Button("保存默认") {
-                svc.saveCurrentConfigAsModelDefault()
+                svc.saveConfigAsModelDefault()
             }
 
             Button("重启服务") {
-                svc.saveCurrentConfigAsModelDefault()
+                svc.saveConfigAsModelDefault()
                 Task {
                     await svc.restartSelected()
                 }

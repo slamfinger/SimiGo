@@ -23,7 +23,7 @@ extension HTTPServer {
         ], status: 201, on: context.connection, context: context)
     }
 
-    private func handleClientCredentialRevocation(
+    private func handleClientCredRevocation(
         _ request: HTTPRequest, context: ConnectionContext
     ) throws {
         guard Self.isLocalMCPEndpoint(context.connection.endpoint) else {
@@ -461,7 +461,7 @@ extension HTTPServer {
     /// yet addressed to an object, dangling references, and (with `deep=1`)
     /// per-object hash verification. Read-only and fail-closed: a database that
     /// cannot be read returns 503 instead of a healthy-looking empty report.
-    private func handleSimigoCarrierStatusRequest(
+    private func handleCarrierStatusRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         do {
@@ -753,7 +753,7 @@ extension HTTPServer {
     /// second declaration authority. A missing term, an unknown settlement or a
     /// changed re-declaration is a 400 with the refusal in `detail` — never a
     /// silent success, and never a declaration the product made by itself.
-    private func handleSimigoDeclareReuseRequest(
+    private func handleDeclareReuseRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         guard !request.body.isEmpty,
@@ -1357,7 +1357,7 @@ extension HTTPServer {
             try handleClientCredentialIssue(context: context)
 
         case ("POST", "/v1/simigo/clients/revoke"):
-            try handleClientCredentialRevocation(request, context: context)
+            try handleClientCredRevocation(request, context: context)
 
         case ("GET", "/v1/simigo/search"),
              ("POST", "/v1/simigo/search"):
@@ -1392,7 +1392,7 @@ extension HTTPServer {
             try await handleSimigoRootsRequest(request, context: context)
 
         case ("GET", "/v1/simigo/is/status"):
-            try await handleSimigoCarrierStatusRequest(request, context: context)
+            try await handleCarrierStatusRequest(request, context: context)
 
         case ("GET", "/v1/simigo/is/settlement"):
             try await handleSimigoSettlementRequest(request, context: context)
@@ -1410,7 +1410,7 @@ extension HTTPServer {
             try await handleSimigoReconcileRequest(request, context: context)
 
         case ("POST", "/v1/simigo/is/declare-reuse"):
-            try await handleSimigoDeclareReuseRequest(request, context: context)
+            try await handleDeclareReuseRequest(request, context: context)
 
         case ("POST", "/v1/simigo/models/load"):
             try handleLocalModelLoadRequest(request, context: context)
@@ -1760,7 +1760,7 @@ extension HTTPServer {
                     context: context
                 )
             } else {
-                await handleTextCompletionsNonStreaming(
+                await handleTextCompsNonStreaming(
                     json,
                     headers: request.headers,
                     context: context

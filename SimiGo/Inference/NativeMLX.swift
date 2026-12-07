@@ -380,7 +380,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// A tool-schema identity is reusable only after a generation using that
     /// schema completes. Interrupted/failed attempts may have changed the live
     /// ChatSession prefix without committing the corresponding history ledger.
-    nonisolated static func toolSchemaFingerprintAfterGenerationAttempt(
+    nonisolated static func toolSchemaFPAfterGenAttempt(
         currentFingerprint: String,
         completed: Bool
     ) -> String? {
@@ -721,7 +721,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
                 return InferenceNodeConfiguration.shared.snapshot()
             }
-            Self.enforceDefaultBranchCheckpointRetention(
+            Self.enforceCheckpointRetention(
                 retaining: self.state.withLock {
                     Set($0.sessions.values.compactMap { $0.executionKey?.storageKey })
                 })
@@ -870,11 +870,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                             producerBindings: admitted.producerBindings,
                             riskNotices: admitted.riskNotices)
                     },
-                    continuationSettlement: makeNativeMLXContinuationSettlementHandler(
+                    continuationSettlement: makeMLXContSettleHandler(
                         modelPath: self.modelPath
                     ),
-                    settlementConsumption: makeSettlementConsumptionHandler(),
-                    managedContinuation: makeNativeMLXManagedContinuationHandler(
+                    settlementConsumption: makeSettleConsumeHandler(),
+                    managedContinuation: makeMLXManagedContHandler(
                         modelPath: self.modelPath,
                         generate: { [weak self] request, messages in
                             guard let self else { throw RuntError.notLoaded }
@@ -930,7 +930,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     plaintextCompatibilityPort: nodeConfiguration.localCompatibilityPort
                 )
                 if let localbRequestAuthorization {
-                    server.configureLOCALBRequestAuthorization(
+                    server.configureLOCALBRequestAuth(
                         coordinator: localbRequestAuthorization.coordinator,
                         trustedCheckpoint: localbRequestAuthorization
                             .trustedCheckpoint
@@ -2726,7 +2726,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // retain a proven prefix, but must never leave the old schema identity on it.
         state.withLock {
             if let current = $0.sessions[mapKey], current === managed {
-                current.toolSchemaFingerprint = Self.toolSchemaFingerprintAfterGenerationAttempt(
+                current.toolSchemaFingerprint = Self.toolSchemaFPAfterGenAttempt(
                     currentFingerprint: currentToolSchemaFingerprint, completed: false)
             }
         }
@@ -3046,7 +3046,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             if let current = state.sessions[mapKey], current === managed {
                 current.history = completedHistory
                 current.historyJSON = completedHistoryJSON
-                current.toolSchemaFingerprint = Self.toolSchemaFingerprintAfterGenerationAttempt(
+                current.toolSchemaFingerprint = Self.toolSchemaFPAfterGenAttempt(
                     currentFingerprint: currentToolSchemaFingerprint, completed: true)
                 current.lastActivity = Date()
             }
@@ -3106,7 +3106,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     directory: Self.defaultBranchCheckpointStore(), modelPath: modelPath)
                 managed.checkpointDirty = false
                 observation.noteCacheSave()
-                Self.enforceDefaultBranchCheckpointRetention(
+                Self.enforceCheckpointRetention(
                     retaining: state.withLock { state in
                         Set(state.sessions.values.compactMap { $0.executionKey?.storageKey })
                     })

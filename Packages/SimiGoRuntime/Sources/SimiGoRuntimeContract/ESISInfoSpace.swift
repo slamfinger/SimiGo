@@ -1789,7 +1789,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 // Replay the persisted event, not a new receipt assembled from
                 // the already-corrected message row or this retry's actor/time.
                 // Derived digest invalidation remains idempotent.
-                _ = try invalidateTurnDigestIfSourceChanged(
+                _ = try invalidateDigestIfChanged(
                     sessionID: sessionID, requestID: requestID)
                 return ChatCorrectionRecord(
                     correctionID: existing.correctionID,
@@ -1812,7 +1812,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                     previousSHA256: row.digest, correctedSHA256: digest,
                     reason: trimmedReason, actor: trimmedActor, correctedAt: stamp,
                     invalidatedTurnIndex: wasCorrected
-                        ? try invalidateTurnDigestIfSourceChanged(
+                        ? try invalidateDigestIfChanged(
                             sessionID: sessionID, requestID: requestID)
                         : nil)
             }
@@ -1904,7 +1904,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// Replaying a correction is a no-op for a digest that was regenerated from
     /// the exact current question and answer. Legacy digests without a receipt,
     /// and digests whose source hashes no longer match, are removed fail-closed.
-    private func invalidateTurnDigestIfSourceChanged(
+    private func invalidateDigestIfChanged(
         sessionID: String, requestID: String
     ) throws -> Int? {
         var turn: Int?
@@ -3577,7 +3577,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             try bind(stmt, Int32(idx + 1), value)
         }
         while try stepRowOrDone(stmt) {
-            try checkInformationScanCancellation()
+            try checkInfoScanCancellation()
             func text(_ i: Int32) -> String? {
                 sqlite3_column_text(stmt, i).map { String(cString: $0) }
             }
@@ -3648,7 +3648,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             try bind(stmt, Int32(idx + 1), value)
         }
         while try stepRowOrDone(stmt) {
-            try checkInformationScanCancellation()
+            try checkInfoScanCancellation()
             func text(_ i: Int32) -> String? {
                 sqlite3_column_text(stmt, i).map { String(cString: $0) }
             }
@@ -3725,7 +3725,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             try bind(stmt, Int32(idx + 1), value)
         }
         while try stepRowOrDone(stmt) {
-            try checkInformationScanCancellation()
+            try checkInfoScanCancellation()
             func text(_ i: Int32) -> String {
                 sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? ""
             }
@@ -3862,7 +3862,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         while try stepRowOrDone(stmt) {
-            try checkInformationScanCancellation()
+            try checkInfoScanCancellation()
             try body(ChatScopeRow(
                 sessionID: sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? "",
                 messageID: sqlite3_column_int64(stmt, 1),

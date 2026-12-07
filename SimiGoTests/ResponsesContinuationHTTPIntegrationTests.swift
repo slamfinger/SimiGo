@@ -23,7 +23,7 @@ import SimiGoRuntimeContract
 ///     -> generateHandler  (a TEXT stand-in, no model load — this is the ONLY
 ///        substituted component)
 ///     -> settlementStep  -> the REAL settlement adapter
-///        (`makeNativeMLXContinuationSettlementHandler` -> native gate +
+///        (`makeMLXContSettleHandler` -> native gate +
 ///        authoritative SQLite atomic commit + identity-binding publication)
 ///     -> completed response / structured error terminal
 ///
@@ -414,7 +414,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
         var settlement: ContinuationSettlementHandler?
         if wireSettlement {
             // The REAL production settlement adapter.
-            let inner = makeNativeMLXContinuationSettlementHandler(modelPath: mp)
+            let inner = makeMLXContSettleHandler(modelPath: mp)
             settlement = { request in
                 stub.bumpSettlement()
                 return try await inner(request)
@@ -481,7 +481,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
             faultAdmissionRawError: faultAdmissionRawError,
             forkFails: forkFails)
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()

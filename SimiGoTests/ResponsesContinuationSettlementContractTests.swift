@@ -272,7 +272,7 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
         XCTAssertEqual(context.continuationBinding?.acceptInvalidatedDependency, true)
 
         var admissionResponse: [String: Any] = [:]
-        server.addContinuationAdmissionMetadata(to: &admissionResponse, context: context)
+        server.addContAdmitMetadata(to: &admissionResponse, context: context)
         let admissionBlock = try XCTUnwrap(
             admissionResponse["continuation_admission"] as? [String: Any])
         XCTAssertEqual(admissionBlock["outcome"] as? String, "accepted_with_risk")

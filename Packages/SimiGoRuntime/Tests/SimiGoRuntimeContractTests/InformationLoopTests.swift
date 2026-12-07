@@ -1531,7 +1531,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
             sessionID: nil, summaryQuery: "continuation result")
         let userID = try db.appendChatMessage(
             sessionID: "s-existing", role: "user", content: "needle?", model: nil, createdAt: Date())
-        _ = try db.commitChatTurnWithExistingSettlement(
+        _ = try db.commitChatTurnWithSettle(
             .init(
                 sessionID: "s-existing", userMessageID: userID,
                 assistantText: "continuation result", model: "model-a", createdAt: Date()),
@@ -1675,7 +1675,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         // provenance stands.
         XCTAssertEqual(try db.provenanceMismatchAffectedSet(), [])
         for id in ids {
-            XCTAssertTrue(try db.summaryProvenanceMatchesCurrentSources(settlementID: id))
+            XCTAssertTrue(try db.summaryProvenanceMatches(settlementID: id))
         }
 
         let addrA = String(repeating: "a", count: 64)
@@ -1725,7 +1725,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         for id in ids {
             XCTAssertEqual(
                 affected.contains(id),
-                try !db.summaryProvenanceMatchesCurrentSources(settlementID: id),
+                try !db.summaryProvenanceMatches(settlementID: id),
                 "batch membership must equal the per-summary check for \(id)")
         }
     }

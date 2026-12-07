@@ -44,11 +44,11 @@
 ## SimiGoRuntimeContract（34 文件 / 29,569 行）— ES/IS 语义核心（MLX-free，SQLite）
 
 - **ESISDatabase.swift**（12,691）— ES/IS 主库：结算/准入/会话/依赖/摘要/更正/撤销＋迁移 v1-v51（三文件主件）。
-- **ESISDatabaseInformationSpace.swift**（3,863）— IS 记录写入扩展：project note/更正回执/撤回/依赖可见性（D1 片二）。
-- **ESISDatabaseIndexingAndSearch.swift**（2,154）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
+- **ESISInfoSpace.swift**（3,863）— IS 记录写入扩展：project note/更正回执/撤回/依赖可见性（D1 片二）。
+- **ESISIndexSearch.swift**（2,154）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
 - **InformationLoop.swift**（1,788）— 检索基座：basis v6 规范化＋流式扫描＋cachedResolution 读端拒绝。
 - **SnapshotContract.swift**（920）— 快照契约：requireCovered 去重校验＋settled 对象契约。
-- **NativeDeclarativeResultContract.swift**（714）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
+- **DeclarativeResult.swift**（714）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **ManagedContinuation.swift**（576）— 受管续接：pinAnchor 依赖闭包校验（TOCTOU 收口）＋sourceDependencies 声明。
 - **SettlementConsumption.swift**（560）— 零模型消费：currentDemandID 五查＋ownerScope 基串＋sourceOwnershipMismatch。
 - **ManagedRefusal.swift**（301）— 失败记录：身份双前缀拒绝分类。
@@ -58,20 +58,20 @@
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
 - **EngineRecipe.swift**（241）— 引擎配方描述。
 - **ModelDiscovery.swift**（192）— 模型目录发现（无缓存，逐次扫）。
-- **SettlementIdentityBinding.swift**（186）— 生产者身份绑定（model+tokenizer 内容摘要行）。
-- **ExecutionContinuityContract.swift**（165）— 续接契约类型。
+- **SettleIDBinding.swift**（186）— 生产者身份绑定（model+tokenizer 内容摘要行）。
+- **ContinuityContract.swift**（165）— 续接契约类型。
 - **ISContextLedger.swift**（306）— IS 上下文台账：冻结渲染块 LRU＋渲染快照持久化（warmLoad/writeThrough，跨进程暖加载）＋已结算摘要内存链（FIFO 64，喂推理不走 IS 读）。
 - **SettlementKVBinding.swift**（141）— KV 绑定表示：poolKey 单格式（contentDigest 无默认）。
 - **SettlementRiskNotice.swift**（78）— 风险通知词汇＋freshness finding（ruling ④）。
 - **ManagedPaths.swift**（125）— 受管路径（databaseURL 等）。
 - **SettlementSummaryPolicy.swift**（100）— 摘要策略。
 - **SettlementAuthority.swift**（89）— 结算权威（payload digest 验证）。
-- **ExecutionStateBackendContract.swift**（72）— 执行状态后端契约。
+- **ExecStateContract.swift**（72）— 执行状态后端契约。
 - **RuntimeBackendContract.swift**（67）— 运行时后端契约。
 - **ChatRoundText.swift**（31）— 会话轮文本小件。
 
 - **ESISDatabaseTopicChain.swift**（875）主题链存储：topic_chains / genesis / alias / segment / event / delta / assignment 的 append-only 记录与读模型
-- **ESISDatabaseTopicSemantics.swift**（330）主题语义持久化：待打标轮查询、打标前上下文、语义结果发布、有效主题定义读取
+- **ESISTopics.swift**（330）主题语义持久化：待打标轮查询、打标前上下文、语义结果发布、有效主题定义读取
 - **MechanicalDigest.swift**（602）工具段的机械摘要：切段、分类、选句、带引用坐标渲染
 - **ModelRouteID.swift**（46）模型 id 的路由判据（协议解析、设置面板、引擎选择、IS 归属同读一处）
 - **ProjectNoteEpoch.swift**（73）project_notes.recorded_at 的 epoch 归一（与 ESISDatabase.stamp 同口径）
@@ -84,17 +84,17 @@
 - **PrefixSnapshotStore.swift**（752）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
 - **ExecutionStatePrefixPool.swift**（493）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
 - **OversizedSegmentedEngine.swift**（825）— 面向应用的分段引擎：超大上下文推理（常驻/MLX 缓存双 <16 GiB 预算）。
-- **O6ExecutionStateOversized.swift**（162）— O6 超大模型执行状态后端：releaseRepresentation 即分段释放，逻辑记录存活。
-- **ExecutionContinuityCoordinator.swift**（271）— 续接协调器：E1 生命周期语义＋后端表示绑定。
+- **O6OversizedState.swift**（162）— O6 超大模型执行状态后端：releaseRepresentation 即分段释放，逻辑记录存活。
+- **ContinuityCoordinator.swift**（271）— 续接协调器：E1 生命周期语义＋后端表示绑定。
 - **ExecutionBindingRegistry.swift**（158）— 表示绑定登记：Gate A/B 契约的运行时类型（RepresentationRef＋绑定量具，零 MLX）。
-- **ExecutionResidencyPlanner.swift**（51）— 驻留规划（纯函数层，不加载张量、不触 MLX）。
+- **ResidencyPlanner.swift**（51）— 驻留规划（纯函数层，不加载张量、不触 MLX）。
 - **ExecutionState.swift**（40）— 执行状态的工作负载标签（非 ES handle）。
 - **LayerGroup.swift**（85）— 层分组模型。
 - **ResidencyController.swift**（228）— 驻留控制器：只依赖 Runtime Contract，经 ResidencyMaterializer 边界，不含 MLX。
-- **ResidencyContractStateMachine.swift**（157）— 驻留契约的纯状态/事件模型（仅验证骨架，不执行物化）。
-- **OversizedSegmentMaterializer.swift**（43）— 分段物化器：控制器 groupID ↔ 引擎逐单位 materialize/release。
+- **ResidencyStateMachine.swift**（157）— 驻留契约的纯状态/事件模型（仅验证骨架，不执行物化）。
+- **SegmentMaterializer.swift**（43）— 分段物化器：控制器 groupID ↔ 引擎逐单位 materialize/release。
 - **OversizedTokenLedger.swift**（100）— token 台账：逐条核对后端绑定记录与位置序，不存副本。
-- **PerTensorSafetensorsReader.swift**（139）— 逐张量 safetensors 读取：每分片头只索引一次。
+- **SafetensorsReader.swift**（139）— 逐张量 safetensors 读取：每分片头只索引一次。
 - **SafetensorsInventory.swift**（222）— safetensors 清单与层分组目录。
 - **PhysicalUseRegistry.swift**（54）— 在飞物理操作计数＋计数归零时执行延迟删除。
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
@@ -126,7 +126,7 @@
 ## SimiGo/Inference（27 文件 / 13,083 行）— 推理编排
 
 - **NativeMLX.swift**（4,569）— MLX 运行时主件（generate 流/池 admit/export/capture；加载期身份种子教义所在；quiescence/lease 消费方）。
-- **NativeMLXSessionOperations.swift**（890）— 会话操作扩展（D5：会话持久化/ES 投影/分支 fork）。
+- **MLXSessionOps.swift**（890）— 会话操作扩展（D5：会话持久化/ES 投影/分支 fork）。
 - **NativeMLXPrefixPool.swift**（640）— 前缀池门（admit/bindVerdict/representationRef 单源；namespace 派生）。
 - **NativeMLXResidency.swift**（332）— MLX 驻留（驻留后端实现）。
 - **NativeMLXObservation.swift**（215）— MLX 观测（observation 结构）。
@@ -138,7 +138,7 @@
 - **SlotProgressMonitor.swift**（568）— 槽位进度监视。
 - **StreamTokenFilter.swift**（209）— 流式 token 过滤（CryptoKit 指纹）。
 - **ManagedGGUFRuntime.swift**（329）— GGUF 运行时（settlementConsumption 接线；SlotActivity 扩展）。
-- **ManagedGGUFRuntime+SlotActivity.swift**（182）— GGUF 槽位活动扩展。
+- **ManagedGGUF+Slot.swift**（182）— GGUF 槽位活动扩展。
 - **GGUFEngineClient.swift**（279）— GGUF 引擎客户端（llama-server 交互）。
 - **ISKVBindAuthority.swift**（108）— KV 绑定权威（register/consume 一次性）。
 - **InformationSpaceRuntime.swift**（210）— IS 运行时装配。
@@ -148,7 +148,7 @@
 - **ExecutionPolicy.swift**（314）— 执行策略。
 - **ExecutionLineage.swift**（94）— 执行谱系。
 - **ExecutionStateProjection.swift**（88）— 执行状态投影。
-- **BranchCheckpointRetention.swift**（136）— 分支 checkpoint 留存。
+- **CheckpointRetention.swift**（136）— 分支 checkpoint 留存。
 
 - **CloudAPIRuntime.swift**（441）云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度
 - **ModelHubCatalog.swift**（511）本地 checkpoint 发现目录（只读）
@@ -186,13 +186,13 @@
 - **ContinuationAdmission.swift**（81）— 续接准入小件。
 - **ContinuationSettlement.swift**（405）— 续接结算（contract 流程）。
 - **ManagedContinuationEntry.swift**（680）— 受管续接入口。
-- **SettlementConsumptionEntry.swift**（391）— 结算消费入口（allow_recompute 严格 CFBoolean）。
+- **SettlementEntry.swift**（391）— 结算消费入口（allow_recompute 严格 CFBoolean）。
 - **BranchLifecycle.swift**（56）— 分支生命周期小件。
 - **InformationTurnProducer.swift**（17）— 信息轮生产者小件。
 
 - **AnthropicMessagesStream.swift**（187）把本地答案写成 Anthropic Messages SSE 词表
 - **HTTPServerAnthropic.swift**（348）Anthropic Messages 入口面（/v1/messages）
-- **HTTPServerMCPReviewChannel.swift**（371）评审通道：search / read / 委派 Codex 三件 MCP 工具
+- **MCPReview.swift**（371）评审通道：search / read / 委派 Codex 三件 MCP 工具
 - **HTTPServerWireRelay.swift**（231）同线格式转发：WireTurn 描述一轮，上游字节原样回写
 - **IRAdapters.swift**（727）三入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）
 - **IRCanonical.swift**（175）canonical context IR 的最小消息层

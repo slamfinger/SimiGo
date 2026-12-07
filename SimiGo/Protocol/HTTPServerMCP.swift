@@ -1704,11 +1704,11 @@ extension HTTPServer {
             if existingPosition != nil {
                 inherited = (
                     try db.executionStateModelIdentity(stateID) ?? "",
-                    try db.executionStateTokenizerIdentity(stateID) ?? "")
+                    try db.execStateTokenizerIdentity(stateID) ?? "")
             } else if let parentStateID {
                 inherited = (
                     try db.executionStateModelIdentity(parentStateID) ?? "",
-                    try db.executionStateTokenizerIdentity(parentStateID) ?? "")
+                    try db.execStateTokenizerIdentity(parentStateID) ?? "")
             } else {
                 inherited = ("", "")
             }

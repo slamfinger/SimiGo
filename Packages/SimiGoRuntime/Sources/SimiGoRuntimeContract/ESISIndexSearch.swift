@@ -397,13 +397,13 @@ try bind(prevStmt, 1, rootID)
                 size: file.size, modifiedAt: file.modified,
                 contentDigest: file.digest)
             guard let digest = file.digest else { continue }
-            let sourceDependencyID = try ensureExternalSourceDependencyInTransaction(
+            let sourceDependencyID = try ensureExtSourceDepTx(
                 rootID: rootID, relativePath: file.rel)
             // The index-only value address is an immutable carrier object holding
             // the exact digest observed from the file. It works for text and binary
             // files alike without copying entity bytes into IS.
             let digestAddress = try ensureObject(Data(digest.utf8))
-            _ = try recordExternalSourceContentObservationInTransaction(
+            _ = try recordExtSourceContentObsTx(
                 dependencyID: sourceDependencyID, rootID: rootID,
                 relativePath: file.rel, contentAddress: digestAddress,
                 sourceDigest: digest,
@@ -414,7 +414,7 @@ try bind(prevStmt, 1, rootID)
                     modifiedFormatter.date(from: $0)
                 }.map(Self.stamp))
             if nonTextPaths.contains(file.rel) {
-                invalidated.formUnion(try markAllSourceItemsAbsentInTransaction(
+                invalidated.formUnion(try markAllSourceItemsAbsentTx(
                     dependencyID: sourceDependencyID,
                     reason: "source-became-non-text"))
             }
@@ -424,7 +424,7 @@ try bind(prevStmt, 1, rootID)
                 if let old = item.previous {
                     invalidated.formUnion(try affectedClosure(
                         rootID: rootID, relativePath: item.relativePath))
-                    try invalidateRetrievalSettlementsInTransaction(
+                    try invalidateRetrievalSettlesTx(
                         rootID: rootID, relativePath: item.relativePath,
                         oldDigest: old.digest)
                 }
@@ -492,7 +492,7 @@ try bind(prevStmt, 1, rootID)
                     identity: identity, objectID: indexObject.id)
 
             }
-            try markSettlementsInvalidInTransaction(
+            try markSettlesInvalidTx(
                 Array(invalidated), cause: "source-changed:\(rootID)")
             try markRootScanned(rootID)
 
@@ -1274,7 +1274,7 @@ try bind(prevStmt, 1, rootID)
     /// Legacy demand resolution. No production caller remains: the live path is
     /// `InformationLoop.resolve`, which adds the source bindings this
     /// function does not write. Kept because the tests and the stored-basis
-    /// format (see `invalidateRetrievalSettlementsInTransaction`) still refer to
+    /// format (see `invalidateRetrievalSettlesTx`) still refer to
     /// it; do not wire new callers to it.
     ///
     /// Execute one information demand: demand_id = SHA256(query + registered roots
@@ -1285,8 +1285,8 @@ try bind(prevStmt, 1, rootID)
     /// result item is digest-bound; a deterministic consumer creates no content.
     ///
     /// "Old settlement invalidated" means invalidated by source change, not
-    /// latest-wins cleanup. `invalidateRetrievalSettlementsInTransaction` /
-    /// `markSettlementsInvalidInTransaction`. Same-query settlements coexist; none
+    /// latest-wins cleanup. `invalidateRetrievalSettlesTx` /
+    /// `markSettlesInvalidTx`. Same-query settlements coexist; none
     /// is promoted (`ConflictingSettlementTests`); no same-query invalidation UPDATE.
     public func executeInformationDemand(
         query: String, rootID: String? = nil, limit: Int = 200
@@ -1397,8 +1397,8 @@ try bind(prevStmt, 1, rootID)
             // exclusive settlements all remain retrievable and none is promoted
             // to "the answer" (ConflictingSettlementTests). Staleness is this
             // row's own business: invalidate only when a source it cited changes,
-            // through invalidateRetrievalSettlementsInTransaction /
-            // markSettlementsInvalidInTransaction.
+            // through invalidateRetrievalSettlesTx /
+            // markSettlesInvalidTx.
             try execBinding("""
             INSERT INTO retrieval_settlements(
                 demand_id, query, root_ids, root_ids_json, inputs_digest,
@@ -1569,7 +1569,7 @@ try bind(prevStmt, 1, rootID)
             try bind(stmt, Int32(index + 1), rootID)
         }
         while true {
-            try checkInformationScanCancellation()
+            try checkInfoScanCancellation()
             let rc = sqlite3_step(stmt)
             if rc == SQLITE_ROW {
                 func text(_ i: Int32) -> String? {
@@ -1701,7 +1701,7 @@ try bind(prevStmt, 1, rootID)
                             rootID: rootID, relativePath: relativePath)
                     }
                     guard try mapGone({
-                        try adoptRootIdentityIfContentProvesSame(rootID: rootID)
+                        try adoptRootIDIfContentSame(rootID: rootID)
                     }) else {
                         adoptionMemo?.unprovable.insert(rootID)
                         throw DatabaseError.staleExternalSource(
@@ -2094,7 +2094,7 @@ try bind(prevStmt, 1, rootID)
     /// proof (it stops at the first mismatch), worst case O(n·k). In the targeted
     /// volume-swap/migration scenario proof succeeds, the flag clears once, and this
     /// path is not reached.
-    private func adoptRootIdentityIfContentProvesSame(rootID: String) throws -> Bool {
+    private func adoptRootIDIfContentSame(rootID: String) throws -> Bool {
         guard let locator = try rootLocatorPath(rootID) else { return false }
         // Reuse `openDirectoryNoFollow`'s first guard — after realpath the path must
         // still equal the registered path — to tell redirection from identity gap.

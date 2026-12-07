@@ -19,7 +19,7 @@ extension HTTPServer {
                     "information_demand_conflict: the information space changed while this turn was prepared; retry with a new request id")
             default:
                 // An unreadable IS does not reject the turn: the pre-generation read
-                // goes through prepareInformationTurnDegrading and the reuse-query
+                // goes through prepareInfoTurnDegrading and the reuse-query
                 // fallback, so no readable answer means no reusable answer and
                 // generation proceeds. Only post-generation bookkeeping failure remains;
                 // report it as server_error, not 503, so the agent does not reconnect.
@@ -289,7 +289,7 @@ extension HTTPServer {
     static func carryingContract(
         _ json: [String: Any], wire: ContractRelayWire
     ) -> [String: Any] {
-        guard let stored = Self.ownerConsumptionContractFromStore() else { return json }
+        guard let stored = Self.ownerConsumeContractFromStore() else { return json }
         return carryingContract(json, wire: wire, claim: stored.claim, noteID: stored.noteID)
     }
 
@@ -346,7 +346,7 @@ extension HTTPServer {
         return body
     }
 
-    private static func ownerConsumptionContractFromStore() -> (claim: String, noteID: String)? {
+    private static func ownerConsumeContractFromStore() -> (claim: String, noteID: String)? {
         guard let db = try? ESISDatabase(
             url: ManagedPaths.databaseURL, createIfNeeded: false)
         else { return nil }
@@ -356,7 +356,7 @@ extension HTTPServer {
     /// Close only an uncompleted local user row. Successful settlement, reuse,
     /// incomplete and tool-loop chat writes have already moved the row out of
     /// pending, so this terminalization is intentionally idempotent.
-    func terminalizePendingInformationTurn(
+    func terminalizePendingInfoTurn(
         _ turn: InformationTurn?,
         terminal: ESISDatabase.ChatTurnTerminal?,
         context: ConnectionContext
@@ -409,7 +409,7 @@ extension HTTPServer {
     /// Preserve the terminal distinction for a detached generation that is later
     /// cancelled by orphan-yield. Runtime shutdown and ordinary/manual cancellation
     /// still take the cancelled standing.
-    static func chatTurnTerminalForCancellation(
+    static func chatTurnTerminalOnCancel(
         _ context: ConnectionContext
     ) -> ESISDatabase.ChatTurnTerminal {
         context.cancellationFailureReason() == "detached_by_client" ? .detached : .cancelled
@@ -644,7 +644,7 @@ extension HTTPServer {
     /// detail uses `String(describing:)`, not `localizedDescription`: it compresses
     /// `.sql("FOREIGN KEY constraint failed")` into `DatabaseError error 2`, leaving only
     /// an error number at the 503 site with no way to identify the failing statement.
-    nonisolated static func prepareInformationTurnDegrading(
+    nonisolated static func prepareInfoTurnDegrading(
         _ fallback: [JSONValue],
         _ prepare: () throws -> (messages: [JSONValue], turn: InformationTurn?)
     ) throws -> (messages: [JSONValue], turn: InformationTurn?) {
@@ -3426,7 +3426,7 @@ extension HTTPServer {
     /// goes upstream and the provider's own events come back. Returns true when
     /// the request was a cloud route (relayed or refused); false means the local
     /// engine still owns the turn.
-    func dispatchChatPassthroughIfNeeded(
+    func dispatchChatPassthrough(
         _ json: [String: Any],
         headers: [String: String],
         context: ConnectionContext
@@ -3443,7 +3443,7 @@ extension HTTPServer {
                 status: 400, on: context.connection, context: context)
             return true
         }
-        guard !requestUsesLocalSnapshotFeatures(
+        guard !usesLocalSnapshotFeatures(
             json, requestedModelID: requested) else {
             sendError(
                 "Cloud API models cannot use local ES/KV continuation fields",
@@ -3507,7 +3507,7 @@ extension HTTPServer {
                 on: context.connection, context: context)
             return
         }
-        if await dispatchChatPassthroughIfNeeded(
+        if await dispatchChatPassthrough(
             json, headers: headers, context: context) {
             return
         }
@@ -3542,7 +3542,7 @@ extension HTTPServer {
         ) = parsed
         
         let requestModelID = config.requestedModelID ?? modelId
-        guard !requestUsesLocalSnapshotFeatures(
+        guard !usesLocalSnapshotFeatures(
             json, requestedModelID: requestModelID) else {
             sendError(
                 "Cloud API models cannot use local ES/KV continuation fields",
@@ -3552,7 +3552,7 @@ extension HTTPServer {
 
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
-            information = try Self.prepareInformationTurnDegrading(messages) {
+            information = try Self.prepareInfoTurnDegrading(messages) {
                 try prepareInformationTurn(
                     json: json, headers: headers, agentId: agentId, messages: messages,
                     clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
@@ -3570,7 +3570,7 @@ extension HTTPServer {
         }
         var chatTurnTerminal: ESISDatabase.ChatTurnTerminal?
         defer {
-            terminalizePendingInformationTurn(
+            terminalizePendingInfoTurn(
                 information.turn, terminal: chatTurnTerminal, context: context)
         }
         var turnMessages = information.messages
@@ -4022,7 +4022,7 @@ extension HTTPServer {
         } catch is CancellationError {
             // Cancellation contract: SSE headers sent, client still connected, must end
             // with error chunk + [DONE] + close; otherwise the client waits forever.
-            chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
+            chatTurnTerminal = Self.chatTurnTerminalOnCancel(context)
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
             _ = HTTPServer.recordHTTPFailureAudit(
@@ -4147,7 +4147,7 @@ extension HTTPServer {
                 on: context.connection, context: context)
             return
         }
-        if await dispatchChatPassthroughIfNeeded(
+        if await dispatchChatPassthrough(
             json, headers: headers, context: context) {
             return
         }
@@ -4182,7 +4182,7 @@ extension HTTPServer {
         ) = parsed
         
         let requestModelID = config.requestedModelID ?? modelId
-        guard !requestUsesLocalSnapshotFeatures(
+        guard !usesLocalSnapshotFeatures(
             json, requestedModelID: requestModelID) else {
             sendError(
                 "Cloud API models cannot use local ES/KV continuation fields",
@@ -4192,7 +4192,7 @@ extension HTTPServer {
 
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
-            information = try Self.prepareInformationTurnDegrading(messages) {
+            information = try Self.prepareInfoTurnDegrading(messages) {
                 try prepareInformationTurn(
                     json: json, headers: headers, agentId: agentId, messages: messages,
                     clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
@@ -4210,7 +4210,7 @@ extension HTTPServer {
         }
         var chatTurnTerminal: ESISDatabase.ChatTurnTerminal?
         defer {
-            terminalizePendingInformationTurn(
+            terminalizePendingInfoTurn(
                 information.turn, terminal: chatTurnTerminal, context: context)
         }
         var turnMessages = information.messages
@@ -4563,7 +4563,7 @@ extension HTTPServer {
             // Cancellation contract: no non-streaming bytes sent and keepalive headers
             // not committed: a connected client must receive an HTTP terminal state.
             keepalive.settle()
-            chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
+            chatTurnTerminal = Self.chatTurnTerminalOnCancel(context)
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
             _ = HTTPServer.recordHTTPFailureAudit(

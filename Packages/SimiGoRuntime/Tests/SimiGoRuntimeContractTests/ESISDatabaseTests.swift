@@ -852,7 +852,7 @@ final class ESISDatabaseTests: XCTestCase {
         try upgraded.runMigrations()
         XCTAssertEqual(try upgraded.schemaVersion(), ESISDatabase.currentSchemaVersion)
         XCTAssertNil(
-            try upgraded.executionStateTokenizerIdentity("legacy-state"),
+            try upgraded.execStateTokenizerIdentity("legacy-state"),
             "a pre-v18 state carries no claim and must keep failing closed")
         XCTAssertEqual(
             try rawText(url, "SELECT graph_managed FROM execution_states WHERE state_id='legacy-state';"),
@@ -954,7 +954,7 @@ final class ESISDatabaseTests: XCTestCase {
             continuationID: "C-2", anchor: "a2",
             lifecycle: "active", createdAt: Date())
         XCTAssertEqual(
-            try db.executionStateTokenizerIdentity("tokenizer-state"), "tokenizer-a")
+            try db.execStateTokenizerIdentity("tokenizer-state"), "tokenizer-a")
         XCTAssertEqual(
             try db.executionStatePosition("tokenizer-state"), 1,
             "the conflict update must still refresh non-identity fields")
@@ -1001,14 +1001,14 @@ final class ESISDatabaseTests: XCTestCase {
             id: "legacy-null", parentID: nil, modelIdentity: "m",
             position: 0, continuationID: "C-1", anchor: "a1",
             lifecycle: "active", createdAt: Date())
-        XCTAssertNil(try db.executionStateTokenizerIdentity("legacy-null"))
+        XCTAssertNil(try db.execStateTokenizerIdentity("legacy-null"))
         try db.recordExecutionState(
             id: "legacy-null", parentID: nil, modelIdentity: "m",
             tokenizerIdentity: "caller-asserted", position: 1,
             continuationID: "C-2", anchor: "a2",
             lifecycle: "active", createdAt: Date())
         XCTAssertNil(
-            try db.executionStateTokenizerIdentity("legacy-null"),
+            try db.execStateTokenizerIdentity("legacy-null"),
             "a NULL begin-time tokenizer is not a slot to backfill")
         XCTAssertEqual(
             try db.executionStatePosition("legacy-null"), 1,

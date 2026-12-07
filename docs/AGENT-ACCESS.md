@@ -390,7 +390,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 `settlement_consumption` opt-in）在写事务里第一步就读 `settlement_reuse_contracts`
 （`SettlementConsumption.consume`）：**未声明者一律拒绝、零生成**——库内是
 `Refusal.contractUndeclared`，wire 上是 `contract_undeclared`
-（`SettlementConsumptionEntry.swift:309`），无论其文本与来源多么一致。这是合同要求，
+（`SettlementEntry.swift:309`），无论其文本与来源多么一致。这是合同要求，
 不是缺陷。
 
 2026-11-16 owner 裁定开了三个入口，**同一个门**（都落到同一个库调用，无第二套声明权威）：

@@ -700,7 +700,7 @@ public struct InformationLoop {
         // sourceChangedWhileBeingRead retries.
         markPhase("turns")
         let provenanceAffected = try database.provenanceMismatchAffectedSet()
-        try database.forEachCitableSettlementSummary(
+        try database.forEachCitableSettleSummary(
             sessionID: demand.sessionID, clientIdentityID: demand.clientIdentityID) { row in
             try Self.checkCancellation()
             let identity = "settlement:\(row.settlementID)"
@@ -1804,7 +1804,7 @@ public struct InformationLoop {
                 retrievalSettlementID: res.retrievalSettlementID,
                 actions: actions, result: settled.validatedPayload)
         }
-        let commit = try database.recordNativeSettlementWithIdentityAndAdvancement(
+        let commit = try database.recordNativeSettleWithIDAndAdv(
             settled,
             stateID: stateID,
             identity: identity,

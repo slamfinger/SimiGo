@@ -70,7 +70,7 @@ final class RequestBudgetControllerTests: XCTestCase {
     ) {
         RequestBudgetController.shared.prepare()
         for index in 0..<count {
-            RequestBudgetController.shared.recordCalibrationSampleForTesting(
+            RequestBudgetController.shared.recordCalibSampleForTesting(
                 identity: identity, bucket: bucket,
                 tokens: tokens, seconds: seconds,
                 at: Date().addingTimeInterval(-Double(index)))
@@ -693,7 +693,7 @@ final class RequestBudgetGateHTTPTests: XCTestCase {
             requestBudget: gate.handler()
         )
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()

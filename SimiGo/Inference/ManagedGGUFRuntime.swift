@@ -190,7 +190,7 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                             producerBindings: admitted.producerBindings,
                             riskNotices: admitted.riskNotices)
                     },
-                    continuationSettlement: makeContinuationSettlementHandler(
+                    continuationSettlement: makeContSettleHandler(
                         modelPath: info.path) { _ in nil },
                     // Zero-call settlement consumption is the SAME authority as
                     // on MLX: it names no engine and drives the product's single
@@ -200,7 +200,7 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     // legitimate opt-in with `.consumptionAuthorityUnavailable`,
                     // a wiring gap that reads from the outside like a backend
                     // property.
-                    settlementConsumption: makeSettlementConsumptionHandler(),
+                    settlementConsumption: makeSettleConsumeHandler(),
                     // llama-server keeps the prefix cells internally and this
                     // runtime exports no representation, so it declares that
                     // instead of letting a client discover it by a failed call.

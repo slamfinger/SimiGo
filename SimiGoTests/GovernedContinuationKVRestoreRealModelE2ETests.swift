@@ -910,7 +910,7 @@ final class GovernedContinuationKVRestoreRealModelE2ETests: XCTestCase {
     ///
     /// HONEST SCOPE (this is also what task #28 records as the gap): the governed
     /// continuation settlement transaction itself writes no file dependency edge
-    /// (`recordNativeSettlementWithIdentity` passes `advancement: nil`), so the edge
+    /// (`recordNativeSettleWithID` passes `advancement: nil`), so the edge
     /// from the model's settled turn to the upstream IS settlement is declared here
     /// with the product's own `addDependency`. This batch measures "does a changed
     /// physical dependency stop the settled computation from being re-consumed" —

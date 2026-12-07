@@ -930,7 +930,7 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
         try seedTurn(db)
         _ = try db.assignTurnSpace(sessionID: "s1", turnIndex: 1)
         let previousAssignments = try db.count("space_turns")
-        let baselineStatements = db.preparedStatementCountForTesting()
+        let baselineStatements = db.preparedStmtCountForTesting()
 
         var previousLimit: Int32?
         db.beforeSpaceAssignmentInsertBindingsForTesting = {
@@ -945,7 +945,7 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
         if let previousLimit { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
 
         XCTAssertNotNil(previousLimit, "the binding failure hook must run")
-        XCTAssertEqual(db.preparedStatementCountForTesting(), baselineStatements,
+        XCTAssertEqual(db.preparedStmtCountForTesting(), baselineStatements,
                        "the INSERT statement must be finalized after bind failure")
         XCTAssertEqual(try db.count("space_turns"), previousAssignments,
                        "failed replacement must roll back to the prior assignment")
@@ -957,7 +957,7 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
         try seedTurn(db)
         _ = try db.assignTurnSpaces()
         let previousAssignments = try db.count("space_turns")
-        let baselineStatements = db.preparedStatementCountForTesting()
+        let baselineStatements = db.preparedStmtCountForTesting()
 
         var previousLimit: Int32?
         db.beforeSpaceAssignmentInsertBindingsForTesting = {
@@ -970,7 +970,7 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
         if let previousLimit { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
 
         XCTAssertNotNil(previousLimit, "the binding failure hook must run")
-        XCTAssertEqual(db.preparedStatementCountForTesting(), baselineStatements,
+        XCTAssertEqual(db.preparedStmtCountForTesting(), baselineStatements,
                        "the bulk INSERT statement must be finalized after bind failure")
         XCTAssertEqual(try db.count("space_turns"), previousAssignments,
                        "failed rebuild must roll back to the prior assignments")

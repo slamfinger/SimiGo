@@ -336,7 +336,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let settled = try SettlementAuthority.authorize(
             generatedText: "alpha beta gamma",
             contractJSON: InformationLoop.chatResultContractJSON, verifiedBindings: [:])
-        let sid = try f.db.recordNativeSettlementWithIdentity(
+        let sid = try f.db.recordNativeSettleWithID(
             settled, stateID: stateID, identity: consumerIdentity).uuidString
         try f.db.linkSettlementToExternalFile(
             settlementID: sid, binding: "content", rootID: "work", relativePath: "notes.md")
@@ -518,7 +518,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
             verifiedBindings: [:])
         let userID = try f.db.appendChatMessage(
             sessionID: "s1", role: "user", content: "needle? replay", model: nil, createdAt: Date())
-        return try f.db.recordNativeSettlementWithIdentityAndAdvancement(
+        return try f.db.recordNativeSettleWithIDAndAdv(
             settled, stateID: stateID, identity: replayIdentity, childState: nil,
             advancement: nil, sourceIdentity: replaySource(), operationKey: "op-1",
             chatTurn: .init(sessionID: "s1", userMessageID: userID,

@@ -101,7 +101,7 @@ final class TurnDigestRetryTests: XCTestCase {
         // detached drain worker to relinquish the isolated database.
         Stub.releaseFirstResponse.signal()
         Stub.responder = { _ in (503, "digest-stub-teardown-guard") }
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         guard drained else {
             XCTFail("digest drain must finish before SIMIGO_HOME is restored")
             throw NSError(
@@ -227,7 +227,7 @@ final class TurnDigestRetryTests: XCTestCase {
         TurnDigestScheduler.schedule(
             sessionID: "s-malformed-source", turnIndex: 1,
             question: malformedQuestion, answer: "答：已收到")
-        let idle = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let idle = await TurnDigestScheduler.waitForDrainIdleForTesting()
         guard idle else { XCTFail("malformed source attempt must relinquish drain"); return }
         XCTAssertEqual(Stub.hits, 0, "摘要不得发起模型请求")
         XCTAssertEqual(TurnDigestScheduler.pendingDepth, 0)
@@ -243,7 +243,7 @@ final class TurnDigestRetryTests: XCTestCase {
         Stub.responder = { _ in (200, Self.modelBody(Self.goodAnswer)) }
         TurnDigestScheduler.schedule(
             sessionID: "s-idem", turnIndex: 1, question: "问：一", answer: "答：一")
-        let firstDrainIdle = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let firstDrainIdle = await TurnDigestScheduler.waitForDrainIdleForTesting()
         guard firstDrainIdle else {
             XCTFail("the first digest write must finish before database inspection")
             return
@@ -252,7 +252,7 @@ final class TurnDigestRetryTests: XCTestCase {
 
         TurnDigestScheduler.schedule(
             sessionID: "s-idem", turnIndex: 1, question: "问：一", answer: "答：一")
-        let secondDrainIdle = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let secondDrainIdle = await TurnDigestScheduler.waitForDrainIdleForTesting()
         guard secondDrainIdle else {
             XCTFail("the duplicate scheduling pass must relinquish the worker")
             return

@@ -271,7 +271,7 @@ typealias ManagedContinuationGenerate =
         _ messages: [JSONValue]
     ) async throws -> GenerationResult
 
-func makeNativeMLXManagedContinuationHandler(
+func makeMLXManagedContHandler(
     modelPath: String,
     generate: @escaping ManagedContinuationGenerate
 ) -> ManagedContinuationHandler {

@@ -190,7 +190,7 @@ enum TurnDigestScheduler {
     /// the detached drain task to relinquish its worker ownership first.
     /// A zero queue depth alone is insufficient: the worker can still be in its
     /// final durable-ledger refill/exit path.
-    static func waitForDrainToBecomeIdleForTesting(
+    static func waitForDrainIdleForTesting(
         timeout: TimeInterval = 15
     ) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
@@ -215,7 +215,7 @@ enum TurnDigestScheduler {
         guard ok else { return false }
         // The answer is digest-queue ownership, which is what this hook has always
         // meant. Topic semantics has its own worker; a caller that must not race it
-        // waits for it (`waitForTopicsToBecomeIdleForTesting`) instead of reading a
+        // waits for it (`waitForTopicsIdleForTesting`) instead of reading a
         // second queue's state out of this one's answer.
         if !resetTopicQueueForTesting() {
             RuntimeTraceLogger.shared.trace(
@@ -301,9 +301,9 @@ enum TurnDigestScheduler {
     static var retryMonitorIdleStopHookForTesting: (@Sendable () -> Void)?
 
     /// Starts monitoring; idempotent: no second timer, but records a new wake request.
-    static func startRoomAssignmentRetryMonitor() {
+    static func startRoomAssignRetryMonitor() {
         roomAssignmentRetryTimer.start(interval: retryMonitorInterval) {
-            runScheduledRoomAssignmentRetry()
+            runRoomAssignmentRetry()
         }
     }
 
@@ -681,7 +681,7 @@ enum TurnDigestScheduler {
     private static let topicRetryDelayNanos: UInt64 = 1_000_000_000
 
     /// Tests swap SIMIGO_HOME and must not race a live topic worker.
-    static func waitForTopicsToBecomeIdleForTesting(timeout: TimeInterval = 15) async -> Bool {
+    static func waitForTopicsIdleForTesting(timeout: TimeInterval = 15) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             let idle: Bool = topicState.sync { !topicWorking && topicPending.isEmpty }
@@ -817,7 +817,7 @@ enum TurnDigestScheduler {
     ) {
         // Ordinary entry ensures the monitor exists; the monitor's own heartbeat must
         // not increment its generation, or it can never stop when truly idle.
-        if startMonitor { startRoomAssignmentRetryMonitor() }
+        if startMonitor { startRoomAssignRetryMonitor() }
         do {
             let report = try db.retryPendingSpaceAssignments()
             if !report.isEmpty {
@@ -843,7 +843,7 @@ enum TurnDigestScheduler {
         roomAssignmentRetryTimer.stop(ifGeneration: generation)
     }
 
-    private static func runScheduledRoomAssignmentRetry() {
+    private static func runRoomAssignmentRetry() {
         let generation = roomAssignmentRetryTimer.generationSnapshot()
         do {
             let db = try ESISDatabase(
@@ -1267,7 +1267,7 @@ enum TurnDigestScheduler {
     /// Replays pending ownership retries at startup: retry rows persist across
     /// processes, so recovery needs no manual trigger. Ownership checks read only
     /// keywords and criterion words, never the engine, so host and model modes work.
-    static func replayPendingRoomAssignmentsAtLaunch() {
+    static func replayRoomAssignmentsAtLaunch() {
         Task.detached(priority: .utility) {
             do {
                 let db = try ESISDatabase(url: ManagedPaths.databaseURL,

@@ -428,7 +428,7 @@ extension HTTPServer {
 
     // MARK: - Text Completions / Non-Streaming
 
-    func handleTextCompletionsNonStreaming(
+    func handleTextCompsNonStreaming(
         _ json: [String: Any],
         headers: [String: String],
         context: ConnectionContext
@@ -700,7 +700,7 @@ extension HTTPServer {
     )? {
 
         guard let selectedModelID = requestedModelID(from: json),
-              !requestUsesLocalSnapshotFeatures(json, requestedModelID: selectedModelID) else {
+              !usesLocalSnapshotFeatures(json, requestedModelID: selectedModelID) else {
             return nil
         }
         let promptText: String

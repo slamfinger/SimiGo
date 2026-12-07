@@ -47,11 +47,11 @@ ES/IS 核心文件公共前缀：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeCo
 | App 启动 | `SimiGo/App/MenuApp.swift`（366） | `StatusBarCoordinator.swift`（367）→ `SimiGo/System/Service.swift`（1,623） |
 | 服务宿主 | `SimiGo/System/Service.swift`（1,623） | `SimiGo/Inference/InformationSpaceRuntime.swift`（210，无模型）或 `NativeMLX.swift`（4,569）/ `ManagedGGUFRuntime.swift`（329） |
 | HTTP / MCP | `SimiGo/Protocol/HTTPServer.swift`（4,052） | `HTTPServerMCP.swift`（3,114）/ `HTTPServerChat.swift`（4,904）/ `HTTPServerCompletions.swift`（794）/ `HTTPServerResponses.swift`（4,338）/ `HTTPServerManagement.swift`（1,780） |
-| ES/IS 启动 | `Bootstrap.swift`（205） | `ESISDatabase.swift`（12,691）＋ `ESISDatabaseInformationSpace.swift`（3,863）＋ `ESISDatabaseIndexingAndSearch.swift`（2,154） |
-| 结算 / 消费 | `SettlementConsumption.swift`（560） | `NativeDeclarativeResultContract.swift`（714）/ `SnapshotContract.swift`（920）/ `ManagedContinuation.swift`（576）/ `ISAdmission.swift`（306） |
-| 检索 | `InformationLoop.swift`（1,788） | `ESISDatabaseIndexingAndSearch.swift`（2,154） |
+| ES/IS 启动 | `Bootstrap.swift`（205） | `ESISDatabase.swift`（12,691）＋ `ESISInfoSpace.swift`（3,863）＋ `ESISIndexSearch.swift`（2,154） |
+| 结算 / 消费 | `SettlementConsumption.swift`（560） | `DeclarativeResult.swift`（714）/ `SnapshotContract.swift`（920）/ `ManagedContinuation.swift`（576）/ `ISAdmission.swift`（306） |
+| 检索 | `InformationLoop.swift`（1,788） | `ESISIndexSearch.swift`（2,154） |
 | 摘要前缀替换 / 压实 | `SimiGo/Protocol/DigestPrefixCompaction.swift`（331） | `ISContextLedger.swift`（306，内存摘要链＋渲染快照持久化）/ `HTTPServerChat.swift`（4,904，替换门）/ `SimiGo/App/TurnDigestScheduler.swift`（1,315） |
-| 推理 | `SimiGo/Inference/NativeMLX.swift`（4,569） | `NativeMLXSessionOperations.swift`（890）/ `NativeMLXPrefixPool.swift`（640）/ `PrefixMemoryPool.swift`（460）/ `LifecycleGates.swift`（673） |
+| 推理 | `SimiGo/Inference/NativeMLX.swift`（4,569） | `MLXSessionOps.swift`（890）/ `NativeMLXPrefixPool.swift`（640）/ `PrefixMemoryPool.swift`（460）/ `LifecycleGates.swift`（673） |
 | GGUF | `SimiGo/Inference/ManagedGGUFRuntime.swift`（329） | `GGUFEngineClient.swift`（279） |
 | 采集 | `CollectionRunner.swift`（384） | `TranscriptSourceAdapter.swift`（83）→ `Adapters/*` → `TranscriptTailer.swift`（1,850）/ `TurnAccumulator.swift`（724）→ `CandidateInbox.swift`（263）/ `Core/CollectionCandidateInbox.swift`（1,163） |
 | 无头 | `SimiGo/Headless/EnvBootstrapEntry.swift`（143） | `LocalBManagementEntry.swift`（686） |

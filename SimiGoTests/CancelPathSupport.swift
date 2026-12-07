@@ -69,7 +69,7 @@ enum DigestSchedulerTestGuard {
     static func tearDown() async throws {
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = nil
-        guard await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting() else {
+        guard await TurnDigestScheduler.waitForDrainIdleForTesting() else {
             throw NSError(
                 domain: "DigestSchedulerTestGuard", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "digest drain timed out; cleanup parked"])
@@ -876,7 +876,7 @@ enum CancelPathHarness {
             }
         )
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()

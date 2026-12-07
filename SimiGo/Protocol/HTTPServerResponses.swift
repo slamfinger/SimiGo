@@ -792,7 +792,7 @@ extension HTTPServer {
     /// served text is the re-admitted settled value; `store` is false because
     /// this is NOT a generated turn and must not enter response history as if
     /// the model had produced it.
-    func sendSettlementConsumptionResponse(
+    func sendSettleConsumeResponse(
         _ receipt: SettlementConsumptionReceipt,
         parsed: ResponsesParsedRequest,
         json: [String: Any],
@@ -973,7 +973,7 @@ extension HTTPServer {
 
     /// Emit the completed Responses body for a committed or replayed managed
     /// execution. `replayable` stays JSON null unless the commit attested it.
-    func sendManagedContinuationResponse(
+    func sendManagedContResponse(
         _ result: ManagedContinuationResult,
         policy: RecomputePolicy,
         anchor: String,
@@ -1118,7 +1118,7 @@ extension HTTPServer {
     /// Add the actual admission decision to a completed response. The risk
     /// notices come from the native IS gate; this is evidence of what the
     /// request accepted, not a client-provided annotation.
-    func addContinuationAdmissionMetadata(
+    func addContAdmitMetadata(
         to response: inout [String: Any],
         context: ConnectionContext
     ) {
@@ -1320,7 +1320,7 @@ extension HTTPServer {
                     "Responses settlement: continuation identity is incomplete")
             }
             do {
-                _ = try turn.db.commitChatTurnWithExistingSettlement(
+                _ = try turn.db.commitChatTurnWithSettle(
                     .init(
                         sessionID: turn.sessionID, userMessageID: turn.userMessageID,
                         assistantText: text, model: turn.modelID, createdAt: Date(),
@@ -1500,7 +1500,7 @@ extension HTTPServer {
         var pendingInformationTurn: InformationTurn?
         var chatTurnTerminal: ESISDatabase.ChatTurnTerminal?
         defer {
-            terminalizePendingInformationTurn(
+            terminalizePendingInfoTurn(
                 pendingInformationTurn, terminal: chatTurnTerminal, context: context)
         }
         var isSuccess = false
@@ -1560,7 +1560,7 @@ extension HTTPServer {
                 failureReason = "settlement_consumption_refused"
                 return
             case .consumed(let receipt):
-                sendSettlementConsumptionResponse(
+                sendSettleConsumeResponse(
                     receipt,
                     parsed: parsed,
                     json: json,
@@ -1597,7 +1597,7 @@ extension HTTPServer {
                 failureReason = "managed_continuation_refused"
                 return
             case .completed(let result):
-                sendManagedContinuationResponse(
+                sendManagedContResponse(
                     result,
                     policy: managedPolicy,
                     anchor: managedAnchor,
@@ -1642,7 +1642,7 @@ extension HTTPServer {
             // settled IS (physical index + stored chat) and the verified
             // context fragment is prepended; the SAME turn object later
             // settles the produced result and advances that demand.
-            let information = try Self.prepareInformationTurnDegrading(continuationMessages) {
+            let information = try Self.prepareInfoTurnDegrading(continuationMessages) {
                 try prepareInformationTurn(
                     json: json,
                     headers: headers,
@@ -1686,7 +1686,7 @@ extension HTTPServer {
                     usage: nil,
                     completion: .complete)
                 response["simigo"] = answerReuseBlock(reuse)
-                addContinuationAdmissionMetadata(to: &response, context: context)
+                addContAdmitMetadata(to: &response, context: context)
                 storeReusedResponsesAnswer(
                     reuse, parsed: parsed, json: json,
                     output: output, response: response)
@@ -1812,7 +1812,7 @@ extension HTTPServer {
                     completion: result.completion
                 )
 
-            addContinuationAdmissionMetadata(to: &response, context: context)
+            addContAdmitMetadata(to: &response, context: context)
             if let settlementOutcome {
                 response["continuation_settlement"] = settlementPayload(settlementOutcome)
             }
@@ -1878,7 +1878,7 @@ extension HTTPServer {
             // Cancellation: if keepalive header is uncommitted, a connected client
             // must receive an HTTP terminal state; otherwise it waits forever.
             keepalive.settle()
-            chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
+            chatTurnTerminal = Self.chatTurnTerminalOnCancel(context)
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
             _ = HTTPServer.recordHTTPFailureAudit(
@@ -2235,7 +2235,7 @@ extension HTTPServer {
         var pendingInformationTurn: InformationTurn?
         var chatTurnTerminal: ESISDatabase.ChatTurnTerminal?
         defer {
-            terminalizePendingInformationTurn(
+            terminalizePendingInfoTurn(
                 pendingInformationTurn, terminal: chatTurnTerminal, context: context)
         }
         var isSuccess = false
@@ -2337,7 +2337,7 @@ extension HTTPServer {
         if !parsed.esStateIDPresent {
             let information: (messages: [JSONValue], turn: InformationTurn?)
             do {
-                information = try Self.prepareInformationTurnDegrading(
+                information = try Self.prepareInfoTurnDegrading(
                     hoistedContinuationMessages
                 ) {
                     try prepareInformationTurn(
@@ -2528,7 +2528,7 @@ extension HTTPServer {
             if let hoistedInformation {
                 information = hoistedInformation
             } else {
-                information = try Self.prepareInformationTurnDegrading(continuationMessages) {
+                information = try Self.prepareInfoTurnDegrading(continuationMessages) {
                     try prepareInformationTurn(
                         json: json,
                         headers: headers,
@@ -2573,7 +2573,7 @@ extension HTTPServer {
                     usage: nil,
                     completion: .complete)
                 response["simigo"] = answerReuseBlock(reuse)
-                addContinuationAdmissionMetadata(to: &response, context: context)
+                addContAdmitMetadata(to: &response, context: context)
                 storeReusedResponsesAnswer(
                     reuse, parsed: parsed, json: json,
                     output: output, response: response)
@@ -2722,7 +2722,7 @@ extension HTTPServer {
                 usage: result.usage,
                 completion: result.completion
             )
-            addContinuationAdmissionMetadata(to: &completedResponse, context: context)
+            addContAdmitMetadata(to: &completedResponse, context: context)
 
             if shouldStoreResponse(json) {
                 storeResponse(
@@ -2770,7 +2770,7 @@ extension HTTPServer {
             // client disconnected (closed) → stay silent; client still connected →
             // must deliver a terminal event and close the stream,
             // otherwise the client waits forever for this response.
-            chatTurnTerminal = Self.chatTurnTerminalForCancellation(context)
+            chatTurnTerminal = Self.chatTurnTerminalOnCancel(context)
             let terminal = context.cancellationFailureReason()
             failureReason = terminal
             _ = HTTPServer.recordHTTPFailureAudit(
@@ -3051,7 +3051,7 @@ extension HTTPServer {
     /// `effort: high`, `summary: auto` and `include: reasoning.encrypted_content`
     /// on every turn, so each such rule is one more gate that makes a local
     /// model unusable.
-    static func responsesAdvisoryFieldsSupported(
+    static func respAdvisoryFieldsSupported(
         in json: [String: Any],
         requestedModelID: String,
         primaryModelID: String
@@ -3120,9 +3120,9 @@ extension HTTPServer {
         headers: [String: String] = [:]
     ) -> ResponsesParsedRequest? {
         guard let selectedModelID = requestedModelID(from: json),
-              Self.responsesAdvisoryFieldsSupported(
+              Self.respAdvisoryFieldsSupported(
                 in: json, requestedModelID: selectedModelID, primaryModelID: modelId),
-              !requestUsesLocalSnapshotFeatures(
+              !usesLocalSnapshotFeatures(
                 json, requestedModelID: selectedModelID) else {
             return nil
         }

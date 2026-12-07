@@ -133,7 +133,7 @@ final class ManagedContinuationTests: XCTestCase {
             id: "state-parent", parentID: nil, modelIdentity: "mlx:m",
             position: 1, continuationID: "C-parent", anchor: "a",
             lifecycle: "saved", createdAt: Date(timeIntervalSince1970: 1_790_000_000))
-        _ = try db.recordNativeSettlementWithIdentity(
+        _ = try db.recordNativeSettleWithID(
             try settled("SECRET=NORTH>EAST"), stateID: "state-parent",
             identity: .init(model: "mlx:m", tokenizer: "tok:t"))
     }
@@ -296,7 +296,7 @@ final class ManagedContinuationTests: XCTestCase {
         // The settlement points at the final snapshot, and the final snapshot
         // points back at the declared one.
         XCTAssertEqual(
-            try db.settlementInputSnapshotObjectID(settlementID: commit.settlementID),
+            try db.settleInputSnapshotObjectID(settlementID: commit.settlementID),
             commit.finalSnapshotID)
         let final = try Snapshot.Final.decode(try db.readObject(commit.finalSnapshotID))
         XCTAssertEqual(final.declaredSnapshotID, commit.declaredSnapshotID)
@@ -602,7 +602,7 @@ final class ManagedContinuationTests: XCTestCase {
             generate: generate("let a = 1\n", calls: Counter())))
         let anchorSettlement = try XCTUnwrap(try db.latestSettlementID(forStateID: "child-1"))
         let finalID = try XCTUnwrap(
-            try db.settlementInputSnapshotObjectID(settlementID: anchorSettlement))
+            try db.settleInputSnapshotObjectID(settlementID: anchorSettlement))
         try corruptObject(finalID, at: url)
         let settlementsBefore = try db.count("settlements")
         let calls = Counter()

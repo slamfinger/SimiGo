@@ -375,7 +375,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         XCTAssertEqual(try db.executionStatePosition(result.childESStateID), 2)
 
         let finalID = try XCTUnwrap(
-            db.settlementInputSnapshotObjectID(settlementID: result.settlementID))
+            db.settleInputSnapshotObjectID(settlementID: result.settlementID))
         let final = try SnapshotContract.Final.decode(try db.readObject(finalID))
         XCTAssertTrue(final.replayable)
         XCTAssertEqual(final.used.count, 1)
@@ -499,7 +499,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         XCTAssertNotEqual(second.declaredSnapshotID, first.declaredSnapshotID)
 
         let finalID = try XCTUnwrap(
-            db.settlementInputSnapshotObjectID(settlementID: second.settlementID))
+            db.settleInputSnapshotObjectID(settlementID: second.settlementID))
         let final = try SnapshotContract.Final.decode(try db.readObject(finalID))
         XCTAssertTrue(final.replayable)
     }

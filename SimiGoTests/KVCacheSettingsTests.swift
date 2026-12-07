@@ -90,7 +90,7 @@ final class KVCacheSettingsTests: XCTestCase {
     func testInterruptedGenerationDoesNotRetainAStaleToolSchemaProof() {
         let previous = "schema-a"
         let attempted = "schema-b"
-        let afterInterruptedAttempt = NativeMLX.toolSchemaFingerprintAfterGenerationAttempt(
+        let afterInterruptedAttempt = NativeMLX.toolSchemaFPAfterGenAttempt(
             currentFingerprint: attempted, completed: false)
         XCTAssertNil(afterInterruptedAttempt)
         XCTAssertNotEqual(afterInterruptedAttempt, previous)
@@ -98,7 +98,7 @@ final class KVCacheSettingsTests: XCTestCase {
 
     func testCompletedGenerationCommitsTheCurrentToolSchemaProof() {
         XCTAssertEqual(
-            NativeMLX.toolSchemaFingerprintAfterGenerationAttempt(
+            NativeMLX.toolSchemaFPAfterGenAttempt(
                 currentFingerprint: "schema-b", completed: true),
             "schema-b")
     }

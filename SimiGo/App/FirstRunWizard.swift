@@ -454,7 +454,7 @@ struct FirstRunWizardView: View {
         log("== 生成环境自举 ==")
         var report = await EnvManager.shared.bootstrapGenerationEnvironment(workRoot: nil)
         // LOCALB first-run ceremony: non-interactive prepare→activate on first launch.
-        let ceremony = EnvBootstrapEntry.bootstrapLOCALBCeremonyIfNeeded(optIn: true)
+        let ceremony = EnvBootstrapEntry.bootstrapLOCALBCeremony(optIn: true)
         report["localb_ceremony"] = ceremony
         for key in ["engine_manifest", "llama_cpp", "hf", "database", "localb", "localb_ceremony"] {
             if let v = report[key] as? [String: Any] {

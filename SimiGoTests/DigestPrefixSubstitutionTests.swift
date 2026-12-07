@@ -190,10 +190,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = nil
         DigestStubURLProtocol.responder = { _ in (503, "digest-stub-teardown-guard") }
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         // Digest handoff moved topic semantics onto its own queue (2026-12-04). A
         // pass still in flight would write into the next test's SIMIGO_HOME.
-        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsIdleForTesting()
         guard drained else {
             XCTFail("digest drain must release its worker ownership")
             throw NSError(
@@ -270,7 +270,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             requestAdmission: requestAdmission
         )
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()
@@ -412,7 +412,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         for _ in 0..<50 {
-            _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            _ = await TurnDigestScheduler.waitForDrainIdleForTesting()
             guard TurnDigestScheduler.pendingDepth == 0 else {
                 try await Task.sleep(nanoseconds: 20_000_000)
                 continue
@@ -426,7 +426,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             // clearing the queue is an existing test-only hook, perfect for cutting that off.
             guard TurnDigestScheduler.resetQueueForTesting() else { continue }
             try await Task.sleep(nanoseconds: 30_000_000)
-            _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            _ = await TurnDigestScheduler.waitForDrainIdleForTesting()
             if TurnDigestScheduler.pendingDepth == 0,
                try digestText(session: session, turn: turn) == nil {
                 return
@@ -2400,7 +2400,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 "the produced digest must render without any seeded rows")
             // Let the drain finish turn 2 before teardown so no job is in
             // flight when the class-level guards go up.
-            let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
             XCTAssertTrue(drained, "the live drain must go idle before teardown")
         }
     }

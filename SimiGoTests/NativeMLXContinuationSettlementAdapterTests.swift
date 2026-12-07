@@ -232,7 +232,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let value = "ADAPTER-SETTLE-6311"
         let anchor = try stageSettledAnchor(value: value)
 
-        let handler = makeNativeMLXContinuationSettlementHandler(modelPath: modelPath!)
+        let handler = makeMLXContSettleHandler(modelPath: modelPath!)
         // Model-free generation stand-in: the text a real generation would have
         // produced, handed to the same entry the dispatch uses, together with the
         // bindings the pre-generation admission verified and the child ES.
@@ -299,7 +299,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
     func testContractRefusalLeavesNoHalfSettledRecord() async throws {
         let anchor = try stageSettledAnchor(value: "ADAPTER-REFUSE-6312")
 
-        let handler = makeNativeMLXContinuationSettlementHandler(modelPath: modelPath!)
+        let handler = makeMLXContSettleHandler(modelPath: modelPath!)
         let child = "es-child-\(UUID().uuidString.lowercased())"
         let error = await catchAsyncError {
             _ = try await handler(ContinuationSettlementRequest(
@@ -336,7 +336,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let value = "ADAPTER-RESTATE-6316"
         let derived = "ADAPTER-DERIVE-6316-NEW"
         let anchor = try stageSettledAnchor(value: value)
-        let handler = makeNativeMLXContinuationSettlementHandler(modelPath: modelPath!)
+        let handler = makeMLXContSettleHandler(modelPath: modelPath!)
         let own = ProducerIdentity.identity(fromPath: modelPath!)
 
         // Restatement arm: RESULT=<verified value> settles under the confirmed
@@ -602,7 +602,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let ghostAnchor = "es-state-no-such-anchor-\(UUID().uuidString)"
         let before = try authoritativeReceiptCountTotal()
 
-        let handler = makeNativeMLXContinuationSettlementHandler(modelPath: modelPath!)
+        let handler = makeMLXContSettleHandler(modelPath: modelPath!)
         let error = await catchAsyncError {
             _ = try await handler(ContinuationSettlementRequest(
                 generatedText: "RESULT=anything",
@@ -637,7 +637,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
     @MainActor
     func testIdentityIsProvenanceForAdmissionAndGateForPhysicalKV() async throws {
         let anchor = try stageSettledAnchor(value: "ADAPTER-IDENTITY-6313")
-        let handler = makeNativeMLXContinuationSettlementHandler(modelPath: modelPath!)
+        let handler = makeMLXContSettleHandler(modelPath: modelPath!)
         let outcome = try await handler(ContinuationSettlementRequest(
             generatedText: "RESULT=ADAPTER-IDENTITY-6313",
             parentESStateID: anchor.stateID,
@@ -698,7 +698,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         """)
         defer { try? executeIsolatedSQLite("DROP TRIGGER IF EXISTS \(trigger)") }
 
-        let handler = makeNativeMLXContinuationSettlementHandler(modelPath: modelPath!)
+        let handler = makeMLXContSettleHandler(modelPath: modelPath!)
         let child = "es-child-\(UUID().uuidString.lowercased())"
         let error = await catchAsyncError {
             _ = try await handler(ContinuationSettlementRequest(
@@ -754,7 +754,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: 2) { index in
             do {
                 let db = try ESISDatabase(url: databaseURL, createIfNeeded: false)
-                let id = try db.recordNativeSettlementWithIdentity(
+                let id = try db.recordNativeSettleWithID(
                     settled,
                     stateID: anchor.stateID,
                     identity: identities[index]

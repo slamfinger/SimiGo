@@ -25,8 +25,8 @@ final class MCPInformationSpaceTests: XCTestCase {
     /// a live digest worker" — which says nothing about the suite that tripped.
     /// Drain here, where the worker was started, not in the victim.
     override func tearDown() async throws {
-        _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForDrainIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsIdleForTesting()
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -2246,7 +2246,7 @@ final class MCPInformationSpaceTests: XCTestCase {
             databaseURL: dbURL)
         XCTAssertEqual(begun["state_id"] as? String, stateID)
         XCTAssertEqual(
-            try db.executionStateTokenizerIdentity(stateID), "tokenizer-a")
+            try db.execStateTokenizerIdentity(stateID), "tokenizer-a")
 
         // A resume that names a different engine is provenance, not a conflict.
         _ = try HTTPServer.runMCPTool(
@@ -2300,7 +2300,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         // Reopen from SQLite alone, then prove the begin-time tokenizer remains
         // authoritative: a different tokenizer cannot claim the surviving ES.
         let reopened = try ESISDatabase(url: dbURL, createIfNeeded: false)
-        XCTAssertEqual(try reopened.executionStateTokenizerIdentity(stateID), "tokenizer-a")
+        XCTAssertEqual(try reopened.execStateTokenizerIdentity(stateID), "tokenizer-a")
         reopened.close()
 
         let resumed = try HTTPServer.runMCPTool(

@@ -324,14 +324,14 @@ enum ContinuationSettlementStep {
 ///   fault as `SETTLEMENT_ENGINE_ERROR`, and the native gate throws BEFORE the
 ///   store writes, so a refused request leaves no child state and no partial
 ///   settlement.
-func makeNativeMLXContinuationSettlementHandler(
+func makeMLXContSettleHandler(
     modelPath: String
 ) -> ContinuationSettlementHandler {
     // A-2 write side: the engine exported this branch's prefix representation at
     // the end of the turn that generated THIS text (the export is awaited before
     // generation returns), and it is looked up by THIS request's child ES id —
     // never taken from the request body or from another execution.
-    return makeContinuationSettlementHandler(modelPath: modelPath) { childESStateID in
+    return makeContSettleHandler(modelPath: modelPath) { childESStateID in
         NativeMLXPrefixPool.shared.representation(forBranch: childESStateID)
     }
 }
@@ -342,7 +342,7 @@ func makeNativeMLXContinuationSettlementHandler(
 /// `nil`. A nil representation records no KV claim, so the settlement stays fully
 /// authoritative at the value level and the next admission simply has no KV
 /// authority to grant — it still verifies the payload, validity and closure.
-func makeContinuationSettlementHandler(
+func makeContSettleHandler(
     modelPath: String,
     kvRepresentationProvider: @escaping @Sendable (String) -> SettlementKVBinding.Representation?
 ) -> ContinuationSettlementHandler {
