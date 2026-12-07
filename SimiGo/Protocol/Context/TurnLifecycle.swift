@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import SimiGoRuntimeContract
 
 /// What one generation turn offers a wire adapter: the turn record, the way bytes
@@ -139,12 +138,11 @@ extension HTTPServer {
         let turn = pendingTurn
         let sink = TurnSink(
             turn: turn,
-            emit: { [context] data in
+            emit: { [context, self] data in
                 guard !context.closed else { return false }
-                context.touchOutboundActivity()
-                context.connection.send(
-                    content: data, isComplete: false,
-                    completion: .contentProcessed { _ in })
+                // The transport's own raw writer, so this chunk cannot interleave
+                // with the handler's queued writes.
+                sendRaw(data, context: context, close: false)
                 return true
             },
             settle: { [weak self] text, completion, hadTools in

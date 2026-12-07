@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import SQLite3
 
@@ -118,7 +122,7 @@ extension ESISDatabase {
             scanRoot = requestedRoot
         }
         let rootDirectoryFD = try openDirectoryNoFollow(atPath: scanRoot.path)
-        defer { Darwin.close(rootDirectoryFD) }
+        defer { LibC.close(rootDirectoryFD) }
         // file_contents references roots, so the root must exist before any
         // content row is written (new roots start here, not in the index pass).
         // Recording the absolute path here is what makes the locator evidence
@@ -182,7 +186,7 @@ try bind(prevStmt, 1, rootID)
         defer {
             for file in indexedFiles {
                 if let descriptor = file.descriptorForFinalCheck {
-                    Darwin.close(descriptor)
+                    LibC.close(descriptor)
                 }
             }
         }
@@ -222,7 +226,7 @@ try bind(prevStmt, 1, rootID)
                     "settleWorkRootContents: maxVisitedEntries exceeded (\(maxVisitedEntries))")
             }
             var enumeratedInfo = stat()
-            let lstatResult = file.path.withCString { Darwin.lstat($0, &enumeratedInfo) }
+            let lstatResult = file.path.withCString { LibC.lstat($0, &enumeratedInfo) }
             guard lstatResult == 0 else {
                 throw DatabaseError.sql(
                     "settleWorkRootContents: cannot inspect \(file.path): \(String(cString: strerror(errno)))")
@@ -283,7 +287,7 @@ try bind(prevStmt, 1, rootID)
             var finalCheckDescriptor = read.descriptorForFinalCheck
             defer {
                 if let descriptor = finalCheckDescriptor {
-                    Darwin.close(descriptor)
+                    LibC.close(descriptor)
                 }
             }
             guard read.device == Int64(enumeratedInfo.st_dev),
@@ -514,17 +518,17 @@ try bind(prevStmt, 1, rootID)
             for file in indexedFiles {
                 if let descriptor = file.descriptorForFinalCheck {
                     var currentInfo = stat()
-                    guard Darwin.fstat(descriptor, &currentInfo) == 0 else {
+                    guard LibC.fstat(descriptor, &currentInfo) == 0 else {
                         throw DatabaseError.sql(
                             "settleWorkRootContents: final descriptor fstat failed: "
                                 + String(cString: strerror(errno)))
                     }
                     let currentMTime =
-                        Int64(currentInfo.st_mtimespec.tv_sec) * 1_000_000_000
-                        + Int64(currentInfo.st_mtimespec.tv_nsec)
+                        Int64(currentInfo.modificationTime.tv_sec) * 1_000_000_000
+                        + Int64(currentInfo.modificationTime.tv_nsec)
                     let currentCTime =
-                        Int64(currentInfo.st_ctimespec.tv_sec) * 1_000_000_000
-                        + Int64(currentInfo.st_ctimespec.tv_nsec)
+                        Int64(currentInfo.changeTime.tv_sec) * 1_000_000_000
+                        + Int64(currentInfo.changeTime.tv_nsec)
                     guard Int64(currentInfo.st_dev) == file.device,
                           UInt64(currentInfo.st_ino) == file.inode,
                           Int64(currentInfo.st_size) == file.size,
@@ -610,7 +614,7 @@ try bind(prevStmt, 1, rootID)
     }
 
     func canonicalDirectoryPath(atPath path: String) throws -> String {
-        let resolved = path.withCString { Darwin.realpath($0, nil) }
+        let resolved = path.withCString { LibC.realpath($0, nil) }
         guard let resolved else {
             let code = errno
             throw sourceFilesystemError(
@@ -635,7 +639,7 @@ try bind(prevStmt, 1, rootID)
         // bind the opened directory descriptor to the exact lstat identity of
         // that canonical leaf. Descendant paths remain component-wise no-follow.
         var pathInfo = stat()
-        let statResult = canonicalPath.withCString { Darwin.lstat($0, &pathInfo) }
+        let statResult = canonicalPath.withCString { LibC.lstat($0, &pathInfo) }
         guard statResult == 0 else {
             throw sourceFilesystemError(
                 path: canonicalPath, code: errno, operation: "openDirectoryNoFollow lstat")
@@ -644,23 +648,23 @@ try bind(prevStmt, 1, rootID)
             throw DatabaseError.sql("openDirectoryNoFollow: canonical root is not a directory")
         }
         let descriptor = canonicalPath.withCString {
-            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            LibC.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         }
         guard descriptor >= 0 else {
             throw sourceFilesystemError(
                 path: canonicalPath, code: errno, operation: "openDirectoryNoFollow open")
         }
         var openedInfo = stat()
-        guard Darwin.fstat(descriptor, &openedInfo) == 0 else {
+        guard LibC.fstat(descriptor, &openedInfo) == 0 else {
             let code = errno
-            Darwin.close(descriptor)
+            LibC.close(descriptor)
             throw sourceFilesystemError(
                 path: canonicalPath, code: code, operation: "openDirectoryNoFollow fstat")
         }
         guard (openedInfo.st_mode & S_IFMT) == S_IFDIR,
               openedInfo.st_dev == pathInfo.st_dev,
               openedInfo.st_ino == pathInfo.st_ino else {
-            Darwin.close(descriptor)
+            LibC.close(descriptor)
             throw DatabaseError.sql("openDirectoryNoFollow: canonical root identity changed")
         }
         return descriptor
@@ -668,12 +672,12 @@ try bind(prevStmt, 1, rootID)
 
     func verifyRootDescriptorStillNamed(_ descriptor: Int32, path: String) throws {
         var opened = stat()
-        guard Darwin.fstat(descriptor, &opened) == 0 else {
+        guard LibC.fstat(descriptor, &opened) == 0 else {
             throw sourceFilesystemError(
                 path: path, code: errno, operation: "verifyRootDescriptorStillNamed fstat")
         }
         var current = stat()
-        let result = path.withCString { Darwin.lstat($0, &current) }
+        let result = path.withCString { LibC.lstat($0, &current) }
         guard result == 0 else {
             throw sourceFilesystemError(
                 path: path, code: errno, operation: "verifyRootDescriptorStillNamed lstat")
@@ -722,29 +726,29 @@ try bind(prevStmt, 1, rootID)
         guard !components.isEmpty,
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
         else { return nil }
-        var parentFD = Darwin.dup(rootDirectoryFD)
+        var parentFD = LibC.dup(rootDirectoryFD)
         guard parentFD >= 0 else { return nil }
         for component in components.dropLast() {
             let next = String(component).withCString {
-                Darwin.openat(
+                LibC.openat(
                     parentFD, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
             }
-            Darwin.close(parentFD)
+            LibC.close(parentFD)
             guard next >= 0 else { return nil }
             parentFD = next
         }
         let leaf = String(components[components.count - 1])
         let fileFD = leaf.withCString {
-            Darwin.openat(
+            LibC.openat(
                 parentFD, $0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         }
-        Darwin.close(parentFD)
+        LibC.close(parentFD)
         guard fileFD >= 0 else { return nil }
-        defer { Darwin.close(fileFD) }
+        defer { LibC.close(fileFD) }
         var buffer = [UInt8](repeating: 0, count: count)
         let amount = buffer.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
-            return Darwin.pread(fileFD, base, count, 0)
+            return LibC.pread(fileFD, base, count, 0)
         }
         guard amount > 0 else { return nil }
         return Data(buffer.prefix(amount))
@@ -771,45 +775,45 @@ try bind(prevStmt, 1, rootID)
             throw DatabaseError.sql("readRootFileNoFollow: invalid relative path")
         }
 
-        var parentFD = Darwin.dup(rootDirectoryFD)
+        var parentFD = LibC.dup(rootDirectoryFD)
         guard parentFD >= 0 else {
             throw DatabaseError.sql(
                 "readRootFileNoFollow: dup failed: \(String(cString: strerror(errno)))")
         }
         for component in components.dropLast() {
             let next = String(component).withCString {
-                Darwin.openat(
+                LibC.openat(
                     parentFD, $0,
                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
             }
             guard next >= 0 else {
                 let code = errno
-                Darwin.close(parentFD)
+                LibC.close(parentFD)
                 throw sourceFilesystemError(
                     path: relativePath, code: code,
                     operation: "readRootFileNoFollow parent openat")
             }
-            Darwin.close(parentFD)
+            LibC.close(parentFD)
             parentFD = next
         }
 
         let leaf = String(components[components.count - 1])
         let fileFD = leaf.withCString {
-            Darwin.openat(
+            LibC.openat(
                 parentFD, $0,
                 O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         }
         let openError = errno
-        Darwin.close(parentFD)
+        LibC.close(parentFD)
         guard fileFD >= 0 else {
             throw sourceFilesystemError(
                 path: relativePath, code: openError,
                 operation: "readRootFileNoFollow: leaf is unavailable or symlinked")
         }
-        defer { Darwin.close(fileFD) }
+        defer { LibC.close(fileFD) }
 
         var initial = stat()
-        guard Darwin.fstat(fileFD, &initial) == 0 else {
+        guard LibC.fstat(fileFD, &initial) == 0 else {
             throw sourceFilesystemError(
                 path: relativePath, code: errno, operation: "readRootFileNoFollow fstat")
         }
@@ -819,15 +823,15 @@ try bind(prevStmt, 1, rootID)
         let device = Int64(initial.st_dev)
         let inode = UInt64(initial.st_ino)
         let modificationDate = Date(
-            timeIntervalSince1970: Double(initial.st_mtimespec.tv_sec)
-                + Double(initial.st_mtimespec.tv_nsec) / 1_000_000_000)
+            timeIntervalSince1970: Double(initial.modificationTime.tv_sec)
+                + Double(initial.modificationTime.tv_nsec) / 1_000_000_000)
         let initialSize = Int64(initial.st_size)
         let modificationNanoseconds =
-            Int64(initial.st_mtimespec.tv_sec) * 1_000_000_000
-            + Int64(initial.st_mtimespec.tv_nsec)
+            Int64(initial.modificationTime.tv_sec) * 1_000_000_000
+            + Int64(initial.modificationTime.tv_nsec)
         func changeTime(_ info: stat) -> Int64 {
-            Int64(info.st_ctimespec.tv_sec) * 1_000_000_000
-                + Int64(info.st_ctimespec.tv_nsec)
+            Int64(info.changeTime.tv_sec) * 1_000_000_000
+                + Int64(info.changeTime.tv_nsec)
         }
         var verifiedChangeTimeNanoseconds = changeTime(initial)
         var detachedSnapshot = false
@@ -841,7 +845,7 @@ try bind(prevStmt, 1, rootID)
                 let requestCount = min(buffer.count, byteCount - fresh.count)
                 let amount = buffer.withUnsafeMutableBytes { raw -> Int in
                     guard let base = raw.baseAddress else { return -1 }
-                    return Darwin.pread(fileFD, base, requestCount, offset + off_t(fresh.count))
+                    return LibC.pread(fileFD, base, requestCount, offset + off_t(fresh.count))
                 }
                 if amount < 0 && errno == EINTR { continue }
                 if amount < 0 {
@@ -867,7 +871,7 @@ try bind(prevStmt, 1, rootID)
                 hook()
             }
             var finalInfo = stat()
-            guard Darwin.fstat(fileFD, &finalInfo) == 0 else {
+            guard LibC.fstat(fileFD, &finalInfo) == 0 else {
                 throw sourceFilesystemError(
                     path: relativePath, code: errno,
                     operation: "readRootFileNoFollow final fstat")
@@ -875,12 +879,12 @@ try bind(prevStmt, 1, rootID)
             guard finalInfo.st_dev == initial.st_dev,
                   finalInfo.st_ino == initial.st_ino,
                   finalInfo.st_size == initial.st_size,
-                  finalInfo.st_mtimespec.tv_sec == initial.st_mtimespec.tv_sec,
-                  finalInfo.st_mtimespec.tv_nsec == initial.st_mtimespec.tv_nsec else {
+                  finalInfo.modificationTime.tv_sec == initial.modificationTime.tv_sec,
+                  finalInfo.modificationTime.tv_nsec == initial.modificationTime.tv_nsec else {
                 throw DatabaseError.sourceChangedWhileBeingRead(path: relativePath)
             }
-            let ctOK = finalInfo.st_ctimespec.tv_sec == initial.st_ctimespec.tv_sec
-                && finalInfo.st_ctimespec.tv_nsec == initial.st_ctimespec.tv_nsec
+            let ctOK = finalInfo.changeTime.tv_sec == initial.changeTime.tv_sec
+                && finalInfo.changeTime.tv_nsec == initial.changeTime.tv_nsec
             if ctOK {
                 verifiedChangeTimeNanoseconds = changeTime(finalInfo)
                 return
@@ -896,13 +900,13 @@ try bind(prevStmt, 1, rootID)
                 throw DatabaseError.sourceChangedWhileBeingRead(path: relativePath)
             }
             var afterReread = stat()
-            guard Darwin.fstat(fileFD, &afterReread) == 0 else {
+            guard LibC.fstat(fileFD, &afterReread) == 0 else {
                 throw sourceFilesystemError(
                     path: relativePath, code: errno,
                     operation: "readRootFileNoFollow post-reread fstat")
             }
-            guard afterReread.st_ctimespec.tv_sec == finalInfo.st_ctimespec.tv_sec,
-                  afterReread.st_ctimespec.tv_nsec == finalInfo.st_ctimespec.tv_nsec else {
+            guard afterReread.changeTime.tv_sec == finalInfo.changeTime.tv_sec,
+                  afterReread.changeTime.tv_nsec == finalInfo.changeTime.tv_nsec else {
                 throw DatabaseError.sourceChangedWhileBeingRead(path: relativePath)
             }
             verifiedChangeTimeNanoseconds = changeTime(afterReread)
@@ -910,7 +914,7 @@ try bind(prevStmt, 1, rootID)
 
         func descriptorForFinalCheck() throws -> Int32? {
             guard retainDescriptorForFinalCheck, detachedSnapshot else { return nil }
-            let descriptor = Darwin.dup(fileFD)
+            let descriptor = LibC.dup(fileFD)
             guard descriptor >= 0 else {
                 throw DatabaseError.sql(
                     "readRootFileNoFollow: duplicate final-check descriptor failed: "
@@ -940,7 +944,7 @@ try bind(prevStmt, 1, rootID)
                     "settleWorkRootContents: maxTotalBytesRead exceeded (\(maximumTotalBytesRead))")
             }
             let start = initialSize - Int64(expectedByteCount)
-            guard Darwin.lseek(fileFD, off_t(start), SEEK_SET) == off_t(start) else {
+            guard LibC.lseek(fileFD, off_t(start), SEEK_SET) == off_t(start) else {
                 throw sourceFilesystemError(
                     path: relativePath, code: errno, operation: "readRootFileNoFollow seek")
             }
@@ -951,7 +955,7 @@ try bind(prevStmt, 1, rootID)
                 let requestCount = min(tailBuffer.count, expectedByteCount - tail.count)
                 let amount = tailBuffer.withUnsafeMutableBytes { raw -> Int in
                     guard let base = raw.baseAddress else { return -1 }
-                    return Darwin.read(fileFD, base, requestCount)
+                    return LibC.read(fileFD, base, requestCount)
                 }
                 if amount < 0 && errno == EINTR { continue }
                 guard amount >= 0 else {
@@ -995,7 +999,7 @@ try bind(prevStmt, 1, rootID)
             let requestCount = min(buffer.count, expectedByteCount - data.count)
             let amount = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return Darwin.read(fileFD, base, requestCount)
+                return LibC.read(fileFD, base, requestCount)
             }
             if amount < 0 && errno == EINTR { continue }
             guard amount >= 0 else {
@@ -1745,9 +1749,9 @@ try bind(prevStmt, 1, rootID)
                 throw error
             }
         }
-        defer { Darwin.close(rootDirectoryFD) }
+        defer { LibC.close(rootDirectoryFD) }
         var openedRoot = stat()
-        guard Darwin.fstat(rootDirectoryFD, &openedRoot) == 0 else {
+        guard LibC.fstat(rootDirectoryFD, &openedRoot) == 0 else {
             throw DatabaseError.sourceUnavailable(
                 rootID: rootID, relativePath: relativePath)
         }
@@ -1959,7 +1963,7 @@ try bind(prevStmt, 1, rootID)
     /// unsupported for persistent identity, but the pair still pins one capture.
     static func directoryIdentity(atPath path: String) throws -> RootDirectoryIdentity {
         var info = stat()
-        let result = path.withCString { Darwin.lstat($0, &info) }
+        let result = path.withCString { LibC.lstat($0, &info) }
         guard result == 0 else {
             throw sourceFilesystemError(
                 path: path, code: errno, operation: "directoryIdentity")
@@ -2099,7 +2103,7 @@ try bind(prevStmt, 1, rootID)
         // Reuse `openDirectoryNoFollow`'s first guard — after realpath the path must
         // still equal the registered path — to tell redirection from identity gap.
         let probeFD = try openDirectoryNoFollow(atPath: locator)
-        Darwin.close(probeFD)
+        LibC.close(probeFD)
         var proved = 0
         var unproved = false
         try forEachSettledFileRow(rootIDs: [rootID]) { row in

@@ -2,7 +2,6 @@ import Foundation
 import CryptoKit
 import LOCALBCore
 import SimiGoRuntimeContract
-import Network
 
 /// SimiGo local management endpoints (database interface), moved verbatim
 /// from HTTPServer.swift to keep the transport file navigable. Pure file
@@ -11,7 +10,7 @@ extension HTTPServer {
     // MARK: - SimiGo local management endpoints (database interface)
 
     private func handleClientCredentialIssue(context: ConnectionContext) throws {
-        guard Self.isLocalMCPEndpoint(context.connection.endpoint) else {
+        guard context.isLoopbackPeer else {
             throw HTTPServerError.clientTransportNotTrusted
         }
         let credential = try Self.issueClientCredential(databaseURL: ManagedPaths.databaseURL)
@@ -26,7 +25,7 @@ extension HTTPServer {
     private func handleClientCredRevocation(
         _ request: HTTPRequest, context: ConnectionContext
     ) throws {
-        guard Self.isLocalMCPEndpoint(context.connection.endpoint) else {
+        guard context.isLoopbackPeer else {
             throw HTTPServerError.clientTransportNotTrusted
         }
         let body = try decodeJSONObject(request.body)
@@ -1290,7 +1289,7 @@ extension HTTPServer {
         if Self.requiresClientIdentity(method: request.method, routePath: request.path) {
             let clientID = try Self.resolveHTTPClientIdentity(
                 authorizationHeader: request.headers["authorization"],
-                isLoopbackPeer: Self.isLocalMCPEndpoint(context.connection.endpoint),
+                isLoopbackPeer: context.isLoopbackPeer,
                 isTLS: context.transportSecurity.isTLS,
                 databaseURL: ManagedPaths.databaseURL)
             context.bindClientIdentity(clientID)

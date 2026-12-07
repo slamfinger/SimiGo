@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import SQLite3
 
@@ -198,7 +202,7 @@ public final class ESISDatabase {
     /// /var and /tmp, so resolve the parent only and keep the original leaf.
     private static func canonicalLeafPath(for url: URL) -> String {
         let parent = url.deletingLastPathComponent()
-        guard let resolved = parent.path.withCString({ Darwin.realpath($0, nil) }) else {
+        guard let resolved = parent.path.withCString({ LibC.realpath($0, nil) }) else {
             return url.path
         }
         defer { free(resolved) }
@@ -5869,9 +5873,9 @@ try apply(stmt)
         }
 
         let rootFD = try openDirectoryNoFollow(atPath: expected.path)
-        defer { Darwin.close(rootFD) }
+        defer { LibC.close(rootFD) }
         var openedInfo = stat()
-        guard Darwin.fstat(rootFD, &openedInfo) == 0,
+        guard LibC.fstat(rootFD, &openedInfo) == 0,
               Int64(openedInfo.st_dev) == expected.device,
               UInt64(openedInfo.st_ino) == expected.inode else {
             throw DatabaseError.sql("captureRootFiles: opened root differs from captured identity")

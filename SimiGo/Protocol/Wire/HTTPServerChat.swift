@@ -1,7 +1,7 @@
 import Foundation
+import Network
 import SimiGoRuntimeContract
 import CryptoKit
-import Network
 
 extension HTTPServer {
     /// The client-facing shape of a turn failure. Internal error text (module,
@@ -4579,7 +4579,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 "Generation cancelled",
                 status: 503,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -4601,7 +4600,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 "context_length_exceeded: prompt content \(demand) tokens exceeds context budget \(budget); compact the conversation and retry",
                 status: 400,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -4621,7 +4619,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 error.localizedDescription,
                 status: error.toolChoiceFailureStatus ?? 422,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -4644,7 +4641,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 failure.message,
                 status: failure.status,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -4757,7 +4753,6 @@ extension HTTPServer {
     func sendNonStreamingError(
         _ message: String,
         status: Int,
-        on connection: NWConnection,
         context: ConnectionContext,
         headCommitted: Bool
     ) {
@@ -4765,7 +4760,7 @@ extension HTTPServer {
             sendError(
                 message,
                 status: status,
-                on: connection,
+                on: context.connection,
                 context: context
             )
             return

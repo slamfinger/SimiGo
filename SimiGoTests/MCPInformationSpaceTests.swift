@@ -1180,16 +1180,9 @@ final class MCPInformationSpaceTests: XCTestCase {
     }
 
     func testRemoteMCPRequiresTLSWhileLoopbackCanUsePlainHTTP() {
-        let port = NWEndpoint.Port(rawValue: 8000)!
-        let loopbackV4 = NWEndpoint.hostPort(host: .ipv4(.loopback), port: port)
-        let loopbackV6 = NWEndpoint.hostPort(host: .ipv6(.loopback), port: port)
-        let remote = NWEndpoint.hostPort(
-            host: .ipv4(IPv4Address("192.0.2.10")!), port: port)
-
-        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(endpoint: loopbackV4, isTLS: false))
-        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(endpoint: loopbackV6, isTLS: false))
-        XCTAssertFalse(HTTPServer.isMCPPeerAllowed(endpoint: remote, isTLS: false))
-        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(endpoint: remote, isTLS: true))
+        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(isLoopbackPeer: true, isTLS: false))
+        XCTAssertFalse(HTTPServer.isMCPPeerAllowed(isLoopbackPeer: false, isTLS: false))
+        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(isLoopbackPeer: false, isTLS: true))
     }
 
     func testJSONRPCEnvelopeAndToolArgumentShapesFailClosed() {

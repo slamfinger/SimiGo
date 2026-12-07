@@ -220,11 +220,39 @@ public final class HTTPServer: @unchecked Sendable {
 
     // MARK: - Connection Context
 
+    /// Whether an accepted peer is this machine, in the only sense the wire
+    /// layer is allowed to care about. This is the transport's whole answer to
+    /// peer trust: a Linux/Windows carrier classifies its own socket here and
+    /// every layer above reads `ConnectionContext.isLoopbackPeer`.
+    static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
+        switch endpoint {
+        case .hostPort(let host, _):
+            switch host {
+            case .ipv4(let address):
+                return address == .loopback
+            case .ipv6(let address):
+                return address.isLoopback
+            case .name(let name, _):
+                return name.caseInsensitiveCompare("localhost") == .orderedSame
+            @unknown default:
+                return false
+            }
+        case .unix:
+            return true
+        default:
+            return false
+        }
+    }
+
     nonisolated final class ConnectionContext: @unchecked Sendable {
         let connection: NWConnection
         let key: ObjectIdentifier
         let requestId: String
         let sendQueue: DispatchQueue
+
+        /// The accepting peer is loopback (or a unix socket). Fixed at accept
+        /// time from the transport endpoint; never from a request header.
+        let isLoopbackPeer: Bool
 
         /// Server-side transport security attributes (LOCALB B1).
         /// Populated EXCLUSIVIVELY by accept() from the accepting listener's
@@ -352,6 +380,7 @@ public final class HTTPServer: @unchecked Sendable {
         ) {
             self.connection = connection
             self.key = ObjectIdentifier(connection)
+            self.isLoopbackPeer = HTTPServer.isLoopback(connection.endpoint)
             self.transportSecurity = transportSecurity
             // Short 8-hex ID: cancellation-map key / X-Request-Id / trace display.
             // Local single-user scale: collisions negligible; traces skip UUIDs.

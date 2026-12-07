@@ -1,7 +1,6 @@
 import Foundation
 import CoreFoundation
 import Security
-import Network
 import SimiGoRuntimeContract
 
 extension Notification.Name {
@@ -157,10 +156,9 @@ extension HTTPServer {
         _ request: HTTPRequest,
         context: ConnectionContext
     ) async {
-        let peerEndpoint = context.connection.endpoint
-        let localPeer = Self.isLocalMCPEndpoint(peerEndpoint)
+        let localPeer = context.isLoopbackPeer
         guard Self.isMCPPeerAllowed(
-            endpoint: peerEndpoint,
+            isLoopbackPeer: localPeer,
             isTLS: context.transportSecurity.isTLS
         ) else {
             sendMCPPayload(
@@ -226,31 +224,12 @@ extension HTTPServer {
         }
     }
 
-    /// The endpoint is the accepted peer, not the request's Host header.
     /// Loopback MCP calls share the first-party owner namespace. Other peers
     /// use the Client identity bound by the shared HTTP Authorization ingress.
-    static func isLocalMCPEndpoint(_ endpoint: NWEndpoint) -> Bool {
-        switch endpoint {
-        case .hostPort(let host, _):
-            switch host {
-            case .ipv4(let address):
-                return address == .loopback
-            case .ipv6(let address):
-                return address.isLoopback
-            case .name(let name, _):
-                return name.caseInsensitiveCompare("localhost") == .orderedSame
-            @unknown default:
-                return false
-            }
-        case .unix:
-            return true
-        default:
-            return false
-        }
-    }
-
-    static func isMCPPeerAllowed(endpoint: NWEndpoint, isTLS: Bool) -> Bool {
-        isLocalMCPEndpoint(endpoint) || isTLS
+    /// The peer class comes from `ConnectionContext`: the transport decides it
+    /// once, and no wire file names an endpoint type.
+    static func isMCPPeerAllowed(isLoopbackPeer: Bool, isTLS: Bool) -> Bool {
+        isLoopbackPeer || isTLS
     }
 
     private static let ownerOnlyMCPToolNames: Set<String> = Set([

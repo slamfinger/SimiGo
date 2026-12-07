@@ -1,7 +1,7 @@
 import Foundation
+import Network
 import CoreFoundation
 import CryptoKit
-import Network
 import SimiGoRuntimeContract
 
 /// SimiGo local / LAN-shared OpenAI-compatible HTTP server
@@ -1896,7 +1896,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 "Generation cancelled",
                 status: 503,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -1919,7 +1918,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 "context_length_exceeded: prompt content \(demand) tokens exceeds context budget \(budget); compact the conversation and retry",
                 status: 400,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -1939,7 +1937,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 error.localizedDescription,
                 status: error.toolChoiceFailureStatus ?? 422,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
@@ -1962,7 +1959,6 @@ extension HTTPServer {
             sendNonStreamingError(
                 failure.message,
                 status: failure.status,
-                on: context.connection,
                 context: context,
                 headCommitted: keepalive.committed
             )
