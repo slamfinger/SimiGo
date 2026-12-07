@@ -25,11 +25,11 @@
 | Protocol / Continuation | 6 | 1,592 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
 | Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
-| Inference / Policy | 8 | 2,735 | 部分 | LOCALB 传递策略；无 MLX |
+| Inference / Policy | 9 | 3,158 | 近可移植 | 含宿主接缝（Runtime / 进程后端）；shell 调用 lsof/ps |
 | Inference / Memory · Engine | 13 | 8,482 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,078 | 部分 | 依赖引擎快照类型 |
 | App | 15 | 7,064 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
-| System | 6 | 4,098 | 不可移植 | Process / launchctl / brew 路径 |
+| System | 6 | 3,696 | 不可移植 | launchctl / brew 路径（宿主接缝已移出到 Policy） |
 
 ## 3. 三条边界（做完的）
 
@@ -57,6 +57,8 @@ AppKit / SwiftUI / 状态栏都在这一层。无头入口在 `SimiGo/Headless`�
 1. **HTTP 监听器**：实现 accept / send / receive / cancel 四个动作，替换 `Transport`。
    Wire 层除 §5 那两处直接写以外不需要改。
 2. **进程启动**：`System/EnvManager.swift` 里的 brew、llama.cpp 构建、`launchctl` 全部是 macOS 路径。
+   接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit，
+   只需把这 5 个 shell helper（`lsof`/`ps`/`kill`）换成平台对应实现。
 3. **凭据保管**：`Security`（Keychain）→ DPAPI / libsecret。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。

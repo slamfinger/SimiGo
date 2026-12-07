@@ -145,8 +145,9 @@
 - **ISKVBindAuthority.swift**（108）— KV 绑定权威（register/consume 一次性）。
 - **RuntimeCachePaths.swift**（25）— KV 载体在磁盘上的根。
 
-### Policy（8 文件 / 2,735 行）— 门、预算与治理
+### Policy（9 文件 / 3,158 行）— 门、预算、治理与宿主接缝
 
+- **RuntimeHost.swift**（423）— 宿主接缝：`ServiceError` ＋ `protocol Runtime` ＋ `ProcessRuntime` ＋ 五个子进程 helper；不 import AppKit。
 - **LifecycleGates.swift**（673）— 生命周期门（quiescence/operation gate/drain 纯函数＋计数）。
 - **RequestBudget.swift**（756）— 请求预算（预算门）。
 - **ToolGovernance.swift**（442）— 工具调用治理（状态机＋retention/hard cap＋事件发射）。
@@ -225,9 +226,9 @@
 - **BranchLifecycle.swift**（56）— 分支生命周期小件。
 - **InformationTurnProducer.swift**（17）— 信息轮生产者小件。
 
-## SimiGo/System（6 文件 / 4,098 行）— 系统集成
+## SimiGo/System（6 文件 / 3,696 行）— 系统集成
 
-- **Service.swift**（1,623）— 服务主件（启动路径/端口/清理）。
+- **Service.swift**（1,233）— macOS 装配壳（启动路径/端口/清理）；宿主接缝已移到 RuntimeHost.swift。
 - **EnvManager.swift**（1,705）— 环境管理（runProcess 单流式核/bootstrap/安装校验/probeLlamaServerVersion 单探测）。
 - **Detector.swift**（340）— 探测器。
 - **ProcessRunner.swift**（31）— 进程小件（仅 env/hfEndpoint 存活）。

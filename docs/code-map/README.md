@@ -1,7 +1,7 @@
 # SimiGo 代码骨架入口（CODE_MAP）
 
 **快照**：`refactor/platform-boundary` @ 2026-12-08 现树（按功能拆目录后重算）。
-**范围**：产品源码 172 个 Swift 文件 / 100,928 行（排除测试与 `Package.swift`）。
+**范围**：产品源码 172 个 Swift 文件 / 100,949 行（排除测试与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 **移植**：Windows / Linux 的目标与缺口见 [PORTABILITY.md](PORTABILITY.md)。
@@ -22,16 +22,16 @@
 | SimiGo/Protocol/Continuation | 6 | 1,592 | 准入、结算与分支措辞 |
 | SimiGo/Inference/Engine | 8 | 7,113 | 推理载体（MLX / llama.cpp / 云端） |
 | SimiGo/Inference/Memory | 5 | 1,369 | 前缀池、检查点、KV 绑定 |
-| SimiGo/Inference/Policy | 8 | 2,735 | 门、预算、治理与生命周期策略 |
+| SimiGo/Inference/Policy | 9 | 3,158 | 门、预算、治理与宿主接缝（Runtime / 进程后端） |
 | SimiGo/Inference/Host | 1 | 210 | 无模型的 ES/IS 宿主 |
 | SimiGo/Inference/Observe | 3 | 868 | 执行状态投影与进度观测 |
 | SimiGo/App | 15 | 7,064 | macOS UI 壳 |
-| SimiGo/System | 6 | 4,098 | 系统集成与引擎身份账本 |
+| SimiGo/System | 6 | 3,696 | 系统集成与引擎身份账本 |
 | SimiGo/Headless | 2 | 829 | 无头入口 |
 | SimiGo/Model | 8 | 2,767 | 模型身份、目录发现、配置与类型 |
 | SimiGo/Lifecycle | 2 | 1,370 | 运行时生命周期 |
 | SimiGo/Observability | 2 | 439 | 运行状态与 trace |
-| **合计** | **172** | **100,928** | |
+| **合计** | **172** | **100,949** | |
 
 ## 2. 模块依赖
 
