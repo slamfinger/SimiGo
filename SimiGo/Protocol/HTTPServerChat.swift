@@ -424,9 +424,27 @@ extension HTTPServer {
     /// Such a call is not recorded as a turn at all: it is not a conversation,
     /// and storing it produced fake question/answer pairs in the space.
     /// Anything else stays an ordinary turn.
+    ///
+    /// Below this cap the request cannot be a conversation answer: the client is
+    /// asking for a label, not a reply.
+    static let minimumConversationOutputTokens = 256
+
     static func turnEligibility(
         from json: [String: Any], headers: [String: String]
     ) -> ESISDatabase.ChatTurnEligibility {
+        // A bookkeeping call the client makes on its own (title generation, memory
+        // extraction) is not a conversation turn even when it declares nothing:
+        // an answer to a real question does not fit in a couple of hundred tokens,
+        // and clients cap those side calls at a few dozen. Recorded as `internal`
+        // so the call neither retrieves nor leaves a fake Q&A pair behind.
+        let cap = json["max_output_tokens"] as? Int
+            ?? json["max_completion_tokens"] as? Int
+            ?? json["max_tokens"] as? Int
+        if let cap, cap > 0, cap < Self.minimumConversationOutputTokens {
+            RuntimeTraceLogger.shared.trace(
+                "[TURN_CLASS] internal reason=output_cap cap=\(cap)")
+            return .internalOperation
+        }
         let declared = [
             (json["metadata"] as? [String: Any])?["simigo_request_scope"] as? String,
             (json["client_metadata"] as? [String: Any])?["simigo_request_scope"] as? String,
@@ -848,19 +866,34 @@ extension HTTPServer {
             position = 0
         }
 
-        // Every turn gets its own row: appendChatMessage is request-scoped, and a
-        // pending row never outlives its request, so no continuation adoption
-        // lookup is needed. A live turn that may later be digested needs its user
-        // and assistant rows joined by the ledger's request_id — the scheduler's
-        // source verification refuses unpaired rows. Only ordinary turns can
-        // reach the ledger, so internal bookkeeping keeps request_id NULL.
-        let liveRequestID: String? =
+        // Every turn gets its own row, except a tool leg: it re-sends the round's
+        // question, so it adopts that round's row and request id instead of
+        // appending a second question. One round keeps one question/answer pair,
+        // which is what the digest ledger counts.
+        //
+        // A live turn that may later be digested needs its user and assistant
+        // rows joined by the ledger's request_id — the scheduler's source
+        // verification refuses unpaired rows. Only ordinary turns can reach the
+        // ledger, so internal bookkeeping keeps request_id NULL.
+        var adopted: (userMessageID: Int64, requestID: String?)?
+        if toolContinuation, eligibility == .ordinary {
+            adopted = try db.openRoundRow(sessionID: infoSession, question: query)
+        }
+        let liveRequestID: String? = adopted?.requestID ?? (
             Self.digestPrefixSubstitutionEnabled && eligibility == .ordinary
-            ? "live-\(UUID().uuidString.lowercased())" : nil
-        let userMessageID = try db.appendChatMessage(
-            sessionID: infoSession, role: "user", content: query,
-            model: selectedModelID, createdAt: Date(), eligibility: eligibility,
-            requestID: liveRequestID)
+                ? "live-\(UUID().uuidString.lowercased())" : nil)
+        let userMessageID: Int64
+        if let adopted {
+            userMessageID = adopted.userMessageID
+            RuntimeTraceLogger.shared.trace(
+                "[ROUND_ADOPT] session=\(RuntimeTraceLogger.short(infoSession)) "
+                    + "user_row=\(adopted.userMessageID) action=same_pair")
+        } else {
+            userMessageID = try db.appendChatMessage(
+                sessionID: infoSession, role: "user", content: query,
+                model: selectedModelID, createdAt: Date(), eligibility: eligibility,
+                requestID: liveRequestID)
+        }
         guard userMessageID > 0 else {
             throw ESISDatabase.DatabaseError.sql(
                 "prepareInformationTurn: appendChatMessage returned an invalid row ID")

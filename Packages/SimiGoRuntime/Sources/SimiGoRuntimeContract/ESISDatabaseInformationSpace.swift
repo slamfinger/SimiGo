@@ -155,16 +155,92 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
+    /// The round a tool loop is continuing: this session's last local question
+    /// row that carries the same question and is still open. A continuation leg
+    /// re-sends the whole history, so adopting that row and its request id is
+    /// what keeps one pair per round instead of one pair per leg.
+    public func openRoundRow(
+        sessionID: String, question: String
+    ) throws -> (userMessageID: Int64, requestID: String?)? {
+        let stmt = try prepare("""
+        SELECT id, request_id FROM chat_messages
+        WHERE session_id=? AND role='user' AND source_kind='local'
+          AND turn_state IN ('pending','committed') AND content_sha256=?
+        ORDER BY id DESC LIMIT 1;
+        """)
+        do {
+            defer { sqlite3_finalize(stmt) }
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, NativeSHA256.hexDigest(Data(question.utf8)))
+            guard try stepRowOrDone(stmt) else { return nil }
+            return (
+                sqlite3_column_int64(stmt, 0),
+                sqlite3_column_text(stmt, 1).map { String(cString: $0) })
+        }
+    }
+
     /// Caller owns the transaction.
     @discardableResult
     func insertChatTurnRows(_ write: ChatTurnCommit) throws -> Int64 {
         let data = Data(write.assistantText.utf8)
         let digest = NativeSHA256.hexDigest(data)
+        // A tool loop re-sends the round's question once per leg, and every leg
+        // settles under the same request id. The round owns one pair: a later
+        // leg rewrites the answer already written instead of appending a second
+        // pair. A leg that only asked for a tool carries no text and leaves the
+        // written trail alone.
+        if let requestID = write.requestID,
+            let existing = try chatMessageID(
+                sessionID: write.sessionID, role: "assistant", requestID: requestID) {
+            if !data.isEmpty {
+                let objectID = try ensureObject(data)
+                try execBinding("""
+                UPDATE chat_messages
+                SET content_sha256=?, content_object_id=?, model=COALESCE(?, model)
+                WHERE id=?;
+                """) { stmt in
+                    try bind(stmt, 1, digest)
+                    try bind(stmt, 2, objectID)
+                    try bind(stmt, 3, write.model)
+                    try bind(stmt, 4, existing)
+                }
+                // Append-only index, same rule as a corrected body: the newest
+                // entry is the text this row now holds.
+                _ = try appendIndexEntryInTransaction(
+                    identity: "chat:\(write.sessionID)/\(existing)", objectID: objectID)
+            }
+            try promoteChatUserRow(write)
+            return existing
+        }
         let assistantID = try insertChatMessage(
             sessionID: write.sessionID, role: "assistant", data: data, digest: digest,
             model: write.model, createdAt: write.createdAt,
             state: Self.completedState(for: write.eligibility),
             requestID: write.requestID)
+        try promoteChatUserRow(write)
+        return assistantID
+    }
+
+    private func chatMessageID(
+        sessionID: String, role: String, requestID: String
+    ) throws -> Int64? {
+        let stmt = try prepare("""
+        SELECT id FROM chat_messages
+        WHERE session_id=? AND role=? AND request_id=? ORDER BY id DESC LIMIT 1;
+        """)
+        do {
+            defer { sqlite3_finalize(stmt) }
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, role)
+            try bind(stmt, 3, requestID)
+            guard try stepRowOrDone(stmt) else { return nil }
+            return sqlite3_column_int64(stmt, 0)
+        }
+    }
+
+    /// Promote the question row a finished turn answers. Idempotent: an earlier
+    /// leg of the same round already promoted it.
+    private func promoteChatUserRow(_ write: ChatTurnCommit) throws {
         if write.eligibility == .ordinary {
             guard write.userMessageID > 0 else {
                 throw DatabaseError.sql(
@@ -173,7 +249,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             let promotedRows = try execBinding("""
             UPDATE chat_messages SET turn_state='committed'
             WHERE id=? AND session_id=? AND role='user'
-              AND source_kind='local' AND turn_state='pending';
+              AND source_kind='local' AND turn_state IN ('pending','committed');
             """) { stmt in
                 try bind(stmt, 1, write.userMessageID)
                 try bind(stmt, 2, write.sessionID)
@@ -183,7 +259,6 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                     "commitChatTurn: expected one pending local user row; updated \(promotedRows)")
             }
         }
-        return assistantID
     }
 
     /// Close an uncompleted local user row without promoting it into retrieval
