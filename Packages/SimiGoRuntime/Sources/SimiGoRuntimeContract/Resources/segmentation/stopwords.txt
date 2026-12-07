@@ -1,0 +1,47 @@
+# Whole words that carry no retrieval signal: they are the same in every
+# question, so a hit on one says nothing about this one. One word per line,
+# '#' starts a comment. Chinese entries are also the only word boundary the
+# scanner has without a segmenter.
+#
+# Interrogatives and connectives
+什么
+是什
+怎么
+如何
+为什
+哪些
+多少
+是否
+可以
+我们
+这个
+那个
+请问
+以及
+然后
+就是
+# Filler that framed a question without naming a subject
+关于
+最后
+一条
+现在
+之前
+以后
+一下
+告诉
+看看
+帮我
+还是
+已经
+里面
+上面
+下面
+# English function words
+the
+and
+for
+what
+how
+is
+are
+with

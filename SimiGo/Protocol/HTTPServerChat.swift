@@ -204,22 +204,19 @@ extension HTTPServer {
         return rendered
     }
 
-    /// The IS consumption contract is a reader discipline the *agent's own*
-    /// instruction block carries, not a message SimiGo inserts.
+    /// The IS consumption contract replaces the text of the first block.
     ///
-    /// Three reasons the instruction block is the only honest anchor:
-    /// 1. The cloud model has no IS tool. Anything it must know before asking
-    ///    "what is in the space" has to arrive with the instructions it already
-    ///    reads, or it never reads it.
-    /// 2. A synthesized `system` message the agent did not send is an array-shape
-    ///    change; the engine sees new bytes at a new position and prefills cold.
-    ///    Appending to a block the agent already resends keeps every other byte
-    ///    where it was — one prefix shift, then constant.
-    /// 3. codex (`developer`), zcode and qoder (`system`) all put their
-    ///    instructions at index 0 and resend them byte-identically. Anything else
-    ///    at index 0 (a legacy transcript starting with `user`) is left alone:
-    ///    no block, no contract, rather than an appended message the agent would
-    ///    not recognise as its own.
+    /// A model with no IS tool must be told about the space before it asks what
+    /// is in it, so the block it reads first carries the contract. The rewrite is
+    /// whole-block: the element keeps its role and its position, its text becomes
+    /// contract + original, and no message is added — an inserted message would
+    /// move every following byte and force a cold prefill.
+    ///
+    /// Where the block comes from differs by client and is not guessed: a client
+    /// that sends `instructions` gets a `system` block at index 0 from the
+    /// adapter, while qoder, zcode and the desktop codex client send none and
+    /// open with their own `user` block (environment, AGENTS.md, first question).
+    /// Both are resent byte-identically, so the rewrite is the same every turn.
     ///
     /// The text is read from `contract@owner`, never hardcoded here; re-recording
     /// the contract is the intended way to change what agents are told.
@@ -229,16 +226,39 @@ extension HTTPServer {
         noteID: String
     ) -> [JSONValue] {
         let marker = "[SimiGo IS 消费协议]"
-        guard !claim.isEmpty,
-              var first = messages.first?.object,
+        guard !claim.isEmpty else { return messages }
+        guard var first = messages.first?.object,
               let role = first["role"]?.string,
-              role == "developer" || role == "system",
+              role == "developer" || role == "system" || role == "user",
               let content = first["content"]
-        else { return messages }
+        else {
+            let role = messages.first?.object?["role"]?.string ?? "none"
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] skipped reason=no_instruction_block role=\(role)")
+            return messages
+        }
         let body = content.messageText
         guard !body.contains(marker) else { return messages }
         first["content"] = .string(
-            body + "\n\n" + marker + " note_id: " + noteID + "\n" + claim)
+            marker + " note_id: " + noteID + "\n" + claim + "\n\n" + body)
+        // The anchor is a position, and the log must say what sits there: a
+        // system/developer block (the client sent `instructions`), or one of the
+        // client's own user blocks — and if it is a user block, whether the
+        // classifier calls it a turn (a compaction can drop it) or a carrier.
+        let shape = Self.userBlockKinds(in: messages)
+        let anchorKind = shape.kinds[0]?.rawValue ?? "-"
+        // Where the client's own envelope blocks sit, and where the question is.
+        // A carrier is the only user block besides the question that the client
+        // keeps re-sending; whether it can serve as the anchor depends on whether
+        // its index stays put between turns.
+        let carrier = shape.kinds
+            .filter { $0.key > 0 && ($0.value == .carrierTag || $0.value == .carrierPrefix) }
+            .min { $0.key < $1.key }
+            .map { "\($0.key):\($0.value.rawValue)" } ?? "-"
+        RuntimeTraceLogger.shared.trace(
+            "[CONTRACT] applied note=\(RuntimeTraceLogger.short(noteID)) "
+                + "bytes=\(claim.utf8.count) mode=replace anchor=\(role)/\(anchorKind)"
+                + " carrier=\(carrier) question=\(shape.question.map(String.init) ?? "-")")
         var rendered = messages
         rendered[0] = .object(first)
         return rendered
@@ -253,6 +273,84 @@ extension HTTPServer {
               !note.claim.isEmpty
         else { return nil }
         return (note.claim, note.noteID)
+    }
+
+    enum ContractRelayWire {
+        case chat
+        case responses
+        case anthropic
+    }
+
+    /// A cloud route forwards the client's own body upstream, so the contract has
+    /// to be written into that body's system slot or the upstream model never sees
+    /// it: `instructions` (responses), `system` (anthropic), or the leading
+    /// `system` message (chat). The slot's text is replaced with contract +
+    /// original; the client's own request stays as it was on its side.
+    static func carryingContract(
+        _ json: [String: Any], wire: ContractRelayWire
+    ) -> [String: Any] {
+        guard let stored = Self.ownerConsumptionContractFromStore() else { return json }
+        return carryingContract(json, wire: wire, claim: stored.claim, noteID: stored.noteID)
+    }
+
+    static func carryingContract(
+        _ json: [String: Any], wire: ContractRelayWire, claim: String, noteID: String
+    ) -> [String: Any] {
+        let marker = "[SimiGo IS 消费协议]"
+        guard !claim.isEmpty else { return json }
+        let block = marker + " note_id: " + noteID + "\n" + claim
+        var body = json
+        switch wire {
+        case .responses:
+            let existing = body["instructions"] as? String ?? ""
+            guard !existing.contains(marker) else { return json }
+            body["instructions"] = existing.isEmpty ? block : block + "\n\n" + existing
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] relay wire=responses slot=instructions bytes="
+                    + "\(claim.utf8.count)")
+        case .anthropic:
+            switch body["system"] {
+            case let text as String:
+                guard !text.contains(marker) else { return json }
+                body["system"] = block + "\n\n" + text
+            case let blocks as [[String: Any]]:
+                guard !blocks.contains(where: {
+                    ($0["text"] as? String)?.contains(marker) == true
+                }) else { return json }
+                body["system"] = [["type": "text", "text": block]] + blocks
+            default:
+                body["system"] = block
+            }
+            RuntimeTraceLogger.shared.trace("[CONTRACT] relay wire=anthropic slot=system")
+        case .chat:
+            var messages = body["messages"] as? [[String: Any]] ?? []
+            var inserted = 0
+            if var first = messages.first, (first["role"] as? String) == "system" {
+                if let text = first["content"] as? String {
+                    guard !text.contains(marker) else { return json }
+                    first["content"] = block + "\n\n" + text
+                } else if let parts = first["content"] as? [[String: Any]] {
+                    first["content"] = [["type": "text", "text": block]] + parts
+                } else {
+                    first["content"] = block
+                }
+                messages[0] = first
+            } else {
+                messages.insert(["role": "system", "content": block], at: 0)
+                inserted = 1
+            }
+            body["messages"] = messages
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] relay wire=chat slot=messages[0] inserted=\(inserted)")
+        }
+        return body
+    }
+
+    private static func ownerConsumptionContractFromStore() -> (claim: String, noteID: String)? {
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: false)
+        else { return nil }
+        return Self.ownerConsumptionContract(db)
     }
 
     /// Close only an uncompleted local user row. Successful settlement, reuse,
@@ -424,9 +522,27 @@ extension HTTPServer {
     /// Such a call is not recorded as a turn at all: it is not a conversation,
     /// and storing it produced fake question/answer pairs in the space.
     /// Anything else stays an ordinary turn.
+    ///
+    /// Below this cap the request cannot be a conversation answer: the client is
+    /// asking for a label, not a reply.
+    static let minimumConversationOutputTokens = 256
+
     static func turnEligibility(
         from json: [String: Any], headers: [String: String]
     ) -> ESISDatabase.ChatTurnEligibility {
+        // A bookkeeping call the client makes on its own (title generation, memory
+        // extraction) is not a conversation turn even when it declares nothing:
+        // an answer to a real question does not fit in a couple of hundred tokens,
+        // and clients cap those side calls at a few dozen. Recorded as `internal`
+        // so the call neither retrieves nor leaves a fake Q&A pair behind.
+        let cap = json["max_output_tokens"] as? Int
+            ?? json["max_completion_tokens"] as? Int
+            ?? json["max_tokens"] as? Int
+        if let cap, cap > 0, cap < Self.minimumConversationOutputTokens {
+            RuntimeTraceLogger.shared.trace(
+                "[TURN_CLASS] internal reason=output_cap cap=\(cap)")
+            return .internalOperation
+        }
         let declared = [
             (json["metadata"] as? [String: Any])?["simigo_request_scope"] as? String,
             (json["client_metadata"] as? [String: Any])?["simigo_request_scope"] as? String,
@@ -848,19 +964,35 @@ extension HTTPServer {
             position = 0
         }
 
-        // Every turn gets its own row: appendChatMessage is request-scoped, and a
-        // pending row never outlives its request, so no continuation adoption
-        // lookup is needed. A live turn that may later be digested needs its user
-        // and assistant rows joined by the ledger's request_id — the scheduler's
-        // source verification refuses unpaired rows. Only ordinary turns can
-        // reach the ledger, so internal bookkeeping keeps request_id NULL.
-        let liveRequestID: String? =
+        // Every turn gets its own row, except when the round is still open: a leg
+        // re-sends the round's question, and a client that does not mark its leg
+        // as a continuation re-sends it too. Both adopt that round's row and
+        // request id instead of appending a second question. One round keeps one
+        // question/answer pair, which is what the digest ledger counts.
+        //
+        // A live turn that may later be digested needs its user and assistant
+        // rows joined by the ledger's request_id — the scheduler's source
+        // verification refuses unpaired rows. Only ordinary turns can reach the
+        // ledger, so internal bookkeeping keeps request_id NULL.
+        var adopted: (userMessageID: Int64, requestID: String?)?
+        if eligibility == .ordinary {
+            adopted = try db.openRoundRow(sessionID: infoSession, question: query)
+        }
+        let liveRequestID: String? = adopted?.requestID ?? (
             Self.digestPrefixSubstitutionEnabled && eligibility == .ordinary
-            ? "live-\(UUID().uuidString.lowercased())" : nil
-        let userMessageID = try db.appendChatMessage(
-            sessionID: infoSession, role: "user", content: query,
-            model: selectedModelID, createdAt: Date(), eligibility: eligibility,
-            requestID: liveRequestID)
+                ? "live-\(UUID().uuidString.lowercased())" : nil)
+        let userMessageID: Int64
+        if let adopted {
+            userMessageID = adopted.userMessageID
+            RuntimeTraceLogger.shared.trace(
+                "[ROUND_ADOPT] session=\(RuntimeTraceLogger.short(infoSession)) "
+                    + "user_row=\(adopted.userMessageID) action=same_pair")
+        } else {
+            userMessageID = try db.appendChatMessage(
+                sessionID: infoSession, role: "user", content: query,
+                model: selectedModelID, createdAt: Date(), eligibility: eligibility,
+                requestID: liveRequestID)
+        }
         guard userMessageID > 0 else {
             throw ESISDatabase.DatabaseError.sql(
                 "prepareInformationTurn: appendChatMessage returned an invalid row ID")
@@ -3324,13 +3456,14 @@ extension HTTPServer {
                 status: 400, on: context.connection, context: context)
             return true
         }
+        let outbound = Self.carryingContract(json, wire: .chat)
         if (json["stream"] as? Bool) == true {
             await relayStreamingTurn(
-                json, route: route, dialect: .chat, style: .chat,
+                outbound, route: route, dialect: .chat, style: .chat,
                 turn: turn, headers: headers, context: context)
         } else {
             await relayWholeBodyTurn(
-                json, route: route,
+                outbound, route: route,
                 summarize: ResponsesPassthrough.summarizeChatBody,
                 style: .chat,
                 turn: turn, headers: headers, context: context)

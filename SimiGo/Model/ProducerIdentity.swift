@@ -325,27 +325,19 @@ enum ProducerIdentity {
     }
 
     /// Drive the product's single zero-call consumption transaction for an
-    /// explicitly named settled result. The consumer identity is re-derived from
-    /// THIS runtime's model snapshot (a request assertion is only compared, never
-    /// trusted), the consumer Execution State is fresh, and every refusal is a
-    /// typed failure — nothing falls back to generation here.
+    /// explicitly named settled result. No engine is named or resolved: the
+    /// consumer Execution State is fresh, and every refusal is a typed failure —
+    /// nothing falls back to generation here.
     @MainActor
     static func consumeSettlement(
-        entry: SettlementConsumptionEntry,
-        modelPath: String
+        entry: SettlementConsumptionEntry
     ) throws -> SettlementConsumptionOutcome {
-        let identity = identity(fromPath: modelPath)
-        if let asserted = entry.identityAssertion, asserted != identity {
-            throw SettlementConsumptionFailure.identityMismatch
-        }
         let store = ExecutionStateGraphStore()
         let request = SettlementConsumption.Request(
             sourceSettlementID: entry.sourceSettlementID,
             consumerStateID: "es-" + UUID().uuidString.lowercased(),
             consumerParentStateID: nil,
             consumerPosition: 1,
-            consumerModelIdentity: identity.model,
-            consumerIdentity: identity,
             contractID: entry.contractID,
             demandClass: entry.demandClass,
             contractVersion: entry.contractVersion,

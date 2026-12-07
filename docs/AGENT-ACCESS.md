@@ -150,12 +150,13 @@ Responses 的作用域 = 显式会话 → `codex-thread:<thread>` → 同样的�
 > 请求带上稳定的会话标识，才能获得跨轮次的「同一问题」判定。不带标识时，作用域由
 > 开头消息决定 —— 只要 Agent 每轮重发相同开头，仍然稳定。
 
-### 2.4 复用的四个条件（全部满足才复用）
+### 2.4 复用的三个条件（全部满足才复用）
 
 1. 该作用域内这个**完全相同的问题**（裁剪空白后逐字相等）已有 `ADVANCED` 的 demand；
 2. 回答结算仍然 `valid`；
 3. 该 demand 若有检索结算，其 `validity` 也仍为 `valid`（这是捕捉「来源文件已变」的依赖检查）；
-4. 记录的生产者 model / tokenizer 与当前引擎 `evaluate(...) == .ok`；缺任一项即拒绝。
+引擎身份不是条件：IS 里的已结算结果可跨模型复用，`model` / `tokenizer` 只作溯源记录。
+真正需要绑定某个引擎的任务，必须把它声明成语义依赖或结果合同约束，而不是从后端推断。
 
 任一条件不满足都走正常生成，不做「尽力而为」的近似回答。
 
@@ -287,11 +288,11 @@ Responses 与 `/v1/completions` 目前不暴露该字段：Responses 的 reasoni
 | `simigo_is_reconcile` | — | 重新推导已登记根的有效性；根缺失只标记，不清空索引 |
 | `simigo_is_settlement` | `settlement_id` | 读回一条结算：payload、`payload_sha256`、有效性、绑定、依赖修订 |
 | `simigo_is_declare_reuse` | `settlement_id`、`contract_id`、`demand_class`、`contract_version`、`query` | 声明**一条**结算可被逐字消费的复用条款；未声明者消费一律 `contract_undeclared`（见 §3.7） |
-| `simigo_es_begin` | 新执行须 `model`、`tokenizer`；续链或指定父状态时可继承 | 开始（或恢复）一次执行；不记录任何结果 |
-| `simigo_es_settle` | `state_id`、`model`、`tokenizer`、`output` | 提交外部结果，按同一结果合同封装并绑定身份 |
+| `simigo_es_begin` | `state_id`（新执行须为 UUID）；`model`、`tokenizer` 可选，仅记录为溯源 | 开始（或恢复）一次执行；不记录任何结果 |
+| `simigo_es_settle` | `state_id`、`output`；`model`、`tokenizer` 可选，仅记录为溯源 | 提交外部结果，按同一结果合同封装；不比较引擎身份 |
 | `simigo_es_fail` | `state_id`、`detail` | 追加式记录失败；**永不产生结算**，也不改变执行状态 |
 | `simigo_es_discard` | `state_id` | 退役一个 active 且未结算的执行（→ `discarded`）；默认 `es_list` 不再列出，可用 `include_discarded=true` 审计；被丢弃者不可 resume/settle/当父状态；已结算历史不可丢弃 |
-| `simigo_chat_round` | `session_id`、`request_id`、`user`、`assistant`、`turn_index` | 把外部模型写的一轮问答以 external 来源写入会话，并在同一次调用里提升为 `committed`；幂等键是（session, request） |
+| `simigo_chat_round` | `request_id`、`user`、`assistant`；`session_id` 可选（缺省落到该身份的 `rounds-*` 作用域） | 把外部模型写的一轮问答以 external 来源写入会话，并在同一次调用里提升为 `committed`；幂等键是（session, request） |
 | `simigo_external_research` | `query`（可选 `max_sources` 1–10） | 经本地网关 `POST /v1/research` 取一次外部材料，带出处写入 IS（`source_kind=external-web`）；仅在配置网关时出现；不增加 `chat_messages` 行 |
 
 > **本表非穷举（2026-11-16 注记）**：本表只登记接入合同关心的工具，行数少于 `/mcp` 实际暴露的
@@ -323,10 +324,10 @@ MCP 工具由调用方自己决定调不调，协议里没有任何东西能让 
 ### 3.3 生命周期接线
 
 ```
-simigo_es_begin(model, tokenizer, [session_id, query])
+simigo_es_begin([state_id, parent_state_id], [session_id, query], [model, tokenizer])
   └─ 创建/恢复一个 begun-but-unsettled 的 ES state；永不返回历史答案（`reusable_answer` 恒为 null）
   └─ Agent 调用自己的云端 API 产出 output
-simigo_es_settle(state_id, model, tokenizer, output,
+simigo_es_settle(state_id, output, [model, tokenizer],
                  [session_id, query], [demand_id + retrieval_settlement_id], [dependencies],
                  [reuse_contract])
   或
@@ -356,7 +357,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 ### 3.5 settle 的前置条件（违反即整体拒绝，不部分写入）
 
 - 该 `state_id` 必须已经 `begin`；未开始的执行不能结算。
-- `model` 必须与 begin 时的模型身份一致；换模型必须新开一个 state。
+- `model` / `tokenizer` 只是溯源，不参与结算判定：换模型不必新开 state，结果也不绑定引擎。
 - 一个 state 只结算一次。
 - `demand_id` 与 `retrieval_settlement_id` 必须**同时给或同时不给**；给了检索结算，它必须仍为 `valid`。
 - `dependencies[].content_address` 必须是载体中**已封存的对象 id**（例如某条先前结算的
@@ -401,16 +402,15 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 | ③ | `simigo_es_settle` 携带 `reuse_contract`（加法性，见 §3.5） |
 
 条款：`settlement_id`、`contract_id`、`demand_class`、`contract_version`、`query` 必填；
-`root_ids`、`extract_field`（缺省 `content`）、`required_consumer_identity` 可选。
-`required_consumer_identity` 若给则 `model` 与 `tokenizer` **都必须给**——未命名的引擎不是
-通配符，半指定的限制会读成「任何消费者」，与限制相反。
+`root_ids`、`extract_field`（缺省 `content`）可选。条款不命名引擎：IS 里放的是已结算结果，
+可跨模型复用，`model` / `tokenizer` 不参与声明，也不进复用判定。
 
 行为边界：
 
 - **产品不代为声明。** 三个入口都要调用方给出条款；缺条款即拒，不默认补全。
 - **同条款重复声明幂等**（仍一行）。
 - **改条款被拒**：消费者可能已经依赖的条款不被静默重写；库里保留已提交的原条款。
-- 返回报告的是**库里已提交的**条款（含 `canonical_digest` 与 `required_identity_json`），
+- 返回报告的是**库里已提交的**条款（含 `canonical_digest` 与 `declared_at`），
   不是调用方请求的原文。
 - HTTP 入口上：条款缺失、结算不存在或改条款都是 `400`（`REUSE_DECLARATION_REFUSED`，
   拒绝原因在 `detail`），成功是 `200`；body 不是 JSON 对象则 `400 INVALID_BODY`。

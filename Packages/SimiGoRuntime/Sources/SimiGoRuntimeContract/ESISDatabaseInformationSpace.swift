@@ -155,16 +155,110 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
     }
 
+    /// The round a tool loop is continuing: this session's last local question
+    /// row that carries the same question, already has an answer row of its own,
+    /// and has not settled yet. A round stays open until its answer reaches the
+    /// ledger, and the next request that repeats the question continues it —
+    /// whether or not the client marked the request as a continuation. Adopting
+    /// that row and its request id is what keeps one pair per round instead of
+    /// one pair per leg.
+    ///
+    /// The answer-row condition keeps *concurrent* duplicates apart: seven copies
+    /// of one question arriving together each stay their own request, because
+    /// that is what the dedup accounting counts. Only a leg that follows a leg
+    /// adopts.
+    public func openRoundRow(
+        sessionID: String, question: String
+    ) throws -> (userMessageID: Int64, requestID: String?)? {
+        let stmt = try prepare("""
+        SELECT id, request_id FROM chat_messages
+        WHERE session_id=? AND role='user' AND source_kind='local'
+          AND turn_state IN ('pending','committed') AND content_sha256=?
+          AND request_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM chat_messages a
+            WHERE a.session_id=chat_messages.session_id
+              AND a.role='assistant'
+              AND a.request_id=chat_messages.request_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM chat_turn_ledger l
+            WHERE l.session_id=chat_messages.session_id
+              AND l.request_id=chat_messages.request_id)
+        ORDER BY id DESC LIMIT 1;
+        """)
+        do {
+            defer { sqlite3_finalize(stmt) }
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, NativeSHA256.hexDigest(Data(question.utf8)))
+            guard try stepRowOrDone(stmt) else { return nil }
+            return (
+                sqlite3_column_int64(stmt, 0),
+                sqlite3_column_text(stmt, 1).map { String(cString: $0) })
+        }
+    }
+
     /// Caller owns the transaction.
     @discardableResult
     func insertChatTurnRows(_ write: ChatTurnCommit) throws -> Int64 {
         let data = Data(write.assistantText.utf8)
         let digest = NativeSHA256.hexDigest(data)
+        // A tool loop re-sends the round's question once per leg, and every leg
+        // settles under the same request id. The round owns one pair: a later
+        // leg rewrites the answer already written instead of appending a second
+        // pair. A leg that only asked for a tool carries no text and leaves the
+        // written trail alone.
+        if let requestID = write.requestID,
+            let existing = try chatMessageID(
+                sessionID: write.sessionID, role: "assistant", requestID: requestID) {
+            if !data.isEmpty {
+                let objectID = try ensureObject(data)
+                try execBinding("""
+                UPDATE chat_messages
+                SET content_sha256=?, content_object_id=?, model=COALESCE(?, model)
+                WHERE id=?;
+                """) { stmt in
+                    try bind(stmt, 1, digest)
+                    try bind(stmt, 2, objectID)
+                    try bind(stmt, 3, write.model)
+                    try bind(stmt, 4, existing)
+                }
+                // Append-only index, same rule as a corrected body: the newest
+                // entry is the text this row now holds.
+                _ = try appendIndexEntryInTransaction(
+                    identity: "chat:\(write.sessionID)/\(existing)", objectID: objectID)
+            }
+            try promoteChatUserRow(write)
+            return existing
+        }
         let assistantID = try insertChatMessage(
             sessionID: write.sessionID, role: "assistant", data: data, digest: digest,
             model: write.model, createdAt: write.createdAt,
             state: Self.completedState(for: write.eligibility),
             requestID: write.requestID)
+        try promoteChatUserRow(write)
+        return assistantID
+    }
+
+    private func chatMessageID(
+        sessionID: String, role: String, requestID: String
+    ) throws -> Int64? {
+        let stmt = try prepare("""
+        SELECT id FROM chat_messages
+        WHERE session_id=? AND role=? AND request_id=? ORDER BY id DESC LIMIT 1;
+        """)
+        do {
+            defer { sqlite3_finalize(stmt) }
+            try bind(stmt, 1, sessionID)
+            try bind(stmt, 2, role)
+            try bind(stmt, 3, requestID)
+            guard try stepRowOrDone(stmt) else { return nil }
+            return sqlite3_column_int64(stmt, 0)
+        }
+    }
+
+    /// Promote the question row a finished turn answers. Idempotent: an earlier
+    /// leg of the same round already promoted it.
+    private func promoteChatUserRow(_ write: ChatTurnCommit) throws {
         if write.eligibility == .ordinary {
             guard write.userMessageID > 0 else {
                 throw DatabaseError.sql(
@@ -173,7 +267,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             let promotedRows = try execBinding("""
             UPDATE chat_messages SET turn_state='committed'
             WHERE id=? AND session_id=? AND role='user'
-              AND source_kind='local' AND turn_state='pending';
+              AND source_kind='local' AND turn_state IN ('pending','committed');
             """) { stmt in
                 try bind(stmt, 1, write.userMessageID)
                 try bind(stmt, 2, write.sessionID)
@@ -183,7 +277,6 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                     "commitChatTurn: expected one pending local user row; updated \(promotedRows)")
             }
         }
-        return assistantID
     }
 
     /// Close an uncompleted local user row without promoting it into retrieval
@@ -1766,6 +1859,21 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 reason: trimmedReason, actor: trimmedActor, correctedAt: stamp,
                 invalidatedTurnIndex: invalidatedTurn)
         }
+    }
+
+    /// The session a stored line was filed under, found by request id when the
+    /// caller names no session. A correction that omits the name must still
+    /// reach the row it describes; the request id is what identifies the round.
+    public func chatSessionID(requestID: String, role: String) throws -> String? {
+        let stmt = try prepare("""
+        SELECT session_id FROM chat_messages
+        WHERE request_id=? AND role=? ORDER BY id DESC LIMIT 1;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, requestID)
+        try bind(stmt, 2, role)
+        guard try stepRowOrDone(stmt) else { return nil }
+        return sqlite3_column_text(stmt, 0).map { String(cString: $0) }
     }
 
     /// Deletes this turn's derived summary, keywords, and stale room/retry intent;
@@ -3561,6 +3669,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     public struct SearchableObjectRow: Equatable, Sendable {
         public let objectID: String
         public let content: String
+        /// Recorded time of the object row (store stamp form); search items cite
+        /// it so a reader can tell the latest claim from an older one.
+        public let createdAt: String
         /// Non-empty marks this body as a project judgment (brief / contract / status …):
         /// citable, but the reader must see it is a judgment and whether it is superseded.
         public let noteID: String?
@@ -3592,7 +3703,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
         let sql = """
         SELECT o.object_id, CAST(o.content AS TEXT),
-               p.note_id, p.kind,
+               o.created_at, p.note_id, p.kind,
                CASE WHEN p.note_id IS NOT NULL AND EXISTS (
                    SELECT 1 FROM project_notes q WHERE q.supersedes = p.note_id)
                THEN 1 ELSE 0 END
@@ -3626,8 +3737,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             }
             try body(SearchableObjectRow(
                 objectID: text(0), content: text(1),
-                noteID: optionalText(2), noteKind: optionalText(3),
-                noteSuperseded: sqlite3_column_int(stmt, 4) != 0))
+                createdAt: text(2),
+                noteID: optionalText(3), noteKind: optionalText(4),
+                noteSuperseded: sqlite3_column_int(stmt, 5) != 0))
         }
     }
 

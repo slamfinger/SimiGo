@@ -339,6 +339,18 @@ extension HTTPServer {
     private func handleSimigoChatRoundRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
+        try await handleSimigoToolBridgeRequest(
+            request, context: context,
+            tool: "simigo_chat_round", errorCode: "ROUND_WRITE_FAILED")
+    }
+
+    /// The HTTP door onto one MCP tool. A client that speaks plain HTTP — no MCP
+    /// configuration, no tool registry — asks and reports through the same
+    /// implementation the tool path uses, so the two cannot drift.
+    private func handleSimigoToolBridgeRequest(
+        _ request: HTTPRequest, context: ConnectionContext,
+        tool: String, errorCode: String
+    ) async throws {
         guard !request.body.isEmpty,
             let arguments = try? JSONSerialization.jsonObject(with: request.body)
                 as? [String: Any]
@@ -351,17 +363,15 @@ extension HTTPServer {
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
             let result = try HTTPServer.runMCPTool(
-                name: "simigo_chat_round",
-                arguments: arguments,
-                clientIdentityID: scope)
+                name: tool, arguments: arguments, clientIdentityID: scope)
             sendJSON(result, status: 200, on: context.connection, context: context)
         } catch let error as MCPToolError {
             sendJSON(
-                ["error": "ROUND_WRITE_FAILED", "detail": String(describing: error)],
+                ["error": errorCode, "detail": String(describing: error)],
                 status: 400, on: context.connection, context: context)
         } catch {
             sendJSON(
-                ["error": "ROUND_WRITE_FAILED", "detail": String(describing: error)],
+                ["error": errorCode, "detail": String(describing: error)],
                 status: 500, on: context.connection, context: context)
         }
     }
@@ -738,8 +748,7 @@ extension HTTPServer {
     /// result, so it becomes consumable verbatim. Body:
     /// `{"settlement_id": "...", "contract_id": "...", "demand_class": "...",
     /// "contract_version": "...", "query": "...", "root_ids": [...],
-    /// "extract_field": "content", "required_consumer_identity": {"model": "...",
-    /// "tokenizer": "..."}}`. Runs the SAME library call as the MCP tool
+    /// "extract_field": "content"}`. Runs the SAME library call as the MCP tool
     /// `simigo_is_declare_reuse` (`Self.declareReuseContract`), so there is no
     /// second declaration authority. A missing term, an unknown settlement or a
     /// changed re-declaration is a 400 with the refusal in `detail` — never a
@@ -1139,6 +1148,21 @@ extension HTTPServer {
             "is": [
                 "state": "supported",
                 "search": ["methods": ["GET", "POST"], "path": "/v1/simigo/search"] as [String: Any],
+                // The same doors an MCP client gets, without the tool registry:
+                // a plain-HTTP agent reports what it produced and claims a
+                // settled result through these two.
+                "settle": [
+                    "method": "POST", "path": "/v1/simigo/es/settle",
+                    "opens": "simigo_es_settle",
+                ] as [String: Any],
+                "consume": [
+                    "method": "POST", "path": "/v1/simigo/es/consume",
+                    "opens": "simigo_es_consume",
+                ] as [String: Any],
+                "round": [
+                    "method": "POST", "path": "/v1/simigo/chats/rounds",
+                    "opens": "simigo_chat_round",
+                ] as [String: Any],
                 "brief": [
                     "method": "GET", "path": "/v1/simigo/brief",
                     "reads": ["index", "section", "query"],
@@ -1350,6 +1374,16 @@ extension HTTPServer {
 
         case ("POST", "/v1/simigo/chats/rounds"):
             try await handleSimigoChatRoundRequest(request, context: context)
+
+        case ("POST", "/v1/simigo/es/settle"):
+            try await handleSimigoToolBridgeRequest(
+                request, context: context,
+                tool: "simigo_es_settle", errorCode: "SETTLE_FAILED")
+
+        case ("POST", "/v1/simigo/es/consume"):
+            try await handleSimigoToolBridgeRequest(
+                request, context: context,
+                tool: "simigo_es_consume", errorCode: "CONSUME_FAILED")
 
         case ("GET", "/v1/simigo/env"):
             try await handleSimigoEnvRequest(request, context: context)
@@ -1735,10 +1769,12 @@ extension HTTPServer {
 
         case ("POST", "/v1/responses"):
 
-            let json =
-                try decodeJSONObject(
-                    request.body
-                )
+            // The contract is a system instruction. Writing it into the wire's
+            // own system slot before parsing gives every client — including one
+            // that sent no instructions at all — a system block at index 0 that
+            // the adapter creates once and every later turn resends unchanged.
+            let json = HTTPServer.carryingContract(
+                try decodeJSONObject(request.body), wire: .responses)
 
             if (json["stream"] as? Bool) == true {
                 await handleResponsesStreaming(
@@ -1756,10 +1792,8 @@ extension HTTPServer {
 
         case ("POST", "/v1/messages"):
 
-            let json =
-                try decodeJSONObject(
-                    request.body
-                )
+            let json = HTTPServer.carryingContract(
+                try decodeJSONObject(request.body), wire: .anthropic)
 
             await handleAnthropicMessages(
                 json,

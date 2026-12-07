@@ -52,6 +52,9 @@ public struct InformationLoop {
         /// as retrieved context (e.g. the user message being answered).
         public var excludeItemIDs: Set<String>
         public var limit: Int
+        /// Retrieval ranks by how much of the question a line carries; injection
+        /// ranks by what the source is. Same scan, two readers, two orders.
+        public var rankByScore: Bool
         /// A demand this request has already RENDERED into a model input (the
         /// frozen injection for its occurrence). This resolve must never retire
         /// it: a tool loop re-sending one question can resolve a newer demand for
@@ -67,6 +70,7 @@ public struct InformationLoop {
                     rootIDs: [String] = [], includeRoots: Bool = true,
                     includeChat: Bool = true, chatSessionIDs: [String] = [],
                     excludeItemIDs: Set<String> = [], limit: Int = 40,
+                    rankByScore: Bool = false,
                     retainingDemandID: String? = nil) {
             self.stateID = stateID
             self.sessionID = sessionID
@@ -80,6 +84,7 @@ public struct InformationLoop {
             self.chatSessionIDs = chatSessionIDs
             self.excludeItemIDs = excludeItemIDs
             self.limit = limit
+            self.rankByScore = rankByScore
             self.retainingDemandID = retainingDemandID
         }
     }
@@ -95,6 +100,10 @@ public struct InformationLoop {
         public let relativePath: String?
         public let sourceItemKey: String?
         public let sourceItemKeyword: String?
+        /// When the underlying row was recorded, in the store's stamp form.
+        /// Without it a reader cannot answer "which of these is the latest":
+        /// ranking is keyword score only, so a stale line and a fresh one tie.
+        public let recordedAt: String?
         /// Set only for a summary distilled from a derived consumption. The item
         /// is citable, but not as independent generation evidence.
         public let derivationType: String?
@@ -104,6 +113,7 @@ public struct InformationLoop {
                     lineNo: Int, lineText: String, sourceSHA256: String,
                     rootID: String? = nil, relativePath: String? = nil,
                     sourceItemKey: String? = nil, sourceItemKeyword: String? = nil,
+                    recordedAt: String? = nil,
                     derivationType: String? = nil,
                     sourceSettlementID: String? = nil) {
             self.itemID = itemID
@@ -116,6 +126,7 @@ public struct InformationLoop {
             self.relativePath = relativePath
             self.sourceItemKey = sourceItemKey
             self.sourceItemKeyword = sourceItemKeyword
+            self.recordedAt = recordedAt
             self.derivationType = derivationType
             self.sourceSettlementID = sourceSettlementID
         }
@@ -298,6 +309,17 @@ public struct InformationLoop {
         ) -> Bool {
             let lhsTier = Self.sourceTier(lhs.item)
             let rhsTier = Self.sourceTier(rhs.item)
+            // A retrieval reader asked "what does the space say about this", so
+            // among raw sources the line's own relevance decides: tier is a
+            // reading of what the source *is*, and it used to bury every chat
+            // line below any settlement, whatever the line said. A judgment
+            // still leads — it is the space's own answer, not a candidate line.
+            if demand.rankByScore {
+                let lhsJudged = lhsTier < 0
+                let rhsJudged = rhsTier < 0
+                if lhsJudged != rhsJudged { return lhsJudged }
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+            }
             if lhsTier != rhsTier { return lhsTier < rhsTier }
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             if lhs.item.itemID != rhs.item.itemID {
@@ -484,10 +506,22 @@ public struct InformationLoop {
                         byteHit: byteHit)
                     else { continue }
                     emitted += 1
+                    // A judgment is read by a person and then followed in full
+                    // through `is/object`; the hit line alone usually says "是" or
+                    // "不", so the line above and below ride along and `lineNo`
+                    // marks where the quoted range starts.
+                    let start = max(0, idx - 1)
+                    let end = min(lines.count - 1, idx + 1)
+                    let context = lines[start...end]
+                        .filter { !$0.isEmpty }
+                        .map { String($0.prefix(240)) }
+                        .joined(separator: "\n")
                     appendScored(Item(
                         itemID: "object:\(note.objectID)", kind: "note",
-                        locator: locator, lineNo: idx + 1,
-                        lineText: snippet.text, sourceSHA256: note.objectID),
+                        locator: locator, lineNo: start + 1,
+                        lineText: context.isEmpty ? snippet.text : context,
+                        sourceSHA256: note.objectID,
+                        recordedAt: note.recordedAt),
                                  score: snippet.score, judged: true)
                 }
                 // When a hit spans lines or sits in an overlong line, the quote window cannot be
@@ -499,7 +533,8 @@ public struct InformationLoop {
                         itemID: "object:\(note.objectID)", kind: "note",
                         locator: locator, lineNo: 1,
                         lineText: String(head.prefix(240)),
-                        sourceSHA256: note.objectID), score: 1, judged: true)
+                        sourceSHA256: note.objectID,
+                        recordedAt: note.recordedAt), score: 1, judged: true)
                 }
             }
         markPhase("notes")
@@ -542,7 +577,8 @@ public struct InformationLoop {
                         itemID: "object:\(row.objectID)", kind: itemKind,
                         locator: itemLocator,
                         lineNo: idx + 1, lineText: snippet.text,
-                        sourceSHA256: row.objectID),
+                        sourceSHA256: row.objectID,
+                        recordedAt: row.createdAt),
                                 score: snippet.score,
                                 judged: itemKind != "object")
                 }
@@ -613,7 +649,8 @@ public struct InformationLoop {
                         itemID: row.itemID, kind: "chat",
                         locator: "session:\(row.sessionID)#\(row.messageID)",
                         lineNo: lineNo, lineText: snippet.text,
-                        sourceSHA256: row.contentSHA256), score: snippet.score)
+                        sourceSHA256: row.contentSHA256,
+                        recordedAt: row.createdAt), score: snippet.score)
                 }
             }
         }
@@ -685,6 +722,7 @@ public struct InformationLoop {
                 locator: "settlement:\(row.settlementID)#summary",
                 lineNo: 1, lineText: snippet.text,
                 sourceSHA256: row.summarySHA256,
+                recordedAt: row.createdAt,
                 derivationType: row.derivationType,
                 sourceSettlementID: row.sourceSettlementID),
                         score: snippet.score, judged: true)
@@ -1276,16 +1314,33 @@ public struct InformationLoop {
     /// limit — the canonical demand string sorts them, so settlement stays
     /// deterministic.
     static func keywords(in query: String, limit: Int = 12) -> [String] {
-        let stop: Set<String> = [
-            "什么", "是什", "怎么", "如何", "为什", "哪些", "多少", "是否",
-            "可以", "我们", "这个", "那个", "请问", "以及", "然后", "就是",
-            "the", "and", "for", "what", "how", "is", "are", "with",
-        ]
+        // Both lists are bundled data, not constants here: see
+        // `Resources/segmentation`. The scanner owns the rule, not the words.
+        let stop = SegmentationTables.stopwords
         var identifiers: [String] = []
-        var bigrams: [String] = []
+        var terms: [String] = []
         func accept(_ value: String) -> Bool {
             !value.isEmpty && !stop.contains(value)
-                && !identifiers.contains(value) && !bigrams.contains(value)
+                && !identifiers.contains(value) && !terms.contains(value)
+        }
+        // Function characters mark where a word ends but carry no meaning:
+        // without them "相关的文件" stays one five-character run and "文件"
+        // never becomes a term of its own.
+        let boundaries = SegmentationTables.boundaries
+        // Cut a run at every boundary character and stop word. What is left is a
+        // candidate word; the 2-character window this replaces turned one
+        // question into twelve overlapping fragments ("里关", "关前"), which
+        // matched everything and meant nothing.
+        func words(_ part: String) -> [String] {
+            var pieces: [String] = []
+            for chunk in part.split(whereSeparator: { boundaries.contains($0) }) {
+                var cuts = [String(chunk)]
+                for word in stop where !word.isEmpty {
+                    cuts = cuts.flatMap { $0.components(separatedBy: word) }
+                }
+                pieces.append(contentsOf: cuts.filter { !$0.isEmpty })
+            }
+            return pieces
         }
         // Terms break on punctuation, except the three separators that make a
         // written identifier one word: `ES-IS`, `PAPER_V1`, `a/b`. Splitting on
@@ -1301,23 +1356,33 @@ public struct InformationLoop {
             .reversed()
         where !part.isEmpty {
             let chars = Array(part)
-            if part.unicodeScalars.allSatisfy({ $0.isASCII }) || chars.count <= 2 {
+            if part.unicodeScalars.allSatisfy({ $0.isASCII }) {
                 if chars.count >= 2, accept(part) { identifiers.append(part) }
-            } else {
-                // A long Chinese query is scanned from the tail with a 2-char sliding window,
-                // which alone fills all 12 slots and evicts identifiers such as "Item 007
-                // segment"; identifiers and English words claim slots first, window fills rest.
-                if accept(part) { bigrams.append(part) }
-                var start = 0
-                while start + 2 <= chars.count,
-                      identifiers.count + bigrams.count < limit {
-                    let pair = String(chars[start..<(start + 2)])
-                    if accept(pair) { bigrams.append(pair) }
-                    start += 1
+                continue
+            }
+            for word in words(part) where accept(word) {
+                let wordChars = Array(word)
+                guard wordChars.count >= 2 else { continue }
+                if wordChars.count == 2 {
+                    // A two-character word has no trigram to fall back on: it is
+                    // its own term and the scan uses LIKE for it.
+                    terms.append(word)
+                } else {
+                    // The trigram index is what the space stores, so a word is
+                    // read as its 3-grams. The 2-character window this replaces
+                    // cut across words ("同额" out of "合同额"), and the whole
+                    // word matched nothing the index had.
+                    var start = 0
+                    while start + 3 <= wordChars.count,
+                          identifiers.count + terms.count < limit {
+                        let gram = String(wordChars[start..<(start + 3)])
+                        if accept(gram) { terms.append(gram) }
+                        start += 1
+                    }
                 }
             }
         }
-        let out = identifiers + bigrams
+        let out = identifiers + terms
         if out.isEmpty, !query.isEmpty {
             return [query.trimmingCharacters(in: .whitespacesAndNewlines)]
         }

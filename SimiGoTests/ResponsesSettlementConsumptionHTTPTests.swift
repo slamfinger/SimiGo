@@ -185,8 +185,7 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         stub.text = text
         var consumption: SettlementConsumptionHandler?
         if wireConsumption {
-            let mp = modelPath!
-            let inner = makeSettlementConsumptionHandler(modelPath: mp)
+            let inner = makeSettlementConsumptionHandler()
             consumption = { entry in
                 try await inner(entry)
             }
@@ -305,8 +304,8 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         XCTAssertNotEqual(consumerES, consumerSettlement)
 
         // The consumer settlement exists in the authoritative store, is marked
-        // derived, binds the consumer namespace (never a producer claim), and
-        // carries no KV representation.
+        // derived, names no engine (producer or consumer), and carries no KV
+        // representation.
         let store = ExecutionStateGraphStore()
         let db = try XCTUnwrap(store.esis)
         let receipts = try db.readSettlementReceipts()
@@ -316,9 +315,7 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         XCTAssertEqual(rows.first?.modelCalls, 0)
         XCTAssertEqual(rows.first?.sourceSettlementID, source)
         let bindings = try db.settlementBindings(settlementID: consumerSettlement)
-        XCTAssertNotNil(bindings[SettlementIdentityBinding.consumerModelKey])
-        XCTAssertNil(bindings[SettlementIdentityBinding.modelKey])
-        XCTAssertTrue(bindings.keys.allSatisfy { !$0.hasPrefix("kv.") })
+        XCTAssertTrue(bindings.isEmpty)
 
         // Chainable: the derived settlement admits as a continuation anchor.
         let chained = try store.admitContinuation(stateID: consumerES, consumer: identity)
@@ -394,8 +391,11 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         XCTAssertEqual(try ledger(), before)
     }
 
+    /// An `identity` block is not a term of the consumption contract. It is not
+    /// parsed and not compared: a settled IS value is reusable whatever engine
+    /// the caller claims, so the request is served, not refused.
     @MainActor
-    func testIdentityAssertionMismatchIsRefused() async throws {
+    func testIdentityBlockInPayloadIsNotATerm() async throws {
         let source = try stageConsumableSource(value: "IDENTITY-8822", query: "alpha facts")
         var body = consumptionBody(settlementID: source)
         body["settlement_consumption"] = [
@@ -414,8 +414,10 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
             ],
         ]
         let o = try await dispatch(body: body)
-        XCTAssertEqual(o.status, 422, String(decoding: o.raw, as: UTF8.self))
-        XCTAssertEqual(errorInfo(o)?["reason_code"] as? String, "identity_mismatch")
+        XCTAssertEqual(o.status, 200, String(decoding: o.raw, as: UTF8.self))
+        let served = try JSONSerialization.jsonObject(with: o.raw) as? [String: Any]
+        let consumption = served?["settlement_consumption"] as? [String: Any]
+        XCTAssertEqual(consumption?["outcome"] as? String, "consumed")
         XCTAssertEqual(o.generate, 0)
     }
 

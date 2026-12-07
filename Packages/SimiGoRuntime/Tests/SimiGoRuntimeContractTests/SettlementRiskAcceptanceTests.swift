@@ -346,8 +346,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
             demandClass: SettlementConsumption.Contract.demandClass,
             contractVersion: SettlementConsumption.Contract.version,
             query: "alpha facts", rootIDs: ["work"],
-            extractField: SettlementConsumption.Contract.defaultExtractField,
-            requiredConsumerIdentity: nil)
+            extractField: SettlementConsumption.Contract.defaultExtractField)
         return sid
     }
 
@@ -356,7 +355,6 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
     ) -> SettlementConsumption.Request {
         .init(
             sourceSettlementID: source, consumerStateID: consumer,
-            consumerModelIdentity: consumerIdentity.model, consumerIdentity: consumerIdentity,
             query: "alpha facts", rootIDs: ["work"],
             acceptInvalidatedDependency: accept)
     }

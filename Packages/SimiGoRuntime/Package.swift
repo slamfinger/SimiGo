@@ -31,6 +31,9 @@ let package = Package(
     targets: [
         .target(
             name: "SimiGoRuntimeContract",
+            // The segmentation word lists are data, not code: replacing them
+            // must not require a rebuild of the algorithm.
+            resources: [.copy("Resources/segmentation")],
             linkerSettings: [
                 // ES/IS authoritative persistence uses the system SQLite3 (MLX-free).
                 .linkedLibrary("sqlite3")

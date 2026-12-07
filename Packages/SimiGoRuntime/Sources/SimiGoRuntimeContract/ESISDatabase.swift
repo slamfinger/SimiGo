@@ -9285,7 +9285,6 @@ try apply(stmt)
         let sourceSettlementID: String
         let sourcePayloadDigest: String
         let consumerState: ChildExecutionState
-        let consumerIdentity: SettlementIdentityBinding.Identity
         let sessionID: String?
         let continuityID: String?
         let clientIdentityID: String?
@@ -9299,7 +9298,6 @@ try apply(stmt)
         let contractID: String
         let demandClass: String
         let contractVersion: String
-        let requiredIdentityJSON: String
         let extractField: String
         let basisJSON: Data
         let consumedAt: Date
@@ -9336,7 +9334,7 @@ try apply(stmt)
         try insertExecutionStateRow(
             id: plan.consumerState.id, parentID: plan.consumerState.parentID,
             modelIdentity: plan.consumerState.modelIdentity,
-            tokenizerIdentity: plan.consumerIdentity.tokenizer,
+            tokenizerIdentity: "",
             position: plan.consumerState.position,
             continuationID: plan.consumerState.continuationID,
             anchor: plan.consumerState.anchor,
@@ -9351,10 +9349,6 @@ try apply(stmt)
             settled, settlementID: consumerSettlementID,
             stateID: plan.consumerState.id,
             validationStatusOverride: "DERIVED_CONSUMPTION")
-        try insertDerivedBindingRows(
-            settlementID: consumerSettlementID,
-            rows: SettlementIdentityBinding.consumerBindings(
-                for: plan.consumerIdentity))
 
         try execBinding("""
         INSERT INTO settlement_consumptions(
@@ -9470,7 +9464,6 @@ try apply(stmt)
         public let rootIDs: [String]
         public let canonicalText: String
         public let canonicalDigest: String
-        public let requiredIdentityJSON: String
         public let extractField: String
         public let declaredAt: String
     }
@@ -9489,7 +9482,6 @@ try apply(stmt)
         query: String,
         rootIDs: [String]? = nil,
         extractField: String = "content",
-        requiredConsumerIdentity: SettlementIdentityBinding.Identity? = nil,
         declaredAt: Date = Date()
     ) throws -> SettlementReuseDeclaration {
         try transactionResult {
@@ -9514,22 +9506,6 @@ try apply(stmt)
             let requestedRoots = (rootIDs?.isEmpty == false)
                 ? Array(Set(rootIDs!)).sorted()
                 : canonical.rootIDs
-            // Engine identity is provenance by default. It becomes a reuse
-            // restriction only when the task explicitly declares the consumer
-            // identity as semantically material.
-            let identityJSON: String
-            if let requiredConsumerIdentity {
-                guard requiredConsumerIdentity.isSpecified else {
-                    throw SettlementConsumption.Refusal.identityUndeclared(settlementID)
-                }
-                identityJSON = try Self.canonicalJSON([
-                    "kind": "consumer",
-                    "model": SettlementIdentityBinding.digest(requiredConsumerIdentity.model),
-                    "tokenizer": SettlementIdentityBinding.digest(requiredConsumerIdentity.tokenizer),
-                ])
-            } else {
-                identityJSON = "{}"
-            }
             let rootsJSON = try Self.canonicalJSON(requestedRoots)
 
             if let existing = try settlementReuseContract(settlementID: settlementID) {
@@ -9539,10 +9515,6 @@ try apply(stmt)
                     && existing.query == query
                     && existing.rootIDs == requestedRoots
                     && existing.canonicalDigest == canonical.digest
-                    // Omitting an option preserves an existing declaration's
-                    // identity constraint; only an explicit replacement is compared.
-                    && (requiredConsumerIdentity == nil
-                        || existing.requiredIdentityJSON == identityJSON)
                     && existing.extractField == extractField
                 guard same else {
                     throw SettlementConsumption.Refusal.contractMismatch(
@@ -9568,7 +9540,10 @@ try apply(stmt)
                 try bind(stmt, 6, rootsJSON)
                 try bind(stmt, 7, canonical.canonical)
                 try bind(stmt, 8, canonical.digest)
-                try bind(stmt, 9, identityJSON)
+                // The column survives only for rows written by earlier builds:
+                // a settled IS value is reusable across engines, so the
+                // declaration records no identity constraint.
+                try bind(stmt, 9, "{}")
                 try bind(stmt, 10, extractField)
                 try bind(stmt, 11, stamp)
             }
@@ -9578,7 +9553,6 @@ try apply(stmt)
                 query: query, rootIDs: requestedRoots,
                 canonicalText: canonical.canonical,
                 canonicalDigest: canonical.digest,
-                requiredIdentityJSON: identityJSON,
                 extractField: extractField, declaredAt: stamp)
         }
     }
@@ -9607,7 +9581,7 @@ try apply(stmt)
             settlementID: text(0), contractID: text(1), demandClass: text(2),
             contractVersion: text(3), query: text(4), rootIDs: roots,
             canonicalText: text(6), canonicalDigest: text(7),
-            requiredIdentityJSON: text(8), extractField: text(9),
+            extractField: text(9),
             declaredAt: text(10))
     }
 
