@@ -33,6 +33,9 @@ public enum SettlementConsumption {
         public let consumerStateID: String
         public let consumerParentStateID: String?
         public let consumerPosition: Int
+        /// Provenance only. An empty string means the consuming engine was not
+        /// named, which is the normal case for a cloud agent: it has no local
+        /// tokenizer to declare, and the reuse decision does not depend on one.
         public let consumerModelIdentity: String
         public let consumerIdentity: SettlementIdentityBinding.Identity
         /// Transport provenance only; it is not the cross-session owner.
@@ -71,8 +74,8 @@ public enum SettlementConsumption {
             consumerStateID: String,
             consumerParentStateID: String? = nil,
             consumerPosition: Int = 1,
-            consumerModelIdentity: String,
-            consumerIdentity: SettlementIdentityBinding.Identity,
+            consumerModelIdentity: String = "",
+            consumerIdentity: SettlementIdentityBinding.Identity = .absent,
             sessionID: String? = nil,
             continuityID: String? = nil,
             clientIdentityID: String? = ESISDatabase.ownerNamespace,
@@ -169,8 +172,6 @@ public enum SettlementConsumption {
         case unknownSource(String)
         case sourceNotValid(String)
         case sourceTampered(String)
-        case identityUndeclared(String)
-        case identityConstraintMismatch(settlementID: String)
         case contractUndeclared(settlementID: String)
         case contractMismatch(field: String, expected: String, actual: String)
         case contractNotCovered(demandClass: String, allowed: String)
@@ -193,10 +194,6 @@ public enum SettlementConsumption {
                 return "settlement consumption: source settlement \(s) is not valid"
             case .sourceTampered(let s):
                 return "settlement consumption: source settlement \(s) failed digest verification"
-            case .identityUndeclared(let s):
-                return "settlement consumption: explicit identity requirement for settlement \(s) is absent"
-            case .identityConstraintMismatch(let s):
-                return "settlement consumption: consumer identity does not satisfy the explicit contract requirement for \(s)"
             case .contractUndeclared(let s):
                 return "settlement \(s) declared no reuse contract; it is not consumable"
             case .contractMismatch(let f, let e, let a):
@@ -247,7 +244,6 @@ public enum SettlementConsumption {
             ("contract_version", request.contractVersion),
             ("extract", request.extractField),
             ("query", request.query),
-            ("consumer_model_identity", request.consumerModelIdentity),
         ] where value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw Refusal.missingField(name)
         }
@@ -284,19 +280,14 @@ public enum SettlementConsumption {
             }
 
             // 1. Re-admit the NAMED source inside the write transaction. A
-            // refusal here (missing/tampered/invalid/dependency) is final. Any
-            // identity restriction is checked only when explicitly recorded by
-            // this reuse contract; no recompute is silently substituted.
+            // refusal here (missing/tampered/invalid/dependency) is final. No
+            // engine-identity comparison takes part in this decision: identity is
+            // provenance, and an IS result is reusable across models by design.
             let admitted = try ISAdmission.admit(
                 db: db, settlementID: request.sourceSettlementID,
                 consumer: request.consumerIdentity,
                 valueField: declaration.extractField,
                 acceptInvalidated: request.acceptInvalidatedDependency)
-            guard Self.requiredIdentityMatches(
-                declaration.requiredIdentityJSON, consumer: request.consumerIdentity) else {
-                throw Refusal.identityConstraintMismatch(
-                    settlementID: request.sourceSettlementID)
-            }
             try afterAdmission?()
 
             // 2. Contract terms.
@@ -493,22 +484,6 @@ public enum SettlementConsumption {
                 reusedExisting: false,
                 riskNotices: admitted.riskNotices))
         }
-    }
-
-    /// Empty-object declarations impose no engine identity constraint. Non-empty
-    /// declarations are explicit/legacy constraints and remain fail-closed.
-    private static func requiredIdentityMatches(
-        _ json: String, consumer: SettlementIdentityBinding.Identity
-    ) -> Bool {
-        guard json != "{}" else { return true }
-        guard consumer.isSpecified,
-              let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: String],
-              let model = object["model"],
-              let tokenizer = object["tokenizer"]
-        else { return false }
-        return model == SettlementIdentityBinding.digest(consumer.model)
-            && tokenizer == SettlementIdentityBinding.digest(consumer.tokenizer)
     }
 
     private static func demandID(

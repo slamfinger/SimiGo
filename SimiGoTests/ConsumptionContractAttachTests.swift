@@ -19,17 +19,18 @@ final class ConsumptionContractAttachTests: XCTestCase {
         value.object?["content"]?.messageText ?? ""
     }
 
-    /// A client that sends `instructions` gets a system block at index 0; the
-    /// contract rides it so nothing else in the array moves.
-    func testContractAppendsToInstructionBlockWithoutMovingTheArray() {
+    /// A client that sends `instructions` gets a system block at index 0; the block
+    /// is rewritten in place — contract first, client text behind it — so nothing
+    /// else in the array moves.
+    func testContractReplacesInstructionBlockWithoutMovingTheArray() {
         for role in ["developer", "system"] {
             let original = messages([role, "user", "assistant", "tool"])
             let rendered = HTTPServer.consumingContractMessages(
                 original, claim: claim, noteID: "B3986D96-6DC3-4080-96EB-A102A9D07BA4")
             XCTAssertEqual(rendered.count, original.count, "\(role): shape unchanged")
             XCTAssertEqual(rendered[0].object?["role"]?.string, role)
-            XCTAssertTrue(text(rendered[0]).hasPrefix("block-0\n\n[SimiGo IS 消费协议]"))
-            XCTAssertTrue(text(rendered[0]).hasSuffix(claim))
+            XCTAssertTrue(text(rendered[0]).hasPrefix("[SimiGo IS 消费协议] note_id: "))
+            XCTAssertTrue(text(rendered[0]).hasSuffix("block-0"), "\(role): client text kept")
             XCTAssertTrue(text(rendered[0]).contains("B3986D96-6DC3-4080-96EB-A102A9D07BA4"))
             for index in 1..<original.count {
                 XCTAssertEqual(rendered[index], original[index], "\(role): tail untouched")
@@ -59,7 +60,8 @@ final class ConsumptionContractAttachTests: XCTestCase {
         let rendered = HTTPServer.consumingContractMessages(
             original, claim: claim, noteID: "note-1")
         XCTAssertEqual(rendered.count, original.count, "shape unchanged")
-        XCTAssertTrue(text(rendered[0]).hasPrefix("block-0\n\n[SimiGo IS 消费协议]"))
+        XCTAssertTrue(text(rendered[0]).hasPrefix("[SimiGo IS 消费协议] note_id: "))
+        XCTAssertTrue(text(rendered[0]).hasSuffix("block-0"))
         XCTAssertEqual(rendered[1], original[1], "tail untouched")
     }
 
@@ -92,6 +94,55 @@ final class ConsumptionContractAttachTests: XCTestCase {
         ]
         let rendered = HTTPServer.consumingContractMessages(
             original, claim: claim, noteID: "note-1")
-        XCTAssertTrue(text(rendered[0]).hasPrefix("ab\n\n[SimiGo IS 消费协议]"))
+        XCTAssertTrue(text(rendered[0]).hasPrefix("[SimiGo IS 消费协议] note_id: "))
+        XCTAssertTrue(text(rendered[0]).hasSuffix("\n\nab"))
+    }
+
+    // MARK: - Cloud relay
+
+    /// A relayed body carries the contract in its own system slot; the client's
+    /// text stays behind it and no message is added.
+    func testRelayContractGoesToTheWireSystemSlot() {
+        let responses: [String: Any] = [
+            "input": [["role": "user", "content": "hi"]],
+            "instructions": "you are codex",
+        ]
+        let body = HTTPServer.carryingContract(
+            responses, wire: .responses, claim: claim, noteID: "note-1")
+        XCTAssertEqual(
+            body["instructions"] as? String,
+            "[SimiGo IS 消费协议] note_id: note-1\n\(claim)\n\nyou are codex")
+
+        let anthropic: [String: Any] = ["system": "claude system", "messages": []]
+        let claude = HTTPServer.carryingContract(
+            anthropic, wire: .anthropic, claim: claim, noteID: "note-1")
+        XCTAssertEqual(
+            claude["system"] as? String,
+            "[SimiGo IS 消费协议] note_id: note-1\n\(claim)\n\nclaude system")
+
+        let chat: [String: Any] = [
+            "messages": [
+                ["role": "system", "content": "chat system"],
+                ["role": "user", "content": "hi"],
+            ]
+        ]
+        let chatBody = HTTPServer.carryingContract(
+            chat, wire: .chat, claim: claim, noteID: "note-1")
+        let messages = chatBody["messages"] as? [[String: Any]] ?? []
+        XCTAssertEqual(messages.count, 2, "no message added")
+        XCTAssertEqual(
+            messages[0]["content"] as? String,
+            "[SimiGo IS 消费协议] note_id: note-1\n\(claim)\n\nchat system")
+    }
+
+    /// A chat body with no system message gets one, because the wire has no other
+    /// slot the upstream model reads as instructions.
+    func testRelayContractInsertsASystemMessageOnlyWhenChatHasNone() {
+        let chat: [String: Any] = ["messages": [["role": "user", "content": "hi"]]]
+        let body = HTTPServer.carryingContract(
+            chat, wire: .chat, claim: claim, noteID: "note-1")
+        let messages = body["messages"] as? [[String: Any]] ?? []
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(messages[0]["role"] as? String, "system")
     }
 }

@@ -9489,7 +9489,6 @@ try apply(stmt)
         query: String,
         rootIDs: [String]? = nil,
         extractField: String = "content",
-        requiredConsumerIdentity: SettlementIdentityBinding.Identity? = nil,
         declaredAt: Date = Date()
     ) throws -> SettlementReuseDeclaration {
         try transactionResult {
@@ -9514,22 +9513,10 @@ try apply(stmt)
             let requestedRoots = (rootIDs?.isEmpty == false)
                 ? Array(Set(rootIDs!)).sorted()
                 : canonical.rootIDs
-            // Engine identity is provenance by default. It becomes a reuse
-            // restriction only when the task explicitly declares the consumer
-            // identity as semantically material.
-            let identityJSON: String
-            if let requiredConsumerIdentity {
-                guard requiredConsumerIdentity.isSpecified else {
-                    throw SettlementConsumption.Refusal.identityUndeclared(settlementID)
-                }
-                identityJSON = try Self.canonicalJSON([
-                    "kind": "consumer",
-                    "model": SettlementIdentityBinding.digest(requiredConsumerIdentity.model),
-                    "tokenizer": SettlementIdentityBinding.digest(requiredConsumerIdentity.tokenizer),
-                ])
-            } else {
-                identityJSON = "{}"
-            }
+            // Engine identity is provenance, never a reuse condition: a settled
+            // IS value is reusable across models and backends. The column stays
+            // for rows written by earlier builds.
+            let identityJSON = "{}"
             let rootsJSON = try Self.canonicalJSON(requestedRoots)
 
             if let existing = try settlementReuseContract(settlementID: settlementID) {
@@ -9539,10 +9526,6 @@ try apply(stmt)
                     && existing.query == query
                     && existing.rootIDs == requestedRoots
                     && existing.canonicalDigest == canonical.digest
-                    // Omitting an option preserves an existing declaration's
-                    // identity constraint; only an explicit replacement is compared.
-                    && (requiredConsumerIdentity == nil
-                        || existing.requiredIdentityJSON == identityJSON)
                     && existing.extractField == extractField
                 guard same else {
                     throw SettlementConsumption.Refusal.contractMismatch(

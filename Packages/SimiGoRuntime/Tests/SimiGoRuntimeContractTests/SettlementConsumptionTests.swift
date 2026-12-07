@@ -50,7 +50,6 @@ final class SettlementConsumptionTests: XCTestCase {
         query: String = "alpha facts",
         linkFile: Bool = false,
         bindIdentity: Bool = true,
-        requiredConsumerIdentity: SettlementIdentityBinding.Identity? = nil,
         stateID: String = UUID().uuidString
     ) throws -> String {
         let now = Date()
@@ -82,8 +81,7 @@ final class SettlementConsumptionTests: XCTestCase {
             contractVersion: SettlementConsumption.Contract.version,
             query: query,
             rootIDs: ["work"],
-            extractField: SettlementConsumption.Contract.defaultExtractField,
-            requiredConsumerIdentity: requiredConsumerIdentity)
+            extractField: SettlementConsumption.Contract.defaultExtractField)
         return settlementID
     }
 
@@ -360,9 +358,9 @@ final class SettlementConsumptionTests: XCTestCase {
         XCTAssertEqual(try fixture.db.count("settlement_consumptions"), 0)
     }
 
-    // MARK: - 6. identity / contract mismatch
+    // MARK: - 6. identity is provenance / contract mismatch
 
-    func testCrossModelConsumptionIsAllowedUnlessIdentityIsExplicitlyRequired() throws {
+    func testCrossModelConsumptionIsAllowed() throws {
         let fixture = try makeFixture("identity-contract")
         defer { cleanup(fixture) }
         let source = try makeSource(fixture)
@@ -377,18 +375,6 @@ final class SettlementConsumptionTests: XCTestCase {
             settlementID: crossModel.consumerSettlementID)
         XCTAssertEqual(childBindings[SettlementIdentityBinding.consumerModelKey],
                        SettlementIdentityBinding.digest(otherIdentity.model))
-
-        // A task may explicitly make the consuming engine part of its contract.
-        let constrained = try makeSource(
-            fixture, requiredConsumerIdentity: identity,
-            stateID: "explicit-identity-contract")
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db,
-            request: request(source: constrained, consumer: "explicit-mismatch",
-                             identity: otherIdentity))) { error in
-            XCTAssertEqual(error as? SettlementConsumption.Refusal,
-                           .identityConstraintMismatch(settlementID: constrained))
-        }
 
         // Unsupported contract version is a refusal, not a recompute.
         XCTAssertThrowsError(try SettlementConsumption.consume(

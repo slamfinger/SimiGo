@@ -297,8 +297,7 @@ final class RefusalSideEffectTests: XCTestCase {
             contractVersion: SettlementConsumption.Contract.version,
             query: query,
             rootIDs: ["work"],
-            extractField: SettlementConsumption.Contract.defaultExtractField,
-            requiredConsumerIdentity: nil)
+            extractField: SettlementConsumption.Contract.defaultExtractField)
         return settlementID
     }
 

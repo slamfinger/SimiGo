@@ -3020,3 +3020,4 @@ extension InformationLoopTests {
         XCTAssertEqual(itemHistory.last?.reason, "source-became-non-text")
     }
 }
+

@@ -1,0 +1,38 @@
+# Single characters that end a word without being one: without them
+# "相关的文件" stays a five-character run and "文件" never becomes a term.
+# One character per line, '#' starts a comment.
+的
+了
+和
+与
+在
+是
+把
+被
+就
+也
+都
+而
+但
+跟
+对
+从
+向
+给
+让
+吗
+呢
+吧
+着
+过
+得
+地
+还
+又
+再
+并
+及
+或
+其
+此
+该

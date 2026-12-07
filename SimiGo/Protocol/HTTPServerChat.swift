@@ -204,17 +204,19 @@ extension HTTPServer {
         return rendered
     }
 
-    /// The IS consumption contract rides the first message the agent sends.
+    /// The IS consumption contract replaces the text of the first block.
     ///
-    /// The cloud model has no IS tool, so anything it must know before asking
-    /// "what is in the space" has to arrive with the bytes it already reads. The
-    /// anchor is not a role: a client that sends `instructions` gets a `system`
-    /// message at index 0 from the adapter, while qoder, zcode and the desktop
-    /// codex client send no `instructions` at all and open with a `user` block
-    /// (environment, AGENTS.md, first question). Both kinds resend that first
-    /// block byte-identically, so appending to it shifts the prefix once and
-    /// then leaves it constant. A synthesized extra message would move every
-    /// following byte and force a cold prefill, so none is inserted.
+    /// A model with no IS tool must be told about the space before it asks what
+    /// is in it, so the block it reads first carries the contract. The rewrite is
+    /// whole-block: the element keeps its role and its position, its text becomes
+    /// contract + original, and no message is added — an inserted message would
+    /// move every following byte and force a cold prefill.
+    ///
+    /// Where the block comes from differs by client and is not guessed: a client
+    /// that sends `instructions` gets a `system` block at index 0 from the
+    /// adapter, while qoder, zcode and the desktop codex client send none and
+    /// open with their own `user` block (environment, AGENTS.md, first question).
+    /// Both are resent byte-identically, so the rewrite is the same every turn.
     ///
     /// The text is read from `contract@owner`, never hardcoded here; re-recording
     /// the contract is the intended way to change what agents are told.
@@ -238,10 +240,25 @@ extension HTTPServer {
         let body = content.messageText
         guard !body.contains(marker) else { return messages }
         first["content"] = .string(
-            body + "\n\n" + marker + " note_id: " + noteID + "\n" + claim)
+            marker + " note_id: " + noteID + "\n" + claim + "\n\n" + body)
+        // The anchor is a position, and the log must say what sits there: a
+        // system/developer block (the client sent `instructions`), or one of the
+        // client's own user blocks — and if it is a user block, whether the
+        // classifier calls it a turn (a compaction can drop it) or a carrier.
+        let shape = Self.userBlockKinds(in: messages)
+        let anchorKind = shape.kinds[0]?.rawValue ?? "-"
+        // Where the client's own envelope blocks sit, and where the question is.
+        // A carrier is the only user block besides the question that the client
+        // keeps re-sending; whether it can serve as the anchor depends on whether
+        // its index stays put between turns.
+        let carrier = shape.kinds
+            .filter { $0.key > 0 && ($0.value == .carrierTag || $0.value == .carrierPrefix) }
+            .min { $0.key < $1.key }
+            .map { "\($0.key):\($0.value.rawValue)" } ?? "-"
         RuntimeTraceLogger.shared.trace(
             "[CONTRACT] applied note=\(RuntimeTraceLogger.short(noteID)) "
-                + "bytes=\(claim.utf8.count)")
+                + "bytes=\(claim.utf8.count) mode=replace anchor=\(role)/\(anchorKind)"
+                + " carrier=\(carrier) question=\(shape.question.map(String.init) ?? "-")")
         var rendered = messages
         rendered[0] = .object(first)
         return rendered
@@ -256,6 +273,84 @@ extension HTTPServer {
               !note.claim.isEmpty
         else { return nil }
         return (note.claim, note.noteID)
+    }
+
+    enum ContractRelayWire {
+        case chat
+        case responses
+        case anthropic
+    }
+
+    /// A cloud route forwards the client's own body upstream, so the contract has
+    /// to be written into that body's system slot or the upstream model never sees
+    /// it: `instructions` (responses), `system` (anthropic), or the leading
+    /// `system` message (chat). The slot's text is replaced with contract +
+    /// original; the client's own request stays as it was on its side.
+    static func carryingContract(
+        _ json: [String: Any], wire: ContractRelayWire
+    ) -> [String: Any] {
+        guard let stored = Self.ownerConsumptionContractFromStore() else { return json }
+        return carryingContract(json, wire: wire, claim: stored.claim, noteID: stored.noteID)
+    }
+
+    static func carryingContract(
+        _ json: [String: Any], wire: ContractRelayWire, claim: String, noteID: String
+    ) -> [String: Any] {
+        let marker = "[SimiGo IS 消费协议]"
+        guard !claim.isEmpty else { return json }
+        let block = marker + " note_id: " + noteID + "\n" + claim
+        var body = json
+        switch wire {
+        case .responses:
+            let existing = body["instructions"] as? String ?? ""
+            guard !existing.contains(marker) else { return json }
+            body["instructions"] = existing.isEmpty ? block : block + "\n\n" + existing
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] relay wire=responses slot=instructions bytes="
+                    + "\(claim.utf8.count)")
+        case .anthropic:
+            switch body["system"] {
+            case let text as String:
+                guard !text.contains(marker) else { return json }
+                body["system"] = block + "\n\n" + text
+            case let blocks as [[String: Any]]:
+                guard !blocks.contains(where: {
+                    ($0["text"] as? String)?.contains(marker) == true
+                }) else { return json }
+                body["system"] = [["type": "text", "text": block]] + blocks
+            default:
+                body["system"] = block
+            }
+            RuntimeTraceLogger.shared.trace("[CONTRACT] relay wire=anthropic slot=system")
+        case .chat:
+            var messages = body["messages"] as? [[String: Any]] ?? []
+            var inserted = 0
+            if var first = messages.first, (first["role"] as? String) == "system" {
+                if let text = first["content"] as? String {
+                    guard !text.contains(marker) else { return json }
+                    first["content"] = block + "\n\n" + text
+                } else if let parts = first["content"] as? [[String: Any]] {
+                    first["content"] = [["type": "text", "text": block]] + parts
+                } else {
+                    first["content"] = block
+                }
+                messages[0] = first
+            } else {
+                messages.insert(["role": "system", "content": block], at: 0)
+                inserted = 1
+            }
+            body["messages"] = messages
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] relay wire=chat slot=messages[0] inserted=\(inserted)")
+        }
+        return body
+    }
+
+    private static func ownerConsumptionContractFromStore() -> (claim: String, noteID: String)? {
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: false)
+        else { return nil }
+        return Self.ownerConsumptionContract(db)
     }
 
     /// Close only an uncompleted local user row. Successful settlement, reuse,
@@ -3361,13 +3456,14 @@ extension HTTPServer {
                 status: 400, on: context.connection, context: context)
             return true
         }
+        let outbound = Self.carryingContract(json, wire: .chat)
         if (json["stream"] as? Bool) == true {
             await relayStreamingTurn(
-                json, route: route, dialect: .chat, style: .chat,
+                outbound, route: route, dialect: .chat, style: .chat,
                 turn: turn, headers: headers, context: context)
         } else {
             await relayWholeBodyTurn(
-                json, route: route,
+                outbound, route: route,
                 summarize: ResponsesPassthrough.summarizeChatBody,
                 style: .chat,
                 turn: turn, headers: headers, context: context)

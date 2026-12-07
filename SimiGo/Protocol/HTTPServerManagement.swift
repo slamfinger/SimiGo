@@ -748,8 +748,7 @@ extension HTTPServer {
     /// result, so it becomes consumable verbatim. Body:
     /// `{"settlement_id": "...", "contract_id": "...", "demand_class": "...",
     /// "contract_version": "...", "query": "...", "root_ids": [...],
-    /// "extract_field": "content", "required_consumer_identity": {"model": "...",
-    /// "tokenizer": "..."}}`. Runs the SAME library call as the MCP tool
+    /// "extract_field": "content"}`. Runs the SAME library call as the MCP tool
     /// `simigo_is_declare_reuse` (`Self.declareReuseContract`), so there is no
     /// second declaration authority. A missing term, an unknown settlement or a
     /// changed re-declaration is a 400 with the refusal in `detail` — never a
@@ -1770,10 +1769,12 @@ extension HTTPServer {
 
         case ("POST", "/v1/responses"):
 
-            let json =
-                try decodeJSONObject(
-                    request.body
-                )
+            // The contract is a system instruction. Writing it into the wire's
+            // own system slot before parsing gives every client — including one
+            // that sent no instructions at all — a system block at index 0 that
+            // the adapter creates once and every later turn resends unchanged.
+            let json = HTTPServer.carryingContract(
+                try decodeJSONObject(request.body), wire: .responses)
 
             if (json["stream"] as? Bool) == true {
                 await handleResponsesStreaming(
@@ -1791,10 +1792,8 @@ extension HTTPServer {
 
         case ("POST", "/v1/messages"):
 
-            let json =
-                try decodeJSONObject(
-                    request.body
-                )
+            let json = HTTPServer.carryingContract(
+                try decodeJSONObject(request.body), wire: .anthropic)
 
             await handleAnthropicMessages(
                 json,

@@ -346,8 +346,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
             demandClass: SettlementConsumption.Contract.demandClass,
             contractVersion: SettlementConsumption.Contract.version,
             query: "alpha facts", rootIDs: ["work"],
-            extractField: SettlementConsumption.Contract.defaultExtractField,
-            requiredConsumerIdentity: nil)
+            extractField: SettlementConsumption.Contract.defaultExtractField)
         return sid
     }
 

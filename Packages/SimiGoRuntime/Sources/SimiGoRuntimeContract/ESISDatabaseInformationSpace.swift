@@ -3654,6 +3654,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     public struct SearchableObjectRow: Equatable, Sendable {
         public let objectID: String
         public let content: String
+        /// Recorded time of the object row (store stamp form); search items cite
+        /// it so a reader can tell the latest claim from an older one.
+        public let createdAt: String
         /// Non-empty marks this body as a project judgment (brief / contract / status …):
         /// citable, but the reader must see it is a judgment and whether it is superseded.
         public let noteID: String?
@@ -3685,7 +3688,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         }
         let sql = """
         SELECT o.object_id, CAST(o.content AS TEXT),
-               p.note_id, p.kind,
+               o.created_at, p.note_id, p.kind,
                CASE WHEN p.note_id IS NOT NULL AND EXISTS (
                    SELECT 1 FROM project_notes q WHERE q.supersedes = p.note_id)
                THEN 1 ELSE 0 END
@@ -3719,8 +3722,9 @@ extension ESISDatabase: ISRenderingSnapshotStore {
             }
             try body(SearchableObjectRow(
                 objectID: text(0), content: text(1),
-                noteID: optionalText(2), noteKind: optionalText(3),
-                noteSuperseded: sqlite3_column_int(stmt, 4) != 0))
+                createdAt: text(2),
+                noteID: optionalText(3), noteKind: optionalText(4),
+                noteSuperseded: sqlite3_column_int(stmt, 5) != 0))
         }
     }
 

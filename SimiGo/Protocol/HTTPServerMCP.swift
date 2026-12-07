@@ -460,14 +460,6 @@ extension HTTPServer {
         "query": ["type": "string"],
         "root_ids": ["type": "array", "items": ["type": "string"]],
         "extract_field": ["type": "string"],
-        "required_consumer_identity": [
-            "type": "object",
-            "properties": [
-                "model": ["type": "string"],
-                "tokenizer": ["type": "string"],
-            ],
-            "required": ["model", "tokenizer"],
-        ],
     ]
 
     static var mcpToolDefinitions: [[String: Any]] {
@@ -617,8 +609,9 @@ extension HTTPServer {
                     + "prior states, and simigo_es_consume explicitly to try zero-call consumption; "
                     + "a miss means begin/generate/settle normally, while a named-source "
                     + "refusal must not be treated as a generation fallback. "
-                    + "model/tokenizer may be omitted when resuming a state or naming a "
-                    + "parent that already recorded them; a new state_id must be a UUID.",
+                    + "model/tokenizer are provenance only and may always be omitted; "
+                    + "they are not part of the begin or reuse decision. A new "
+                    + "state_id must be a UUID.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
@@ -672,7 +665,7 @@ extension HTTPServer {
                         "source_settlement_id": ["type": "string"],
                         "accept_invalidated_dependency": ["type": "boolean"],
                     ],
-                    "required": ["model", "tokenizer", "request_id", "current_demand_id", "query"],
+                    "required": ["request_id", "current_demand_id", "query"],
                 ],
             ],
             [
@@ -680,8 +673,8 @@ extension HTTPServer {
                 "description":
                     "Submit an externally generated result as an authoritative "
                     + "settlement. The output passes the same result contract the local "
-                    + "chat path uses, is sealed by payload digest, and is bound to the "
-                    + "declared model + tokenizer identity. Supplying demand_id + "
+                    + "chat path uses and is sealed by payload digest. model/tokenizer "
+                    + "are optional provenance and never gate a settlement. Supplying demand_id + "
                     + "retrieval_settlement_id declares the sources this result drew on; "
                     + "`dependencies` declares further sources and commits with the "
                     + "settlement — each content_address must be an object id already "
@@ -738,7 +731,7 @@ extension HTTPServer {
                             ],
                         ],
                     ],
-                    "required": ["state_id", "model", "tokenizer", "output"],
+                    "required": ["state_id", "output"],
                 ],
             ],
             [
@@ -1146,7 +1139,10 @@ extension HTTPServer {
             // Reads are constrained to the active owner namespace: first-party local
             // sessions for owner, or bearer-prefixed sessions for external MCP.
             chatSessionIDs: chatSessionIDs,
-            limit: limit))
+            limit: limit,
+            // A retrieval call wants the lines that answer it, not the tiers
+            // that classify them; injection keeps the tier-first order.
+            rankByScore: true))
         RuntimeTraceLogger.shared.trace(
             "[MCP_PERF] open=\(openMS)ms "
                 + phaseMarks.items.joined(separator: " ")
@@ -1169,11 +1165,19 @@ extension HTTPServer {
             "candidates_examined": resolution.candidatesExamined ?? 0,
             "echo_excluded": resolution.echoExcluded ?? 0,
             "items": resolution.hits.map { hit -> [String: Any] in
-                [
+                var item: [String: Any] = [
                     "item_id": hit.itemID, "kind": hit.kind,
                     "locator": hit.locator, "line": hit.lineNo,
                     "text": hit.lineText, "source_sha256": hit.sourceSHA256,
                 ]
+                // Absent when the row carries no time (files, turn digests). A
+                // reader asking for "the latest" needs this per item: ranking
+                // is keyword score, not recency.
+                if let recordedAt = hit.recordedAt, !recordedAt.isEmpty {
+                    item["recorded_at"] = recordedAt
+                    item["recorded_at_iso"] = Self.isoProjectStamp(recordedAt)
+                }
+                return item
             },
             "hits": resolution.hits.filter { $0.kind == "file" }.map { hit -> [String: Any] in
                 [
@@ -1456,8 +1460,10 @@ extension HTTPServer {
                 try Self.declareReuseContract(db, from: arguments))
 
         case "simigo_es_consume":
-            let model = try requiredString(arguments, "model")
-            let tokenizer = try requiredString(arguments, "tokenizer")
+            // Provenance only; the reuse decision is made on the demand basis,
+            // the declared sources and the dependency closure.
+            let model = (try strictOptionalString(arguments, "model")) ?? ""
+            let tokenizer = (try strictOptionalString(arguments, "tokenizer")) ?? ""
             let sessionID = try strictOptionalString(arguments, "session_id")
             let continuityID: String?
             if clientIdentityID == nil {
@@ -1700,15 +1706,11 @@ extension HTTPServer {
             } else {
                 inherited = ("", "")
             }
-            guard let model = explicitModel ?? (inherited.model.isEmpty ? nil : inherited.model) else {
-                throw MCPToolError.invalidArguments(
-                    "model is required: supply it, or resume an execution / name a parent that recorded one")
-            }
-            guard let tokenizer = explicitTokenizer
-                ?? (inherited.tokenizer.isEmpty ? nil : inherited.tokenizer) else {
-                throw MCPToolError.invalidArguments(
-                    "tokenizer is required: supply it, or resume an execution / name a parent that recorded one")
-            }
+            // Engine identity is provenance, not a precondition: a cloud agent
+            // has no local tokenizer, and IS results are reusable across engines.
+            // An unnamed engine records an empty identity, never a wildcard.
+            let model = explicitModel ?? inherited.model
+            let tokenizer = explicitTokenizer ?? inherited.tokenizer
 
             // Built-in and loopback MCP calls use owner; remote MCP supplies its
             // authenticated bearer digest. Logical continuity remains lineage metadata,
@@ -1730,25 +1732,8 @@ extension HTTPServer {
                     throw MCPToolError.invalidArguments(
                         "execution \(stateID) already settled as \(settled); begin a new state")
                 }
-                let begunModel = inherited.model
-                if let explicitModel, !begunModel.isEmpty, begunModel != explicitModel {
-                    throw MCPToolError.invalidArguments(
-                        "execution \(stateID) was begun by \(begunModel); a different model needs a new state")
-                }
-                if begunModel.isEmpty, explicitModel == nil {
-                    throw MCPToolError.invalidArguments(
-                        "execution \(stateID) has no recorded model; supply model to resume it")
-                }
-                let begunTokenizer = inherited.tokenizer
-                if let explicitTokenizer, !begunTokenizer.isEmpty,
-                   begunTokenizer != explicitTokenizer {
-                    throw MCPToolError.invalidArguments(
-                        "execution \(stateID) was begun with tokenizer \(begunTokenizer); a different tokenizer cannot resume this state")
-                }
-                if begunTokenizer.isEmpty, explicitTokenizer == nil {
-                    throw MCPToolError.invalidArguments(
-                        "execution \(stateID) has no recorded tokenizer; supply tokenizer to resume it")
-                }
+                // Engine identity is provenance: a resume may name a different
+                // model or tokenizer, or none at all.
                 if let clientIdentityID {
                     guard try db.executionStateClientIdentityID(stateID) == clientIdentityID else {
                         throw MCPToolError.invalidArguments(
@@ -1838,8 +1823,10 @@ extension HTTPServer {
 
         case "simigo_es_settle":
             let stateID = try requiredString(arguments, "state_id")
-            let model = try requiredString(arguments, "model")
-            let tokenizer = try requiredString(arguments, "tokenizer")
+            // Provenance only. A cloud agent cannot name a local tokenizer, and
+            // the settlement's validity never depended on one.
+            let model = (try strictOptionalString(arguments, "model")) ?? ""
+            let tokenizer = (try strictOptionalString(arguments, "tokenizer")) ?? ""
             let output = try requiredString(arguments, "output")
             let sessionID = try strictOptionalString(arguments, "session_id")
             let requestedContinuityID = clientIdentityID == nil
@@ -1889,17 +1876,9 @@ extension HTTPServer {
                 throw MCPToolError.invalidArguments(
                     "execution \(stateID) was never begun; call simigo_es_begin first")
             }
-            if let begunModel = try db.executionStateModelIdentity(stateID),
-                begunModel != model
-            {
-                throw MCPToolError.invalidArguments(
-                    "execution \(stateID) was begun by \(begunModel); a settlement cannot be recorded under a different model identity")
-            }
-            let begunTokenizer = try db.executionStateTokenizerIdentity(stateID) ?? ""
-            guard !begunTokenizer.isEmpty, begunTokenizer == tokenizer else {
-                throw MCPToolError.invalidArguments(
-                    "execution \(stateID) was begun with tokenizer \(begunTokenizer); a different or unrecorded tokenizer cannot settle this state")
-            }
+            // A settlement is bound to the result contract and its declared
+            // sources, not to the engine that produced it. A differing or absent
+            // model/tokenizer is recorded as provenance and never refused here.
             // Cross-path declarations make a retry idempotent: the common
             // entrance decides whether this submission reuses the existing
             // settlement, creates an explicitly declared new revision, or is
@@ -2301,21 +2280,7 @@ extension HTTPServer {
                 } else {
                     newer = try db.projectNotesNewerThan(than: note.recordedAt)
                 }
-                response["newer_notes"] = newer.map { newer in
-                    [
-                        "kind": newer.kind,
-                        "note_id": newer.noteID,
-                        "recorded_at": newer.recordedAt,
-                        "recorded_at_iso": Self.isoProjectStamp(newer.recordedAt),
-                        "chars": newer.claim.count,
-                        "head": newer.claim.split(separator: "\n").first.map(String.init)
-                            ?? "",
-                    ] as [String: Any]
-                }
-                response["stale"] = !newer.isEmpty
-                response["newer_counts"] = Dictionary(
-                    grouping: newer, by: { $0.kind }
-                ).mapValues { $0.count }
+                response.merge(Self.briefStaleness(newer)) { _, new in new }
             }
             // The consumer-contract addendum is app-local configuration, independent
             // of MCP client identity. Only the contract kind exposes this field.
@@ -2680,15 +2645,6 @@ extension HTTPServer {
             throw MCPToolError.invalidArguments(
                 "query is required: the canonical input basis is part of the declaration")
         }
-        var identity: SettlementIdentityBinding.Identity?
-        if let required = try strictOptionalJSONObject(terms, "required_consumer_identity") {
-            let model = try requiredString(required, "model")
-            let tokenizer = try requiredString(required, "tokenizer")
-            // An unnamed engine is not a wildcard: a half-specified restriction
-            // would read as "any consumer", the opposite of a restriction.
-            identity = SettlementIdentityBinding.Identity(
-                model: model, tokenizer: tokenizer)
-        }
         return try db.declareSettlementReuseContract(
             settlementID: target,
             contractID: try requiredString(terms, "contract_id"),
@@ -2697,8 +2653,7 @@ extension HTTPServer {
             query: query,
             rootIDs: try strictOptionalStringArray(terms, "root_ids"),
             extractField: (try strictOptionalString(terms, "extract_field"))
-                ?? SettlementConsumption.Contract.defaultExtractField,
-            requiredConsumerIdentity: identity)
+                ?? SettlementConsumption.Contract.defaultExtractField)
     }
 
     /// The reply reports the terms as committed, not as requested: the canonical
@@ -2912,6 +2867,30 @@ extension HTTPServer {
         guard let seconds = Double(stored) else { return stored }
         return ISO8601DateFormatter().string(
             from: Date(timeIntervalSinceReferenceDate: seconds))
+    }
+
+    /// `newer_notes` / `stale` / `newer_counts` are one ledger: material not
+    /// folded into a verdict makes that verdict stale, and staleness has to be
+    /// visible. Counts stay per kind — a new window and a new adjudication are
+    /// different material, so one boolean would hide which arrived.
+    private static func briefStaleness(
+        _ newer: [ESISDatabase.ProjectNote]
+    ) -> [String: Any] {
+        [
+            "newer_notes": newer.map { note in
+                [
+                    "kind": note.kind,
+                    "note_id": note.noteID,
+                    "recorded_at": note.recordedAt,
+                    "recorded_at_iso": Self.isoProjectStamp(note.recordedAt),
+                    "chars": note.claim.count,
+                    "head": note.claim.split(separator: "\n").first.map(String.init) ?? "",
+                ] as [String: Any]
+            },
+            "stale": !newer.isEmpty,
+            "newer_counts": Dictionary(grouping: newer, by: { $0.kind })
+                .mapValues { $0.count },
+        ]
     }
 
     /// Client-reported name (MCP handshake `clientInfo.name`) → session prefix.
