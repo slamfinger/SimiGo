@@ -712,6 +712,10 @@ jobs:
               targets: [
                   .target(
                       name: "SimiGoRuntimeContract",
+                      // Mirror the real manifest: the tokenizer word lists are
+                      // bundle resources, and `Bundle.module` only exists when
+                      // the synthesized target declares them too.
+                      resources: [.copy("Resources/segmentation")],
                       linkerSettings: [.linkedLibrary("sqlite3")]
                   ),
                   .testTarget(
