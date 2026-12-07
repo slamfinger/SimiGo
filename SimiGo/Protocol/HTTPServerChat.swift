@@ -866,17 +866,18 @@ extension HTTPServer {
             position = 0
         }
 
-        // Every turn gets its own row, except a tool leg: it re-sends the round's
-        // question, so it adopts that round's row and request id instead of
-        // appending a second question. One round keeps one question/answer pair,
-        // which is what the digest ledger counts.
+        // Every turn gets its own row, except when the round is still open: a leg
+        // re-sends the round's question, and a client that does not mark its leg
+        // as a continuation re-sends it too. Both adopt that round's row and
+        // request id instead of appending a second question. One round keeps one
+        // question/answer pair, which is what the digest ledger counts.
         //
         // A live turn that may later be digested needs its user and assistant
         // rows joined by the ledger's request_id — the scheduler's source
         // verification refuses unpaired rows. Only ordinary turns can reach the
         // ledger, so internal bookkeeping keeps request_id NULL.
         var adopted: (userMessageID: Int64, requestID: String?)?
-        if toolContinuation, eligibility == .ordinary {
+        if eligibility == .ordinary {
             adopted = try db.openRoundRow(sessionID: infoSession, question: query)
         }
         let liveRequestID: String? = adopted?.requestID ?? (
