@@ -156,11 +156,17 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     }
 
     /// The round a tool loop is continuing: this session's last local question
-    /// row that carries the same question and has no settled answer yet. A round
-    /// stays open until its answer reaches the ledger, and the next request that
-    /// repeats the question continues it — whether or not the client marked the
-    /// request as a continuation. Adopting that row and its request id is what
-    /// keeps one pair per round instead of one pair per leg.
+    /// row that carries the same question, already has an answer row of its own,
+    /// and has not settled yet. A round stays open until its answer reaches the
+    /// ledger, and the next request that repeats the question continues it —
+    /// whether or not the client marked the request as a continuation. Adopting
+    /// that row and its request id is what keeps one pair per round instead of
+    /// one pair per leg.
+    ///
+    /// The answer-row condition keeps *concurrent* duplicates apart: seven copies
+    /// of one question arriving together each stay their own request, because
+    /// that is what the dedup accounting counts. Only a leg that follows a leg
+    /// adopts.
     public func openRoundRow(
         sessionID: String, question: String
     ) throws -> (userMessageID: Int64, requestID: String?)? {
@@ -169,6 +175,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         WHERE session_id=? AND role='user' AND source_kind='local'
           AND turn_state IN ('pending','committed') AND content_sha256=?
           AND request_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM chat_messages a
+            WHERE a.session_id=chat_messages.session_id
+              AND a.role='assistant'
+              AND a.request_id=chat_messages.request_id)
           AND NOT EXISTS (
             SELECT 1 FROM chat_turn_ledger l
             WHERE l.session_id=chat_messages.session_id
