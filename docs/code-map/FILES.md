@@ -194,9 +194,9 @@
 - **HTTPServerAnthropic.swift**（348）Anthropic Messages 入口面（/v1/messages）
 - **HTTPServerMCPReviewChannel.swift**（371）评审通道：search / read / 委派 Codex 三件 MCP 工具
 - **HTTPServerWireRelay.swift**（231）同线格式转发：WireTurn 描述一轮，上游字节原样回写
-- **IngressIR/IngressAdapters.swift**（727）三入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）
-- **IngressIR/IngressCanonicalIR.swift**（175）canonical context IR 的最小消息层
-- **IngressIR/IngressNormalization.swift**（215）三入口唯一的归一化入口
+- **IRAdapters.swift**（727）三入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）
+- **IRCanonical.swift**（175）canonical context IR 的最小消息层
+- **IRNormalization.swift**（215）三入口唯一的归一化入口
 - **ResponsesPassthrough.swift**（387）同 wire 上游透传：只读不重编码
 - **TurnLifecycle.swift**（163）一轮生成给线适配器的接口：轮记录、字节出口、结算方式
 - **VolatileElementSessions.swift**（118）易失元素会话记忆：首用户指纹＋元素键

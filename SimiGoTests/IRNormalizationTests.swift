@@ -8,7 +8,7 @@ import XCTest
 /// ① three faces → one internal form + field completeness (role/parts/tool defs/attachments);
 /// ② normalisation idempotence (normalise→render→normalise is byte-identical);
 /// ③ 8 real-machine turns without regression = a real-machine item, not here (waits on :8000).
-final class IngressNormalizationTests: XCTestCase {
+final class IRNormalizationTests: XCTestCase {
 
     // MARK: - Fixtures (three faces describing one session)
 
@@ -49,9 +49,9 @@ final class IngressNormalizationTests: XCTestCase {
         let tools = try Self.tools()
         // The Responses parser lands items as chat-form, so both faces merge through one adapter.
         let chat = try XCTUnwrap(
-            IngressNormalization.chat(messages: messages, tools: tools))
+            IRNormalization.chat(messages: messages, tools: tools))
         let responses = try XCTUnwrap(
-            IngressNormalization.responses(chatFormMessages: messages, tools: tools))
+            IRNormalization.responses(chatFormMessages: messages, tools: tools))
 
         XCTAssertEqual(chat.surface, .chatCompletions)
         XCTAssertEqual(responses.surface, .responses)
@@ -60,7 +60,7 @@ final class IngressNormalizationTests: XCTestCase {
 
     func testFieldCompletenessAcrossRolesContentCallsAndTools() throws {
         let ingress = try XCTUnwrap(
-            IngressNormalization.chat(messages: try Self.chatMessages(), tools: try Self.tools()))
+            IRNormalization.chat(messages: try Self.chatMessages(), tools: try Self.tools()))
         let conversation = ingress.conversation
 
         XCTAssertEqual(
@@ -92,14 +92,14 @@ final class IngressNormalizationTests: XCTestCase {
               {"type": "text", "text": "看图"},
               {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]}]
             """, as: [JSONValue].self)
-        XCTAssertNil(IngressNormalization.chat(messages: messages, tools: nil))
-        XCTAssertNil(IngressNormalization.responses(chatFormMessages: messages, tools: nil))
+        XCTAssertNil(IRNormalization.chat(messages: messages, tools: nil))
+        XCTAssertNil(IRNormalization.responses(chatFormMessages: messages, tools: nil))
     }
 
     func testMCPFragmentCarriesCallAndResult() throws {
         let arguments = try Self.decode(#"{"ticket": "L41"}"#, as: JSONValue.self)
         let ingress = try XCTUnwrap(
-            IngressNormalization.mcp(
+            IRNormalization.mcp(
                 name: "simigo_project_brief", arguments: arguments,
                 callID: "mcp:brief", resultText: "ok"))
         XCTAssertEqual(ingress.surface, .mcp)
@@ -115,9 +115,9 @@ final class IngressNormalizationTests: XCTestCase {
     func testNormalizationIsIdempotentThroughChatFormRendering() throws {
         let tools = try Self.tools()
         let first = try XCTUnwrap(
-            IngressNormalization.chat(messages: try Self.chatMessages(), tools: tools))
+            IRNormalization.chat(messages: try Self.chatMessages(), tools: tools))
         let again = try XCTUnwrap(
-            IngressNormalization.chat(
+            IRNormalization.chat(
                 messages: first.conversation.renderChatMessages(),
                 tools: first.conversation.renderChatTools()))
 
@@ -148,7 +148,7 @@ final class IngressNormalizationTests: XCTestCase {
         ]
         for sample in samples {
             let messages = try Self.decode(sample, as: [JSONValue].self)
-            let ingress = try XCTUnwrap(IngressNormalization.chat(messages: messages, tools: nil))
+            let ingress = try XCTUnwrap(IRNormalization.chat(messages: messages, tools: nil))
             XCTAssertEqual(
                 ingress.conversation.continuesToolExchange,
                 HTTPServer.isCurrentToolContinuation(messages))
@@ -158,7 +158,7 @@ final class IngressNormalizationTests: XCTestCase {
     func testResponsesTailToolResultMatchesWireTail() throws {
         let messages = try Self.chatMessages()
         let ingress = try XCTUnwrap(
-            IngressNormalization.responses(chatFormMessages: messages, tools: nil))
+            IRNormalization.responses(chatFormMessages: messages, tools: nil))
         let lastUser = messages.lastIndex { $0.object?["role"]?.string == "user" }
         let tail = lastUser.map { messages[($0 + 1)...] } ?? messages[...]
         XCTAssertEqual(
@@ -184,9 +184,9 @@ final class IngressNormalizationTests: XCTestCase {
                 ]),
             ])
         ]
-        let chat = try XCTUnwrap(IngressNormalization.chat(messages: messages, tools: tools))
+        let chat = try XCTUnwrap(IRNormalization.chat(messages: messages, tools: tools))
         let responses = try XCTUnwrap(
-            IngressNormalization.responses(
+            IRNormalization.responses(
                 chatFormMessages: chat.conversation.renderChatMessages(),
                 tools: chat.conversation.renderChatTools()))
         XCTAssertEqual(chat.conversation.tools.first?.strict, true)

@@ -508,7 +508,7 @@ curl -s $BASE/v1/models | jq '.simigo'
 - 当前 Brief 的稳定章节索引会随 IS 上下文自动注入本轮提示；不依赖 MCP 握手。需要精确正文时，Agent 可直接请求受保护的 `GET /v1/simigo/brief?section=<section-number>`，或用 `?query=<term>` 取匹配章节。默认 `GET /v1/simigo/brief` 返回章节索引。响应始终限定在 HTTP 认证身份的 Brief 命名空间，并要求 `.informationRead` 权限。
 - `GET /v1/models` 顶层 `simigo.capabilities.is.brief` 会公布 Brief 的直接读取能力、`index/section/query` 三种读法及 `authenticated_client` 作用域，供 Agent 自发现；MCP 能力仍保留为兼容项。
 - `GET /v1/simigo/search` / `POST /v1/simigo/search` 是同一 InformationLoop 的 HTTP 检索面；普通 Chat / Responses 请求本身也会自动检索 IS 并把已校验片段注入模型上下文。Agent 不需要 MCP 就能完成常规 IS 检索、Brief 读取和模型回答结算。MCP 工具保留为向后兼容入口，不再是 Cloud API / 本地 API 接入 IS 的前置依赖。
-- Chat Completions 与 Responses 继续经主线 L41 `IngressNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
+- Chat Completions 与 Responses 继续经主线 L41 `IRNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
 - 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为其模型名本身，不会伪装成当前本地权重身份。
 - Digest 规则：摘要恒为确定性机械抽提——零模型调用、毫秒级、不占 backend，不区分「本地模型是否空闲」。不存在「本地模型生成高质量摘要」，也不存在「机械先落、模型后到再升级」的候补（升级会把已折好的前缀打断一次）。机械摘要经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。
 

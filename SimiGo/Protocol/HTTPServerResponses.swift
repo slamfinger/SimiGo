@@ -497,7 +497,7 @@ struct ResponsesParsedRequest: @unchecked Sendable {
 
     /// Semantic surface of this turn's input (chat-form) after normalization via the
     /// shared entry; shapes outside the IR minimum set are rejected, not sent to wire.
-    let ingress: IngressNormalization?
+    let ingress: IRNormalization?
 
     let tools: [JSONValue]?
     let config: ModelConfig
@@ -3148,7 +3148,7 @@ extension HTTPServer {
         // produced from it, so there is one reading of a request, not two.
         let conversation: IRConversation
         do {
-            conversation = try ResponsesIngressAdapter().adapt(
+            conversation = try ResponsesIRAdapter().adapt(
                 input: rawInput.map { JSONValue.any($0) } ?? .null,
                 instructions: json["instructions"] as? String,
                 tools: (json["tools"] as? [Any]).map { $0.map { JSONValue.any($0) } })
@@ -3157,8 +3157,8 @@ extension HTTPServer {
                 "[PROTOCOL] responses_ir_rejected error=\(error) route=\(selectedModelID)")
             return nil
         }
-        IngressIRTrace.emit("responses", .success(conversation))
-        let currentInputMessages = conversation.renderResponsesChatMessages()
+        IRTrace.emit("responses", .success(conversation))
+        let currentInputMessages = conversation.renderResponsesMessages()
         guard !currentInputMessages.isEmpty else {
             return nil
         }
@@ -3214,7 +3214,7 @@ extension HTTPServer {
             return nil
         }
 
-        let ingress = IngressNormalization(surface: .responses, conversation: conversation)
+        let ingress = IRNormalization(surface: .responses, conversation: conversation)
 
         let split =
             splitResponsesEnvelope(

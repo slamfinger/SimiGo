@@ -216,7 +216,7 @@ extension HTTPServer {
         context: ConnectionContext
     ) -> WireTurn {
         let rawMessages = json["messages"] as? [Any] ?? []
-        let ir = IngressNormalization.anthropic(
+        let ir = IRNormalization.anthropic(
             system: json["system"].map { JSONValue.any($0) },
             messages: rawMessages.map { JSONValue.any($0) },
             tools: (json["tools"] as? [Any])?.map { JSONValue.any($0) })
@@ -232,7 +232,7 @@ extension HTTPServer {
             agentId: identity.agentId,
             sessionId: identity.sessionId,
             logicalBranchId: identity.logicalBranchId,
-            messages: ir?.conversation.renderResponsesChatMessages() ?? [],
+            messages: ir?.conversation.renderResponsesMessages() ?? [],
             tools: tools,
             toolChoice: Self.anthropicToolChoice(json["tool_choice"]),
             toolContinuation: ir?.conversation.continuesToolExchange ?? false,
@@ -249,7 +249,7 @@ extension HTTPServer {
         context: ConnectionContext
     ) -> WireTurn? {
         let rawMessages = json["messages"] as? [Any] ?? []
-        guard let ir = IngressNormalization.anthropic(
+        guard let ir = IRNormalization.anthropic(
             system: json["system"].map { JSONValue.any($0) },
             messages: rawMessages.map { JSONValue.any($0) },
             tools: (json["tools"] as? [Any])?.map { JSONValue.any($0) })
@@ -259,7 +259,7 @@ extension HTTPServer {
                 status: 400, context: context)
             return nil
         }
-        let messages = ir.conversation.renderResponsesChatMessages()
+        let messages = ir.conversation.renderResponsesMessages()
         guard !messages.isEmpty else {
             sendAnthropicError(
                 "invalid_request_error", "messages must not be empty",

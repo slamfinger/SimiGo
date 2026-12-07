@@ -368,8 +368,8 @@ extension HTTPServer {
         }
         // Observes MCP-side IR convergence: one tools/call is a (name, arguments) tool
         // interaction fragment; fail-open only records, never alters dispatch.
-        IngressIRTrace.emit("mcp", Result {
-            IRConversation(messages: [try MCPIngressAdapter().adaptCall(
+        IRTrace.emit("mcp", Result {
+            IRConversation(messages: [try MCPIRAdapter().adaptCall(
                 name: name,
                 arguments: JSONValue.any(arguments),
                 callID: String(describing: id))], tools: [])
@@ -402,7 +402,7 @@ extension HTTPServer {
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             // MCP (call → result) fragments converge into the three-surface IR; content
             // renders from the last entry; malformed shapes fall back to raw text.
-            let fragment = IngressNormalization.mcp(
+            let fragment = IRNormalization.mcp(
                 name: name, arguments: JSONValue.any(arguments),
                 callID: "mcp:\(name)", resultText: text)
             return Self.mcpResult(id: id, result: [

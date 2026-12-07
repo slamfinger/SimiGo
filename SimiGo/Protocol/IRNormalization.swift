@@ -8,24 +8,24 @@ import Foundation
 /// `IRConversation` so downstream has a comparable, renderable, recomputable form.
 ///
 /// The Responses parser already yields chat-form messages, so it shares
-/// `ChatCompletionsIngressAdapter` with chat: the two lines merge here.
+/// `ChatIRAdapter` with chat: the two lines merge here.
 ///
 /// Failure policy: the adapter is fail-closed and throws on shapes outside the minimal
 /// set; this layer folds those errors to nil, because the wire may legally carry shapes
 /// with no consumer (image parts). Whether a request is accepted stays with the existing
 /// parser; callers fall back to the wire verdict and must not read nil as "no tool use".
-nonisolated public enum IngressSurface: String, Sendable, Equatable {
+nonisolated public enum IRSurface: String, Sendable, Equatable {
     case chatCompletions = "chat.completions"
     case responses
     case anthropic
     case mcp
 }
 
-nonisolated public struct IngressNormalization: Sendable, Equatable {
-    public let surface: IngressSurface
+nonisolated public struct IRNormalization: Sendable, Equatable {
+    public let surface: IRSurface
     public let conversation: IRConversation
 
-    public init(surface: IngressSurface, conversation: IRConversation) {
+    public init(surface: IRSurface, conversation: IRConversation) {
         self.surface = surface
         self.conversation = conversation
     }
@@ -46,46 +46,46 @@ nonisolated public struct IngressNormalization: Sendable, Equatable {
     /// Chat Completions wire: messages (string or parts) plus tools (nested function).
     public static func chat(
         messages: [JSONValue], tools: [JSONValue]?
-    ) -> IngressNormalization? {
+    ) -> IRNormalization? {
         guard
-            let conversation = try? ChatCompletionsIngressAdapter().adapt(
+            let conversation = try? ChatIRAdapter().adapt(
                 messages: messages, tools: tools)
         else { return nil }
-        return IngressNormalization(surface: .chatCompletions, conversation: conversation)
+        return IRNormalization(surface: .chatCompletions, conversation: conversation)
     }
 
     /// Responses wire: the parser yields chat-form messages, so the same adapter applies.
     public static func responses(
         chatFormMessages: [JSONValue], tools: [JSONValue]?
-    ) -> IngressNormalization? {
+    ) -> IRNormalization? {
         guard
-            let conversation = try? ChatCompletionsIngressAdapter().adapt(
+            let conversation = try? ChatIRAdapter().adapt(
                 messages: chatFormMessages, tools: tools)
         else { return nil }
-        return IngressNormalization(surface: .responses, conversation: conversation)
+        return IRNormalization(surface: .responses, conversation: conversation)
     }
 
     /// MCP tools/call: non-conversational — one (call → result) tool-interaction fragment.
     public static func mcp(
         name: String, arguments: JSONValue, callID: String, resultText: String? = nil
-    ) -> IngressNormalization? {
-        let adapter = MCPIngressAdapter()
+    ) -> IRNormalization? {
+        let adapter = MCPIRAdapter()
         guard let call = try? adapter.adaptCall(name: name, arguments: arguments, callID: callID)
         else { return nil }
         let messages =
             resultText.map { [call, adapter.adaptResult(text: $0, callID: callID)] } ?? [call]
-        return IngressNormalization(surface: .mcp, conversation: IRConversation(messages: messages))
+        return IRNormalization(surface: .mcp, conversation: IRConversation(messages: messages))
     }
 
     /// Anthropic Messages wire: system plus messages, tool results folded into
     /// tool messages. Nil when the request carries a shape this layer rejects.
     public static func anthropic(
         system: JSONValue?, messages: [JSONValue], tools: [JSONValue]?
-    ) -> IngressNormalization? {
-        guard let conversation = try? AnthropicMessagesIngressAdapter().adapt(
+    ) -> IRNormalization? {
+        guard let conversation = try? AnthropicIRAdapter().adapt(
             system: system, messages: messages, tools: tools)
         else { return nil }
-        return IngressNormalization(surface: .anthropic, conversation: conversation)
+        return IRNormalization(surface: .anthropic, conversation: conversation)
     }
 }
 
@@ -112,7 +112,7 @@ extension IRConversation {
         return tail
     }
 
-    /// chat-form rendering: minimal surface inverse to `ChatCompletionsIngressAdapter`,
+    /// chat-form rendering: minimal surface inverse to `ChatIRAdapter`,
     /// for the idempotence test (normalize → render → normalize must be byte-identical).
     public func renderChatMessages() -> [JSONValue] {
         messages.map { message in
@@ -149,7 +149,7 @@ extension IRConversation {
     /// by hand. Opaque slots hold positions only, so they do not render; everything
     /// else renders with a string content, which is the shape the upstream and the
     /// stored envelope already expect.
-    public func renderResponsesChatMessages() -> [JSONValue] {
+    public func renderResponsesMessages() -> [JSONValue] {
         messages.compactMap { message in
             guard message.role != .opaque else { return nil }
             var object: [String: JSONValue] = ["role": .string(message.role.rawValue)]

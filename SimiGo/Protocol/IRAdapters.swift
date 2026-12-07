@@ -3,7 +3,7 @@ import Foundation
 
 /// Explicit rejection of ingress shapes outside the canonical IR minimal set.
 /// Fail-closed: every branch is fixture-reproducible, with no silent degradation.
-nonisolated public enum IngressAdapterError: Error, Equatable, Sendable, CustomStringConvertible {
+nonisolated public enum IRAdapterError: Error, Equatable, Sendable, CustomStringConvertible {
     case unsupportedRole(String)
     case unsupportedContentPart(String)
     case unsupportedInputItem(String)
@@ -42,7 +42,7 @@ private func opaqueToolSpec(
         description: object["description"]?.string,
         parametersJSON: rest.isEmpty
             ? nil
-            : ChatCompletionsIngressAdapter.canonicalJSON(.object(rest)))
+            : ChatIRAdapter.canonicalJSON(.object(rest)))
 }
 
 /// Read the optional OpenAI function strict flag without confusing the
@@ -51,7 +51,7 @@ private func opaqueToolSpec(
 private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
     guard let value else { return nil }
     guard case .bool(let flag) = value else {
-        throw IngressAdapterError.malformedMessage("\(field) must be a boolean")
+        throw IRAdapterError.malformedMessage("\(field) must be a boolean")
     }
     return flag
 }
@@ -61,7 +61,7 @@ private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
 private func inputText(_ value: JSONValue?) -> String {
     guard let value else { return "" }
     if case .string(let text) = value { return text }
-    return ChatCompletionsIngressAdapter.canonicalJSON(value) ?? ""
+    return ChatIRAdapter.canonicalJSON(value) ?? ""
 }
 
 private func isJSONObject(_ text: String) -> Bool {
@@ -70,7 +70,7 @@ private func isJSONObject(_ text: String) -> Bool {
 
 /// Text surface of a Responses content value: a string, one text part, or a list
 /// of text parts joined. Nil when the value carries a non-text part.
-private func responsesContentText(_ value: JSONValue) -> String? {
+private func contentText(_ value: JSONValue) -> String? {
     switch value {
     case .null:
         return ""
@@ -85,7 +85,7 @@ private func responsesContentText(_ value: JSONValue) -> String? {
     case .array(let parts):
         var text: [String] = []
         for part in parts {
-            guard let piece = responsesContentText(part) else { return nil }
+            guard let piece = contentText(part) else { return nil }
             text.append(piece)
         }
         return text.joined()
@@ -96,10 +96,10 @@ private func responsesContentText(_ value: JSONValue) -> String? {
 
 /// A tool output as text: its text surface when it has one, otherwise its JSON
 /// text. The upstream receives text either way, so the ledger must see the same.
-private func responsesOutputText(_ value: JSONValue?) -> String {
+private func outputText(_ value: JSONValue?) -> String {
     guard let value else { return "" }
     if case .string(let text) = value { return text }
-    if let text = responsesContentText(value), !text.isEmpty { return text }
+    if let text = contentText(value), !text.isEmpty { return text }
     switch value {
     case .null:
         return ""
@@ -108,41 +108,41 @@ private func responsesOutputText(_ value: JSONValue?) -> String {
     case .number(let number):
         return number == number.rounded() ? String(Int(number)) : String(number)
     case .object, .array, .string:
-        return ChatCompletionsIngressAdapter.canonicalJSON(value) ?? ""
+        return ChatIRAdapter.canonicalJSON(value) ?? ""
     }
 }
 
 /// OpenAI Chat Completions ingress → IR; qoder, zcode, and owner scripts use this line.
-nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
+nonisolated public struct ChatIRAdapter: Sendable {
     public init() {}
 
     public func adapt(messages: [JSONValue], tools: [JSONValue]? = nil) throws -> IRConversation {
         let adapted = try messages.map { try adaptMessage($0) }
-        let specs = try tools.map { try adaptToolList($0) } ?? []
+        let specs = try tools.map { try adaptTools($0) } ?? []
         return IRConversation(messages: adapted, tools: specs)
     }
 
     private func adaptMessage(_ value: JSONValue) throws -> IRMessage {
         guard let object = value.object else {
-            throw IngressAdapterError.malformedMessage("chat message is not an object")
+            throw IRAdapterError.malformedMessage("chat message is not an object")
         }
         guard let roleRaw = object["role"]?.string else {
-            throw IngressAdapterError.missingField("role")
+            throw IRAdapterError.missingField("role")
         }
         guard let role = IRRole(rawValue: roleRaw) else {
-            throw IngressAdapterError.unsupportedRole(roleRaw)
+            throw IRAdapterError.unsupportedRole(roleRaw)
         }
         let content = try adaptContent(object["content"])
         var toolCalls: [IRToolCall]?
         if let rawCalls = object["tool_calls"] {
             guard case .array(let calls) = rawCalls else {
-                throw IngressAdapterError.malformedMessage("tool_calls is not an array")
+                throw IRAdapterError.malformedMessage("tool_calls is not an array")
             }
             toolCalls = try calls.map { try adaptToolCall($0) }
         }
         let toolCallID = object["tool_call_id"]?.string
         if role == .tool && toolCallID == nil {
-            throw IngressAdapterError.missingField("tool_call_id")
+            throw IRAdapterError.missingField("tool_call_id")
         }
         return IRMessage(
             role: role, content: content, toolCalls: toolCalls,
@@ -158,53 +158,53 @@ nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
         case .some(.array(let parts)):
             return try parts.map { part in
                 guard let object = part.object, let type = object["type"]?.string else {
-                    throw IngressAdapterError.malformedMessage("content part is not an object")
+                    throw IRAdapterError.malformedMessage("content part is not an object")
                 }
                 guard type == "text" else {
-                    throw IngressAdapterError.unsupportedContentPart(type)
+                    throw IRAdapterError.unsupportedContentPart(type)
                 }
                 guard let text = object["text"]?.string else {
-                    throw IngressAdapterError.missingField("content part text")
+                    throw IRAdapterError.missingField("content part text")
                 }
                 return .text(text)
             }
         case .some:
-            throw IngressAdapterError.malformedMessage("content is neither string nor array")
+            throw IRAdapterError.malformedMessage("content is neither string nor array")
         }
     }
 
     private func adaptToolCall(_ value: JSONValue) throws -> IRToolCall {
         guard let object = value.object else {
-            throw IngressAdapterError.malformedMessage("tool_calls entry is not an object")
+            throw IRAdapterError.malformedMessage("tool_calls entry is not an object")
         }
         guard let id = object["id"]?.string else {
-            throw IngressAdapterError.missingField("tool_calls.id")
+            throw IRAdapterError.missingField("tool_calls.id")
         }
         guard let function = object["function"]?.object else {
-            throw IngressAdapterError.missingField("tool_calls.function")
+            throw IRAdapterError.missingField("tool_calls.function")
         }
         guard let name = function["name"]?.string else {
-            throw IngressAdapterError.missingField("tool_calls.function.name")
+            throw IRAdapterError.missingField("tool_calls.function.name")
         }
         guard let arguments = function["arguments"]?.string else {
-            throw IngressAdapterError.missingField("tool_calls.function.arguments")
+            throw IRAdapterError.missingField("tool_calls.function.arguments")
         }
         return IRToolCall(callID: id, name: name, argumentsJSON: arguments)
     }
 
-    private func adaptToolList(_ value: [JSONValue]) throws -> [IRToolSpec] {
+    private func adaptTools(_ value: [JSONValue]) throws -> [IRToolSpec] {
         try value.map { tool in
             guard let object = tool.object else {
-                throw IngressAdapterError.malformedMessage("tools entry is not an object")
+                throw IRAdapterError.malformedMessage("tools entry is not an object")
             }
             let type = object["type"]?.string ?? "function"
             // Non-function chat tools are likewise accepted verbatim (see opaqueToolSpec).
             guard type == "function" else { return opaqueToolSpec(object, type: type) }
             guard let function = object["function"]?.object else {
-                throw IngressAdapterError.missingField("tools.function")
+                throw IRAdapterError.missingField("tools.function")
             }
             guard let name = function["name"]?.string else {
-                throw IngressAdapterError.missingField("tools.function.name")
+                throw IRAdapterError.missingField("tools.function.name")
             }
             return IRToolSpec(
                 name: name,
@@ -226,7 +226,7 @@ nonisolated public struct ChatCompletionsIngressAdapter: Sendable {
 
 /// Responses ingress → IR; codex uses this line. `instructions` maps to system,
 /// input items to message/function_call/function_call_output; the rest is rejected explicitly.
-nonisolated public struct ResponsesIngressAdapter: Sendable {
+nonisolated public struct ResponsesIRAdapter: Sendable {
     public init() {}
 
     public func adapt(
@@ -249,11 +249,11 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                 }
             }
         case .null:
-            throw IngressAdapterError.missingField("input")
+            throw IRAdapterError.missingField("input")
         case .object, .bool, .number:
-            throw IngressAdapterError.malformedMessage("input is neither string nor array")
+            throw IRAdapterError.malformedMessage("input is neither string nor array")
         }
-        let specs = try tools.map { try adaptToolList($0) } ?? []
+        let specs = try tools.map { try adaptTools($0) } ?? []
         return IRConversation(messages: messages, tools: specs)
     }
 
@@ -266,7 +266,7 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         seenCallOutputs: inout Set<String>
     ) throws -> IRMessage? {
         guard let object = value.object else {
-            throw IngressAdapterError.malformedMessage("input item is not an object")
+            throw IRAdapterError.malformedMessage("input item is not an object")
         }
         switch object["type"]?.string ?? "message" {
         case "message":
@@ -274,32 +274,32 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             // Responses wire has always read it.
             let roleRaw = object["role"]?.string ?? "user"
             guard let role = IRRole(rawValue: roleRaw) else {
-                throw IngressAdapterError.unsupportedRole(roleRaw)
+                throw IRAdapterError.unsupportedRole(roleRaw)
             }
             return IRMessage(
                 role: role,
                 content: try adaptContent(object["content"]),
-                toolCalls: adaptMessageToolCalls(object))
+                toolCalls: adaptToolCalls(object))
         case "function_call":
             guard let callID = object["call_id"]?.string,
                   !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                throw IngressAdapterError.missingField("function_call.call_id")
+                throw IRAdapterError.missingField("function_call.call_id")
             }
             guard let name = object["name"]?.string,
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                throw IngressAdapterError.missingField("function_call.name")
+                throw IRAdapterError.missingField("function_call.name")
             }
             guard let arguments = object["arguments"]?.string else {
-                throw IngressAdapterError.missingField("function_call.arguments")
+                throw IRAdapterError.missingField("function_call.arguments")
             }
             guard isJSONObject(arguments) else {
-                throw IngressAdapterError.malformedMessage(
+                throw IRAdapterError.malformedMessage(
                     "function_call.arguments is not a JSON object")
             }
             guard seenCallInputs.insert(callID).inserted else {
-                throw IngressAdapterError.malformedMessage(
+                throw IRAdapterError.malformedMessage(
                     "duplicate function_call for \(callID)")
             }
             return IRMessage(
@@ -318,16 +318,16 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             guard let callID = object["call_id"]?.string,
                   !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                throw IngressAdapterError.missingField("custom_tool_call.call_id")
+                throw IRAdapterError.missingField("custom_tool_call.call_id")
             }
             guard let name = object["name"]?.string,
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                throw IngressAdapterError.missingField("custom_tool_call.name")
+                throw IRAdapterError.missingField("custom_tool_call.name")
             }
             let raw = inputText(object["input"])
             let arguments = isJSONObject(raw)
-                ? raw : (ChatCompletionsIngressAdapter.canonicalJSON(
+                ? raw : (ChatIRAdapter.canonicalJSON(
                     .object(["input": .string(raw)])) ?? "{\"input\":\"\"}")
             guard seenCallInputs.insert(callID).inserted else { return nil }
             return IRMessage(
@@ -356,10 +356,10 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         guard let callID = object["call_id"]?.string,
               !callID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            throw IngressAdapterError.missingField("\(kind).call_id")
+            throw IRAdapterError.missingField("\(kind).call_id")
         }
         // Tool output travels as a string or as content parts (structured MCP
-        // results arrive as `input_text` arrays); responsesOutputText reads both.
+        // results arrive as `input_text` arrays); outputText reads both.
         // A missing `output` key is empty output, not a malformed round: refusing
         // it would drop a tool leg the client already ran. The key set rides the
         // trace so an unseen shape is learned from the payload instead of guessed.
@@ -369,17 +369,17 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
                     + "keys=\(object.keys.sorted())")
         }
         guard seenCallOutputs.insert(callID).inserted else {
-            throw IngressAdapterError.malformedMessage("duplicate \(kind) for \(callID)")
+            throw IRAdapterError.malformedMessage("duplicate \(kind) for \(callID)")
         }
         return IRMessage(
             role: .tool,
-            content: [.text(responsesOutputText(object["output"]))],
+            content: [.text(outputText(object["output"]))],
             toolCallID: callID)
     }
 
     /// `tool_calls` / `calls` on a message item are the client's own declarations;
     /// only well-formed entries enter IR, and malformed ones are left to the wire.
-    private func adaptMessageToolCalls(_ object: [String: JSONValue]) -> [IRToolCall]? {
+    private func adaptToolCalls(_ object: [String: JSONValue]) -> [IRToolCall]? {
         let raw = arrayValue(object["tool_calls"]) ?? arrayValue(object["calls"])
         guard let raw else { return nil }
         let calls: [IRToolCall] = raw.compactMap { entry in
@@ -407,24 +407,24 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             return [.text(text)]
         case .some(.object(let object)):
             guard let text = textPart(object) else {
-                throw IngressAdapterError.malformedMessage("content part is not text")
+                throw IRAdapterError.malformedMessage("content part is not text")
             }
             return [.text(text)]
         case .some(.array(let parts)):
             return try parts.map { part in
                 guard let object = part.object else {
-                    throw IngressAdapterError.malformedMessage("content part is not an object")
+                    throw IRAdapterError.malformedMessage("content part is not an object")
                 }
                 guard let text = textPart(object) else {
                     if let type = object["type"]?.string {
-                        throw IngressAdapterError.unsupportedContentPart(type)
+                        throw IRAdapterError.unsupportedContentPart(type)
                     }
-                    throw IngressAdapterError.malformedMessage("content part has no text")
+                    throw IRAdapterError.malformedMessage("content part has no text")
                 }
                 return .text(text)
             }
         case .some:
-            throw IngressAdapterError.malformedMessage("content is neither string nor array")
+            throw IRAdapterError.malformedMessage("content is neither string nor array")
         }
     }
 
@@ -439,7 +439,7 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
         return object["text"]?.string
     }
 
-    private func adaptToolList(_ value: [JSONValue]) throws -> [IRToolSpec] {
+    private func adaptTools(_ value: [JSONValue]) throws -> [IRToolSpec] {
         try value.flatMap { try adaptTool($0) }
     }
 
@@ -455,13 +455,13 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
 
     private func adaptDeclaredTool(_ tool: JSONValue) throws -> [IRToolSpec] {
         guard let object = tool.object else {
-            throw IngressAdapterError.malformedMessage("tools entry is not an object")
+            throw IRAdapterError.malformedMessage("tools entry is not an object")
         }
         // `type` is a tag, not free text: a non-string here is a malformed
         // declaration, and reading it as "function" would hand the engine a
         // schema-less tool nobody asked for.
         if object.keys.contains("type"), object["type"]?.string == nil {
-            throw IngressAdapterError.malformedMessage("tools.type is not a string")
+            throw IRAdapterError.malformedMessage("tools.type is not a string")
         }
         let type = object["type"]?.string ?? "function"
         switch type {
@@ -472,22 +472,22 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             guard let name = function["name"]?.string,
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                throw IngressAdapterError.missingField("tools.name")
+                throw IRAdapterError.missingField("tools.name")
             }
             if let parameters = function["parameters"],
                parameters != .null, parameters.object == nil {
-                throw IngressAdapterError.malformedMessage(
+                throw IRAdapterError.malformedMessage(
                     "tools.parameters is not an object")
             }
             if let description = function["description"], description != .null,
                description.string == nil {
-                throw IngressAdapterError.malformedMessage(
+                throw IRAdapterError.malformedMessage(
                     "tools.description is not a string")
             }
             return [IRToolSpec(
                 name: name,
                 description: function["description"]?.string,
-                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                parametersJSON: ChatIRAdapter.canonicalJSON(
                     function["parameters"]),
                 strict: try strictFlag(function["strict"], field: "tools.strict"))]
         case "custom":
@@ -497,12 +497,12 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
             // and `kind` keeps it recognisable so a chat engine can be given the
             // one-string shape it can actually call.
             guard let name = object["name"]?.string else {
-                throw IngressAdapterError.missingField("tools.name")
+                throw IRAdapterError.missingField("tools.name")
             }
             return [IRToolSpec(
                 name: name,
                 description: object["description"]?.string,
-                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                parametersJSON: ChatIRAdapter.canonicalJSON(
                     object["format"]),
                 kind: "custom")]
         case "web_search":
@@ -536,7 +536,7 @@ nonisolated public struct ResponsesIngressAdapter: Sendable {
 /// wires agree on what a tool leg is. Blocks this layer does not model (images,
 /// thinking) keep their message's slot by turning it opaque when nothing else
 /// occupies it.
-nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
+nonisolated public struct AnthropicIRAdapter: Sendable {
     public init() {}
 
     public func adapt(
@@ -549,22 +549,22 @@ nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
         for message in messages {
             adapted += try adaptMessage(message)
         }
-        let specs = try tools.map { try adaptToolList($0) } ?? []
+        let specs = try tools.map { try adaptTools($0) } ?? []
         return IRConversation(messages: adapted, tools: specs)
     }
 
     private func adaptMessage(_ value: JSONValue) throws -> [IRMessage] {
         guard let object = value.object else {
-            throw IngressAdapterError.malformedMessage("anthropic message is not an object")
+            throw IRAdapterError.malformedMessage("anthropic message is not an object")
         }
         guard let roleRaw = object["role"]?.string else {
-            throw IngressAdapterError.missingField("message.role")
+            throw IRAdapterError.missingField("message.role")
         }
         switch roleRaw {
         case "user", "assistant":
             break
         default:
-            throw IngressAdapterError.unsupportedRole(roleRaw)
+            throw IRAdapterError.unsupportedRole(roleRaw)
         }
         let isAssistant = roleRaw == "assistant"
 
@@ -574,7 +574,7 @@ nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
             return [IRMessage(role: isAssistant ? .assistant : .user, content: [.text(text)])]
         }
         guard case .array(let blocks)? = object["content"] else {
-            throw IngressAdapterError.malformedMessage(
+            throw IRAdapterError.malformedMessage(
                 "anthropic message content is neither string nor array")
         }
 
@@ -584,29 +584,29 @@ nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
         var sawOpaque = false
         for block in blocks {
             guard let part = block.object, let type = part["type"]?.string else {
-                throw IngressAdapterError.malformedMessage("content block is not an object")
+                throw IRAdapterError.malformedMessage("content block is not an object")
             }
             switch type {
             case "text":
                 guard let value = part["text"]?.string else {
-                    throw IngressAdapterError.missingField("text block text")
+                    throw IRAdapterError.missingField("text block text")
                 }
                 text.append(value)
             case "tool_use" where isAssistant:
                 guard let callID = part["id"]?.string,
                       let name = part["name"]?.string
                 else {
-                    throw IngressAdapterError.missingField("tool_use id/name")
+                    throw IRAdapterError.missingField("tool_use id/name")
                 }
                 calls.append(IRToolCall(
                     callID: callID, name: name,
-                    argumentsJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                    argumentsJSON: ChatIRAdapter.canonicalJSON(
                         part["input"] ?? .object([:])) ?? "{}"))
             case "tool_result" where !isAssistant:
                 guard let callID = part["tool_use_id"]?.string else {
-                    throw IngressAdapterError.missingField("tool_result.tool_use_id")
+                    throw IRAdapterError.missingField("tool_result.tool_use_id")
                 }
-                results.append((callID, responsesOutputText(part["content"])))
+                results.append((callID, outputText(part["content"])))
             default:
                 // Images, thinking and provider-specific blocks have no message
                 // layer here; the slot is kept only if nothing else fills it.
@@ -650,18 +650,18 @@ nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
         return parts.isEmpty ? nil : parts.joined()
     }
 
-    private func adaptToolList(_ value: [JSONValue]) throws -> [IRToolSpec] {
+    private func adaptTools(_ value: [JSONValue]) throws -> [IRToolSpec] {
         try value.map { tool in
             guard let object = tool.object else {
-                throw IngressAdapterError.malformedMessage("tool is not an object")
+                throw IRAdapterError.malformedMessage("tool is not an object")
             }
             guard let name = object["name"]?.string else {
-                throw IngressAdapterError.missingField("tools.name")
+                throw IRAdapterError.missingField("tools.name")
             }
             return IRToolSpec(
                 name: name,
                 description: object["description"]?.string,
-                parametersJSON: ChatCompletionsIngressAdapter.canonicalJSON(
+                parametersJSON: ChatIRAdapter.canonicalJSON(
                     object["input_schema"]))
         }
     }
@@ -670,14 +670,14 @@ nonisolated public struct AnthropicMessagesIngressAdapter: Sendable {
 /// MCP ingress → IR. MCP is not a session ingress: one tools/call is a tool
 /// interaction fragment of (name, arguments) → text block. isError is
 /// delivery-surface metadata, not message-layer data; error accounting has its own path.
-nonisolated public struct MCPIngressAdapter: Sendable {
+nonisolated public struct MCPIRAdapter: Sendable {
     public init() {}
 
     public func adaptCall(name: String, arguments: JSONValue, callID: String) throws -> IRMessage {
         guard !name.isEmpty else {
-            throw IngressAdapterError.missingField("mcp tool name")
+            throw IRAdapterError.missingField("mcp tool name")
         }
-        let argumentsJSON = ChatCompletionsIngressAdapter.canonicalJSON(arguments) ?? "{}"
+        let argumentsJSON = ChatIRAdapter.canonicalJSON(arguments) ?? "{}"
         return IRMessage(
             role: .assistant,
             content: nil,
@@ -694,7 +694,7 @@ nonisolated public struct MCPIngressAdapter: Sendable {
 /// sha256(canonicalBytes), message/tool counts) for the digest chain and
 /// fork-point consumers. Observation is fail-open: a parse failure only records
 /// an event, leaving the request unchanged; fail-closed is for explicit adapter calls.
-nonisolated public enum IngressIRTrace {
+nonisolated public enum IRTrace {
     #if DEBUG
     /// Test seam: injected emit writes to the sink, not a file (MessageSignatureDiagnostics.sink shape).
     nonisolated(unsafe) public static var sink: ((String) -> Void)?

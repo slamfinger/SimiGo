@@ -625,7 +625,7 @@ extension HTTPServer {
     /// Tool continuation check prefers ingress-normalized semantic surface (shared by
     /// all three); falls back to wire only when outside the IR (`ingress == nil`).
     static func toolContinuation(
-        _ messages: [JSONValue], ingress: IngressNormalization?
+        _ messages: [JSONValue], ingress: IRNormalization?
     ) -> Bool {
         ingress?.conversation.continuesToolExchange ?? isCurrentToolContinuation(messages)
     }
@@ -3479,7 +3479,7 @@ extension HTTPServer {
         else { return nil }
         let messages = rawMessages.map { JSONValue.any($0) }
         let tools = (json["tools"] as? [Any])?.map { JSONValue.any($0) }
-        let ir = IngressNormalization.chat(messages: messages, tools: tools)
+        let ir = IRNormalization.chat(messages: messages, tools: tools)
         let identity = resolveExecutionIdentity(from: json, headers: headers)
         var config = extractConfig(from: json)
         config.toolChoice = ToolChoiceSelection.parse(json["tool_choice"])
@@ -4940,7 +4940,7 @@ extension HTTPServer {
         [JSONValue],
         [JSONValue]?,
         ModelConfig,
-        IngressNormalization?
+        IRNormalization?
     )? {
         let providerRoute = isCloudModel(requestedModelID(from: json) ?? modelId)
         guard Self.chatAdvisoryFieldsSupported(
@@ -4996,8 +4996,8 @@ extension HTTPServer {
         }
 
         // Chat IR: three surfaces, one internal representation (fail-open; ledger only).
-        IngressIRTrace.emit("chat", Result {
-            try ChatCompletionsIngressAdapter().adapt(messages: messages, tools: tools)
+        IRTrace.emit("chat", Result {
+            try ChatIRAdapter().adapt(messages: messages, tools: tools)
         })
 
         guard let toolChoice = ToolChoiceSelection.parse(json["tool_choice"]),
@@ -5073,7 +5073,7 @@ extension HTTPServer {
             tools,
             config,
             // Same IR on 3 surfaces; shape nil outside minimal set (acceptance unaffected).
-            IngressNormalization.chat(messages: messages, tools: tools)
+            IRNormalization.chat(messages: messages, tools: tools)
         )
     }
 

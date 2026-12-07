@@ -5,7 +5,7 @@ import XCTest
 /// L35: unit tests for three ingress shapes → canonical IR, plus a "same input, same output"
 /// byte-stability self-test. Fixtures come from real client shapes (00142793 sample evidence;
 /// DB keeps user/assistant only, tools are wire-only; codex uses responses items + developer role).
-final class IngressIRTests: XCTestCase {
+final class IRTests: XCTestCase {
 
     // MARK: - Fixtures
 
@@ -60,14 +60,14 @@ final class IngressIRTests: XCTestCase {
 
     private static func chatConversation() throws -> IRConversation {
         let object = try XCTUnwrap(try decode(chatWireJSON).object)
-        return try ChatCompletionsIngressAdapter().adapt(
+        return try ChatIRAdapter().adapt(
             messages: try array(object["messages"]),
             tools: Self.arrayOrNil(object["tools"]))
     }
 
     private static func responsesConversation() throws -> IRConversation {
         let object = try XCTUnwrap(try decode(responsesWireJSON).object)
-        return try ResponsesIngressAdapter().adapt(
+        return try ResponsesIRAdapter().adapt(
             input: object["input"] ?? .null,
             instructions: object["instructions"]?.string,
             tools: Self.arrayOrNil(object["tools"]))
@@ -116,7 +116,7 @@ final class IngressIRTests: XCTestCase {
     // MARK: - MCP adapter
 
     func testMCPAdapterMapsCallAndResult() throws {
-        let adapter = MCPIngressAdapter()
+        let adapter = MCPIRAdapter()
         let call = try adapter.adaptCall(
             name: "simigo_is_search",
             arguments: .object(["query": .string("digest fork")]),
@@ -162,7 +162,7 @@ final class IngressIRTests: XCTestCase {
         }
         """
         let object = try XCTUnwrap(try Self.decode(reordered).object)
-        let conversation = try ChatCompletionsIngressAdapter().adapt(
+        let conversation = try ChatIRAdapter().adapt(
             messages: try Self.array(object["messages"]),
             tools: Self.arrayOrNil(object["tools"]))
         XCTAssertEqual(try conversation.canonicalBytes(), try Self.chatConversation().canonicalBytes())
@@ -171,25 +171,25 @@ final class IngressIRTests: XCTestCase {
     // MARK: - fail-closed rejection surface
 
     func testChatAdapterRejectsOutOfRangeShapes() {
-        let adapter = ChatCompletionsIngressAdapter()
+        let adapter = ChatIRAdapter()
         XCTAssertThrowsError(try adapter.adapt(
             messages: [.object(["role": .string("engine"), "content": .string("x")])])) { error in
-            XCTAssertEqual(error as? IngressAdapterError, .unsupportedRole("engine"))
+            XCTAssertEqual(error as? IRAdapterError, .unsupportedRole("engine"))
         }
         XCTAssertThrowsError(try adapter.adapt(messages: [.object([
             "role": .string("user"),
             "content": .array([.object(["type": .string("image_url"), "url": .string("https://x")])]),
         ])])) { error in
-            XCTAssertEqual(error as? IngressAdapterError, .unsupportedContentPart("image_url"))
+            XCTAssertEqual(error as? IRAdapterError, .unsupportedContentPart("image_url"))
         }
         XCTAssertThrowsError(try adapter.adapt(
             messages: [.object(["role": .string("tool"), "content": .string("r")])])) { error in
-            XCTAssertEqual(error as? IngressAdapterError, .missingField("tool_call_id"))
+            XCTAssertEqual(error as? IRAdapterError, .missingField("tool_call_id"))
         }
     }
 
     func testResponsesAdapterKeepsUnknownItemsAsOpaqueSlots() throws {
-        let adapter = ResponsesIngressAdapter()
+        let adapter = ResponsesIRAdapter()
         let conversation = try adapter.adapt(
             input: .array([.object(["type": .string("reasoning")])]))
         XCTAssertEqual(conversation.messages.count, 1)
@@ -200,7 +200,7 @@ final class IngressIRTests: XCTestCase {
     /// Unseen tool types no longer blind the whole IR. IR only answers "what did this request
     /// declare"; unknown types enter the digest as-is, name from name → function.name → type name.
     func testResponsesAdapterPassesThroughUnknownToolTypes() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .string("q"),
             tools: [
                 .object(["type": .string("local_shell")]),
@@ -222,7 +222,7 @@ final class IngressIRTests: XCTestCase {
 
     /// Same on the chat side: non-function chat tools are also taken as-is, no longer thrown.
     func testChatAdapterPassesThroughUnknownToolTypes() throws {
-        let conversation = try ChatCompletionsIngressAdapter().adapt(
+        let conversation = try ChatIRAdapter().adapt(
             messages: [.object(["role": .string("user"), "content": .string("q")])],
             tools: [
                 .object(["type": .string("web_search")]),
@@ -245,7 +245,7 @@ final class IngressIRTests: XCTestCase {
     /// observation point was effectively unwired (measured 2026-12-04 on every request:
     /// `unsupported tool type: custom`).
     func testResponsesAdapterAcceptsCustomAndBuiltinTools() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .string("q"),
             tools: [
                 .object([
@@ -301,7 +301,7 @@ final class IngressIRTests: XCTestCase {
         }
         tools.append(.object(["type": .string("web_search")]))
 
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .string("q"), tools: tools)
 
         XCTAssertEqual(
@@ -337,7 +337,7 @@ final class IngressIRTests: XCTestCase {
     /// string the model can fill. Declaring its format grammar as `parameters` hands
     /// the engine a schema nothing can satisfy, so the tool goes unused.
     func testFreeformToolRendersAsOneStringToAChatEngine() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .string("q"),
             tools: [.object([
                 "type": .string("custom"),
@@ -381,7 +381,7 @@ final class IngressIRTests: XCTestCase {
     /// A namespace group without a `tools` array falls back to being recorded as-is: we do not
     /// guess where its members are. This is the flattening fallback, not the main path.
     func testResponsesAdapterNamespaceWithoutBodyHasNoSchema() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .string("q"),
             tools: [.object([
                 "type": .string("namespace"), "name": .string("mcp__simigo"),
@@ -394,7 +394,7 @@ final class IngressIRTests: XCTestCase {
     /// Replaying a namespace function_call: in the flat table it is "group_member", and in
     /// history it must be named the same, or the model sees itself calling a nonexistent tool.
     func testFunctionCallWithNamespaceReplaysUnderItsFlatName() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .array([.object([
                 "type": .string("function_call"),
                 "call_id": .string("call-1"),
@@ -410,9 +410,9 @@ final class IngressIRTests: XCTestCase {
     // MARK: - canonical key order for parameters schema
 
     func testParametersJSONIsCanonical() {
-        let a = ChatCompletionsIngressAdapter.canonicalJSON(
+        let a = ChatIRAdapter.canonicalJSON(
             .object(["type": .string("object"), "properties": .object(["path": .object(["type": .string("string")])])]))
-        let b = ChatCompletionsIngressAdapter.canonicalJSON(
+        let b = ChatIRAdapter.canonicalJSON(
             .object(["properties": .object(["path": .object(["type": .string("string")])]), "type": .string("object")]))
         XCTAssertEqual(a, b)
         XCTAssertTrue(a?.hasPrefix("{\"properties\":") == true)
@@ -421,12 +421,12 @@ final class IngressIRTests: XCTestCase {
     // MARK: - L41 observation surface of the three faces (fail-open, accounting only)
 
     /// Accounting success path: one `[INGRESS_IR]` line with face, ok, 16-char ir sha and counts.
-    func testIngressIRTraceRecordsConvergedRequest() throws {
+    func testIRTraceRecordsConvergedRequest() throws {
         var lines: [String] = []
-        IngressIRTrace.sink = { lines.append($0) }
-        defer { IngressIRTrace.sink = nil }
+        IRTrace.sink = { lines.append($0) }
+        defer { IRTrace.sink = nil }
 
-        IngressIRTrace.emit("chat", Result { try Self.chatConversation() })
+        IRTrace.emit("chat", Result { try Self.chatConversation() })
 
         let line = try XCTUnwrap(lines.first)
         XCTAssertTrue(line.hasPrefix("[INGRESS_IR] "), line)
@@ -440,13 +440,13 @@ final class IngressIRTests: XCTestCase {
 
     /// Trace failure path: when the adapter really rejects a shape (unknown role),
     /// the trace records ok=false and the request still proceeds.
-    func testIngressIRTraceIsFailOpen() {
+    func testIRTraceIsFailOpen() {
         var lines: [String] = []
-        IngressIRTrace.sink = { lines.append($0) }
-        defer { IngressIRTrace.sink = nil }
+        IRTrace.sink = { lines.append($0) }
+        defer { IRTrace.sink = nil }
 
-        IngressIRTrace.emit("responses", Result {
-            try ResponsesIngressAdapter().adapt(
+        IRTrace.emit("responses", Result {
+            try ResponsesIRAdapter().adapt(
                 input: .array([.object(["role": .string("wizard"), "content": .string("x")])]),
                 tools: [])
         })
@@ -462,7 +462,7 @@ final class IngressIRTests: XCTestCase {
     /// becomes a function call whose arguments are `{"input": …}`, and its output
     /// becomes a tool message.
     func testResponsesAdapterFoldsFreeformToolLeg() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .array([
                 .object([
                     "type": .string("custom_tool_call"),
@@ -490,7 +490,7 @@ final class IngressIRTests: XCTestCase {
 
     /// The Responses wire has always read a message without `role` as user input.
     func testResponsesMessageWithoutRoleIsUser() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .array([.object(["content": .string("hello")])]))
         XCTAssertEqual(conversation.messages.first?.role, .user)
         XCTAssertEqual(conversation.messages.first?.content, [.text("hello")])
@@ -505,13 +505,13 @@ final class IngressIRTests: XCTestCase {
             "arguments": .string("{}"),
         ])
         XCTAssertThrowsError(
-            try ResponsesIngressAdapter().adapt(input: .array([item, item])))
+            try ResponsesIRAdapter().adapt(input: .array([item, item])))
     }
 
     /// An output item with no `output` key keeps its slot as empty output;
     /// failing the whole turn would drop a tool leg the client already ran.
     func testResponsesAdapterReadsMissingToolOutputAsEmpty() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .array([
                 .object([
                     "type": .string("function_call"),
@@ -534,7 +534,7 @@ final class IngressIRTests: XCTestCase {
     /// Structured MCP results arrive as content parts, not a string; the parts'
     /// text joins into one tool message so the leg stays readable downstream.
     func testResponsesAdapterReadsContentPartsOutput() throws {
-        let conversation = try ResponsesIngressAdapter().adapt(
+        let conversation = try ResponsesIRAdapter().adapt(
             input: .array([
                 .object([
                     "type": .string("function_call"),
@@ -570,7 +570,7 @@ final class IngressIRTests: XCTestCase {
     /// hand: string content, empty content for tool-call turns, tool id preserved.
     func testResponsesRenderMatchesWireShape() throws {
         let conversation = try Self.responsesConversation()
-        let rendered = conversation.renderResponsesChatMessages()
+        let rendered = conversation.renderResponsesMessages()
 
         XCTAssertEqual(rendered, [
             .object(["role": .string("system"), "content": .string("你是仓库助理。")]),
@@ -601,7 +601,7 @@ final class IngressIRTests: XCTestCase {
     /// One Anthropic turn: the tool result rides inside a user message, but IR
     /// keeps it as its own tool message so all three wires share one shape.
     func testAnthropicAdapterFoldsToolUseAndResult() throws {
-        let conversation = try AnthropicMessagesIngressAdapter().adapt(
+        let conversation = try AnthropicIRAdapter().adapt(
             system: .string("你是仓库助理。"),
             messages: [
                 .object([
@@ -657,7 +657,7 @@ final class IngressIRTests: XCTestCase {
     /// An image-only message has no text surface; it keeps its slot as opaque
     /// rather than shifting every later element index.
     func testAnthropicAdapterKeepsImageOnlyMessageAsOpaque() throws {
-        let conversation = try AnthropicMessagesIngressAdapter().adapt(
+        let conversation = try AnthropicIRAdapter().adapt(
             system: nil,
             messages: [.object([
                 "role": .string("user"),
