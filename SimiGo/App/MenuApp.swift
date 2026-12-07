@@ -43,8 +43,11 @@ struct MenuPanelView: View {
             Divider().padding(.vertical, 2)
 
             MenuRowButton(
-                title: svc.isRunning && svc.hostMode == .model ? "启动 / 切换（停止）" : "启动 / 切换",
-                icon: svc.isRunning && svc.hostMode == .model ? "stop.circle" : "arrow.2.squarepath"
+                // This row only opens the list; stopping is the loaded model's
+                // own row. A "（停止）" label here would promise an action this
+                // row never had.
+                title: "启动 / 切换",
+                icon: "arrow.2.squarepath"
             ) {
                 withAnimation(.easeOut(duration: 0.15)) {
                     showBackendSwitch.toggle()
@@ -64,11 +67,15 @@ struct MenuPanelView: View {
                     // releases the model) and hands the port back to the IS host.
                     let loaded = svc.isRunning && svc.hostMode == .model
                         && ModelArbitration.current.loaded == choice.id
+                    // A second click while this one is still mounting would be
+                    // refused by `start` and overwrite the load's status line
+                    // with that refusal, so the row waits instead.
+                    let loading = ModelArbitration.current.loading == choice.id
                     MenuRowButton(
                         title: localRowTitle(choice),
                         icon: loaded ? "stop.circle.fill" : "cpu",
                         leading: 12,
-                        disabled: isChangingNetworkMode
+                        disabled: isChangingNetworkMode || loading
                     ) {
                         Task { @MainActor in
                             if loaded {
@@ -260,20 +267,6 @@ struct MenuPanelView: View {
     }
 
     // MARK: - Service
-
-    @MainActor
-    private func toggleBackend(_ selection: BackendSelection) async {
-        if svc.isRunning && svc.hostMode == .model && svc.backendSelection == selection {
-            await svc.stopModelService()
-        } else {
-            await svc.start(selection)
-        }
-    }
-
-    private func backendButtonTitle(_ name: String, selection: BackendSelection) -> String {
-        let action = svc.isRunning && svc.hostMode == .model && svc.backendSelection == selection ? "停止" : "启动"
-        return "\(name) · \(action)"
-    }
 
     private func localRowTitle(_ choice: ModelCatalogChoice) -> String {
         var parts = [choice.id]
