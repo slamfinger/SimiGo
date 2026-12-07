@@ -1474,7 +1474,8 @@ extension HTTPServer {
                 endpoint: "responses", context: context
             ) { sink in
                 await forwardWholeBody(
-                    json: json, route: route,
+                    json: HTTPServer.carryingContract(json, wire: .responses),
+                    route: route,
                     summarize: ResponsesPassthrough.summarizeResponsesBody,
                     style: .responses, context: context, sink: sink)
             }

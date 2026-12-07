@@ -127,7 +127,7 @@ public enum ISAdmission {
     public static func admit(
         db: ESISDatabase,
         stateID: String,
-        consumer: SettlementIdentityBinding.Identity,
+        consumer: SettlementIdentityBinding.Identity = .absent,
         bindingName: String = "next_input",
         valueField: String = "content",
         acceptInvalidated: Bool = false
@@ -149,13 +149,13 @@ public enum ISAdmission {
     public static func admit(
         db: ESISDatabase,
         settlementID: String,
-        consumer: SettlementIdentityBinding.Identity,
+        consumer: SettlementIdentityBinding.Identity = .absent,
         bindingName: String = "next_input",
         valueField: String = "content",
         acceptInvalidated: Bool = false
     ) throws -> Admitted {
-        // Kept in the signature for existing callers; semantic IS admission does
-        // not compare consumer identity with producer provenance.
+        // Kept only so existing callers still compile: IS admission never
+        // compares consumer identity with producer provenance.
         _ = consumer
         // Risk notices collected only when the caller explicitly accepts a stale
         // or broken-lineage dependency (ruling ④). Integrity refusals below never

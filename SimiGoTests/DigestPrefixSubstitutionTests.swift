@@ -842,9 +842,21 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertEqual(
                 try self.queryRows("SELECT COUNT(*) FROM chat_turn_ledger WHERE session_id='\(session)';"),
                 [["1"]])
+            // The disposition audit is keyed (session, request_id). Duplicates
+            // that land after the first leg wrote an answer adopt that round's
+            // request id (`openRoundRow`) and cannot each add a row, so the
+            // count is not one per duplicate; what must hold is that no
+            // duplicate was accepted as a turn of its own.
             XCTAssertEqual(
-                try self.queryRows("SELECT COUNT(*) FROM turn_dispositions WHERE session_id='\(session)' AND disposition='fingerprint';"),
-                [["6"]])
+                try self.queryRows(
+                    "SELECT COUNT(*) FROM turn_dispositions WHERE session_id='\(session)' AND disposition<>'fingerprint';"),
+                [["0"]])
+            let fingerprints = Int(
+                try self.queryRows(
+                    "SELECT COUNT(*) FROM turn_dispositions WHERE session_id='\(session)' AND disposition='fingerprint';"
+                )[0][0]) ?? 0
+            XCTAssertGreaterThanOrEqual(fingerprints, 1)
+            XCTAssertLessThanOrEqual(fingerprints, 6)
         }
         unsetenv("SIMIGO_IS_ANSWER_REUSE")
     }

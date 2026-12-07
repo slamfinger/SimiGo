@@ -441,8 +441,20 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ProjectNoteEpoch.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/boundaries.txt",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/boundaries.txt"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/stopwords.txt",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/stopwords.txt"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SegmentationTables.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SegmentationTables.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementAuthority.swift",

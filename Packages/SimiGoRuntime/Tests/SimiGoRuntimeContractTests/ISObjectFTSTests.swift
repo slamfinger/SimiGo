@@ -138,10 +138,11 @@ final class ISObjectFTSTests: XCTestCase {
         let short = try loop.resolve(.init(sessionID: "r1", query: "合同", limit: 5))
         XCTAssertEqual(short.unindexedTerms, ["合同"])
 
-        // Long Chinese words split into all bigrams: the whole word (合同额) uses trigram; two chars
-        // (合同 / 同额) can only fall back to LIKE. Not a defect, the trigram boundary — say so.
+        // A three-character word is exactly one trigram term, so the index answers
+        // it whole. The bigram split that used to run here reported "合同"/"同额"
+        // as index misses for a word the index had, and cut across words besides.
         let long = try loop.resolve(.init(sessionID: "r2", query: "合同额", limit: 5))
-        XCTAssertEqual(Set(long.unindexedTerms), Set(["合同", "同额"]))
+        XCTAssertTrue(long.unindexedTerms.isEmpty)
         XCTAssertTrue(ESISDatabase.isFTSEligible("合同额"))
 
         // All-ASCII words are not split; the whole word uses the index.

@@ -873,9 +873,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     continuationSettlement: makeNativeMLXContinuationSettlementHandler(
                         modelPath: self.modelPath
                     ),
-                    settlementConsumption: makeSettlementConsumptionHandler(
-                        modelPath: self.modelPath
-                    ),
+                    settlementConsumption: makeSettlementConsumptionHandler(),
                     managedContinuation: makeNativeMLXManagedContinuationHandler(
                         modelPath: self.modelPath,
                         generate: { [weak self] request, messages in

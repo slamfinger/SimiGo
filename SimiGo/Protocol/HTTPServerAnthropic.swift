@@ -38,13 +38,14 @@ extension HTTPServer {
                 return
             }
             let turn = anthropicHostTurn(json, headers: headers, context: context)
+            let outbound = HTTPServer.carryingContract(json, wire: .anthropic)
             if (json["stream"] as? Bool) == true {
                 await relayStreamingTurn(
-                    json, route: route, dialect: .anthropic, style: .anthropic,
+                    outbound, route: route, dialect: .anthropic, style: .anthropic,
                     turn: turn, headers: headers, context: context)
             } else {
                 await relayWholeBodyTurn(
-                    json, route: route,
+                    outbound, route: route,
                     summarize: ResponsesPassthrough.summarizeAnthropicBody,
                     style: .anthropic,
                     turn: turn, headers: headers, context: context)

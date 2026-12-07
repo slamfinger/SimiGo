@@ -2235,6 +2235,10 @@ public final class HTTPServer: @unchecked Sendable {
              ("POST", "/v1/simigo/roots"),
              ("POST", "/v1/simigo/is/reconcile"),
              ("POST", "/v1/simigo/is/declare-reuse"),
+             // The HTTP doors onto the same settlement tools an MCP client gets:
+             // a plain-HTTP agent asks and reports without a tool registry.
+             ("POST", "/v1/simigo/es/settle"),
+             ("POST", "/v1/simigo/es/consume"),
              // Product hooks write IS as MCP does: notes and turns are SRS writes.
              ("POST", "/v1/simigo/notes"),
              ("POST", "/v1/simigo/chats/rounds"),
