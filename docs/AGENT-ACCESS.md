@@ -172,7 +172,7 @@ Responses 的作用域 = 显式会话 → `codex-thread:<thread>` → 同样的�
 这类轮次仍然前置检索并结算。Responses 的复用短路同样跳过工具续轮：请求尾部（最后一条
 user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项时 `isToolContinuation`
 为真，两条 Responses 路径都直接进入生成
-（`SimiGo/Protocol/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
+（`SimiGo/Protocol/Wire/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
 
 > 原缺陷 **D-1**（Responses 在工具续轮上仍可命中复用，返回不带 `function_call` 的旧文本、
 > 截断工具循环）已由上述守卫关闭。原始登记与三选项分析保留在
@@ -381,7 +381,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 > 历史注记：早期版本的 begin 曾按 session+query 返回过 `reusable_answer` 只读提示（缺陷
 > **D-2** 记录了 `simigo_is_search` 不接受 `session_id` 时的复用失配，已随该工具接受
 > `session_id`/`request_id`/`session_ids` 而关闭，见
-> `SimiGo/Protocol/HTTPServerMCP.swift`）。该只读提示行为已按 2026-11-08 合同裁定移除：
+> `SimiGo/Protocol/Wire/HTTPServerMCP.swift`）。该只读提示行为已按 2026-11-08 合同裁定移除：
 > begin 不暴露历史答案，本节与工具描述以当前代码为准。
 
 ### 3.7 复用契约声明（显式零调用消费的前置）

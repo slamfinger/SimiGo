@@ -3303,7 +3303,7 @@ public final class HTTPServer: @unchecked Sendable {
         // supplied, so every legacy error body stays byte-for-byte unchanged.
         if let errorKind {
             error["error_kind"] = errorKind
-            error["reason_code"] = reasonCode as Any ?? NSNull()
+            error["reason_code"] = reasonCode as Any
         }
         return ["error": error]
     }

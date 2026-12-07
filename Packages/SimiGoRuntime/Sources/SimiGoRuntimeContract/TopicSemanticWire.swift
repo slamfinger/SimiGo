@@ -81,7 +81,7 @@ public enum TopicSemanticWire {
             }
             newTopic = nil
         }
-        if let clarification = wire.clarification, status != .assigned || topicID == nil {
+        if wire.clarification != nil, status != .assigned || topicID == nil {
             throw TopicSemanticWireError.invalidClarification
         }
         return try TopicSemanticInterpretation(

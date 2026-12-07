@@ -585,7 +585,7 @@ func runNativeManagedContinuation(
         snapshotRequest: snapshotRequest,
         childStateID: childStateID,
         childModelIdentity: producer.model,
-        childPosition: (anchorPosition ?? 0) + 1,
+        childPosition: anchorPosition + 1,
         identity: producer,
         idempotencyKey: request.idempotencyKey)
 

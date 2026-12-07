@@ -1,34 +1,42 @@
 # SimiGo 代码骨架入口（CODE_MAP）
 
-**快照**：`refactor/drop-research-flags` @ 2026-12-06 现树（研究开关删除后按 `wc -l` 重算）。
-**范围**：产品源码 170 个 Swift 文件 / 100,831 行（排除测试与 `Package.swift`）。
+**快照**：`refactor/platform-boundary` @ 2026-12-08 现树（按功能拆目录后重算）。
+**范围**：产品源码 172 个 Swift 文件 / 100,928 行（排除测试与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
+**移植**：Windows / Linux 的目标与缺口见 [PORTABILITY.md](PORTABILITY.md)。
 
 ## 1. 模块规模
 
 | 模块 | 文件 | 行数 | 角色 |
 |---|---:|---:|---|
-| SimiGoRuntimeContract | 34 | 29,569 | ES/IS 语义核心（MLX-free，SQLite；主文件已拆三件） |
+| SimiGoRuntimeContract | 36 | 29,728 | ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`） |
 | SimiGo2Experimental | 19 | 3,944 | MLX 载体（执行状态、分段引擎、前缀池） |
 | ExternalBrain | 2 | 278 | 网关后的可选外部网页来源 |
 | SimiGoCollection | 22 | 8,035 | 会话采集与独立导出 target |
 | QoderTurns | 1 | 164 | Qoder 轮次解析 |
 | LOCALBCore | 6 | 5,469 | 局域网信任域（vendored，swift-crypto） |
-| SimiGo/Protocol | 26 | 24,448 | HTTP/MCP 传输壳＋摘要前缀压实 |
-| SimiGo/Inference | 27 | 13,083 | 推理编排与生命周期门 |
-| SimiGo/App | 14 | 6,855 | macOS UI 壳 |
-| SimiGo/System | 6 | 4,086 | 系统集成与引擎身份账本 |
+| SimiGo/Protocol/Transport | 2 | 4,316 | 唯一持有 socket 的层（Network.framework） |
+| SimiGo/Protocol/Wire | 11 | 16,772 | 四个 wire 面＋MCP＋management |
+| SimiGo/Protocol/Context | 7 | 1,768 | 规范消息层与摘要前缀压实 |
+| SimiGo/Protocol/Continuation | 6 | 1,592 | 准入、结算与分支措辞 |
+| SimiGo/Inference/Engine | 8 | 7,113 | 推理载体（MLX / llama.cpp / 云端） |
+| SimiGo/Inference/Memory | 5 | 1,369 | 前缀池、检查点、KV 绑定 |
+| SimiGo/Inference/Policy | 8 | 2,735 | 门、预算、治理与生命周期策略 |
+| SimiGo/Inference/Host | 1 | 210 | 无模型的 ES/IS 宿主 |
+| SimiGo/Inference/Observe | 3 | 868 | 执行状态投影与进度观测 |
+| SimiGo/App | 15 | 7,064 | macOS UI 壳 |
+| SimiGo/System | 6 | 4,098 | 系统集成与引擎身份账本 |
 | SimiGo/Headless | 2 | 829 | 无头入口 |
-| SimiGo/Model | 7 | 2,264 | 模型身份、配置与类型 |
-| SimiGo/Lifecycle | 2 | 1,368 | 运行时生命周期 |
+| SimiGo/Model | 8 | 2,767 | 模型身份、目录发现、配置与类型 |
+| SimiGo/Lifecycle | 2 | 1,370 | 运行时生命周期 |
 | SimiGo/Observability | 2 | 439 | 运行状态与 trace |
-| **合计** | **170** | **100,831** | |
+| **合计** | **172** | **100,928** | |
 
 ## 2. 模块依赖
 
 ```text
-SimiGoRuntimeContract (34 / 29,569)  ← ES/IS 核心，55 个文件 import
+SimiGoRuntimeContract (36 / 29,728)  ← ES/IS 核心，55 个文件 import
         ▲
 Protocol (15) · App (12) · Inference (11) · Model (3) · System/Observability (3+2)
         │
