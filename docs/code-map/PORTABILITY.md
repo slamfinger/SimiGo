@@ -21,8 +21,8 @@
 | ExternalBrain | 2 | 278 | **可移植** | 无 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,469 | 近可移植 | `Security` 2 处已 `canImport` 守卫；Darwin 2 处 |
-| Protocol / Context | 7 | 1,768 | **可移植** | 无 |
-| Protocol / Continuation | 6 | 1,592 | **可移植** | 无 |
+| Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 CryptoKit |
+| Protocol / Continuation | 6 | 1,592 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
 | Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
 | Inference / Policy | 8 | 2,735 | 部分 | LOCALB 传递策略；无 MLX |
