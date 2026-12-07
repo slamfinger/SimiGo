@@ -822,13 +822,6 @@ struct Settings: View {
             }
         }
 
-        // MARK: - Diagnostics log
-        sectionBox("日志") {
-            Toggle("诊断日志（协议、digest 管线、提示形状、工具治理）",
-                   isOn: $traceDiagnostics)
-                .toggleStyle(.switch)
-        }
-
         // MARK: - Actions
         HStack(spacing: 12) {
             Button("保存默认") {
@@ -1019,7 +1012,52 @@ struct Settings: View {
     /// changelog and license are not embedded but linked to the repository — text copied into the app lags behind the repository.
     @ViewBuilder
     private var versionSection: some View {
-        SettingsVersionSection()
+        VStack(alignment: .leading, spacing: 16) {
+            apiAddressBox
+            sectionBox("日志") {
+                Toggle("诊断日志（协议、digest 管线、提示形状、工具治理）",
+                       isOn: $traceDiagnostics)
+                    .toggleStyle(.switch)
+            }
+            // The build footer and the release notes are reference material: the
+            // addresses and the switch a reader comes here to use come first.
+            SettingsVersionSection()
+                // The boxes above carry their own inset; this block is bare
+                // text, so add the same inset or it hangs to the left.
+                .padding(.horizontal)
+        }
+    }
+
+    /// Both addresses are always shown, whatever mode the node is in now: the
+    /// reader is copying a URL for another tool, so what matters is where that
+    /// tool runs, not where this window was last switched.
+    private var apiAddressBox: some View {
+        sectionBox("API 地址") {
+            VStack(alignment: .leading, spacing: 8) {
+                apiAddressRow("本机", value: AppConfig.localAPIAddress)
+                apiAddressRow("局域网", value: AppConfig.lanAPIAddress)
+            }
+        }
+    }
+
+    private func apiAddressRow(_ label: String, value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .leading)
+            Text(value)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Button("复制") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(value, forType: .string)
+            }
+            .buttonStyle(.borderless)
+        }
     }
 
     /// Gaps fit on one line: sessions to ledger, rounds to time, summaries, keywords; start/stop on the right.

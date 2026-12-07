@@ -1215,10 +1215,6 @@ public final class Service: ObservableObject {
         }
     }
 
-    public func startMLX() async { await start(.mlx) }
-
-    public func startLLaMACpp() async { await start(.llamaCpp) }
-
     /// Starts the model-independent ES/IS host: it owns the HTTP listener, `/mcp`,
     /// and IS read routes, so MLX / llama.cpp need not load first.
     public func startInformationSpaceService() async {

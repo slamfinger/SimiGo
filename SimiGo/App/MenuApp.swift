@@ -43,8 +43,11 @@ struct MenuPanelView: View {
             Divider().padding(.vertical, 2)
 
             MenuRowButton(
-                title: svc.isRunning && svc.hostMode == .model ? "启动 / 切换（停止）" : "启动 / 切换",
-                icon: svc.isRunning && svc.hostMode == .model ? "stop.circle" : "arrow.2.squarepath"
+                // This row only opens the list; stopping is the loaded model's
+                // own row. A "（停止）" label here would promise an action this
+                // row never had.
+                title: "启动 / 切换",
+                icon: "arrow.2.squarepath"
             ) {
                 withAnimation(.easeOut(duration: 0.15)) {
                     showBackendSwitch.toggle()
@@ -59,13 +62,28 @@ struct MenuPanelView: View {
                     MenuRowButton(title: "（未发现本地模型）", icon: "tray", leading: 12) {}
                 }
                 ForEach(locals, id: \.id) { choice in
+                    // A local row is the switch itself: the first click mounts the
+                    // weights, the second click unmounts them (llama exits, MLX
+                    // releases the model) and hands the port back to the IS host.
+                    let loaded = svc.isRunning && svc.hostMode == .model
+                        && ModelArbitration.current.loaded == choice.id
+                    // A second click while this one is still mounting would be
+                    // refused by `start` and overwrite the load's status line
+                    // with that refusal, so the row waits instead.
+                    let loading = ModelArbitration.current.loading == choice.id
                     MenuRowButton(
                         title: localRowTitle(choice),
-                        icon: choice.state == "loaded" ? "checkmark.circle.fill" : "cpu",
+                        icon: loaded ? "stop.circle.fill" : "cpu",
                         leading: 12,
-                        disabled: isChangingNetworkMode
+                        disabled: isChangingNetworkMode || loading
                     ) {
-                        Task { @MainActor in await svc.chooseModel(id: choice.id) }
+                        Task { @MainActor in
+                            if loaded {
+                                await svc.stopModelService()
+                            } else {
+                                await svc.chooseModel(id: choice.id)
+                            }
+                        }
                     }
                 }
             }
@@ -83,12 +101,6 @@ struct MenuPanelView: View {
 
                 Divider().padding(.vertical, 2)
             }
-
-            MenuRowButton(title: "复制 API 地址", icon: "doc.on.doc") {
-                copyAPIEndpoint()
-            }
-
-            Divider().padding(.vertical, 2)
 
             MenuRowButton(title: "设置...", icon: "gearshape") {
                 StatusBarCoordinator.shared.openSettingsWindow()
@@ -256,20 +268,6 @@ struct MenuPanelView: View {
 
     // MARK: - Service
 
-    @MainActor
-    private func toggleBackend(_ selection: BackendSelection) async {
-        if svc.isRunning && svc.hostMode == .model && svc.backendSelection == selection {
-            await svc.stopModelService()
-        } else {
-            await svc.start(selection)
-        }
-    }
-
-    private func backendButtonTitle(_ name: String, selection: BackendSelection) -> String {
-        let action = svc.isRunning && svc.hostMode == .model && svc.backendSelection == selection ? "停止" : "启动"
-        return "\(name) · \(action)"
-    }
-
     private func localRowTitle(_ choice: ModelCatalogChoice) -> String {
         var parts = [choice.id]
         if !choice.engine.isEmpty { parts.append(choice.engine) }
@@ -292,26 +290,6 @@ struct MenuPanelView: View {
     }
 
     // MARK: - Model
-
-    // MARK: - Copy Endpoint
-
-    @MainActor
-    private func copyAPIEndpoint() {
-        let endpoint = svc.inferenceAPIBaseURL
-
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(endpoint, forType: .string)
-
-        let oldStatus = svc.status
-        svc.status = "✅ API 地址已复制"
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-
-            guard svc.status == "✅ API 地址已复制" else { return }
-            svc.status = oldStatus
-        }
-    }
 
     // MARK: - Quit
 
