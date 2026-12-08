@@ -137,455 +137,150 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         .object([
             "role": .string(role),
             "content": .string(text),
-            "tool_call_id": .string("call-1"),
         ])
     }
 
-    /// An element that only trims still folds: digest != original is a real substitution.
-    func testTrimOnlyElementIsSubstituted() throws {
+    private func fold(
+        _ server: HTTPServer, _ db: ESISDatabase, _ session: String,
+        _ array: [JSONValue]
+    ) throws -> [JSONValue] {
+        try server.elementFoldedMessages(
+            db: db, sessionID: session, original: array, array: array,
+            needIndex: array.count, recordShape: false,
+            wire: "chat", windowTokens: nil)
+    }
+
+    /// Long single-line text: over the head/tail budget, under the line-count floor.
+    private func longReading(_ seed: String) -> String {
+        String(repeating: seed, count: 400) + "\n" + String(repeating: seed, count: 80)
+    }
+
+    /// The fold is a function of the array, not of what arrived before it: an
+    /// element folds the round it arrives, not the round after.
+    func testElementFoldsTheRoundItArrives() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
-        let session = "element-sub-trim"
-        // ~140-char tool reading (codex-sized), one newline at each end: far below
-        // the tool fold floor, so `elementDigest` only trims it.
-        let short = "\n" + String(repeating: "读数一行", count: 34) + "\n"
-        XCTAssertLessThan(short.count, 1260, "the fixture must stay under the fold floor")
+        let session = "element-first-sight"
         let original: [JSONValue] = [
             message(role: "system", text: "sys"),
             message(role: "user", text: "问1"),
-            message(role: "tool", text: short),
+            message(role: "tool", text: longReading("读数")),
             message(role: "user", text: "问2"),
         ]
 
-        let substituted = try XCTUnwrap(try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: original, messages: original,
-            needIndex: 3, from: 0))
+        let folded = try fold(server, db, session, original)
 
-        XCTAssertEqual(substituted.count, original.count, "element count unchanged")
-        XCTAssertEqual(
-            substituted[2].object?["content"]?.string,
-            short.trimmingCharacters(in: .whitespacesAndNewlines),
-            "trim counts: this is the element the removed gate used to skip")
-        // The question and system are anchors, never rewritten.
-        XCTAssertEqual(substituted[0].object?["content"]?.string, "sys")
-        XCTAssertEqual(substituted[1].object?["content"]?.string, "问1")
-        XCTAssertEqual(substituted[3].object?["content"]?.string, "问2")
+        XCTAssertEqual(folded.count, original.count, "element count unchanged")
+        XCTAssertLessThan(
+            folded[2].object?["content"]?.string?.count ?? .max,
+            original[2].object?["content"]?.string?.count ?? 0,
+            "the tool element folds on first sight")
+        XCTAssertEqual(folded[0].object?["content"]?.string, "sys")
+        XCTAssertEqual(folded[1].object?["content"]?.string, "问1")
+        XCTAssertEqual(folded[3].object?["content"]?.string, "问2")
+        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1,
+                       "one row per folded element")
     }
 
-    /// The element-less request must not prune. Pruning with an empty keep set wiped
-    /// the session (qoder 0e124ca9: 139 rows at 07:30, 0 rows after a messages=2
-    /// suggestion call), so the next real turn resent every leg raw.
-    func testElementlessRequestKeepsDigestTable() throws {
+    /// Deleting the cache changes nothing: a miss recomputes, it does not render
+    /// different bytes. This is what makes the table a cache and not a criterion.
+    func testCacheMissRendersTheSameBytesAsAHit() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
-        let session = "element-less-side-call"
-        let readout = "\n" + String(repeating: "读数一行", count: 34) + "\n"
-        let real: [JSONValue] = [
-            message(role: "system", text: "sys"),
-            message(role: "user", text: "问1"),
-            message(role: "tool", text: readout),
-            message(role: "user", text: "问2"),
-        ]
-        _ = try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: real, messages: real, needIndex: 3, from: 0)
-        XCTAssertEqual(
-            try db.elementDigests(sessionID: session).count, 1, "one row registered first")
-
-        let side: [JSONValue] = [
-            message(role: "system", text: "sys"),
-            message(role: "user", text: "给这段对话起个标题"),
-        ]
-        _ = try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: side, messages: side, needIndex: 1, from: 0)
-        XCTAssertEqual(
-            try db.elementDigests(sessionID: session).count, 1,
-            "a side call keeps nothing, but must not wipe the table")
-    }
-
-    /// Large and small tool readings in one round both fold; count, order and role unchanged.
-    func testMixedElementsAreBothSubstituted() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "element-sub-mixed"
-        let long = String(repeating: "工具读数明细一行", count: 200)   // 1600 chars
-        XCTAssertGreaterThan(long.count, 1260, "the fixture must exceed the tool fold floor")
-        let short = "\n  ok  \n"
-        let original: [JSONValue] = [
-            message(role: "system", text: "sys"),
-            message(role: "user", text: "问1"),
-            message(role: "tool", text: long),
-            message(role: "tool", text: short),
-            message(role: "user", text: "问2"),
-        ]
-
-        let substituted = try XCTUnwrap(try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: original, messages: original,
-            needIndex: 4, from: 0))
-
-        XCTAssertEqual(substituted.count, original.count, "element count unchanged")
-        let folded = try XCTUnwrap(substituted[2].object?["content"]?.string)
-        XCTAssertLessThan(folded.count, long.count, "a large reading still really shrinks")
-        // v2 renders legs via MechanicalDigest, tagged `[leg v2 …]` or the `[leg raw …]`
-        // fallback, not v1's `[element digest ·tool`.
-        XCTAssertTrue(
-            folded.hasPrefix("[leg "),
-            "folded text must identify itself: \(folded.prefix(40))")
-        XCTAssertEqual(
-            substituted[3].object?["content"]?.string, "ok",
-            "a small reading folds on trim too: no room-making gate")
-    }
-
-    /// Element already canonical (trim is a no-op): nothing folds, no empty digest stored.
-    func testCanonicalElementIsLeftByteIdentical() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "element-sub-canonical"
-        let original: [JSONValue] = [
-            message(role: "system", text: "sys"),
-            message(role: "user", text: "问1"),
-            message(role: "tool", text: "ok"),
-            message(role: "user", text: "问2"),
-        ]
-
-        let substituted = try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: original, messages: original,
-            needIndex: 3, from: 0)
-
-        XCTAssertNil(substituted, "identical bytes leave nothing to substitute")
-    }
-
-    /// When the client stops resending an element, its digest row is dropped (owner 2026-12-03).
-    ///
-    /// Element digests summarise a volatile process: an agent that concludes often
-    /// drops intermediate tool rounds from the array, and no renderer references those
-    /// rows. Keeping them is not insurance but dead weight — recomputing from content
-    /// is byte-identical anyway.
-    func testDigestsOfDroppedElementsArePruned() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "element-prune"
-        let first = String(repeating: "长读数一行", count: 300)
-        let second = String(repeating: "另一段读数", count: 300)
-        let withTools: [JSONValue] = [
-            message(role: "system", text: "sys"),
-            message(role: "user", text: "问1"),
-            message(role: "tool", text: first),
-            message(role: "tool", text: second),
-            message(role: "user", text: "问2"),
-        ]
-        _ = try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: withTools, messages: withTools,
-            needIndex: 4, from: 0)
-        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 2)
-
-        // Mutation: both tool rounds vanish, only the final answer remains.
-        let mutated: [JSONValue] = [
-            message(role: "system", text: "sys"),
-            message(role: "user", text: "问1"),
-            message(role: "assistant", text: "最终结论"),
-            message(role: "user", text: "问2"),
-        ]
-        _ = try server.elementSubstitutedMessages(
-            db: db, sessionID: session,
-            original: mutated, messages: mutated,
-            needIndex: 3, from: 0)
-
-        let remaining = try db.elementDigests(sessionID: session)
-        XCTAssertEqual(remaining.count, 1, "digests of dropped tool rounds are cleared")
-        XCTAssertEqual(
-            remaining.values.first, "最终结论",
-            "only the final answer's own digest survives")
-    }
-
-    /// Legs enter the volatile table whether or not they fold (owner 2026-12-03).
-    ///
-    /// This request's fold interval is empty (no assistant/tool between the two users),
-    /// so replacement is necessarily 0. The two legs — one tool_call and its
-    /// tool_result — still enter `element_digests` with call_id and name; otherwise
-    /// nothing outside the prompt can say which bytes a leg carried, which call it
-    /// belongs to, or the sha of its result.
-    func testToolLegsAreRecordedBeforeAnyBoundary() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "legs-\(UUID().uuidString)"
-        let callArgs = #"{"path":"/tmp/readme.md"}"#
+        let session = "element-cache-pure"
         let array: [JSONValue] = [
-            .object(["role": .string("user"), "content": .string("问一")]),
+            message(role: "user", text: "问1"),
+            message(role: "tool", text: longReading("读数")),
+            message(role: "assistant", text: longReading("回答")),
+        ]
+
+        let first = try fold(server, db, session, array)
+        XCTAssertFalse(try db.elementDigests(sessionID: session).isEmpty)
+
+        _ = try db.clearElementDigests(sessionID: session)
+        XCTAssertTrue(try db.elementDigests(sessionID: session).isEmpty)
+
+        let second = try fold(server, db, session, array)
+        XCTAssertEqual(first, second, "hit and miss must render the same bytes")
+    }
+
+    /// Tool-call arguments are part of the prompt and carry most of its bytes;
+    /// they fold like content, and the call keeps id, name and position.
+    func testToolCallArgumentsFoldAndKeepIdentity() throws {
+        let server = makeServer()
+        let db = try openDatabase()
+        defer { db.close() }
+        let session = "element-tool-call-args"
+        let arguments = longReading("参数")
+        let array: [JSONValue] = [
+            message(role: "user", text: "问1"),
             .object([
                 "role": .string("assistant"),
                 "content": .string(""),
                 "tool_calls": .array([
                     .object([
-                        "id": .string("call_1"),
+                        "id": .string("call-1"),
+                        "type": .string("function"),
                         "function": .object([
                             "name": .string("read_file"),
-                            "arguments": .string(callArgs),
+                            "arguments": .string(arguments),
                         ]),
                     ]),
                 ]),
             ]),
-            .object([
-                "role": .string("tool"),
-                "tool_call_id": .string("call_1"),
-                "content": .string("工具结果正文"),
-            ]),
-            .object(["role": .string("user"), "content": .string("问二")]),
         ]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: array, messages: array, needIndex: 3)
 
-        let legs = try db.elementLegRows(sessionID: session)
-        XCTAssertEqual(legs.count, 2, "both legs enter the volatile table")
-        XCTAssertEqual(Set(legs.map(\.kind)), ["tool_call", "tool_result"])
-        XCTAssertEqual(Set(legs.compactMap(\.callID)), ["call_1"], "call and result pair through call_id")
-        XCTAssertEqual(
-            legs.first { $0.kind == "tool_call" }?.name, "read_file")
-        XCTAssertEqual(
-            legs.first { $0.kind == "tool_result" }?.bytesIn, "工具结果正文".count)
+        let folded = try fold(server, db, session, array)
+
+        guard case .array(let calls)? = folded[1].object?["tool_calls"],
+              let call = calls.first?.object,
+              let function = call["function"]?.object
+        else { return XCTFail("tool_calls shape must survive the fold") }
+        XCTAssertEqual(call["id"]?.string, "call-1")
+        XCTAssertEqual(function["name"]?.string, "read_file")
+        XCTAssertLessThan(
+            function["arguments"]?.string?.count ?? .max, arguments.count,
+            "arguments fold like content")
+        XCTAssertEqual(folded.count, array.count)
     }
 
-    /// Legs behind the current question: raw on the first hop, digest after (owner 2026-12-03).
-    ///
-    /// This is where the raw bytes are: in one codex request 87 of 185 elements were
-    /// legs carrying 86% of the characters, all behind the current question, beyond the
-    /// fold interval's reach. One timing criterion: replace only when the previous
-    /// request already stored this digest — the model must read the raw bytes once to
-    /// know what to do next.
-    func testLegBehindTheQuestionIsReplacedOnlyOnceItsDigestIsKnown() throws {
+    /// A message that already carries a digest is left alone: folding a summary
+    /// again would put two levels of summary in one slot and move every round.
+    func testRenderedDigestIsNotFoldedAgain() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
-        let session = "leg-tail-\(UUID().uuidString)"
-        let reading = String(repeating: "读数行\n", count: 400)
+        let session = "element-double-fold"
+        let digest = "[Earlier turn t3 digest] " + longReading("摘要")
         let array: [JSONValue] = [
-            .object(["role": .string("user"), "content": .string("问一")]),
-            .object(["role": .string("user"), "content": .string("问二")]),
-            .object([
-                "role": .string("tool"),
-                "tool_call_id": .string("call_9"),
-                "content": .string(reading),
-            ]),
-        ]
-        // First hop: leg behind the question, absent from the table -> raw bytes, digest computed only.
-        let first = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: array, messages: array, needIndex: 1)
-        XCTAssertNil(first, "first hop must send raw bytes, or the model never reads the tool output")
-        XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
-                       "the computed digest lands in the volatile table")
-
-        // Second hop: same leg returns, digest now known -> replace.
-        let second = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: array, messages: array, needIndex: 1)
-        let out = try XCTUnwrap(second)
-        XCTAssertEqual(out.count, array.count, "substitution keeps the array shape")
-        XCTAssertEqual(out[0], array[0], "question bytes untouched")
-        XCTAssertEqual(out[1], array[1], "question bytes untouched")
-        let replacedText = try XCTUnwrap(out[2].object?["content"]?.string)
-        XCTAssertNotEqual(replacedText, reading)
-        XCTAssertTrue(replacedText.hasPrefix("[leg "),
-                      "what lands is the digest, not another truncation of the raw text")
-        XCTAssertLessThan(replacedText.count, reading.count)
-        // The fold interval is empty; only the leg was replaced. A leg counted as a
-        // fold once showed `elements=0 replaced=N` in the trace and misread as
-        // history folding; `[SHAPE] folded=` must stay 0 here.
-    }
-
-    /// Single question: history has nothing foldable, the leg still folds (owner 2026-12-03).
-    ///
-    /// Measured on qoder 2026-12-03: one question plus a long tool chain, trunkEnd ==
-    /// needIndex, and the early return shut the tail loop off — 32 requests replaced 0,
-    /// array chars climbing 43k to 49k, 25 legs entering the prompt raw. This case keeps
-    /// "history not foldable" separate from "nothing to do in this request".
-    func testLegInSingleQuestionSessionIsReplacedOnceDigestKnown() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "leg-single-\(UUID().uuidString)"
-        let reading = String(repeating: "读数行\n", count: 400)
-        let array: [JSONValue] = [
-            .object(["role": .string("system"), "content": .string("sys")]),
-            .object(["role": .string("user"), "content": .string("问一")]),
-            .object([
-                "role": .string("tool"),
-                "tool_call_id": .string("call_1"),
-                "content": .string(reading),
-            ]),
-        ]
-        // First hop: leg absent from the table -> not a byte changes, digest computed only.
-        let first = try server.digestSubstitutedMessages(
-            db: db, sessionID: session, original: array, messages: array, needIndex: 1)
-        XCTAssertEqual(first, array, "first hop must go out verbatim")
-        XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
-                       "a leg is registered on arrival, or it never sees a second hop")
-
-        // Second hop: same leg returns -> replaced by its digest.
-        let second = try server.digestSubstitutedMessages(
-            db: db, sessionID: session, original: array, messages: array, needIndex: 1)
-        let out = try XCTUnwrap(second, "in a single-question session the leg folds on its second hop")
-        XCTAssertEqual(out.count, array.count, "substitution keeps the array shape")
-        XCTAssertEqual(out[0], array[0], "system untouched")
-        XCTAssertEqual(out[1], array[1], "question bytes untouched")
-        XCTAssertTrue(
-            try XCTUnwrap(out[2].object?["content"]?.string).hasPrefix("[leg "),
-            "the digest is what lands")
-    }
-
-    /// With no history in the array (the shape after compaction or reconnect), digests
-    /// are reclaimed from the array too.
-    ///
-    /// This path used to delete nothing: only the element path pruned, and a compacted
-    /// request never reaches it. Owner 2026-12-03: which tool results really entered the
-    /// array is observable, everything else is dead rows — recovering fact, not losing
-    /// evidence.
-    ///
-    /// Reclaim happens on the NEXT request that carries elements, not on the empty one:
-    /// an empty array is either a compacted conversation or a side call (title,
-    /// suggestion), structurally the same. Pruning with an empty keep set wipes the
-    /// table, and the price is resending every leg raw and moving the prefix; a stale
-    /// row only costs space. So the empty request observes and touches nothing.
-    func testDigestsOfDroppedElementsArePrunedWithoutAnchorableHistory() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "element-prune-noanchor"
-        let toolText = String(repeating: "中间读数", count: 400)
-        let toolKey = HTTPServer.elementKey(
-            role: "tool", textSHA256: TurnDigestText.sourceSHA256(toolText))
-        try db.storeElementDigests(
-            sessionID: session,
-            rows: [(
-                key: toolKey,
-                role: "tool",
-                textSHA256: TurnDigestText.sourceSHA256(toolText),
-                digest: TurnDigestText.elementDigest(role: "tool", text: toolText),
-                bytesIn: toolText.count,
-                bytesOut: TurnDigestText.elementDigest(role: "tool", text: toolText).count
-            )])
-        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1)
-
-        // Current question only: no history left in the array.
-        let collapsed: [JSONValue] = [message(role: "user", text: "问1")]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: collapsed, messages: collapsed, needIndex: 0)
-        XCTAssertEqual(
-            try db.elementDigests(sessionID: session).count, 1,
-            "an empty request only observes: it looks the same as a side call")
-
-        // The next request with elements reclaims by its own array: rows gone from it are dropped then.
-        let resumed: [JSONValue] = [
             message(role: "user", text: "问1"),
-            message(role: "assistant", text: "答1"),
+            message(role: "assistant", text: digest),
         ]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: resumed, messages: resumed, needIndex: 2)
-        XCTAssertNil(
-            try db.elementDigests(sessionID: session)[toolKey],
-            "rows for elements absent from the array are dropped")
+
+        let folded = try fold(server, db, session, array)
+
+        XCTAssertEqual(folded[1].object?["content"]?.string, digest)
+        XCTAssertTrue(try db.elementDigests(sessionID: session).isEmpty,
+                      "an already-rendered digest writes no cache row")
     }
 
-    /// A different first user question is another conversation: the volatile table is void (owner 2026-12-03).
-    ///
-    /// Not keyed on window id or element overlap — if the question does not match, old
-    /// tool results have nothing to do with the current prompt; keeping them wastes space.
-    func testNewFirstQuestionVoidsVolatileRows() throws {
+    /// Below the fold floor the digest is the element itself; identity writes
+    /// nothing and changes nothing.
+    func testShortElementIsIdentity() throws {
         let server = makeServer()
         let db = try openDatabase()
         defer { db.close() }
-        let session = "element-reset"
-        let toolText = String(repeating: "旧对话的读数", count: 300)
-        let digest = TurnDigestText.elementDigest(role: "tool", text: toolText)
-        try db.storeElementDigests(
-            sessionID: session,
-            rows: [(key: HTTPServer.elementKey(
-                role: "tool",
-                textSHA256: TurnDigestText.sourceSHA256(toolText)),
-                role: "tool",
-                textSHA256: TurnDigestText.sourceSHA256(toolText),
-                digest: digest, bytesIn: toolText.count,
-                bytesOut: digest.count)])
-        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1)
-
-        // First conversation: question A.
-        let conversationA: [JSONValue] = [
-            message(role: "user", text: "问句A"),
-            message(role: "assistant", text: "答复A"),
-            message(role: "user", text: "追问A"),
-        ]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: conversationA, messages: conversationA, needIndex: 2)
-
-        // Same session id, head now question B: another conversation.
-        let conversationB: [JSONValue] = [
-            message(role: "user", text: "问句B"),
-            message(role: "assistant", text: "答复B"),
-            message(role: "user", text: "追问B"),
-        ]
-        _ = try server.digestSubstitutedMessages(
-            db: db, sessionID: session,
-            original: conversationB, messages: conversationB, needIndex: 2)
-
-        let remaining = try db.elementDigests(sessionID: session)
-        XCTAssertFalse(
-            remaining.values.contains(digest),
-            "a different conversation must not keep the old volatile digests")
-    }
-    /// Question-less continuation (tool loop): no question anchors a fold
-    /// interval, but the legs still fold. Before the fix the render was skipped,
-    /// so a compacted long loop forwarded the whole array raw
-    /// (52 requests, 0 ELEMENT_PREFIX, 2026-12-04 11:45-12:03).
-    func testQuestionlessContinuationFoldsKnownLegs() throws {
-        let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
-        let session = "questionless-\(UUID().uuidString)"
-        let reading = String(repeating: "读数行\n", count: 400)
+        let session = "element-identity"
         let array: [JSONValue] = [
-            .object(["role": .string("system"), "content": .string("sys")]),
-            .object([
-                "role": .string("user"),
-                "content": .string(
-                    "Another language model started to solve this problem and produced a summary"),
-            ]),
-            .object([
-                "role": .string("tool"),
-                "tool_call_id": .string("call_7"),
-                "content": .string(reading),
-            ]),
+            message(role: "user", text: "问1"),
+            message(role: "assistant", text: "好的"),
         ]
-        // First hop: unseen leg goes out raw; digest is computed and stored only.
-        XCTAssertNil(
-            try server.elementOnlySubstitutedMessages(
-                db: db, sessionID: session, original: array),
-            "first hop must send raw bytes, or the model never reads the tool output")
-        XCTAssertEqual(try db.elementLegRows(sessionID: session).count, 1,
-                       "computed digest must land in the volatile table")
 
-        // Second hop: same leg returns -> replaced, user bytes untouched.
-        let out = try XCTUnwrap(try server.elementOnlySubstitutedMessages(
-            db: db, sessionID: session, original: array))
-        XCTAssertEqual(out.count, array.count, "substitution keeps the array shape")
-        XCTAssertEqual(out[0], array[0], "system bytes untouched")
-        XCTAssertEqual(out[1], array[1], "user bytes untouched")
-        let replaced = try XCTUnwrap(out[2].object?["content"]?.string)
-        XCTAssertNotEqual(replaced, reading)
-        XCTAssertLessThan(replaced.count, reading.count)
+        let folded = try fold(server, db, session, array)
+
+        XCTAssertEqual(folded, array)
+        XCTAssertTrue(try db.elementDigests(sessionID: session).isEmpty)
     }
 }

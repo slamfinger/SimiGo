@@ -6548,6 +6548,9 @@ try apply(stmt)
 
     /// Element key digests, one read per session. A render request differs by a few
     /// elements; per-key SQL splits one prefill into dozens of queries, so scan all.
+    ///
+    /// This is a cache read: the key already carries the digest rule's version, so a
+    /// rule change misses every old row instead of mixing two renderings.
     public func elementDigests(sessionID: String) throws -> [String: String] {
         guard try tableExists("element_digests") else { return [:] }
         let stmt = try prepare("""
@@ -6563,104 +6566,6 @@ try apply(stmt)
             out[key] = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
         }
         return out
-    }
-
-    /// One leg: an assistant/tool element in the request array plus its call identity.
-    ///
-    /// A volatile-layer entity: tool-call arguments and results live only in the
-    /// client array and exist nowhere else once the request ends. Its key, mechanical
-    /// digest, and call_id / name / kind are recorded so that what this leg carried
-    /// in, which call it belongs to, and which sha holds the result body stay answerable.
-    public struct ElementLeg: Sendable {
-        public let key: String
-        public let role: String
-        public let kind: String
-        public let textSHA256: String
-        public let digest: String
-        public let bytesIn: Int
-        public let bytesOut: Int
-        public let callID: String?
-        public let name: String?
-
-        public init(
-            key: String, role: String, kind: String, textSHA256: String,
-            digest: String, bytesIn: Int, bytesOut: Int,
-            callID: String?, name: String?
-        ) {
-            self.key = key; self.role = role; self.kind = kind
-            self.textSHA256 = textSHA256; self.digest = digest
-            self.bytesIn = bytesIn; self.bytesOut = bytesOut
-            self.callID = callID; self.name = name
-        }
-    }
-
-    /// Registers every leg in this request into the volatile table, folded or not.
-    ///
-    /// Same table and primary key as `storeElementDigests`: content-addressed, so a
-    /// leg seen again hits DO NOTHING. The write never changes the bytes sent; it only
-    /// records that the leg existed, its digest, and its call — folding comes later.
-    public func storeElementLegs(
-        sessionID: String, legs: [ElementLeg]
-    ) throws {
-        guard !legs.isEmpty else { return }
-        guard try tableExists("element_digests") else { return }
-        let now = Self.stamp(Date())
-        try transaction {
-            for leg in legs {
-                try execBinding("""
-                INSERT INTO element_digests(
-                    session_id, element_key, role, text_sha256, digest,
-                    bytes_in, bytes_out, lane, created_at,
-                    call_id, name, kind)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(session_id, element_key) DO NOTHING;
-                """) { stmt in
-                    try bind(stmt, 1, sessionID)
-                    try bind(stmt, 2, leg.key)
-                    try bind(stmt, 3, leg.role)
-                    try bind(stmt, 4, leg.textSHA256)
-                    try bind(stmt, 5, leg.digest)
-                    try bind(stmt, 6, Int64(leg.bytesIn))
-                    try bind(stmt, 7, Int64(leg.bytesOut))
-                    try bind(stmt, 8, "mechanical")
-                    try bind(stmt, 9, now)
-                    if let callID = leg.callID { try bind(stmt, 10, callID) }
-                    else { sqlite3_bind_null(stmt, 10) }
-                    if let name = leg.name { try bind(stmt, 11, name) }
-                    else { sqlite3_bind_null(stmt, 11) }
-                    try bind(stmt, 12, leg.kind)
-                }
-            }
-        }
-    }
-
-    /// Reads back this session's legs; by call_id a call pairs with its result.
-    public func elementLegRows(
-        sessionID: String
-    ) throws -> [(key: String, kind: String, role: String,
-                 callID: String?, name: String?, bytesIn: Int, digest: String)] {
-        guard try tableExists("element_digests") else { return [] }
-        let stmt = try prepare("""
-        SELECT element_key, COALESCE(kind,''), role, call_id, name,
-               bytes_in, digest
-          FROM element_digests WHERE session_id=? ORDER BY rowid;
-        """)
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, sessionID)
-        var out: [(String, String, String, String?, String?, Int, String)] = []
-        while try stepRowOrDone(stmt) {
-            func text(_ i: Int32) -> String? {
-                sqlite3_column_text(stmt, i).map { String(cString: $0) }
-            }
-            out.append((
-                text(0) ?? "", text(1) ?? "", text(2) ?? "",
-                text(3), text(4), Int(sqlite3_column_int64(stmt, 5)),
-                text(6) ?? ""))
-        }
-        return out.map {
-            (key: $0.0, kind: $0.1, role: $0.2, callID: $0.3,
-             name: $0.4, bytesIn: $0.5, digest: $0.6)
-        }
     }
 
     /// A digest is written once: a repeated key hits DO NOTHING. Rewritten bytes make
@@ -6696,56 +6601,31 @@ try apply(stmt)
     }
 
 
-    /// Drop digests for elements of this session that are no longer in the client array.
+    /// Drops every cached digest for this session.
     ///
-    /// Element digests cover an ephemeral process: the agent does not resend
-    /// intermediate tool turns, so leftover rows are never rendered and only waste
-    /// space. Each turn deletes keys absent from request — cleanup, not a criterion.
+    /// The rows are a render cache, not a record: a new first question means
+    /// another conversation under the same key, so every row is unreachable and
+    /// the next render recomputes the same bytes. Nothing else reads them, which
+    /// is why this can be a plain delete instead of a per-element keep set.
     ///
-    /// If an element returns to the array, its digest recomputes to the same bytes:
-    /// the digest is deterministic; concurrent readers only lose a cache entry.
-    ///
-    /// Returns the deleted row count so callers can measure how many elements vanished.
-    public func pruneElementDigests(
-        sessionID: String, keeping keys: Set<String>
-    ) throws -> Int {
+    /// Returns the deleted row count so callers can measure the invalidation.
+    public func clearElementDigests(sessionID: String) throws -> Int {
         guard try tableExists("element_digests") else { return 0 }
-        var stored: Set<String> = []
+        var count = 0
         do {
             let stmt = try prepare(
-                "SELECT element_key FROM element_digests WHERE session_id=?;")
+                "SELECT COUNT(*) FROM element_digests WHERE session_id=?;")
             defer { sqlite3_finalize(stmt) }
             try bind(stmt, 1, sessionID)
-            while try stepRowOrDone(stmt) {
-                if let c = sqlite3_column_text(stmt, 0) {
-                    stored.insert(String(cString: c))
-                }
-            }
+            if try stepRowOrDone(stmt) { count = Int(sqlite3_column_int64(stmt, 0)) }
         }
-        let stale = stored.subtracting(keys)
-        guard !stale.isEmpty else { return 0 }
-        // Delete in chunks: SQLite caps bind parameters (999), and 400 per batch stays
-        // safe when one session accumulates thousands of tool turns.
-        try transaction {
-            let all = Array(stale)
-            var cursor = 0
-            while cursor < all.count {
-                let chunk = Array(all[cursor..<min(cursor + 400, all.count)])
-                cursor += chunk.count
-                let marks = Array(repeating: "?", count: chunk.count)
-                    .joined(separator: ",")
-                try execBinding("""
-                DELETE FROM element_digests
-                WHERE session_id=? AND element_key IN (\(marks));
-                """) { stmt in
-                    try bind(stmt, 1, sessionID)
-                    for (offset, key) in chunk.enumerated() {
-                        try bind(stmt, Int32(offset + 2), key)
-                    }
-                }
-            }
+        guard count > 0 else { return 0 }
+        try execBinding(
+            "DELETE FROM element_digests WHERE session_id=?;"
+        ) { stmt in
+            try bind(stmt, 1, sessionID)
         }
-        return stale.count
+        return count
     }
 
     /// The digest body of one turn. Criteria read content, not just the labels on it.
