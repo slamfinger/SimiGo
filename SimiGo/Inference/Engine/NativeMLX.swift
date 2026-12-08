@@ -1005,7 +1005,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             // unloading this engine is not a reason to cancel a cloud stream.
 
             if let server {
-                await MainActor.run { server.stop() }
+                server.stop()
             }
             for task in tasks { task.cancel() }
             for task in tasks { _ = try? await task.value }
@@ -2160,10 +2160,34 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
         let kvFingerprint = kvSettings.map { String(describing: $0) }
 
+        // The client re-renders assistant tool turns, so its echo may arrive split
+        // into text + call positions or with re-serialised parameters. That is the
+        // same turn, not a fork: normalise it BEFORE the continuity gate, exactly
+        // as the budget path above already does. Reading the raw echo as the gate
+        // input forked a session the engine already held at index 40 and rebuilt
+        // 87k tokens six times on 2026-12-08.
+        var echoMerged: (json: [JSONValue], messages: [Chat.Message])?
         if let existing,
            incoming.count > existing.history.count,
+           existing.kvFingerprint == kvFingerprint {
+            let normalization = Self.normalizeToolEcho(
+                messages, against: existing.historyJSON)
+            if normalization.changed {
+                echoMerged = (
+                    normalization.messages,
+                    Self.makeChatMessages(normalization.messages))
+                traceLogger.trace(
+                    "[MLX] toolEchoNormalize key=\(executionKey.traceKey)" +
+                    " merged=\(normalization.mergedPairs)" +
+                    " replaced=\(normalization.replacedCalls) gate=pre")
+            }
+        }
+        let gateIncoming = echoMerged?.messages ?? incoming
+
+        if let existing,
+           gateIncoming.count > existing.history.count,
            existing.kvFingerprint == kvFingerprint,
-           Self.isPrefix(existing.history, of: incoming) {
+           Self.isPrefix(existing.history, of: gateIncoming) {
             managed = existing.managed
             state.withLock { state in
                 if let current = state.sessions[mapKey], current === existing.managed {
@@ -2171,43 +2195,32 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
             }
             reusedSession = true
-            // Inbound transcript tool echo normalization aligns the client-returned
-            // tool turn shape (split text position, call position, re-serialized
-            // parameters) to the ledger's authoritative shape, so the delta is purely
-            // new messages and the engine never re-renders generated regions for
-            // reconciliation.
-            let echoNormalization = Self.normalizeToolEcho(
-                messages, against: existing.historyJSON)
-            if echoNormalization.changed {
-                traceLogger.trace(
-                    "[MLX] toolEchoNormalize key=\(executionKey.traceKey)" +
-                    " merged=\(echoNormalization.mergedPairs)" +
-                    " replaced=\(echoNormalization.replacedCalls)")
-                messages = echoNormalization.messages
-                incoming = Self.makeChatMessages(messages)
+            if let echoMerged {
+                messages = echoMerged.json
+                incoming = echoMerged.messages
             }
         } else {
             // Reuse failure criteria: when prefix=false, the prefixMismatch above provides details;
             // count or fingerprint failures would otherwise be silent, but retry cold prefill timing (~600s)
             // sits just above the client reconnect threshold and must be observable.
             if let existing {
-                let countOk = incoming.count > existing.history.count
+                let countOk = gateIncoming.count > existing.history.count
                 let fpOk = existing.kvFingerprint == kvFingerprint
-                let prefixOk = Self.isPrefix(existing.history, of: incoming)
+                let prefixOk = Self.isPrefix(existing.history, of: gateIncoming)
                 if !countOk || !fpOk || !prefixOk {
                     traceLogger.trace(
                         "[MLX] reuseMiss count=\(countOk) fp=\(fpOk) prefix=\(prefixOk)" +
-                        " history=\(existing.history.count) incoming=\(incoming.count)" +
+                        " history=\(existing.history.count) incoming=\(gateIncoming.count)" +
                         " fpHistory=\(existing.kvFingerprint ?? "-") fpIncoming=\(kvFingerprint ?? "-")"
                     )
                     observation.noteReuseMiss()
                 }
             }
             if let existing,
-               incoming.count > existing.history.count,
-               let mismatch = Self.firstPrefixMismatch(existing.history, of: incoming) {
+               gateIncoming.count > existing.history.count,
+               let mismatch = Self.firstPrefixMismatch(existing.history, of: gateIncoming) {
                 let historyMessage = existing.history[mismatch]
-                let incomingMessage = incoming[mismatch]
+                let incomingMessage = gateIncoming[mismatch]
                 traceLogger.trace(
                     "[MLX] prefixMismatch index=\(mismatch) role=\(incomingMessage.role.rawValue)" +
                     " historyTool=\(historyMessage.tool != nil) incomingTool=\(incomingMessage.tool != nil)" +
@@ -4047,53 +4060,24 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         of full: [Chat.Message]
     ) -> Bool {
         guard prefix.count <= full.count else { return false }
-        for (index, pair) in zip(prefix, full).enumerated() {
-            if !messagesMatchForReuse(pair.0, pair.1) {
-                if isAssistantToolEchoLoss(pair.0, pair.1) {
-                    RuntimeTraceLogger.shared.trace(
-                        "[MLX] assistantToolEchoLoss index=\(index)" +
-                        " storedTool=1 echoedTool=0 tolerated"
-                    )
-                    continue
-                }
-                return false
-            }
+        for pair in zip(prefix, full) where !messagesMatchForReuse(pair.0, pair.1) {
+            return false
         }
         return true
-    }
-
-    /// Assistant messages echoed by the client may lack tool_calls even though the
-    /// runtime stored them. The internal session being resumed holds the authoritative
-    /// tool call record – the client's historical echo is never used for rendering.
-    /// Aligning to the session's record preserves correct semantics.
-    /// Content differences remain true forks; no tolerance.
-    private static nonisolated func isAssistantToolEchoLoss(
-        _ stored: Chat.Message,
-        _ incoming: Chat.Message
-    ) -> Bool {
-        stored.role == .assistant
-            && incoming.role == .assistant
-            && stored.tool != nil
-            && incoming.tool == nil
-            && stored.content == incoming.content
     }
 
     /// Returns the first index where the histories diverge, or nil when
     /// `prefix` is a true prefix of `full`. An out-of-range index means
     /// `prefix` itself is longer than `full`.
     ///
-    /// This is diagnostics only, so it must apply exactly the tolerance the gate
-    /// applies: a tool-echo loss is skipped here too. Reporting it as the
-    /// mismatch made `prefixDiff` blame a shape that never caused a miss
-    /// Echo losses are tolerated within this bound.
+    /// Diagnostics only, so it reads the single continuity rule the gate reads.
     private static nonisolated func firstPrefixMismatch(
         _ prefix: [Chat.Message],
         of full: [Chat.Message]
     ) -> Int? {
         guard prefix.count <= full.count else { return prefix.count }
         for (index, pair) in zip(prefix, full).enumerated()
-        where !messagesMatchForReuse(pair.0, pair.1)
-            && !isAssistantToolEchoLoss(pair.0, pair.1) {
+        where !messagesMatchForReuse(pair.0, pair.1) {
             return index
         }
         return nil
@@ -4194,24 +4178,43 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         storageKey.replacingOccurrences(of: "/", with: "_")
     }
 
-    /// Semantic continuity signature: role + content + tool presence.
+    /// Continuity signature: role + text + tool presence.
     ///
     /// Chat.Message.Tool keeps its payload fileprivate to mlx-swift-lm, so a
-    /// deeper comparison is impossible from here — and unnecessary: the client
-    /// echoes back what this runtime streamed, and the official token ledger
-    /// inside the session reconciles rendered-vs-generated drift. This
-    /// signature only decides which session a request continues; any real
-    /// divergence surfaces at the first differing text content and is logged
-    /// by the prefixMismatch diagnostic. Compare the same fields directly so a
-    /// hot-session prefix scan does not allocate one interpolated String per
-    /// message pair.
+    /// deeper comparison is impossible from here. What this decides is only
+    /// which stored session a request continues; the stored form is what the
+    /// engine already holds and is never re-rendered, so the client's own
+    /// re-render must not be able to fork it. Two differences are cosmetic:
+    ///
+    ///   - trailing whitespace: a client trims its historical turn when it
+    ///     re-serializes the transcript. Measured 2026-12-08 (qoder,
+    ///     `prefixDiff index=2 commonPrefix=104/106`): two spaces discarded a
+    ///     25 497-token prefix and forced a full rebuild (`mode=cold`).
+    ///   - a missing tool record on an assistant echo: the live session holds
+    ///     the authoritative call, so the echo is not the record.
+    ///
+    /// Anything else — a different role, a different body — is a true fork.
     static nonisolated func messagesMatchForReuse(
         _ lhs: Chat.Message,
         _ rhs: Chat.Message
     ) -> Bool {
-        lhs.role == rhs.role
-            && lhs.content == rhs.content
-            && ((lhs.tool != nil) == (rhs.tool != nil))
+        guard lhs.role == rhs.role else { return false }
+        guard Self.continuityText(lhs.content) == Self.continuityText(rhs.content)
+        else { return false }
+        if (lhs.tool != nil) == (rhs.tool != nil) { return true }
+        return lhs.role == .assistant && lhs.tool != nil && rhs.tool == nil
+    }
+
+    /// Trailing whitespace is not part of a turn. The stored text is what the
+    /// engine holds; the incoming copy only says "this is the same turn".
+    private static nonisolated func continuityText(_ text: String) -> Substring {
+        var end = text.endIndex
+        while end > text.startIndex {
+            let previous = text.index(before: end)
+            guard text[previous].isWhitespace else { break }
+            end = previous
+        }
+        return text[text.startIndex..<end]
     }
 
     /// prefixMismatch content-level diff (diagnostic only): answers "same semantic,

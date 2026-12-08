@@ -459,9 +459,12 @@ extension HTTPServer {
             [
                 "name": "simigo_is_search",
                 "description":
-                    "Resolve an information demand against the settled physical index "
-                    + "and stored chat. Returns digest-verified citable fragments; a "
-                    + "repeated identical demand reuses its settled result. "
+                    "Resolve an information demand against everything indexed — settled "
+                    + "objects, notes and digests, and raw stored chat turns (kind says "
+                    + "which). Retrieval is not gated: unsettled turns are searchable and "
+                    + "citable. Returns digest-verified citable fragments; only the "
+                    + "zero-call reuse of an answer requires a settled result. A repeated "
+                    + "identical demand reuses its settled retrieval. "
                     + "Loopback API and MCP clients share owner; LAN API and MCP use the same "
                     + "HTTP Authorization: Bearer Client credential. MCP initialize/_meta never issues identity. "
                     + "`session_id` is "
@@ -661,7 +664,8 @@ extension HTTPServer {
                     "Submit an externally generated result as an authoritative "
                     + "settlement. The output passes the same result contract the local "
                     + "chat path uses and is sealed by payload digest. model/tokenizer "
-                    + "are optional provenance and never gate a settlement. Supplying demand_id + "
+                    + "are optional provenance and never gate a settlement; state_id is "
+                    + "optional too — omit it and one is minted from the submission. Supplying demand_id + "
                     + "retrieval_settlement_id declares the sources this result drew on; "
                     + "`dependencies` declares further sources and commits with the "
                     + "settlement — each content_address must be an object id already "
@@ -718,7 +722,10 @@ extension HTTPServer {
                             ],
                         ],
                     ],
-                    "required": ["state_id", "output"],
+                    // state_id is optional: a settlement is a ledger entry, and
+                    // the execution row is minted from the submission when the
+                    // caller does not name one.
+                    "required": ["output"],
                 ],
             ],
             [
@@ -776,6 +783,10 @@ extension HTTPServer {
                     + "Both lines carry external provenance and are promoted to "
                     + "committed in the same call, so the round enters the personal "
                     + "information space and is retrievable by later searches. "
+                    + "`session_id` is optional: it names a scope, it is not a "
+                    + "credential and not a precondition — omit it and the round is "
+                    + "recorded under the name derived from your identity, which the "
+                    + "reply reports. "
                     + "Idempotent: the same (session_id, request_id) returns the rows "
                     + "already written instead of appending duplicates — but only when "
                     + "the text is the same. A retry that carries different text is "
@@ -1803,7 +1814,12 @@ extension HTTPServer {
             ]
 
         case "simigo_es_settle":
-            let stateID = try requiredString(arguments, "state_id")
+            // The execution state is bookkeeping, not a precondition: an IS
+            // settlement records a semantic result, and reuse never depended on
+            // the engine that produced it. A caller may name a state; when it
+            // does not, one is minted from the submission the way consume mints
+            // its consumer state, so a retry lands on the same row.
+            let suppliedStateID = try strictOptionalString(arguments, "state_id")
             // Provenance only. A cloud agent cannot name a local tokenizer, and
             // the settlement's validity never depended on one.
             let model = (try strictOptionalString(arguments, "model")) ?? ""
@@ -1814,7 +1830,7 @@ extension HTTPServer {
                 ? try strictOptionalString(arguments, "continuity_id") : nil
             let query = try strictOptionalString(arguments, "query")
             let parentStateID = try strictOptionalString(arguments, "parent_state_id")
-            let operationKey = try strictOptionalString(arguments, "idempotency_key")
+            var operationKey = try strictOptionalString(arguments, "idempotency_key")
             let demandID = try strictOptionalString(arguments, "demand_id") ?? ""
             let retrievalID = try strictOptionalString(arguments, "retrieval_settlement_id") ?? ""
             let actions = try strictOptionalStringArray(arguments, "actions")
@@ -1828,8 +1844,41 @@ extension HTTPServer {
             let reuseContract = try strictOptionalJSONObject(arguments, "reuse_contract")
             let declaredIdentity = try strictDeclaredSourceIdentity(from: arguments)
             let db = try openESISDatabase(databaseURL)
+            let stateID: String
+            let mintedState: Bool
+            if let suppliedStateID,
+               !suppliedStateID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                stateID = suppliedStateID
+                mintedState = false
+            } else {
+                stateID = "settle-" + SettlementIdentityBinding.digest(
+                    (clientIdentityID ?? ESISDatabase.ownerNamespace) + "\u{0}"
+                        + (query ?? "") + "\u{0}" + SettlementIdentityBinding.digest(output))
+                mintedState = true
+                if try db.executionStatePosition(stateID) == nil {
+                    try db.recordExecutionState(
+                        id: stateID, parentID: nil, modelIdentity: model,
+                        tokenizerIdentity: tokenizer, graphManaged: false,
+                        position: 0, continuationID: "mcp-" + UUID().uuidString,
+                        anchor: "", lifecycle: "active", createdAt: Date(),
+                        continuityID: nil, clientIdentityID: clientIdentityID)
+                    RuntimeTraceLogger.shared.trace(
+                        "[SETTLE] minted state=\(RuntimeTraceLogger.short(stateID))")
+                } else if let owner = try db.executionStateClientIdentityID(stateID),
+                          owner != clientIdentityID {
+                    // The id is derived from this scope, so a row under it that
+                    // belongs to someone else is a collision, not a retry.
+                    throw MCPToolError.invalidArguments(
+                        "state \(stateID) is not owned by this client identity")
+                }
+                // Idempotency without a caller-declared key: the same submission
+                // is the same operation, and a different payload is a conflict.
+                if operationKey == nil { operationKey = stateID }
+            }
             let continuityID: String?
-            if let clientIdentityID {
+            if mintedState {
+                continuityID = nil
+            } else if let clientIdentityID {
                 guard try db.executionStateClientIdentityID(stateID) == clientIdentityID else {
                     throw MCPToolError.invalidArguments(
                         "execution \(stateID) is not owned by this MCP client identity")

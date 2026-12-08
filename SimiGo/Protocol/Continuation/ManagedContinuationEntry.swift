@@ -17,6 +17,8 @@ import SimiGoRuntimeContract
 // present-but-unusable field is refused; it never degrades into an ordinary
 // generation that silently ignores an explicitly requested policy.
 
+/// Immutable after parsing; the unchecked conformance exists only because
+/// `policyRaw: Any?` cannot be proved `Sendable` by the compiler.
 struct ManagedContinuationFields: @unchecked Sendable {
     static let maxIdempotencyKeyBytes = 256
 

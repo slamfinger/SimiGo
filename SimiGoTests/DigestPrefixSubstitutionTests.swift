@@ -166,7 +166,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // the baseline switches the gate OFF and the two gate tests arm it
         // explicitly. Same pattern as the substitution flag above.
         setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "0", 1)
-        unsetenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT")
+        // Product default is now HOLD (2026-12-08 real-engine reading). These
+        // fixtures assert the per-turn fold shape, so the baseline is explicit
+        // OFF; the hold-arm test sets "1" below.
+        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "0", 1)
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         MessageSignatureDiagnostics.sink = nil
@@ -2145,10 +2148,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
     /// ③ arm: below the first checkpoint the rendered array stays the client's
     /// raw history, so consecutive requests are append-only and the engine's
-    /// message-prefix gate can match. Armed explicitly; the product default is
-    /// still the 2026-12-01 per-turn fold until a real-engine reading (this arm
-    /// vs the one above, same session shape, `cacheHitTokens` per turn) says
-    /// which side pays.
+    /// message-prefix gate can match. This is the product default since the
+    /// 2026-12-08 reading (a folded leg bought 9 846 characters and cost a
+    /// 25 497-token rebuild); armed here explicitly so the arm stays testable
+    /// against the OFF baseline in setUp.
     func testHoldPreCheckpointKeepsRawHistory() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_KEEP", "2", 1)

@@ -4156,7 +4156,7 @@ extension HTTPServer {
             "object": "response",
             "created_at": created,
             "status": "in_progress",
-            "model": requestedModelID(from: json) ?? modelId,
+            "model": reportedModelID(requestedModelID(from: json)),
             "output": [],
             "error": NSNull(),
             "incomplete_details": NSNull(),
@@ -4207,7 +4207,7 @@ extension HTTPServer {
             "incomplete_details": incompleteDetails,
             "instructions":
                 json["instructions"] ?? NSNull(),
-            "model": requestedModelID(from: json) ?? modelId,
+            "model": reportedModelID(requestedModelID(from: json)),
             "output": output,
             "parallel_tool_calls":
                 json["parallel_tool_calls"] ?? true,

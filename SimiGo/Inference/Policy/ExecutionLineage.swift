@@ -35,7 +35,7 @@ public struct BranchForkEvent: Sendable, Hashable {
 }
 
 /// Bounded per-Runtime lineage log with FIFO eviction; append and query only.
-nonisolated public final class ExecutionLineage: @unchecked Sendable {
+nonisolated public final class ExecutionLineage: Sendable {
     private struct Storage {
         var records: [ExecutionRecord] = []
         var forks: [BranchForkEvent] = []

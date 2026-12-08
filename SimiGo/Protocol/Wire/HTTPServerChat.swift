@@ -1712,10 +1712,20 @@ extension HTTPServer {
         }
         // Legs after the current question: this is where most raw bytes sit.
         //
-        // Same keys and same volatile table as the fold interval, plus one timing
-        // criterion: replace only when the previous request already has this digest.
-        // An unseen leg enters the array as-is this round and its digest is stored,
-        // so the next request finds it in `knownAtEntry`; other prefix bytes match.
+        // A leg's form is decided once. Substituting on its second arrival would
+        // rewrite a message the engine already holds, and the prefix gate then
+        // rebuilds the whole session: the 2026-12-08 qoder reading traded 9 846
+        // characters for a 25 497-token cold prefill. Registration still happens
+        // (the table records what the leg carried); the rewrite waits for a
+        // checkpoint, which is a rebuild the turn was already going to pay.
+        // A hold is affordable only while the array still fits. Between
+        // checkpoints nothing folds, so a long tool loop grows raw until the
+        // engine refuses the round (codex 01a25591: 62 messages, 383 927 bytes,
+        // 133 335 tokens against a 131 072 window — no digest was ever written,
+        // because every turn of that loop ended in tool calls). Over pressure,
+        // fold: one cold prefill is cheaper than a dead round.
+        let holdLegs = RuntimeTuning.digestHoldPreCheckpointEnabled
+            && !Self.overFoldPressure(original: original, windowTokens: windowTokens)
         var tailFresh: [(key: String, role: String, textSHA256: String,
                          digest: String, bytesIn: Int, bytesOut: Int)] = []
         for index in end..<original.count {
@@ -1734,6 +1744,7 @@ extension HTTPServer {
                 }
                 continue
             }
+            guard !holdLegs else { continue }
             guard (out[index].object?["content"]?.messageText ?? "") == text,
                   !digest.isEmpty, digest != text,
                   let rewritten = Self.substitutingElementText(out[index], with: digest)
@@ -3258,6 +3269,16 @@ extension HTTPServer {
         }
     }
 
+    /// Fold before the window, not after it. The hold buys prefix stability by
+    /// sending the tail raw; past this point the raw tail is what kills the
+    /// round, so stability is no longer the thing being bought. Two characters
+    /// per token is the estimate the boundary line already uses, and it is
+    /// conservative for ASCII tool output.
+    static func overFoldPressure(original: [JSONValue], windowTokens: Int?) -> Bool {
+        guard let windowTokens, windowTokens > 0 else { return false }
+        return promptChars(of: original) * 5 > windowTokens * 6
+    }
+
     private static func replaceContent(
         of messages: inout [JSONValue], at index: Int, with block: String
     ) -> Bool {
@@ -3843,7 +3864,7 @@ extension HTTPServer {
                             "object":
                                 "chat.completion.chunk",
                             "created": created,
-                            "model": self.modelId,
+                            "model": self.reportedModelID(),
                             "choices": [[
                                 "index": 0,
                                 "delta": [
@@ -3881,7 +3902,7 @@ extension HTTPServer {
                             "object":
                                 "chat.completion.chunk",
                             "created": created,
-                            "model": self.modelId,
+                            "model": self.reportedModelID(),
                             "choices": [[
                                 "index": 0,
                                 "delta": [
@@ -3923,7 +3944,7 @@ extension HTTPServer {
                             "object":
                                 "chat.completion.chunk",
                             "created": created,
-                            "model": self.modelId,
+                            "model": self.reportedModelID(),
                             "choices": [[
                                 "index": 0,
                                 "delta": [

@@ -308,7 +308,7 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
                 modelID: modelID, kvFingerprint: kvFingerprint,
                 thinkingDisabled: thinkingDisabled, engineIdentity: engineIdentity)
         else { return 0 }
-        guard namespace == installedNamespace else {
+        guard lock.withLock({ installedNamespace }) == namespace else {
             note(.captureSkip, session: traceKey, detail: "notBaseNamespace")
             RuntimeTraceLogger.shared.trace(
                 "[MLX] memPoolCaptureSkip session=\(traceKey) reason=notBaseNamespace")
@@ -316,6 +316,15 @@ nonisolated final class NativeMLXPrefixPool: @unchecked Sendable {
         }
         do {
             let boundary = try await session.interruptedPrefixBoundary()
+            // installHook may swap the namespace while the boundary is being
+            // proven. Booking under the one captured before the await would put
+            // this runtime's entry where the next model looks for its own.
+            guard lock.withLock({ installedNamespace }) == namespace else {
+                note(.captureSkip, session: traceKey, detail: "namespaceReplaced")
+                RuntimeTraceLogger.shared.trace(
+                    "[MLX] memPoolCaptureSkip session=\(traceKey) reason=namespaceReplaced")
+                return 0
+            }
             guard let entry = PrefixMemoryPool.shared.capture(
                 boundary, namespace: namespace, esStateID: esStateID)
             else {

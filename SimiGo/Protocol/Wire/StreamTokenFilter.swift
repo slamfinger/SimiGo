@@ -3,6 +3,9 @@ import CryptoKit
 
 /// Presentation-only filter for streamed text. Tool-call parsing and generation
 /// remain entirely in mlx-swift-lm.
+/// One instance per stream, fed by the one task that decodes it; the mutable
+/// buffer is never shared, which is the only reason the unchecked conformance
+/// is sound.
 nonisolated final class StreamTokenFilter: @unchecked Sendable {
     private static let tags = [
         "<think>", "</think>", "<thought>", "</thought>",

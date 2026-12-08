@@ -1427,7 +1427,7 @@ extension HTTPServer {
             sendJSON(
                 [
                     "status": ok ? "ok" : "unavailable",
-                    "model": modelId
+                    "model": reportedModelID()
                 ],
                 status: ok ? 200 : 503,
                 on: context.connection,
@@ -1440,7 +1440,7 @@ extension HTTPServer {
 
             let response: [String: Any] = [
                 "status": ok ? "ok" : "unavailable",
-                "model": modelId
+                "model": reportedModelID()
             ]
 
             let body =

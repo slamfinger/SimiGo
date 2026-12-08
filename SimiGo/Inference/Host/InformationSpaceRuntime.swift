@@ -2,6 +2,7 @@ import Foundation
 import LOCALBCore
 import SimiGoRuntimeContract
 import Synchronization
+import SimiGo2Experimental
 
 /// The ES/IS service host: an HTTP listener with no model, no upstream
 /// provider, and no inference path.
@@ -26,6 +27,11 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
 
     private let state = Mutex(State())
     private let cloudAPIRoutes: CloudAPIRouteRegistry
+
+    /// start/stop as one transaction. The state Mutex guards fields only; a stop
+    /// landing while the listener is still starting saw no server to stop, and
+    /// the start then published a listener that stop had already returned from.
+    private let lifecycleLock = AsyncLock()
 
     public var isRunning: Bool { state.withLock { $0.running } }
     public var isGenerating: Bool { cloudAPIRoutes.activeRequestCount > 0 }
@@ -56,6 +62,8 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         transportIdentityStore: LOCALBTransportIdentityStore =
             LOCALBTransportIdentityStore()
     ) async throws {
+        await lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         let node = await MainActor.run {
             InferenceNodeConfiguration.shared.snapshot()
         }
@@ -157,6 +165,8 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
     }
 
     public func stop() async {
+        await lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         cloudAPIRoutes.cancelAll()
         let server = state.withLock { currentState -> HTTPServer? in
             let server = currentState.httpServer
@@ -167,7 +177,7 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             return server
         }
 
-        await MainActor.run { server?.stop() }
+        server?.stop()
     }
 
     public func checkHealth() async -> Bool {

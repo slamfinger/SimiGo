@@ -7,7 +7,7 @@ import Foundation
 /// summary-sized block behind it is demoted. Only two literals survive here, and
 /// both are cross-client protocol strings rather than per-Agent data — any client
 /// that relays a compaction writes the same sentence.
-nonisolated final class AgentShapeTable: @unchecked Sendable {
+nonisolated final class AgentShapeTable: Sendable {
     static let shared = AgentShapeTable()
 
     /// A compaction summary rides behind the in-flight question, so its opener is a

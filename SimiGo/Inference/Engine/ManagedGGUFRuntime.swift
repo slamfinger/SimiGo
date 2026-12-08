@@ -1,6 +1,7 @@
 import Foundation
 import SimiGoRuntimeContract
 import Synchronization
+import SimiGo2Experimental
 
 /// llama.cpp as a managed backend.
 ///
@@ -32,6 +33,11 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
     private let servesHTTP: Bool
     private let state = Mutex(State())
 
+    /// start/stop as one transaction. The state Mutex guards fields only; a stop
+    /// that lands between the engine's start and the state publication used to
+    /// be overwritten by the start's tail, leaving a stopped engine running.
+    private let lifecycleLock = AsyncLock()
+
     /// Backend view for the process-lifetime gateway: the same handler set this
     /// runtime would have served on its own listener, minus the listener.
     var gatewayBackend: HTTPServer.Backend? {
@@ -61,6 +67,8 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
     }
 
     func start(_ info: ModelInfo, port: Int) async throws {
+        await lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         let node = await MainActor.run {
             InferenceNodeConfiguration.shared.snapshot()
         }
@@ -235,6 +243,8 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
     }
 
     func stop() async {
+        await lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         let (server, client, engine) = state.withLock {
             current -> (HTTPServer?, GGUFEngineClient?, ProcessRuntime?) in
             let snapshot = (current.server, current.client, current.engine)
@@ -249,7 +259,7 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
         // Cloud routes belong to the process-lifetime gateway; unloading this
         // engine must not cancel them.
         if let server {
-            await MainActor.run { server.stop() }
+            server.stop()
         }
         await engine?.stop()
     }

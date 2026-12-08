@@ -196,12 +196,16 @@ nonisolated enum RuntimeTuning {
     /// Below the first checkpoint the client's raw tail is append-only, which is
     /// the one shape the engine's message-prefix gate can reuse. Folding there
     /// rewrites one settled element per turn and breaks that prefix — the same
-    /// rewrite the checkpoint design exists to amortise. Off by default: arming
-    /// it changes what a live session sends, so it must be read on a real engine
-    /// first (`cacheHitTokens` across turns). `SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT=1`
-    /// arms the arm; the 2026-12-01 per-turn fold stays the product default.
+    /// rewrite the checkpoint design exists to amortise.
+    ///
+    /// On by default since the 2026-12-08 reading: a qoder turn saved 9 846
+    /// characters by folding two legs and paid a 25 497-token prefix the next
+    /// turn (`cacheHitTokens=0`, `mode=cold`), so the per-turn fold was a net
+    /// loss by an order of magnitude. A message's rendered form is now decided
+    /// once; substitution happens in a checkpoint rewrite, never mid-stream.
+    /// `SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT=0` restores the per-turn fold.
     static var digestHoldPreCheckpointEnabled: Bool {
-        ProcessInfo.processInfo.environment["SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT"] == "1"
+        ProcessInfo.processInfo.environment["SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT"] != "0"
     }
 
     /// No-anchor baseline (no client-array history matches): the IS index keeps this

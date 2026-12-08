@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import SimiGo2Experimental
 
 #if canImport(Darwin)
 import Darwin
@@ -71,6 +72,11 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         var port = InferenceNodeDefaults.apiPort
         var healthURLString = ""
     }
+
+    /// Serialises start/stop as one transaction. `Mutex<State>` guards fields;
+    /// it cannot hold a decision across `await processIDsOnPort` / `waitReady`,
+    /// so a stop landing mid-start used to be overwritten by the start's tail.
+    private let lifecycleLock = AsyncLock()
 
     private let state = Mutex(State())
     private let config: BackendConfig
@@ -161,6 +167,8 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     // MARK: Start
 
     func start(_ info: ModelInfo, port: Int) async throws {
+        await lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         state.withLock {
             $0.port = port
             $0.isStopping = false
@@ -267,6 +275,8 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     // MARK: Stop
 
     func stop() async {
+        await lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         let (process, port) = state.withLock { currentState -> (Process?, Int) in
             currentState.isStopping = true
             let process = currentState.process

@@ -1816,6 +1816,17 @@ public final class HTTPServer: @unchecked Sendable {
                 detachedOrphans[context.key] = context
             }
 
+            // A contender that queued before this detach already ran its single
+            // yield check (`yieldDetachedOrphans`) and found no orphan yet, so
+            // without a re-check here it waits out the whole prefill nobody will
+            // read: 86 s on 2026-12-08 19:00 (a topic-backfill request whose
+            // caller left 0.2 s after the live turn enqueued). The policy is
+            // already "a contended orphan yields"; this only applies it at the
+            // moment the orphan exists instead of at its first generated chunk.
+            if !requestAdmission.waitingRequestIDs().isEmpty {
+                stopDetachedOrphanIfContended(context)
+            }
+
             // The slot returns on task end; at once if the task ended or is absent before dequeue.
             if let task = result.requestTask {
                 Task { [weak self] in
@@ -2944,6 +2955,18 @@ public final class HTTPServer: @unchecked Sendable {
         if servableModelID(requested) { return requested }
         RuntimeTraceLogger.shared.trace("[PROTOCOL] unknown_model name=\(trimmed)")
         return nil
+    }
+
+    /// The id a client may store and send back on its next turn. The listener's
+    /// own `modelId` is an internal pseudo-route ("simigo-information-space"),
+    /// not a model: echoing it teaches a client a name that no request can be
+    /// routed to, and the next round is refused. Answer with what actually
+    /// serves, or the `local` alias the host resolves at load.
+    func reportedModelID(_ requested: String? = nil) -> String {
+        guard let requested, requested != modelId else {
+            return ModelArbitration.current.loaded ?? ModelRouteID.localAlias
+        }
+        return requested
     }
 
     /// One criterion for both readers of `model`: the request may name a wire
