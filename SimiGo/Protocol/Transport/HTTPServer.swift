@@ -1561,9 +1561,21 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     public func stop() {
-        listener?.cancel()
+        // cancel() is asynchronous: until the listener reports .cancelled the
+        // kernel still owns the port, and a start() on the same port fails with
+        // EADDRINUSE. Main-actor serialisation used to hide this on the restart
+        // path; once the request path runs off-main, back-to-back stop/start
+        // rebinds before the port is released. Bounded: cancel is local, and a
+        // listener that never reports must not hold shutdown forever.
+        if let old = listener {
+            old.cancel()
+            Self.waitUntilCancelled(old)
+        }
         listener = nil
-        plaintextCompatListener?.cancel()
+        if let old = plaintextCompatListener {
+            old.cancel()
+            Self.waitUntilCancelled(old)
+        }
         plaintextCompatListener = nil
 
         // Queued turns must not wait for a slot that stop() will never release.
@@ -1589,6 +1601,18 @@ public final class HTTPServer: @unchecked Sendable {
         }
 
         responsesStore.clear()
+    }
+
+    /// Blocks until the listener reports `.cancelled`, or the deadline passes.
+    /// Called only from `stop()`; a cancel that is already complete returns at once.
+    private static func waitUntilCancelled(
+        _ listener: NWListener, timeout: TimeInterval = 1.0
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if case .cancelled = listener.state { return }
+            Thread.sleep(forTimeInterval: 0.002)
+        }
     }
 
     // MARK: - Connection Lifecycle

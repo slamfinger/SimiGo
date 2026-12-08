@@ -1201,8 +1201,17 @@ public final class ESISDatabase {
         client_identity_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, revoked_at TEXT);
     """
 
+    /// Serialises migration across every connection in this process. Two
+    /// openers used to be prevented by main-actor serialisation of the request
+    /// path; once that path runs off-main they race v1 (CREATE TABLE / INSERT
+    /// into schema_migrations collide) and one opener degrades to no-IS.
+    /// A second process on the same file is not a supported topology.
+    private static let migrationLock = NSLock()
+
     /// Apply pending migrations, each inside its own transaction. Idempotent.
     public func runMigrations() throws {
+        ESISDatabase.migrationLock.lock()
+        defer { ESISDatabase.migrationLock.unlock() }
         if try schemaVersion() < 1 {
             try transaction {
                 try rawExec( ESISDatabase.v1)

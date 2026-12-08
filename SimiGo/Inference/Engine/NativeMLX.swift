@@ -652,6 +652,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
     /// Protocol witness (Runtime). Defaults to the shared transport-policy
     /// decision with no caller-supplied LOCALB configuration.
+    @MainActor
     public func start(_ info: ModelInfo, port: Int) async throws {
         try await startWithLOCALB(
             info, port: port,
@@ -666,6 +667,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// default-resolution path, which opens the operational LOCALB host
     /// (transport identity + request authorization from one verified
     /// context) or stays transport-only fail-closed before activation.
+    @MainActor
     public func startWithLOCALB(
         _ info: ModelInfo,
         port: Int,
@@ -978,6 +980,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
+    @MainActor
     public func stop() async {
         await lifecycleGate.withLockVoid { [weak self] in
             guard let self else { return }
@@ -1165,6 +1168,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                    max(RuntimeTuning.idleResidencyFloorSeconds, estimate))
     }
 
+    @MainActor
     public func suspendIfIdle() async -> Bool {
         do {
             return try await lifecycleGate.withLock { [weak self] in

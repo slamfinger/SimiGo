@@ -553,6 +553,13 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 tools: tools)
             XCTAssertEqual(response.status, 200)
         }
+        // The request's diagnostics scope closes after the response is flushed,
+        // so the terminal-gap stages (B5/B6) land just after dispatch returns.
+        // Poll for them instead of racing the scope exit.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, diagnosticPayloads(collector.lines).count < 7 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         let payloads = diagnosticPayloads(collector.lines)
         XCTAssertEqual(payloads.compactMap { $0["stage"] as? String }, [
             "B0", "B1", "B2", "B3", "B4", "B5", "B6",
