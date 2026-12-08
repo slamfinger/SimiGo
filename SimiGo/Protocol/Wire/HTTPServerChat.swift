@@ -751,7 +751,8 @@ extension HTTPServer {
             let folded = try? elementOnlySubstitutedMessages(
                 db: db, sessionID: infoSession, original: messages, messages: contracted,
                 windowTokens: ModelContextWindow.tokens(for: selectedModelID),
-                wire: wire)
+                wire: wire,
+                localLane: selectedModelID == modelId)
             return (folded ?? contracted, nil)
         }
         // Retrieval, the demand row and the reuse key are keyed on the question,
@@ -1109,7 +1110,8 @@ extension HTTPServer {
                     declaredDefaultKeep: selectedModelID == modelId
                         ? digestCompactionDefaultKeep : 2,
                     windowTokens: ModelContextWindow.tokens(for: selectedModelID),
-                    wire: wire)
+                    wire: wire,
+                    localLane: selectedModelID == modelId)
                 if let substituted = rendered {
                     RuntimeTraceLogger.shared.trace(
                         "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
@@ -1172,7 +1174,8 @@ extension HTTPServer {
             // Post-admission recompute is not a new request: the client array is
             // byte-identical; the shape line is emitted once, or the counts double.
             recordShape: false,
-            windowTokens: ModelContextWindow.tokens(for: turn.modelID)) else { return fallback }
+            windowTokens: ModelContextWindow.tokens(for: turn.modelID),
+            localLane: turn.modelID == modelId) else { return fallback }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_REFRESH] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
                 + "messages=\(fallback.count)->\(refreshed.count)")
@@ -1516,7 +1519,8 @@ extension HTTPServer {
     func elementOnlySubstitutedMessages(
         db: ESISDatabase, sessionID: String,
         original: [JSONValue], messages: [JSONValue]? = nil,
-        windowTokens: Int? = nil, wire: String? = nil
+        windowTokens: Int? = nil, wire: String? = nil,
+        localLane: Bool = true
     ) throws -> [JSONValue]? {
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let observation = VolatileElementSessions.note(
@@ -1528,7 +1532,7 @@ extension HTTPServer {
             original: original, messages: messages ?? original,
             needIndex: 0, from: 0,
             wire: wire, observation: observation,
-            windowTokens: windowTokens)
+            windowTokens: windowTokens, localLane: localLane)
     }
 
     func elementSubstitutedMessages(
@@ -1537,7 +1541,8 @@ extension HTTPServer {
         needIndex: Int, from trunkEnd: Int, recordShape: Bool = true,
         wire: String? = nil,
         observation: VolatileElementSessions.Observation? = nil,
-        windowTokens: Int? = nil
+        windowTokens: Int? = nil,
+        localLane: Bool = true
     ) throws -> [JSONValue]? {
         let start = max(0, trunkEnd)
         let end = min(needIndex, min(original.count, messages.count))
@@ -1732,7 +1737,14 @@ extension HTTPServer {
         // costs the suffix after that leg and saves the whole leg. Applying the
         // hold to every lane sent codex ~83 000 characters of tool output raw on
         // every turn for nothing.
-        let laneRequiresWholePrefix = kvRepresentationAvailable == .supported
+        // A whole-prefix compare is a property of the engine that executes THIS
+        // request, not of whatever engine happens to be loaded. Reading the
+        // process-wide capability held the cloud lane's legs the moment a local
+        // native-MLX model was loaded (2026-12-08 22:40: `provider_bypass` to the
+        // cloud, one second later `hold=1`), which is the same coupling that
+        // broke cloud forwarding on every model switch.
+        let laneRequiresWholePrefix = localLane
+            && kvRepresentationAvailable == .supported
         let holdLegs = RuntimeTuning.digestHoldPreCheckpointEnabled
             && laneRequiresWholePrefix
             && !Self.overFoldPressure(original: original, windowTokens: windowTokens)
@@ -1878,7 +1890,8 @@ extension HTTPServer {
         original: [JSONValue], messages: [JSONValue], needIndex: Int,
         declaredDefaultKeep: Int? = nil, recordShape: Bool = true,
         windowTokens: Int? = nil,
-        wire: String? = nil
+        wire: String? = nil,
+        localLane: Bool = true
     ) throws -> [JSONValue]? {
         // Anchoring reads the ORIGINAL client array: settle stored the question
         // from that same pre-injection text, while `messages` (the rendering
@@ -1946,7 +1959,8 @@ extension HTTPServer {
             needIndex: needIndex, from: trunkEnd,
             recordShape: recordShape, wire: wire,
             observation: observation,
-            windowTokens: windowTokens) {
+            windowTokens: windowTokens,
+            localLane: localLane) {
             return byElement
         }
         // No replaceable element here: leg registration, reclamation and probes are
