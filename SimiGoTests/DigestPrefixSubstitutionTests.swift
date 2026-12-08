@@ -228,7 +228,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     // MARK: - Server + real authorized request
 
     @MainActor
-    private func withServer(_ run: () async throws -> Void) async throws {
+    private func withServer(
+        kv: CapabilityStatus = .unverified, _ run: () async throws -> Void
+    ) async throws {
         let stub = self.stub!
         let identity = ProducerIdentity.identity(fromPath: modelPath)
         let server = HTTPServer(
@@ -266,6 +268,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             },
             listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
             checkHealthHandler: { true },
+            kvRepresentationAvailable: kv,
             informationTurnProducer: {
                 InformationTurnProducer(
                     modelIdentity: identity.model, identity: identity)
@@ -2192,6 +2195,44 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertFalse(
                 rendered.contains { $0.contains("[Earlier turn") || $0.contains("上下文说明") },
                 "below a checkpoint nothing is rewritten")
+        }
+    }
+
+    /// The hold protects a lane whose reuse gate compares the whole array.
+    /// Every other lane keeps folding its legs: the tail leg is where most raw
+    /// bytes sit, and a prefix-caching upstream pays only the suffix after it.
+    func testHoldAppliesOnlyToTheWholePrefixLane() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "1", 1)
+        let toolCall: [String: Any] = [
+            "role": "assistant", "content": "",
+            "tool_calls": [[
+                "id": "call_1", "type": "function",
+                "function": ["name": "noop", "arguments": "{}"],
+            ]],
+        ]
+        let toolResult: [String: Any] = [
+            // Long enough that the mechanical digest is shorter than the body —
+            // a short leg's "digest" IS its text, so it would never fold.
+            "role": "tool", "tool_call_id": "call_1",
+            "content": String(repeating: "TOOL-LEG-BODY ", count: 200),
+        ]
+        let legs = [self.system, self.user("Q1-L"), toolCall, toolResult]
+        for (kv, folded) in [(CapabilityStatus.unverified, true),
+                             (CapabilityStatus.supported, false)] {
+            try await withServer(kv: kv) {
+                let session = "leg-lane-\(UUID().uuidString)"
+                // The leg enters raw, its digest is registered; the next request
+                // is the one that may rewrite it.
+                _ = try await self.dispatch(session: session, messages: legs)
+                _ = try await self.dispatch(
+                    session: session, messages: legs + [self.assistant("A1-L")])
+                let texts = self.renderedTexts(self.stub.messages)
+                // The mechanical digest keeps the head of the text, so length is
+                // the criterion, not a marker word.
+                XCTAssertEqual(
+                    texts[3].count < 2000, folded, "kv=\(kv) folded=\(folded)")
+            }
         }
     }
 

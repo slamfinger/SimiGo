@@ -967,6 +967,11 @@ public final class HTTPServer: @unchecked Sendable {
     var digestCompactionDefaultKeep: Int? { backendBox.get().digestCompactionDefaultKeep }
     var requestBudget: RequestBudgetHandler? { backendBox.get().requestBudget }
     var requestAdmission: RequestAdmissionScheduler { backendBox.get().requestAdmission }
+    /// Which reuse gate the serving backend has. Only `.supported` (native MLX)
+    /// compares the entire array, so only it must be sent the same bytes twice.
+    var kvRepresentationAvailable: CapabilityStatus {
+        backendBox.get().kvRepresentationAvailable
+    }
     var authorityStatus: RuntimeAuthorityStatus { backendBox.get().authorityStatus }
 
     /// Replaces backend wholesale. Listener and accepted connections are unaffected;

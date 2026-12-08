@@ -1724,7 +1724,17 @@ extension HTTPServer {
         // 133 335 tokens against a 131 072 window — no digest was ever written,
         // because every turn of that loop ended in tool calls). Over pressure,
         // fold: one cold prefill is cheaper than a dead round.
+        // A leg may be rewritten only where a rewrite is affordable. Native MLX
+        // compares the whole array (`isPrefix` false → cold), so there the tail
+        // stays raw until a checkpoint (qoder 2026-12-08: 9 846 characters
+        // folded, 25 497-token rebuild). Every other lane — the cloud forward
+        // and the GGUF slot cache — reuses the longest common prefix, so a fold
+        // costs the suffix after that leg and saves the whole leg. Applying the
+        // hold to every lane sent codex ~83 000 characters of tool output raw on
+        // every turn for nothing.
+        let laneRequiresWholePrefix = kvRepresentationAvailable == .supported
         let holdLegs = RuntimeTuning.digestHoldPreCheckpointEnabled
+            && laneRequiresWholePrefix
             && !Self.overFoldPressure(original: original, windowTokens: windowTokens)
         var tailFresh: [(key: String, role: String, textSHA256: String,
                          digest: String, bytesIn: Int, bytesOut: Int)] = []
@@ -1787,6 +1797,7 @@ extension HTTPServer {
                 "[LEG_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " legs=\(legElements) replaced=\(legsReplaced)"
                     + " fresh=\(tailFresh.count)"
+                    + " hold=\(holdLegs ? 1 : 0)"
                     + " bytes_in=\(legsBytesIn) bytes_out=\(legsBytesOut)")
         }
         // Prefix-stability readings must not disappear: two hashes with the same
