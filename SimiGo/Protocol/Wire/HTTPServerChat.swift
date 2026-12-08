@@ -1039,7 +1039,15 @@ extension HTTPServer {
             else { return }
             // Write back canonical .string: both sides of the injection point must
             // agree on one form (IS frozen key / engine prefix); multipart converges.
-            object["content"] = .string(content.messageText + "\n\n" + block)
+            //
+            // The block goes IN FRONT of the question, not behind it. Behind it, the
+            // last bytes the model reads are protocol prose rather than a request:
+            // a 35B with thinking forced off answered exactly that way — "No response
+            // requested." after an 82 s prefill (01a25630, 2026-12-08 23:05), while
+            // the same prompt shape produced 24 tool calls two hours earlier. The
+            // ledger key is the raw user text (`turnText`), so this is composition
+            // only: the frozen block, its replay and the prefix stay as they were.
+            object["content"] = .string(block + "\n\n" + content.messageText)
             augmented[index] = .object(object)
         }
         // The block must not be re-retrieved per turn into a committed message:
