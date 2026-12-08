@@ -453,6 +453,14 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/stopwords.txt"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-recency.txt",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-recency.txt"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-subject.txt",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-subject.txt"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift"
     },
