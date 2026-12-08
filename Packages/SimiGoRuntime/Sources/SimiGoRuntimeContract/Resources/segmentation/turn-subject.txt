@@ -1,0 +1,15 @@
+# What a question is about when it asks for rounds of a conversation rather
+# than for content: "the last three rounds" names no fact at all, so no term
+# of it can match a digest line. Read together with `turn-recency.txt`: a
+# question needs one word from each file before the newest rounds are served.
+# One word per line, '#' starts a comment.
+轮
+轮次
+回合
+会话
+对话
+turn
+session
+round
+rounds
+conversation

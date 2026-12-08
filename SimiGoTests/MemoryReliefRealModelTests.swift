@@ -123,7 +123,7 @@ final class MemoryReliefRealModelTests: XCTestCase {
             let identity = try makeIsolatedIdentity()
             try await runtime.startWithLOCALB(
                 ModelInfo(path: modelPath, kind: .mlx),
-                port: 0,
+                port: 18973,
                 localbTransportIdentity: identity,
                 localbRequestAuthorization: nil
             )
@@ -140,15 +140,13 @@ final class MemoryReliefRealModelTests: XCTestCase {
             let suspended = await runtime.suspendIfIdle()
             XCTAssertTrue(suspended, "空闲且缝隙打开时必须挂起成功")
 
-            // Suspend-free window: allocator reclaim may lag; observe for ≤10s.
-            var afterSuspend = loaded
-            for _ in 0..<10 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                afterSuspend = RuntimeTuning.footprintBytes()
-                if loaded > afterSuspend,
-                   loaded - afterSuspend >= max(
-                       1024 * 1024 * 1024, loaded / 10 * 3) { break }
-            }
+            // The idle path finishes the release beside the lifecycle lock:
+            // `suspendIfIdle` returns as soon as the weights are gone, then a
+            // detached loop presses the freed pages out for at most
+            // `memorySettleTimeoutSeconds`. Wait the whole window, so the
+            // residual measured here is the settled value, not a mid-flight one.
+            try? await Task.sleep(nanoseconds: 11_000_000_000)
+            let afterSuspend = RuntimeTuning.footprintBytes()
             let released = loaded > afterSuspend ? loaded - afterSuspend : 0
             print(
                 "[MEM-RELIEF] baseline=\(Int(Self.mb(baseline)))MiB "
@@ -166,6 +164,13 @@ final class MemoryReliefRealModelTests: XCTestCase {
                         ? loaded - baseline : loaded),
                 "释放量应达到驻留内存的量级信号"
             )
+            // The settled value is the point of the idle finish: before it,
+            // footprint stuck around 360 MB because malloc kept the freed
+            // pages; `stop()` on the same machine settles at 93–149 MB. A
+            // 256 MiB band above the test's own baseline separates the two.
+            XCTAssertLessThan(
+                afterSuspend, baseline + 256 * 1024 * 1024,
+                "空闲卸载后应回落到基线附近，而不是停在分配器残留页上")
 
             // Auto-resume after suspend: the user's next request rebuilds invisibly.
             let r2 = try await gen(runtime, "resume", "只回复:BACK")

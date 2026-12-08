@@ -2001,6 +2001,18 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertFalse(terms.contains("es"), "terms: \(terms)")
     }
 
+    /// "Read the last three rounds" asks for rounds, not for a subject, so the
+    /// usual term matching cannot answer it: the newest rounds have to be read
+    /// by recency. Mentioning a conversation is not enough on its own — only a
+    /// question that also points at recency is that kind of question.
+    func testRoundAskingQuestionIsRecognised() throws {
+        XCTAssertTrue(InformationLoop.asksForRecentTurns("读 is 最近 3 轮信息"))
+        XCTAssertTrue(InformationLoop.asksForRecentTurns("最近3轮会话 turn session"))
+        XCTAssertTrue(InformationLoop.asksForRecentTurns("show the last two rounds"))
+        XCTAssertFalse(InformationLoop.asksForRecentTurns("qoder 会话为什么失败"))
+        XCTAssertFalse(InformationLoop.asksForRecentTurns("最近的 trace 里有 swap 吗"))
+    }
+
     // MARK: - The retrieval commit is one atomic claim
 
     /// A source that moves between the read and the write refuses the whole

@@ -211,7 +211,9 @@ public struct InformationLoop {
     /// v2 adds the two-term admission floor: a stored v1 result may hold a hit
     /// the current evaluator would refuse, so it must be re-evaluated, not
     /// served as a cache match.
-    static let rankingSchema = "source-tier-v2"
+    /// v3 serves the newest rounds first when the question asks for rounds
+    /// instead of for content, so a stored v2 list can hold a different top-K.
+    static let rankingSchema = "source-tier-v3"
 
     /// Resolve a demand against the current information space.
     ///
@@ -299,6 +301,13 @@ public struct InformationLoop {
             phaseObserver(name, Int(elapsed / 1_000_000))
         }
 
+        // A question can ask for rounds of a conversation rather than for a
+        // fact ("read the last three rounds"). It names no content, so no term
+        // of it can select a digest line; answering it means reading the newest
+        // rounds in scope. Computed before the ordering below, because that
+        // ordering has to know the question is not a content search.
+        let asksForRecentTurns = Self.asksForRecentTurns(query)
+
         // Retain only a bounded top-K set while still scanning every source for
         // the complete demand/dependency basis. Sorting the whole candidate
         // population before prefix(limit) made a single match-heavy file able
@@ -307,6 +316,19 @@ public struct InformationLoop {
             _ lhs: (item: Item, score: Int),
             _ rhs: (item: Item, score: Int)
         ) -> Bool {
+            // A round-asking question wants the turns themselves; the note tier
+            // below is a reading of "a judgment leads", which is the wrong
+            // leader when the question never asked about a subject.
+            if asksForRecentTurns {
+                let lhsTurn = lhs.item.kind == "turn"
+                let rhsTurn = rhs.item.kind == "turn"
+                if lhsTurn != rhsTurn { return lhsTurn }
+                if lhsTurn,
+                   let l = Self.stampSeconds(lhs.item.recordedAt),
+                   let r = Self.stampSeconds(rhs.item.recordedAt), l != r {
+                    return l > r
+                }
+            }
             let lhsTier = Self.sourceTier(lhs.item)
             let rhsTier = Self.sourceTier(rhs.item)
             // A retrieval reader asked "what does the space say about this", so
@@ -340,8 +362,13 @@ public struct InformationLoop {
         // a turn digest is not, and one word in common there is a coincidence.
         let requiredCitationScore = keywords.count >= 2 ? 2 : 1
         var belowGateCandidates = 0
-        func appendScored(_ item: Item, score: Int, judged: Bool = false) {
-            guard judged || score >= requiredCitationScore else {
+        // `structural` is a different admission than `judged`: the item is not a
+        // judgment, it is what the question structurally asked for (the newest
+        // rounds), and its score still says how much of the question it repeats.
+        func appendScored(
+            _ item: Item, score: Int, judged: Bool = false, structural: Bool = false
+        ) {
+            guard judged || structural || score >= requiredCitationScore else {
                 belowGateCandidates += 1
                 return
             }
@@ -661,6 +688,7 @@ public struct InformationLoop {
         // stay the round's own text — the digest only decides that this round
         // is worth opening.
         markPhase("chat")
+        var turnIdentities = Set<String>()
         if shouldReadChat {
             try database.forEachTurnDigestRow(
                 matchingAny: keywords,
@@ -668,6 +696,7 @@ public struct InformationLoop {
                 try Self.checkCancellation()
                 let identity = "turn:\(row.sessionID)/\(row.turnIndex)"
                 guard !demand.excludeItemIDs.contains(identity) else { return }
+                turnIdentities.insert(identity)
                 let digestSHA = NativeSHA256.hexDigest(Data(row.digest.utf8))
                 turnInputs.appendRecord("\(identity)=\(digestSHA)")
                 if Self.firstMatch(in: row.digest[...], foldedKeywords) != nil {
@@ -680,7 +709,32 @@ public struct InformationLoop {
                     itemID: identity, kind: "turn",
                     locator: "session:\(row.sessionID)#t\(row.turnIndex)",
                     lineNo: 1, lineText: snippet.text,
-                    sourceSHA256: digestSHA), score: snippet.score)
+                    sourceSHA256: digestSHA,
+                    recordedAt: row.recordedAt), score: snippet.score)
+            }
+        }
+        // The rounds a round-asking question asked for. Nothing in the digest
+        // had to match the question: the question said "the last rounds", and
+        // these are them. They enter the basis through `turnInputs` like every
+        // other turn, so a newly recorded round makes a new demand.
+        if asksForRecentTurns, shouldReadChat {
+            try database.forEachTurnDigestRow(
+                matchingAny: nil,
+                sessionIDs: demand.clientIdentityID == nil ? nil : requestedChatSessionIDs,
+                newestFirst: true, limit: limit) { row in
+                try Self.checkCancellation()
+                let identity = "turn:\(row.sessionID)/\(row.turnIndex)"
+                guard !demand.excludeItemIDs.contains(identity),
+                      turnIdentities.insert(identity).inserted else { return }
+                let digestSHA = NativeSHA256.hexDigest(Data(row.digest.utf8))
+                turnInputs.appendRecord("\(identity)=\(digestSHA)")
+                appendScored(Item(
+                    itemID: identity, kind: "turn",
+                    locator: "session:\(row.sessionID)#t\(row.turnIndex)",
+                    lineNo: 1, lineText: row.digest,
+                    sourceSHA256: digestSHA,
+                    recordedAt: row.recordedAt),
+                    score: 0, structural: true)
             }
         }
 
@@ -1387,6 +1441,22 @@ public struct InformationLoop {
             return [query.trimmingCharacters(in: .whitespacesAndNewlines)]
         }
         return Array(out.prefix(limit))
+    }
+
+    /// True when the question asks which rounds are there, not what a round
+    /// said. Both halves are needed: a subject word alone ("this session
+    /// failed") is a content question that happens to mention a conversation.
+    static func asksForRecentTurns(_ query: String) -> Bool {
+        let folded = query.lowercased()
+        return SegmentationTables.turnSubjects.contains { folded.contains($0) }
+            && SegmentationTables.turnRecency.contains { folded.contains($0) }
+    }
+
+    /// The store's stamp is seconds since the reference date, written as text.
+    /// Comparing those as strings is wrong across a digit count, so they are
+    /// read as numbers; an unreadable stamp loses ties rather than ordering.
+    static func stampSeconds(_ stamp: String?) -> Double? {
+        stamp.flatMap(Double.init)
     }
 
     /// Fact bodies rank above settlement conclusions, conclusions above chat

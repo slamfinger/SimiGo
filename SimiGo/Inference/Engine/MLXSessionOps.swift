@@ -838,6 +838,50 @@ extension NativeMLX {
         return try? JSONDecoder().decode([String: JSONValue].self, from: data)
     }
 
+    /// The call the engine declined only because its name was not declared.
+    ///
+    /// The parser had already built a call; the declaration check was the one
+    /// thing that failed, so the payload is intact unless the preview truncated
+    /// it. Which names exist is the agent client's business, not a veto here:
+    /// the call is rebuilt and forwarded like any other, and the client answers
+    /// for the name. Nil only when the payload cannot be read back.
+    static nonisolated func forwardedUndeclaredCall(
+        _ rejection: RejectedToolCall
+    ) -> ToolCall? {
+        guard let name = rejection.toolName,
+            !rejection.isPreviewTruncated,
+            let start = rejection.rawTextPreview.firstIndex(of: "{"),
+            let end = rejection.rawTextPreview.lastIndex(of: "}"), start < end,
+            let data = String(rejection.rawTextPreview[start...end]).data(using: .utf8),
+            let parsed = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        let objects: [[String: Any]]
+        switch parsed {
+        case let one as [String: Any]: objects = [one]
+        case let many as [[String: Any]]: objects = many
+        default: return nil
+        }
+        func declaredName(_ object: [String: Any]) -> String? {
+            (object["name"] as? String)
+                ?? ((object["function"] as? [String: Any])?["name"] as? String)
+        }
+        guard
+            let object = objects.first(where: { declaredName($0) == name })
+                ?? objects.first
+        else { return nil }
+        let raw: Any =
+            (object["arguments"] as? [String: Any])
+            ?? (object["parameters"] as? [String: Any])
+            ?? ((object["function"] as? [String: Any])?["arguments"] as? [String: Any])
+            ?? [String: Any]()
+        guard let argumentData = try? JSONSerialization.data(withJSONObject: raw),
+            let arguments = decodeToolArguments(argumentData)
+        else { return nil }
+        return ToolCall(
+            function: .init(name: name, arguments: arguments),
+            id: rejection.callID ?? UUID().uuidString.lowercased())
+    }
+
     /// Decode echoed calls independently. A malformed sibling must not make
     /// JSONDecoder reject the entire array and erase otherwise valid calls.
     static nonisolated func parseToolCalls(_ value: JSONValue?) -> [ToolCall] {

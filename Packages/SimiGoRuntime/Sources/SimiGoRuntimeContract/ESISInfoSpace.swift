@@ -2955,7 +2955,7 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         return notes
     }
 
-    /// Read judgements by note_id prefix (the `isq --open` path). Prefix matching lets
+    /// Read judgements by note_id prefix (`GET /v1/simigo/notes?note_id=…`). Prefix matching lets
     /// a caller open the original with only the first 8 chars; newest first.
     public func projectNotesMatching(
         prefix: String, limit: Int = 5
@@ -3535,6 +3535,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
         let digest: String
         let keywords: String
         let answerObjectID: String?
+        /// The round's own stamp, so a reader can say which round is later.
+        let recordedAt: String
     }
 
     /// Both the digest text and the keywords participate in matching. Row count is
@@ -3549,11 +3551,13 @@ extension ESISDatabase: ISRenderingSnapshotStore {
     /// exact cursor boundary instead of being converted into a partial result.
     func forEachTurnDigestRow(
         matchingAny: [String]?, sessionIDs: [String]? = nil,
+        newestFirst: Bool = false, limit: Int? = nil,
         _ body: (TurnDigestIndexRow) throws -> Void
     ) throws {
         let terms = (matchingAny ?? []).filter { !$0.isEmpty }
         var sql = """
-        SELECT d.session_id, d.turn_index, d.digest, d.keywords, c.content_object_id
+        SELECT d.session_id, d.turn_index, d.digest, d.keywords, c.content_object_id,
+               d.created_at
         FROM turn_digests d
         LEFT JOIN chat_messages c ON c.id = d.answer_message_id
         """
@@ -3574,7 +3578,11 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 ? " WHERE d.session_id IN (\(quoted.joined(separator: ",")))"
                 : " AND d.session_id IN (\(quoted.joined(separator: ",")))"
         }
-        sql += " ORDER BY d.session_id COLLATE BINARY, d.turn_index;"
+        sql += newestFirst
+            ? " ORDER BY d.created_at DESC, d.session_id COLLATE BINARY, d.turn_index DESC"
+            : " ORDER BY d.session_id COLLATE BINARY, d.turn_index"
+        if let limit, limit > 0 { sql += " LIMIT \(limit)" }
+        sql += ";"
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
         for (idx, value) in binds.enumerated() {
@@ -3590,7 +3598,8 @@ extension ESISDatabase: ISRenderingSnapshotStore {
                 turnIndex: Int(sqlite3_column_int64(stmt, 1)),
                 digest: text(2) ?? "",
                 keywords: text(3) ?? "",
-                answerObjectID: text(4)))
+                answerObjectID: text(4),
+                recordedAt: text(5) ?? ""))
         }
     }
 

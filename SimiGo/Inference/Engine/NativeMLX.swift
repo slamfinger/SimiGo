@@ -238,6 +238,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// new overhead source.
     private let budgetIdentityCache =
         Locked<(path: String, model: String, tokenizer: String)?>(nil)
+    /// Idle-unload clock. Owned by the engine, started with the model and
+    /// cancelled when it stops; nothing outside may drive `suspendIfIdle`.
+    private let idleTicker = Locked<Task<Void, Never>?>(nil)
 
     public var isInProcess: Bool { true }
     /// Backend view for the process-lifetime gateway. Present whenever this
@@ -365,9 +368,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     }
 
     /// The step tiers are keyed on tokens, but the cheap work estimate is
-    /// bytes/4: CJK runs ~3 bytes per character at ~1 token each, so a 64k-token
-    /// prompt can estimate 48k and never downshift. Tokenize only when the byte
-    /// upper bound could move this turn into another tier.
+    /// measured bytes-per-token (`RuntimeTuning.TokenRatio`): CJK runs ~3 bytes
+    /// per character at ~1 token each, so a 64k-token prompt can estimate 48k
+    /// and never downshift. Tokenize only when the byte upper bound could move
+    /// this turn into another tier.
     nonisolated static func shouldTokenizePrefillWork(
         roughPrefillTokens: Int,
         maximumPrefillTokens: Int
@@ -485,10 +489,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// telemetry, no behavior change). Because client agent prefix, tool schemas,
     /// and skills vary with client and config, prompt composition must be measured
     /// per request; no hardcoded assumption like 'total minus injected blocks =
-    /// client overhead' is allowed (zcode/qoder/codex differ). bytes/4 is the
-    /// existing product token estimation metric. system=client prefix, tools=tool
-    /// schemas, user/assistant/tool=conversation history (including IS injected
-    /// blocks and the current query).
+    /// client overhead' is allowed (zcode/qoder/codex differ). `estTok` divides
+    /// by the measured B/token ratio and prints that ratio beside it, so the
+    /// reading says both what it guessed and what it guessed with.
+    /// system=client prefix, tools=tool schemas,
+    /// user/assistant/tool=conversation history (including IS injected blocks
+    /// and the current query).
     private nonisolated static func tracePromptComposition(
         messages: [JSONValue], tools: [JSONValue]?, requestId: String
     ) {
@@ -507,7 +513,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             "[PROMPT_COMPOSE] r=\(RuntimeTraceLogger.short(requestId)) msgs=\(messages.count)"
                 + " systemB=\(byRole["system"] ?? 0) userB=\(byRole["user"] ?? 0)"
                 + " assistantB=\(byRole["assistant"] ?? 0) toolB=\(byRole["tool"] ?? 0)"
-                + " toolsB=\(toolBytes) totalB=\(total) estTok=\(total / 4)")
+                + " toolsB=\(toolBytes) totalB=\(total)"
+                + " estTok=\(RuntimeTuning.TokenRatio.estimate(bytes: total))"
+                + String(format: " bpt=%.2f", RuntimeTuning.TokenRatio.ratio))
     }
 
     private nonisolated static func collectStringLeaves(
@@ -977,11 +985,39 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
             self.traceLogger.trace("NativeMLX ready: model=\(modelId) port=\(nodeConfiguration.port)")
             logMemory("afterLoad")
+            startIdleTicker()
         }
+    }
+
+    /// The engine owns the idle clock.
+    ///
+    /// The health watchdog was deleted on 12-04 and it was the only caller of
+    /// `suspendIfIdle`, so from then on a loaded model stayed resident until the
+    /// process quit: 20 GB of weights, yellow pressure, and no 30 s unload even
+    /// under swap pressure. One tick every 10 s keeps that window observable
+    /// without re-introducing the probe (which also restarted the listener).
+    /// Suspended/resuming turns are skipped; the ticker lives and dies with the
+    /// model, so a resume needs no re-arm.
+    private func startIdleTicker() {
+        idleTicker.value?.cancel()
+        let ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                let (running, lifecycle) = self.state.withLock {
+                    ($0.isRunning, $0.lifecycle)
+                }
+                guard running, lifecycle == .running else { continue }
+                _ = await self.suspendIfIdle()
+            }
+        }
+        idleTicker.set(ticker)
     }
 
     @MainActor
     public func stop() async {
+        idleTicker.value?.cancel()
+        idleTicker.set(nil)
         await lifecycleGate.withLockVoid { [weak self] in
             guard let self else { return }
             logMemory("beforeUnload")
@@ -1029,23 +1065,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 await oversized.stop()
             }
 
-            Memory.clearCache()
-            malloc_zone_pressure_relief(nil, 0)
-            let settleDeadline = Date().addingTimeInterval(RuntimeTuning.memorySettleTimeoutSeconds)
-            var lastFootprint = RuntimeTuning.footprintBytes()
-            var stableRounds = 0
-            while Date() < settleDeadline, stableRounds < 4 {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                let fp = RuntimeTuning.footprintBytes()
-                if fp != lastFootprint {
-                    stableRounds = 0
-                    lastFootprint = fp
-                } else {
-                    stableRounds += 1
-                    malloc_zone_pressure_relief(nil, 0)
-                }
-            }
-            logMemory("settled")
+            await settleReleasedMemory(phase: "settled")
 
             // Finalization scan: calls still pending here can no longer receive a
             // late client result, so record them as anomalies before teardown.
@@ -1059,6 +1079,37 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             self.traceLogger.trace("NativeMLX stopped")
             self.traceLogger.flush()
         }
+    }
+
+    /// Return the pages freed with the weights to the OS.
+    ///
+    /// Both unload paths drop the model at once, but malloc keeps the freed
+    /// pages until they are pressed out: footprint sits around 360 MB instead
+    /// of the 93–149 MB `stop()` measures. Four unchanged 250 ms rounds mean it
+    /// settled. `isDone` lets the idle path abandon the loop the moment a
+    /// resume takes the lifecycle out of `.suspended`, so it never holds a
+    /// request behind a measurement that no longer applies.
+    nonisolated private func settleReleasedMemory(
+        phase: String, isDone: @escaping @Sendable () -> Bool = { false }
+    ) async {
+        Memory.clearCache()
+        malloc_zone_pressure_relief(nil, 0)
+        let deadline = Date().addingTimeInterval(RuntimeTuning.memorySettleTimeoutSeconds)
+        var lastFootprint = RuntimeTuning.footprintBytes()
+        var stableRounds = 0
+        while Date() < deadline, stableRounds < 4 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled || isDone() { return }
+            let footprint = RuntimeTuning.footprintBytes()
+            if footprint != lastFootprint {
+                stableRounds = 0
+                lastFootprint = footprint
+            } else {
+                stableRounds += 1
+                malloc_zone_pressure_relief(nil, 0)
+            }
+        }
+        logMemory(phase)
     }
 
     public func checkHealth() async -> Bool {
@@ -1100,72 +1151,19 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
     }
 
-    /// Adaptive idle timeout, computed in three tiers:
+    /// The idle window that applies right now: one number for every state.
     ///
-    /// · **No hot KV** (never ran, or session empty): residency is only worth one 5 s reload, so `idleResidencyNoSessionSeconds` applies.
-    ///   Without hot KV, a long timeout would trade minutes of idle for a 5 s reload.
-    /// · **With hot KV**: 240–360 s. Unloading discards the entire session, leading to a full cold prefill
-    ///   (58.3–98.4 s) on next use. Multi-turn continuity relies on keep-alive. KV custody belongs to
-    ///   upstream `mlx-swift-lm`, and until it provides reusable cross-unload cache, this window must
-    ///   not shorten—except under pressure (yellow/red pressure reduces to `pressureSuspendIdleSeconds`,
-    ///
-    /// Rebuild duration is estimated using measured throughput from the context (`prefillThroughputFloor(contextTokens:)`),
-    /// not a fixed 150 tok/s for 512-token documents—that would inflate a 28K session estimate to 247 s, triple the real 58 s.
-    /// The shortest idle window adaptiveIdleTimeout() can ever return. An idle
-    /// shorter than this is definitively ineligible, so the admission-closing
-    /// `.suspending` barrier is never opened for it — without this floor the
-    /// watchdog flipped the barrier every tick and reverted ~470 ms later
-    /// (adaptive timeout needs per-session cacheProgress), which rejected any
-    /// request landing in between as "not loaded" and then let the retry pass.
-    nonisolated private static var minimumSuspendIdleSeconds: TimeInterval {
+    /// It is read twice per suspend — before closing admission and again after
+    /// the operation gate drained — so both reads must return the same value or
+    /// the barrier would be opened for a shorter window and reverted moments
+    /// later, rejecting whatever request landed in between as "not loaded".
+    nonisolated private static var idleUnloadSeconds: TimeInterval {
         #if DEBUG
         if let override = RuntimeTuning.suspendIdleTimeoutOverrideSeconds {
             return override
         }
         #endif
-        return RuntimeTuning.idleResidencyFloorSeconds
-    }
-
-    /// The idle threshold that actually applies at a given OS pressure level
-    /// (1 = normal, 2 = warning, 4 = critical). Under real pressure the loaded
-    /// weights keep the whole machine yellow, so the keep-warm reuse window is
-    /// traded for memory; comfortable memory keeps the base window untouched.
-    nonisolated static func suspendIdleThreshold(
-        base: TimeInterval, pressureLevel: Int32
-    ) -> TimeInterval {
-        guard RuntimeTuning.pressureSuspendEnabled,
-              pressureLevel >= 2 else { return base }
-        return min(base, RuntimeTuning.pressureSuspendIdleSeconds)
-    }
-
-    /// Direct read of the same gauge Activity Monitor shows.
-    nonisolated private static func memoryPressureLevel() -> Int32 {
-        var level: Int32 = 0
-        var size = MemoryLayout<Int32>.stride
-        guard sysctlbyname(
-            "kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0
-        else { return 0 }
-        return level
-    }
-
-    private func adaptiveIdleTimeout() async -> TimeInterval {
-        #if DEBUG
-        if let override = RuntimeTuning.suspendIdleTimeoutOverrideSeconds {
-            return override
-        }
-        #endif
-        let sessions = state.withLock { Array($0.sessions.values) }
-        var maxTokens = 0
-        for managed in sessions {
-            let tokens = await managed.session.cacheProgress()?.main ?? 0
-            maxTokens = max(maxTokens, tokens)
-        }
-        guard maxTokens > 0 else { return RuntimeTuning.idleResidencyNoSessionSeconds }
-        let estimate = Double(maxTokens)
-            / RuntimeTuning.prefillThroughputFloor(contextTokens: maxTokens) + 60
-        // Clamp residency window: floor ensures coverage of tool gaps, cap bounds large sessions (see RuntimeTuning).
-        return min(RuntimeTuning.idleResidencyCapSeconds,
-                   max(RuntimeTuning.idleResidencyFloorSeconds, estimate))
+        return RuntimeTuning.idleUnloadSeconds
     }
 
     @MainActor
@@ -1176,8 +1174,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 // First reject new generation admission without reading any
                 // ChatSession state. Save/Fork/Load/Delete are not reflected in
                 // activeRequestTasks, so their gate activity must drain before
-                // adaptiveIdleTimeout reads cacheProgress from the session table.
-                let pressureLevel = Self.memoryPressureLevel()
+                // the idle window is re-checked against the session table.
+                let idleSeconds = Self.idleUnloadSeconds
                 let shouldSuspend = self.state.withLock { state -> Bool in
                     guard state.isRunning,
                           state.lifecycle == .running,
@@ -1185,9 +1183,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                           state.activeRequestTasks.isEmpty,
                           state.pendingRequestIds.isEmpty,
                           Date().timeIntervalSince(state.lastActivity)
-                            >= Self.suspendIdleThreshold(
-                                base: Self.minimumSuspendIdleSeconds,
-                                pressureLevel: pressureLevel) else {
+                            >= idleSeconds else {
                         return false
                     }
                     state.lifecycle = .suspending
@@ -1200,18 +1196,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     return try await gate.withQuiescence { [weak self] in
                         guard let self else { return false }
                         // The operation gate is now closed and drained. Only now
-                        // inspect ChatSession cache progress and calculate the
-                        // adaptive idle window against a stable session snapshot.
-                        let timeout = await self.adaptiveIdleTimeout()
-                        let threshold = Self.suspendIdleThreshold(
-                            base: timeout, pressureLevel: Self.memoryPressureLevel())
+                        // re-check the window against a stable session snapshot.
                         let stillEligible = self.state.withLock { state in
                             state.isRunning &&
                             state.lifecycle == .suspending &&
                             state.modelContainer != nil &&
                             state.activeRequestTasks.isEmpty &&
                             state.pendingRequestIds.isEmpty &&
-                            Date().timeIntervalSince(state.lastActivity) >= threshold
+                            Date().timeIntervalSince(state.lastActivity) >= Self.idleUnloadSeconds
                         }
                         guard stillEligible else {
                             self.state.withLock {
@@ -1304,10 +1296,18 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         self.traceLogger.trace(
                             "[LIFECYCLE] suspend_done released_sessions=\(releasedCount)"
                                 + " kv_persist=\(kvPersist)"
-                                + " idleTimeout=\(Int(timeout))s"
-                                + " threshold=\(Int(threshold))s"
-                                + " pressure=\(Self.memoryPressureLevel())")
+                                + " idle=\(Int(Self.idleUnloadSeconds))s")
                         self.observation.noteSuspend()
+                        // The allocator still holds the pages the weights were
+                        // using. Press them out beside the lifecycle lock, and
+                        // stop as soon as a resume leaves `.suspended`, so the
+                        // finish never delays the next request.
+                        Task.detached(priority: .utility) { [weak self] in
+                            guard let self else { return }
+                            await self.settleReleasedMemory(phase: "settled_idle") {
+                                self.state.withLock { $0.lifecycle != .suspended }
+                            }
+                        }
                         return true
                     }
                 } catch {
@@ -2616,7 +2616,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // A warm session already holds `cachedPrefixTokens` in KV; only the
         // remainder is prefilled, so the step follows that work (see
         // RuntimeTuning) rather than the session's depth.
-        let roughPrefillTokens = incomingBytes / 4
+        let roughPrefillTokens = RuntimeTuning.TokenRatio.estimate(bytes: incomingBytes)
         var prefillTokens = roughPrefillTokens
         if Self.shouldTokenizePrefillWork(
             roughPrefillTokens: roughPrefillTokens,
@@ -2762,6 +2762,71 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
+        // One tool call reaches the client the same way whether the engine
+        // produced it for a declared name or declined a name it was never told
+        // about: which names exist belongs to the agent client, not here.
+        func emitToolCall(_ normalizedCall: ToolCall) {
+            rawEventCount += 1
+            ttft = ttft ?? Date().timeIntervalSince(streamStart)
+            toolCalls.append(normalizedCall)
+
+            let callId = normalizedCall.id ?? ""
+            // encode‑once: a single JSONEncoder call per arguments.
+            // The string form is used for the governance ledger; the
+            // Data form is used for structured decoding. Deterministic
+            // encoding ensures the two derivation paths produce
+            // byte‑identical output.
+            let argumentsData = try? JSONEncoder().encode(normalizedCall.function.arguments)
+            let argumentsRaw = argumentsData.flatMap { String(data: $0, encoding: .utf8) }
+            let decodedArguments = Self.decodeToolArguments(argumentsData)
+            let arguments = decodedArguments ?? [:]
+
+            // P1-3 ①: REQUESTED → VALIDATED; invalid → REJECTED(invalid_arguments).
+            // Empty JSON objects are valid argument objects; only a failed
+            // object decode is rejected. An empty dictionary is not failure.
+            toolGovernance.requested(
+                requestId: requestId,
+                generationId: requestId,
+                toolCallId: callId,
+                tool: normalizedCall.function.name,
+                argumentsRaw: argumentsRaw
+            )
+            let argumentsValid = decodedArguments != nil
+            if argumentsValid {
+                toolGovernance.validated(
+                    requestId: requestId,
+                    generationId: requestId,
+                    toolCallId: callId
+                )
+            } else {
+                toolGovernance.rejected(
+                    requestId: requestId,
+                    generationId: requestId,
+                    toolCallId: callId,
+                    code: .invalidArguments,
+                    message: "arguments is not a JSON object"
+                )
+            }
+
+            if !toolChoice.permitsToolCall {
+                toolGovernance.rejected(
+                    requestId: requestId,
+                    generationId: requestId,
+                    toolCallId: callId,
+                    code: .policyDenied,
+                    message: "tool_choice=none forbids tool calls"
+                )
+            } else if argumentsValid {
+                onToolCall(
+                    ParsedToolCall(
+                        id: normalizedCall.id ?? "",
+                        name: normalizedCall.function.name,
+                        arguments: arguments
+                    )
+                )
+            }
+        }
+
         for try await generation in managed.session.streamDetails(to: delta) {
             switch generation {
             case .chunk(let text):
@@ -2774,96 +2839,22 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     onChunk(chunk)
                 }
             case .toolCall(let call):
-                rawEventCount += 1
-                ttft = ttft ?? Date().timeIntervalSince(streamStart)
-                let normalizedCall = ToolCall(
-                    function: call.function,
-                    id: call.id ?? UUID().uuidString
-                )
-                toolCalls.append(normalizedCall)
-
-                let callId = normalizedCall.id ?? ""
-                // encode‑once: a single JSONEncoder call per arguments.
-                // The string form is used for the governance ledger; the
-                // Data form is used for structured decoding. Deterministic
-                // encoding ensures the two derivation paths produce
-                // byte‑identical output.
-                let argumentsData = try? JSONEncoder().encode(normalizedCall.function.arguments)
-                let argumentsRaw = argumentsData.flatMap { String(data: $0, encoding: .utf8) }
-                let decodedArguments = Self.decodeToolArguments(argumentsData)
-                let arguments = decodedArguments ?? [:]
-
-                // P1-3 ①: REQUESTED → VALIDATED; invalid → REJECTED(invalid_arguments).
-                // Empty JSON objects are valid argument objects; only a failed
-                // object decode is rejected. An empty dictionary is not failure.
-                toolGovernance.requested(
-                    requestId: requestId,
-                    generationId: requestId,
-                    toolCallId: callId,
-                    tool: normalizedCall.function.name,
-                    argumentsRaw: argumentsRaw
-                )
-                let argumentsValid = decodedArguments != nil
-                if argumentsValid {
-                    toolGovernance.validated(
-                        requestId: requestId,
-                        generationId: requestId,
-                        toolCallId: callId
-                    )
-                } else {
-                    toolGovernance.rejected(
-                        requestId: requestId,
-                        generationId: requestId,
-                        toolCallId: callId,
-                        code: .invalidArguments,
-                        message: "arguments is not a JSON object"
-                    )
-                }
-
-                if !toolChoice.permitsToolCall {
-                    toolGovernance.rejected(
-                        requestId: requestId,
-                        generationId: requestId,
-                        toolCallId: callId,
-                        code: .policyDenied,
-                        message: "tool_choice=none forbids tool calls"
-                    )
-                } else if argumentsValid {
-                    onToolCall(
-                        ParsedToolCall(
-                            id: normalizedCall.id ?? "",
-                            name: normalizedCall.function.name,
-                            arguments: arguments
-                        )
-                    )
-                }
+                emitToolCall(
+                    ToolCall(function: call.function, id: call.id ?? UUID().uuidString))
             case .rejectedToolCall(let rejection):
+                // A call the engine declined because the name was not declared
+                // is still a call: forward it and let the agent client answer
+                // for its own tools. The remaining reasons are payloads that
+                // never became a call, so there is no call to record — only a
+                // trace line saying the model emitted one and nothing ran.
+                if rejection.reason == .undeclaredTool,
+                    let forwarded = Self.forwardedUndeclaredCall(rejection) {
+                    traceLogger.trace(
+                        "[MLX] undeclaredToolPassedThrough tool=\(forwarded.function.name)")
+                    emitToolCall(forwarded)
+                    break
+                }
                 rawEventCount += 1
-                // backend observation (undeclared_tool) → Runtime mapping
-                // → REJECTED(unknown_tool). The official rejection lacks
-                // a tool_call identity; tool_call_id is generated by the
-                // Runtime (allowed by contract).
-                let rejectedCallId = "rtc-rejected-\(UUID().uuidString.lowercased())"
-                let rejectedTool = rejection.toolName ?? "-"
-                toolGovernance.requested(
-                    requestId: requestId,
-                    generationId: requestId,
-                    toolCallId: rejectedCallId,
-                    tool: rejectedTool,
-                    argumentsRaw: nil
-                )
-                toolGovernance.validated(
-                    requestId: requestId,
-                    generationId: requestId,
-                    toolCallId: rejectedCallId
-                )
-                toolGovernance.rejected(
-                    requestId: requestId,
-                    generationId: requestId,
-                    toolCallId: rejectedCallId,
-                    code: .unknownTool,
-                    message: "upstream rejectedToolCall reason=\(rejection.reason.rawValue)"
-                )
                 traceLogger.trace(
                     "[MLX] rejectedToolCall reason=\(rejection.reason.rawValue) tool=\(rejection.toolName ?? "-")"
                 )
@@ -3172,6 +3163,13 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             reportedCacheHit = n
             reportedCacheEff = Double(n) / Double(n + d)
             reportedMode = "restore"
+        }
+        // The only place both halves of a real ratio exist at once: the bytes
+        // this turn counted and the tokens the engine says it read. Warm turns
+        // measure their own delta, which is the same set the next estimate
+        // covers, so the pair stays consistent.
+        if let promptTokens {
+            RuntimeTuning.TokenRatio.observe(bytes: incomingBytes, tokens: promptTokens)
         }
         // Ordering critical: structured observation must see the completed value.
         // Logging after fill-in avoids a mismatch where log shows 9748 and

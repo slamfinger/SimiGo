@@ -1,9 +1,48 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 /// Minimal runtime limits that delegate memory governance to MLX.
 nonisolated enum RuntimeTuning {
     static let gibibyte = 1024 * 1024 * 1024
+
+    /// Bytes per token, measured from finished turns instead of assumed.
+    ///
+    /// The byte count covers string leaves only — no JSON punctuation, no chat
+    /// template, no tool-call framing — so a flat 4 B/token undercounts a
+    /// tool-schema-heavy prompt badly: the 183-tool codex turn counted 147,748 B
+    /// against 54,175 reported tokens (2.73 B/token), while bytes/4 said 36,937,
+    /// a third below the truth. Every cold turn hands over that pair, so the
+    /// ratio is learned rather than declared. It is used for the readings and
+    /// for the prefill step size; the exact tokenizer path stays for the tier
+    /// boundary, where being wrong would change the step.
+    nonisolated enum TokenRatio {
+        /// Below 1.5 B/token or above 6 sits outside anything a tokenizer
+        /// produces for text; such a sample is a counting mistake, not a ratio.
+        private static let floor = 1.5
+        private static let ceiling = 6.0
+        private static let state = Mutex<(ratio: Double, samples: Int)>((4, 0))
+
+        static var ratio: Double { state.withLock { $0.ratio } }
+        static var samples: Int { state.withLock { $0.samples } }
+
+        static func estimate(bytes: Int) -> Int {
+            guard bytes > 0 else { return 0 }
+            return max(1, Int((Double(bytes) / state.withLock { $0.ratio }).rounded()))
+        }
+
+        /// First sample sets the ratio outright; later ones move a quarter of
+        /// the way, so one odd prompt cannot swing the step size.
+        static func observe(bytes: Int, tokens: Int) {
+            guard bytes > 0, tokens > 0 else { return }
+            let measured = min(ceiling, max(floor, Double(bytes) / Double(tokens)))
+            state.withLock { state in
+                let weight = state.samples == 0 ? 1.0 : 0.25
+                state.ratio += (measured - state.ratio) * weight
+                state.samples += 1
+            }
+        }
+    }
 
     /// MLX overall allocation limit.
     static let mlxMemoryLimitBytes = 22 * gibibyte
@@ -362,58 +401,12 @@ nonisolated enum RuntimeTuning {
     static var suspendIdleTimeoutOverrideSeconds: TimeInterval? = nil
     #endif
 
-    /// Conservative lower bound on prefill throughput (tok/s), selected by context
-    /// tier — these tiers price a future cold rebuild of the whole context, so
-    /// they stay on depth even though the step no longer follows it.
-    ///
-    /// A single flat constant overestimates long contexts, and an overestimate only
-    /// lengthens the yellow memory-pressure window. Which tier applies is decided
-    /// by the context size at turn end.
-    static func prefillThroughputFloor(contextTokens: Int) -> Double {
-        switch contextTokens {
-        case ..<64_000: return 450
-        case ..<96_000: return 105
-        default: return 32
-        }
-    }
-    /// Lower and upper bound of the idle residency window. **It must not be shortened
-    /// on this machine** while KV lifetime is owned by the upstream layer: unloading
-    /// is `sessions.removeAll()`, which drops the KV too, and the next turn pays a
-    /// full cold prefill (27,409 tokens in 58.3 s, 98.4 s worst case). The offline
-    /// model exists for multi-turn document work — returning every few minutes to
-    /// keep editing is the norm (median gap between real follow-ups in this library
-    /// is 581 s). A longer window cannot cover that either, but shortening gives up
-    /// the continuity outright, so the window stays at 240–360 s.
-    ///
-    /// KV lifetime and reuse belong to the upstream `mlx-swift-lm`
-    /// (`KVCache`/`maxKVSize`/quantized cache); outside that we do only two things
-    /// that do not compete for the same jurisdiction: never clear the cache every
-    /// turn (see `turnEndReleaseMode`), and unload when there is no session, priced
-    /// by reload cost (see `idleResidencyNoSessionSeconds`). Disk checkpointing is
-    /// off by default and does not inform the window.
-    static var idleResidencyFloorSeconds: TimeInterval = 240
-    static var idleResidencyCapSeconds: TimeInterval = 360
-
-    /// Early unload under memory pressure.
-    ///
-    /// The regular window is priced to preserve reuse, but under real system pressure
-    /// (yellow/red) a 20 GB residency eats the machine's green band and pushes the
-    /// cost of reuse onto every process. Pressure therefore collapses any window to
-    /// this value (both the "loaded and idle" and "warm after inference" yellow
-    /// states); with headroom the window is untouched, and it recovers on its own.
-    static var pressureSuspendIdleSeconds: TimeInterval = 30
-    /// Master switch: when off, suspend looks only at the regular window and ignores
-    /// pressure entirely.
-    static var pressureSuspendEnabled: Bool = true
-
-    /// Residency window for a model that finished loading but was **never used**.
-    ///
-    /// In this state there is no session and no KV, so the only gain from keeping it
-    /// resident is skipping one reload, and a reload costs 4.4–5.1 s — not the 58–98 s
-    /// of a cold prefill. It must not share the 240–360 s window used when a hot KV
-    /// exists: that trades four minutes of yellow for five seconds of reload. Two
-    /// minutes is enough to type the first prompt; past that, unload.
-    static var idleResidencyNoSessionSeconds: TimeInterval = 120
+    /// The one idle window. A 20 GB resident model keeps the machine yellow, and
+    /// a longer window was only buying a cheaper first turn: a cold prefill of
+    /// this library measures under a minute, so half a minute of residency is the
+    /// whole trade. One number, no tiers, no pressure branch — measured cold
+    /// prefill prices it (see `[MLX] prefill`), not an estimate.
+    static var idleUnloadSeconds: TimeInterval = 30
 
     /// Upper bound on the wait for memory to settle after an unload.
     static var memorySettleTimeoutSeconds: TimeInterval = 10

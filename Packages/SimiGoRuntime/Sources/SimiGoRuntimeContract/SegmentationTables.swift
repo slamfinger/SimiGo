@@ -11,6 +11,8 @@ enum SegmentationTables {
     static let stopwords: Set<String> = Set(entries("stopwords"))
     static let boundaries: Set<Character> = Set(
         entries("boundaries").compactMap { $0.count == 1 ? $0.first : nil })
+    static let turnSubjects: [String] = entries("turn-subject")
+    static let turnRecency: [String] = entries("turn-recency")
 
     private static func entries(_ name: String) -> [String] {
         guard let url = Bundle.module.url(

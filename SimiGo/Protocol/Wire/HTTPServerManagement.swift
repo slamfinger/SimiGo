@@ -238,7 +238,8 @@ extension HTTPServer {
     ///
     /// A judgment's full text is its content, supersedes included: a reader must see
     /// which generation it is, not an isolated fact, or a superseded conclusion reads
-    /// as current. Native isq --open replacement: local tools skip direct sqlite reads.
+    /// as current. The native replacement for a direct sqlite read: local
+    /// clients read through this route instead of opening the database file.
     private func handleSimigoNotesReadRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {

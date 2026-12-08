@@ -97,7 +97,7 @@ final class ToolGovernanceTests: XCTestCase {
 
     func testRejectedToDispatchedIsIllegal() {
         governance.requested(requestId: "r1", generationId: "r1", toolCallId: "c1", tool: "shell", argumentsRaw: "{}")
-        governance.rejected(requestId: "r1", generationId: "r1", toolCallId: "c1", code: .unknownTool, message: "undeclared")
+        governance.rejected(requestId: "r1", generationId: "r1", toolCallId: "c1", code: .policyDenied, message: "denied")
         governance.dispatched(requestId: "r1", generationId: "r1", toolCallId: "c1")
 
         XCTAssertTrue(recorder.contains("anomaly=illegal_transition from=rejected"))

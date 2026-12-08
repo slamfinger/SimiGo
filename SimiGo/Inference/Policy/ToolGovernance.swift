@@ -33,7 +33,6 @@ nonisolated public enum ToolGovernanceState: String, Sendable {
 
 nonisolated public enum ToolGovernanceCode: String, Sendable {
     // REJECTED (governance phase)
-    case unknownTool = "unknown_tool"
     case invalidArguments = "invalid_arguments"
     case capabilityNotAllowed = "capability_not_allowed"
     case policyDenied = "policy_denied"

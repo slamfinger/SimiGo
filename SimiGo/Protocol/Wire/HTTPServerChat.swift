@@ -2204,18 +2204,19 @@ extension HTTPServer {
     }
 
     /// The contract a substituted request carries on its first folded element.
-    /// It is deliberately a *reader* contract: the cloud model cannot query the
-    /// IS (it has no such tool, and giving it one would reopen the MCP surface),
-    /// so retrieval stays SimiGo's job. What the model must know is what the
-    /// digests are, how far they may be relied on, and what it owes when it does
-    /// use an IS result.
+    /// It is deliberately a *reader* contract: a client reaches the IS through
+    /// the HTTP routes the contract names, not through an MCP registry or an
+    /// in-process tool of ours. The names in this text are therefore the live
+    /// route names; a command that does not exist here would send the model to
+    /// a dead end. What the model must know is what the digests are, how far
+    /// they may be relied on, and what it owes when it does use an IS result.
     static let digestConsumptionContract = """
     [SimiGo · 上下文说明]
     形如 [Earlier turn tN digest] 与 [Compacted turns t1..tK brief] 的段落，是 SimiGo 按已结算轮次生成的摘要，不是原始对话：
     形如 [Earlier turn tN] 的单行占位，是同一轮里被折叠的工具读数与中间叙述；该轮内容只以 [Earlier turn tN digest] 为准。
     · 覆盖范围内的事实可直接使用；覆盖范围外的事实按"未提供"处理，不得补写。
     · 不得逐字引用或转述为原文；只有摘要时明说"我只有摘要"，由用户决定是否展开。
-    · 结论性回答前先查 IS：注入给你的算查过；需要更多用 isq "关键词"，或 /v1/simigo/search。
+    · 结论性回答前先查 IS：注入给你的算查过；需要更多用 POST /v1/simigo/search {"query":"关键词"}。
     · 引用 IS 成果时给出标识（note_id / object_id / demand_id），否则不得暗示用过。
     · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
     """
