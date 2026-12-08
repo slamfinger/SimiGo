@@ -51,7 +51,7 @@ enum EnvBootstrapEntry {
     /// re-resolves. Idempotent in the sense that an already-operational host is
     /// left untouched; a half-initialized registry is reported, never cleared.
     @MainActor
-    static func bootstrapLOCALBCeremonyIfNeeded(optIn: Bool) -> [String: Any] {
+    static func bootstrapLOCALBCeremony(optIn: Bool) -> [String: Any] {
         let hostDirectory = LOCALBHostRuntime.defaultHostDirectory()
         func resolve() -> (String, String?) {
             switch try? LOCALBHostRuntime.resolveOperational(hostDirectory: hostDirectory) {
@@ -98,14 +98,14 @@ enum EnvBootstrapEntry {
         // LOCALB first-run ceremony (explicit opt-in only). The ceremony
         // re-resolves, so its status supersedes the pre-ceremony `localb`
         // snapshot in the report.
-        let ceremony = bootstrapLOCALBCeremonyIfNeeded(
+        let ceremony = bootstrapLOCALBCeremony(
             optIn: env["SIMIGO_ENV_BOOTSTRAP_LOCALB"] == "1")
         report["localb_ceremony"] = ceremony
         if (ceremony["status"] as? String) == "operational" {
             report["localb"] = ["status": "operational"]
         }
 
-        let encoder = JSONSerialization.jsonSerializerCompatibleDictionary(report)
+        let encoder = JSONSerialization.jsonSerializerCompatDictionary(report)
         let data = (try? JSONSerialization.data(
             withJSONObject: encoder, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         let text = String(data: data, encoding: .utf8) ?? "{}"
@@ -137,7 +137,7 @@ private extension JSONSerialization {
     /// nothing: the bootstrap report is built exclusively from dictionaries,
     /// arrays and strings/numbers, so a non-conforming value is a programming
     /// error best surfaced by the serialization try? above.
-    static func jsonSerializerCompatibleDictionary(_ value: Any) -> [String: Any] {
+    static func jsonSerializerCompatDictionary(_ value: Any) -> [String: Any] {
         value as? [String: Any] ?? ["unserializable": String(describing: type(of: value))]
     }
 }

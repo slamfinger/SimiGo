@@ -18,7 +18,7 @@ import SimiGoRuntimeContract
 /// in `libllama-server-impl.dylib` and friends (`EnvManager.swift:82-86`,
 /// `:427-433`). Digesting the shell alone identifies the wrong artifact — which
 /// is exactly how earlier readings recorded a launcher digest as "the engine".
-enum EngineIdentityLedger {
+nonisolated enum EngineIdentityLedger {
 
     enum Reason {
         static let launch = "launch"

@@ -285,16 +285,12 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ChatTemplateGeneration.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ContinuityCoordinator.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ContinuityCoordinator.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionBindingRegistry.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionBindingRegistry.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionContinuityCoordinator.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionContinuityCoordinator.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionResidencyPlanner.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionResidencyPlanner.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionState.swift",
@@ -309,12 +305,8 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6ExecutionStateOversized.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedSegmentMaterializer.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedSegmentMaterializer.swift"
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6OversizedState.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6OversizedState.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedSegmentedEngine.swift",
@@ -325,10 +317,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedTokenLedger.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PerTensorSafetensorsReader.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PerTensorSafetensorsReader.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift"
     },
@@ -337,16 +325,28 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyContractStateMachine.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyContractStateMachine.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyController.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyController.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyPlanner.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyPlanner.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyStateMachine.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyStateMachine.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsReader.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsReader.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SegmentMaterializer.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SegmentMaterializer.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift",
@@ -361,6 +361,14 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ChatRoundText.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ContinuityContract.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ContinuityContract.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DeclarativeResult.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DeclarativeResult.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DirectoryManifestExport.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DirectoryManifestExport.swift"
     },
@@ -369,32 +377,28 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabase.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseIndexingAndSearch.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseIndexingAndSearch.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseInformationSpace.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseInformationSpace.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicChain.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicChain.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicSemantics.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicSemantics.swift"
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISIndexSearch.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISIndexSearch.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISInfoSpace.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISInfoSpace.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISTopics.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISTopics.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/EngineRecipe.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/EngineRecipe.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecutionContinuityContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecutionContinuityContract.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecutionStateBackendContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecutionStateBackendContract.swift"
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecStateContract.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecStateContract.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ISAdmission.swift",
@@ -407,6 +411,10 @@
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/InformationLoop.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/InformationLoop.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedContinuation.swift",
@@ -433,10 +441,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelRouteID.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/NativeDeclarativeResultContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/NativeDeclarativeResultContract.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ProjectNoteEpoch.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ProjectNoteEpoch.swift"
     },
@@ -449,6 +453,14 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/stopwords.txt"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-recency.txt",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-recency.txt"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-subject.txt",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-subject.txt"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift"
     },
@@ -457,16 +469,16 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SegmentationTables.swift"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettleIDBinding.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettleIDBinding.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementAuthority.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementAuthority.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementConsumption.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementConsumption.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementIdentityBinding.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementIdentityBinding.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementKVBinding.swift",
@@ -885,112 +897,108 @@
       "output": "SimiGo/Headless/LocalBManagementEntry.swift"
     },
     {
-      "path": "SimiGo/Inference/BranchCheckpointRetention.swift",
-      "output": "SimiGo/Inference/BranchCheckpointRetention.swift"
+      "path": "SimiGo/Inference/Engine/CloudAPIRuntime.swift",
+      "output": "SimiGo/Inference/Engine/CloudAPIRuntime.swift"
     },
     {
-      "path": "SimiGo/Inference/CloudAPIRuntime.swift",
-      "output": "SimiGo/Inference/CloudAPIRuntime.swift"
+      "path": "SimiGo/Inference/Engine/GGUFEngineClient.swift",
+      "output": "SimiGo/Inference/Engine/GGUFEngineClient.swift"
     },
     {
-      "path": "SimiGo/Inference/ExecutionControlling.swift",
-      "output": "SimiGo/Inference/ExecutionControlling.swift"
+      "path": "SimiGo/Inference/Engine/MLXSessionOps.swift",
+      "output": "SimiGo/Inference/Engine/MLXSessionOps.swift"
     },
     {
-      "path": "SimiGo/Inference/ExecutionLineage.swift",
-      "output": "SimiGo/Inference/ExecutionLineage.swift"
+      "path": "SimiGo/Inference/Engine/ManagedGGUF+Slot.swift",
+      "output": "SimiGo/Inference/Engine/ManagedGGUF+Slot.swift"
     },
     {
-      "path": "SimiGo/Inference/ExecutionPolicy.swift",
-      "output": "SimiGo/Inference/ExecutionPolicy.swift"
+      "path": "SimiGo/Inference/Engine/ManagedGGUFRuntime.swift",
+      "output": "SimiGo/Inference/Engine/ManagedGGUFRuntime.swift"
     },
     {
-      "path": "SimiGo/Inference/ExecutionStateProjection.swift",
-      "output": "SimiGo/Inference/ExecutionStateProjection.swift"
+      "path": "SimiGo/Inference/Engine/NativeMLX.swift",
+      "output": "SimiGo/Inference/Engine/NativeMLX.swift"
     },
     {
-      "path": "SimiGo/Inference/GGUFEngineClient.swift",
-      "output": "SimiGo/Inference/GGUFEngineClient.swift"
+      "path": "SimiGo/Inference/Engine/NativeMLXResidency.swift",
+      "output": "SimiGo/Inference/Engine/NativeMLXResidency.swift"
     },
     {
-      "path": "SimiGo/Inference/ISKVBindAuthority.swift",
-      "output": "SimiGo/Inference/ISKVBindAuthority.swift"
+      "path": "SimiGo/Inference/Engine/OversizedRuntime.swift",
+      "output": "SimiGo/Inference/Engine/OversizedRuntime.swift"
     },
     {
-      "path": "SimiGo/Inference/InformationSpaceRuntime.swift",
-      "output": "SimiGo/Inference/InformationSpaceRuntime.swift"
+      "path": "SimiGo/Inference/Host/InformationSpaceRuntime.swift",
+      "output": "SimiGo/Inference/Host/InformationSpaceRuntime.swift"
     },
     {
-      "path": "SimiGo/Inference/LOCALBHostRuntime.swift",
-      "output": "SimiGo/Inference/LOCALBHostRuntime.swift"
+      "path": "SimiGo/Inference/Memory/CheckpointRetention.swift",
+      "output": "SimiGo/Inference/Memory/CheckpointRetention.swift"
     },
     {
-      "path": "SimiGo/Inference/LOCALBTransportPolicy.swift",
-      "output": "SimiGo/Inference/LOCALBTransportPolicy.swift"
+      "path": "SimiGo/Inference/Memory/ISKVBindAuthority.swift",
+      "output": "SimiGo/Inference/Memory/ISKVBindAuthority.swift"
     },
     {
-      "path": "SimiGo/Inference/LifecycleGates.swift",
-      "output": "SimiGo/Inference/LifecycleGates.swift"
+      "path": "SimiGo/Inference/Memory/NativeMLXPrefixPool.swift",
+      "output": "SimiGo/Inference/Memory/NativeMLXPrefixPool.swift"
     },
     {
-      "path": "SimiGo/Inference/ManagedGGUFRuntime+SlotActivity.swift",
-      "output": "SimiGo/Inference/ManagedGGUFRuntime+SlotActivity.swift"
+      "path": "SimiGo/Inference/Memory/PrefixMemoryPool.swift",
+      "output": "SimiGo/Inference/Memory/PrefixMemoryPool.swift"
     },
     {
-      "path": "SimiGo/Inference/ManagedGGUFRuntime.swift",
-      "output": "SimiGo/Inference/ManagedGGUFRuntime.swift"
+      "path": "SimiGo/Inference/Memory/RuntimeCachePaths.swift",
+      "output": "SimiGo/Inference/Memory/RuntimeCachePaths.swift"
     },
     {
-      "path": "SimiGo/Inference/ModelHubCatalog.swift",
-      "output": "SimiGo/Inference/ModelHubCatalog.swift"
+      "path": "SimiGo/Inference/Observe/ExecutionStateProjection.swift",
+      "output": "SimiGo/Inference/Observe/ExecutionStateProjection.swift"
     },
     {
-      "path": "SimiGo/Inference/NativeMLX.swift",
-      "output": "SimiGo/Inference/NativeMLX.swift"
+      "path": "SimiGo/Inference/Observe/NativeMLXObservation.swift",
+      "output": "SimiGo/Inference/Observe/NativeMLXObservation.swift"
     },
     {
-      "path": "SimiGo/Inference/NativeMLXObservation.swift",
-      "output": "SimiGo/Inference/NativeMLXObservation.swift"
+      "path": "SimiGo/Inference/Observe/SlotProgressMonitor.swift",
+      "output": "SimiGo/Inference/Observe/SlotProgressMonitor.swift"
     },
     {
-      "path": "SimiGo/Inference/NativeMLXPrefixPool.swift",
-      "output": "SimiGo/Inference/NativeMLXPrefixPool.swift"
+      "path": "SimiGo/Inference/Policy/ExecutionControlling.swift",
+      "output": "SimiGo/Inference/Policy/ExecutionControlling.swift"
     },
     {
-      "path": "SimiGo/Inference/NativeMLXResidency.swift",
-      "output": "SimiGo/Inference/NativeMLXResidency.swift"
+      "path": "SimiGo/Inference/Policy/ExecutionLineage.swift",
+      "output": "SimiGo/Inference/Policy/ExecutionLineage.swift"
     },
     {
-      "path": "SimiGo/Inference/NativeMLXSessionOperations.swift",
-      "output": "SimiGo/Inference/NativeMLXSessionOperations.swift"
+      "path": "SimiGo/Inference/Policy/ExecutionPolicy.swift",
+      "output": "SimiGo/Inference/Policy/ExecutionPolicy.swift"
     },
     {
-      "path": "SimiGo/Inference/OversizedRuntime.swift",
-      "output": "SimiGo/Inference/OversizedRuntime.swift"
+      "path": "SimiGo/Inference/Policy/LOCALBHostRuntime.swift",
+      "output": "SimiGo/Inference/Policy/LOCALBHostRuntime.swift"
     },
     {
-      "path": "SimiGo/Inference/PrefixMemoryPool.swift",
-      "output": "SimiGo/Inference/PrefixMemoryPool.swift"
+      "path": "SimiGo/Inference/Policy/LOCALBTransportPolicy.swift",
+      "output": "SimiGo/Inference/Policy/LOCALBTransportPolicy.swift"
     },
     {
-      "path": "SimiGo/Inference/RequestBudget.swift",
-      "output": "SimiGo/Inference/RequestBudget.swift"
+      "path": "SimiGo/Inference/Policy/LifecycleGates.swift",
+      "output": "SimiGo/Inference/Policy/LifecycleGates.swift"
     },
     {
-      "path": "SimiGo/Inference/RuntimeCachePaths.swift",
-      "output": "SimiGo/Inference/RuntimeCachePaths.swift"
+      "path": "SimiGo/Inference/Policy/RequestBudget.swift",
+      "output": "SimiGo/Inference/Policy/RequestBudget.swift"
     },
     {
-      "path": "SimiGo/Inference/SlotProgressMonitor.swift",
-      "output": "SimiGo/Inference/SlotProgressMonitor.swift"
+      "path": "SimiGo/Inference/Policy/RuntimeHost.swift",
+      "output": "SimiGo/Inference/Policy/RuntimeHost.swift"
     },
     {
-      "path": "SimiGo/Inference/StreamTokenFilter.swift",
-      "output": "SimiGo/Inference/StreamTokenFilter.swift"
-    },
-    {
-      "path": "SimiGo/Inference/ToolGovernance.swift",
-      "output": "SimiGo/Inference/ToolGovernance.swift"
+      "path": "SimiGo/Inference/Policy/ToolGovernance.swift",
+      "output": "SimiGo/Inference/Policy/ToolGovernance.swift"
     },
     {
       "path": "SimiGo/Lifecycle/RuntimeLifecycle.swift",
@@ -1017,6 +1025,10 @@
       "output": "SimiGo/Model/ModelContextWindow.swift"
     },
     {
+      "path": "SimiGo/Model/ModelHubCatalog.swift",
+      "output": "SimiGo/Model/ModelHubCatalog.swift"
+    },
+    {
       "path": "SimiGo/Model/ModelTypes.swift",
       "output": "SimiGo/Model/ModelTypes.swift"
     },
@@ -1037,104 +1049,108 @@
       "output": "SimiGo/Observability/TraceLogger.swift"
     },
     {
-      "path": "SimiGo/Protocol/AgentShapeProfile.swift",
-      "output": "SimiGo/Protocol/AgentShapeProfile.swift"
+      "path": "SimiGo/Protocol/Context/AgentShapeProfile.swift",
+      "output": "SimiGo/Protocol/Context/AgentShapeProfile.swift"
     },
     {
-      "path": "SimiGo/Protocol/AnthropicMessagesStream.swift",
-      "output": "SimiGo/Protocol/AnthropicMessagesStream.swift"
+      "path": "SimiGo/Protocol/Context/DigestPrefixCompaction.swift",
+      "output": "SimiGo/Protocol/Context/DigestPrefixCompaction.swift"
     },
     {
-      "path": "SimiGo/Protocol/BranchLifecycle.swift",
-      "output": "SimiGo/Protocol/BranchLifecycle.swift"
+      "path": "SimiGo/Protocol/Context/IRAdapters.swift",
+      "output": "SimiGo/Protocol/Context/IRAdapters.swift"
     },
     {
-      "path": "SimiGo/Protocol/ContinuationAdmission.swift",
-      "output": "SimiGo/Protocol/ContinuationAdmission.swift"
+      "path": "SimiGo/Protocol/Context/IRCanonical.swift",
+      "output": "SimiGo/Protocol/Context/IRCanonical.swift"
     },
     {
-      "path": "SimiGo/Protocol/ContinuationSettlement.swift",
-      "output": "SimiGo/Protocol/ContinuationSettlement.swift"
+      "path": "SimiGo/Protocol/Context/IRNormalization.swift",
+      "output": "SimiGo/Protocol/Context/IRNormalization.swift"
     },
     {
-      "path": "SimiGo/Protocol/DigestPrefixCompaction.swift",
-      "output": "SimiGo/Protocol/DigestPrefixCompaction.swift"
+      "path": "SimiGo/Protocol/Context/TurnLifecycle.swift",
+      "output": "SimiGo/Protocol/Context/TurnLifecycle.swift"
     },
     {
-      "path": "SimiGo/Protocol/ExternalResearch.swift",
-      "output": "SimiGo/Protocol/ExternalResearch.swift"
+      "path": "SimiGo/Protocol/Context/VolatileElementSessions.swift",
+      "output": "SimiGo/Protocol/Context/VolatileElementSessions.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServer.swift",
-      "output": "SimiGo/Protocol/HTTPServer.swift"
+      "path": "SimiGo/Protocol/Continuation/BranchLifecycle.swift",
+      "output": "SimiGo/Protocol/Continuation/BranchLifecycle.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerAnthropic.swift",
-      "output": "SimiGo/Protocol/HTTPServerAnthropic.swift"
+      "path": "SimiGo/Protocol/Continuation/ContinuationAdmission.swift",
+      "output": "SimiGo/Protocol/Continuation/ContinuationAdmission.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerChat.swift",
-      "output": "SimiGo/Protocol/HTTPServerChat.swift"
+      "path": "SimiGo/Protocol/Continuation/ContinuationSettlement.swift",
+      "output": "SimiGo/Protocol/Continuation/ContinuationSettlement.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerCompletions.swift",
-      "output": "SimiGo/Protocol/HTTPServerCompletions.swift"
+      "path": "SimiGo/Protocol/Continuation/InformationTurnProducer.swift",
+      "output": "SimiGo/Protocol/Continuation/InformationTurnProducer.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerMCP.swift",
-      "output": "SimiGo/Protocol/HTTPServerMCP.swift"
+      "path": "SimiGo/Protocol/Continuation/ManagedContinuationEntry.swift",
+      "output": "SimiGo/Protocol/Continuation/ManagedContinuationEntry.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerMCPReviewChannel.swift",
-      "output": "SimiGo/Protocol/HTTPServerMCPReviewChannel.swift"
+      "path": "SimiGo/Protocol/Continuation/SettlementEntry.swift",
+      "output": "SimiGo/Protocol/Continuation/SettlementEntry.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerManagement.swift",
-      "output": "SimiGo/Protocol/HTTPServerManagement.swift"
+      "path": "SimiGo/Protocol/Transport/HTTPServer.swift",
+      "output": "SimiGo/Protocol/Transport/HTTPServer.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerResponses.swift",
-      "output": "SimiGo/Protocol/HTTPServerResponses.swift"
+      "path": "SimiGo/Protocol/Transport/HTTPServerWireRelay.swift",
+      "output": "SimiGo/Protocol/Transport/HTTPServerWireRelay.swift"
     },
     {
-      "path": "SimiGo/Protocol/HTTPServerWireRelay.swift",
-      "output": "SimiGo/Protocol/HTTPServerWireRelay.swift"
+      "path": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift",
+      "output": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift"
     },
     {
-      "path": "SimiGo/Protocol/InformationTurnProducer.swift",
-      "output": "SimiGo/Protocol/InformationTurnProducer.swift"
+      "path": "SimiGo/Protocol/Wire/ExternalResearch.swift",
+      "output": "SimiGo/Protocol/Wire/ExternalResearch.swift"
     },
     {
-      "path": "SimiGo/Protocol/IngressIR/IngressAdapters.swift",
-      "output": "SimiGo/Protocol/IngressIR/IngressAdapters.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerAnthropic.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerAnthropic.swift"
     },
     {
-      "path": "SimiGo/Protocol/IngressIR/IngressCanonicalIR.swift",
-      "output": "SimiGo/Protocol/IngressIR/IngressCanonicalIR.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerChat.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerChat.swift"
     },
     {
-      "path": "SimiGo/Protocol/IngressIR/IngressNormalization.swift",
-      "output": "SimiGo/Protocol/IngressIR/IngressNormalization.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerCompletions.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerCompletions.swift"
     },
     {
-      "path": "SimiGo/Protocol/ManagedContinuationEntry.swift",
-      "output": "SimiGo/Protocol/ManagedContinuationEntry.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerMCP.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerMCP.swift"
     },
     {
-      "path": "SimiGo/Protocol/ResponsesPassthrough.swift",
-      "output": "SimiGo/Protocol/ResponsesPassthrough.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerManagement.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerManagement.swift"
     },
     {
-      "path": "SimiGo/Protocol/SettlementConsumptionEntry.swift",
-      "output": "SimiGo/Protocol/SettlementConsumptionEntry.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerResponses.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerResponses.swift"
     },
     {
-      "path": "SimiGo/Protocol/TurnLifecycle.swift",
-      "output": "SimiGo/Protocol/TurnLifecycle.swift"
+      "path": "SimiGo/Protocol/Wire/MCPReview.swift",
+      "output": "SimiGo/Protocol/Wire/MCPReview.swift"
     },
     {
-      "path": "SimiGo/Protocol/VolatileElementSessions.swift",
-      "output": "SimiGo/Protocol/VolatileElementSessions.swift"
+      "path": "SimiGo/Protocol/Wire/ResponsesPassthrough.swift",
+      "output": "SimiGo/Protocol/Wire/ResponsesPassthrough.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/Wire/StreamTokenFilter.swift",
+      "output": "SimiGo/Protocol/Wire/StreamTokenFilter.swift"
     },
     {
       "path": "SimiGo/System/Detector.swift",
@@ -1345,6 +1361,14 @@
       "output": "SimiGoTests/HTTPServerLOCALBRoutePolicyTests.swift"
     },
     {
+      "path": "SimiGoTests/IRNormalizationTests.swift",
+      "output": "SimiGoTests/IRNormalizationTests.swift"
+    },
+    {
+      "path": "SimiGoTests/IRTests.swift",
+      "output": "SimiGoTests/IRTests.swift"
+    },
+    {
       "path": "SimiGoTests/ISKVBindAuthorityTests.swift",
       "output": "SimiGoTests/ISKVBindAuthorityTests.swift"
     },
@@ -1355,14 +1379,6 @@
     {
       "path": "SimiGoTests/InformationSpaceHostE2ETests.swift",
       "output": "SimiGoTests/InformationSpaceHostE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/IngressIRTests.swift",
-      "output": "SimiGoTests/IngressIRTests.swift"
-    },
-    {
-      "path": "SimiGoTests/IngressNormalizationTests.swift",
-      "output": "SimiGoTests/IngressNormalizationTests.swift"
     },
     {
       "path": "SimiGoTests/KVCacheSettingsTests.swift",
@@ -1691,6 +1707,10 @@
     {
       "path": "docs/code-map/FILES.md",
       "output": "docs/code-map/FILES.md"
+    },
+    {
+      "path": "docs/code-map/PORTABILITY.md",
+      "output": "docs/code-map/PORTABILITY.md"
     },
     {
       "path": "docs/code-map/README.md",

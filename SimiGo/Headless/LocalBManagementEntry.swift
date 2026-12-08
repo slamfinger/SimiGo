@@ -367,7 +367,7 @@ enum LocalBManagementEntry {
     /// own resolution (`SIMIGO_PORT`, else the persisted port) and the LOCALB
     /// host from the isolated managed root, so a never-activated host still
     /// refuses before a listener exists.
-    private static func runServeService() async throws {
+    @MainActor private static func runServeService() async throws {
         let env = ProcessInfo.processInfo.environment
         let modelPath = env["SIMIGO_LOCALB_SERVE_MODEL"] ?? ""
         let service = Service.shared

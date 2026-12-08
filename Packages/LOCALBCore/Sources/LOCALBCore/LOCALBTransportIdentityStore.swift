@@ -1,6 +1,61 @@
 import Crypto
 import Foundation
 import Security
+
+// MARK: - Legacy keychain-file API bindings
+
+// SecKeychainCreate/Open/Unlock, SecAccessCreate and
+// SecTrustedApplicationCreateFromPath are deprecated since macOS 10.10, but
+// they are the only API that scopes items to a keychain FILE inside an
+// isolated root: the modern SecItem store always writes to the login or data
+// protection keychain. These bindings call the same C symbols without the
+// deprecation attribute, so the intentional legacy use compiles clean; the
+// call sites below keep exactly the previous semantics.
+@_silgen_name("SecKeychainCreate")
+private func legacyKeychainCreate(
+    _ path: UnsafePointer<CChar>, _ passwordLength: UInt32,
+    _ password: UnsafeRawPointer?, _ promptUser: UInt8,
+    _ initialAccess: SecAccess?, _ keychain: inout SecKeychain?
+) -> OSStatus
+
+@_silgen_name("SecKeychainOpen")
+private func legacyKeychainOpen(
+    _ path: UnsafePointer<CChar>, _ keychain: inout SecKeychain?
+) -> OSStatus
+
+@_silgen_name("SecKeychainUnlock")
+private func legacyKeychainUnlock(
+    _ keychain: SecKeychain?, _ passwordLength: UInt32,
+    _ password: UnsafeRawPointer?, _ usePassword: UInt8
+) -> OSStatus
+
+@_silgen_name("SecTrustedApplicationCreateFromPath")
+private func legacyTrustedApplicationCreate(
+    _ path: UnsafePointer<CChar>?, _ app: inout SecTrustedApplication?
+) -> OSStatus
+
+@_silgen_name("SecAccessCreate")
+private func legacyAccessCreate(
+    _ descriptor: CFString, _ trustedList: CFArray?, _ access: inout SecAccess?
+) -> OSStatus
+
+private func createKeychainFile(_ path: String, _ out: inout SecKeychain?) -> OSStatus {
+    path.withCString { pathPointer in
+        "".withCString { password in
+            legacyKeychainCreate(pathPointer, 0, password, 0, nil, &out)
+        }
+    }
+}
+
+private func openKeychainFile(_ path: String, _ out: inout SecKeychain?) -> OSStatus {
+    path.withCString { legacyKeychainOpen($0, &out) }
+}
+
+private func unlockKeychainFile(_ keychain: SecKeychain?) -> OSStatus {
+    "".withCString { password in
+        legacyKeychainUnlock(keychain, 0, password, 1)
+    }
+}
 import SwiftASN1
 import X509
 
@@ -182,7 +237,7 @@ public struct LOCALBTransportIdentityStore {
         }
         if !fm.fileExists(atPath: path) {
             var created: SecKeychain?
-            let createStatus = SecKeychainCreate(path, 0, "", false, nil, &created)
+            let createStatus = createKeychainFile(path, &created)
             if createStatus == errSecSuccess, let created {
                 chmod(path, 0o600)
                 return created
@@ -192,11 +247,11 @@ public struct LOCALBTransportIdentityStore {
             }
         }
         var opened: SecKeychain?
-        let openStatus = SecKeychainOpen(path, &opened)
+        let openStatus = openKeychainFile(path, &opened)
         guard openStatus == errSecSuccess, let keychain = opened else {
             throw LOCALBStatus.keychainUnavailable
         }
-        SecKeychainUnlock(keychain, 0, "", true)
+        _ = unlockKeychainFile(keychain)
         return keychain
     }
 
@@ -693,11 +748,11 @@ extension Sequence where Element == UInt8 {
 public enum LOCALBItemACL {
     public static func anyApplication() -> SecAccess? {
         var anyApp: SecTrustedApplication?
-        guard SecTrustedApplicationCreateFromPath(nil, &anyApp) == errSecSuccess,
+        guard legacyTrustedApplicationCreate(nil, &anyApp) == errSecSuccess,
             let anyApp
         else { return nil }
         var access: SecAccess?
-        guard SecAccessCreate(
+        guard legacyAccessCreate(
             "SimiGo managed-store item" as CFString, [anyApp] as CFArray, &access
         ) == errSecSuccess else { return nil }
         return access
@@ -765,7 +820,7 @@ public struct LOCALBKeychainScope {
         }
         if !fm.fileExists(atPath: path) {
             var created: SecKeychain?
-            let createStatus = SecKeychainCreate(path, 0, "", false, nil, &created)
+            let createStatus = createKeychainFile(path, &created)
             if createStatus == errSecSuccess, let created {
                 chmod(path, 0o600)
                 return created
@@ -775,11 +830,11 @@ public struct LOCALBKeychainScope {
             }
         }
         var opened: SecKeychain?
-        let openStatus = SecKeychainOpen(path, &opened)
+        let openStatus = openKeychainFile(path, &opened)
         guard openStatus == errSecSuccess, let keychain = opened else {
             throw LOCALBStatus.keychainUnavailable
         }
-        SecKeychainUnlock(keychain, 0, "", true)
+        _ = unlockKeychainFile(keychain)
         return keychain
     }
 

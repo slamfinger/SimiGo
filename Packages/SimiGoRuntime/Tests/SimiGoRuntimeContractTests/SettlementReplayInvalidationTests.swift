@@ -8,7 +8,7 @@ import XCTest
 /// External review (rechecking current main 301bc20): `settlementReuseOf` only checks dependency
 /// address/edge existence, not old validity / upstream closure / retrieval match; the reuse
 /// branch still writes chat and returns reused. After the fix the reuse branch rechecks
-/// `validatedSettlementDependencyObjectID` + retrieval match in the transaction, refusing replay
+/// `validatedSettleDepObjectID` + retrieval match in the transaction, refusing replay
 final class SettlementReplayInvalidationTests: XCTestCase {
 
     private let identity = SettlementIdentityBinding.Identity(

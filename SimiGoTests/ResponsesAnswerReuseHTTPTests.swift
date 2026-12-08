@@ -162,7 +162,7 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
             }
         )
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()

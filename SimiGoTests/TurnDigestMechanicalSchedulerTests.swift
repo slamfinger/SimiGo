@@ -70,8 +70,8 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsIdleForTesting()
         guard drained else {
             XCTFail("digest drain must finish before SIMIGO_HOME is restored")
             throw NSError(
@@ -129,7 +129,7 @@ final class TurnDigestMechanicalSchedulerTests: XCTestCase {
             sessionID: session, turnIndex: 1,
             question: "机械摘要档落库要满足什么条件",
             answer: "摘要一律零模型调用，机械产出确定性与关键词一并落库。")
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         XCTAssertTrue(drained, "drain 必须自行排空（不等模型）")
         // The digest job itself must not call the model. Topic semantics is a
         // separate queue that may call one later, so the handoff is asserted

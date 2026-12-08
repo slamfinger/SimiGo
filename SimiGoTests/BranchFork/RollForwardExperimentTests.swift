@@ -146,15 +146,6 @@ final class RollForwardExperimentTests: XCTestCase {
         return Double(values.reduce(0, +)) / Double(values.count)
     }
 
-    private static func p95(_ values: [Double]) -> Double {
-        guard !values.isEmpty else { return 0 }
-        let s = values.sorted()
-        let pos = 0.95 * Double(s.count - 1)
-        let lo = Int(pos), hi = min(lo + 1, s.count - 1)
-        let frac = pos - Double(lo)
-        return s[lo] * (1 - frac) + s[hi] * frac
-    }
-
     func testRollForwardPhaseA() async throws {
         let modelPath = try Self.requireEnabled()
         let outPath = ProcessInfo.processInfo.environment["SIMIGO_ROLLFWD_OUT"]

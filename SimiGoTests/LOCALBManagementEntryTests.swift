@@ -190,23 +190,6 @@ final class LOCALBManagementEntryTests: XCTestCase {
         )
     }
 
-    private func directHex(_ value: String) -> [UInt8] {
-        var bytes: [UInt8] = []
-        let chars = Array(value.utf8)
-        guard chars.count.isMultiple(of: 2) else { return [] }
-        for i in stride(from: 0, to: chars.count, by: 2) {
-            func nibble(_ c: UInt8) -> UInt8 {
-                switch c {
-                case UInt8(ascii: "0")...UInt8(ascii: "9"): return c - UInt8(ascii: "0")
-                case UInt8(ascii: "a")...UInt8(ascii: "f"): return c - UInt8(ascii: "a") + 10
-                default: return 0
-                }
-            }
-            bytes.append((nibble(chars[i]) << 4) | nibble(chars[i + 1]))
-        }
-        return bytes
-    }
-
     // MARK: - T5: client-revoke
 
     func testClientRevokeDryRunThenConfirmIsTerminalAndObservable() throws {

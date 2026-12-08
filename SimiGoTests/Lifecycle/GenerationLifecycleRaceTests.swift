@@ -181,7 +181,7 @@ final class GenerationLifecycleRaceTests: XCTestCase {
             sessionId: "race", logicalBranchId: "main", to: dir)
         let key = try AgentExecutionKey(
             agentId: nil, sessionId: "race", logicalBranchId: "main")
-        let identityBefore = runtime.integrationActiveSessionWitness(
+        let identityBefore = runtime.integrationSessionWitness(
             sessionId: "race", logicalBranchId: "main")
         XCTAssertNotNil(identityBefore)
 
@@ -215,7 +215,7 @@ final class GenerationLifecycleRaceTests: XCTestCase {
             [1, 2],
             "load commit must be released only after generation")
 
-        let identityAfter = runtime.integrationActiveSessionWitness(
+        let identityAfter = runtime.integrationSessionWitness(
             sessionId: "race", logicalBranchId: "main")
         XCTAssertFalse(
             identityAfter === identityBefore,
@@ -243,7 +243,7 @@ final class GenerationLifecycleRaceTests: XCTestCase {
             sessionId: "race", logicalBranchId: "main", to: dir)
         let key = try AgentExecutionKey(
             agentId: nil, sessionId: "race", logicalBranchId: "main")
-        XCTAssertNotNil(runtime.integrationActiveSessionWitness(
+        XCTAssertNotNil(runtime.integrationSessionWitness(
             sessionId: "race", logicalBranchId: "main"))
         XCTAssertNotNil(NativeMLXPrefixPool.shared.bindings.currentBinding(
             executionID: key.storageKey))
@@ -277,7 +277,7 @@ final class GenerationLifecycleRaceTests: XCTestCase {
             [1, 2],
             "delete lifecycle must be released only after generation")
 
-        XCTAssertNil(runtime.integrationActiveSessionWitness(
+        XCTAssertNil(runtime.integrationSessionWitness(
             sessionId: "race", logicalBranchId: "main"))
         XCTAssertNil(NativeMLXPrefixPool.shared.bindings.currentBinding(
             executionID: key.storageKey))

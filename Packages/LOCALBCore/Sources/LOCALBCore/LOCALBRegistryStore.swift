@@ -314,7 +314,7 @@ public struct LOCALBRegistryStore {
     func appendPairingCredentialIssued(_ credential: LOCALBPairingCredentialEntry,
                                       checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
         try withLock(exclusive: true, createRootIfMissing: false) { directoryFD in
-            var state = try replayJournal(directoryFD: directoryFD)
+            let state = try replayJournal(directoryFD: directoryFD)
             try Self.verifyCheckpoint(checkpoint, against: state)
 
             guard credential.status == .issued,
@@ -357,37 +357,6 @@ public struct LOCALBRegistryStore {
                 payload: payload,
                 previousHash: state.headHash
             )
-            try appendEventLocked(event, directoryFD: directoryFD)
-            return try Self.checkpoint(for: replayJournal(directoryFD: directoryFD))
-        }
-    }
-
-    /// Convert a TTL-expired credential to a permanent terminal registry state.
-    /// The caller must invoke this only after Phase V has verified the secret.
-    @discardableResult
-    func expirePairingCredentialIfDue(credentialID: String, digest: [UInt8],
-                                      checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
-        try withLock(exclusive: true, createRootIfMissing: false) { directoryFD in
-            let state = try replayJournal(directoryFD: directoryFD)
-            try Self.verifyCheckpoint(checkpoint, against: state)
-            guard let credential = state.credentials[credentialID] else {
-                throw LOCALBStatus.pairingCredentialUnknown
-            }
-            guard credential.status == .issued else { throw LOCALBStatus.pairingCredentialExpired }
-            guard LOCALBBinary.constantTimeEqual(credential.digest, digest) else {
-                throw LOCALBStatus.invalidCredentialSecret
-            }
-            let now = Self.nowMilliseconds()
-            guard now >= credential.expiresAtMilliseconds else {
-                throw LOCALBStatus.registryInvalidTransition
-            }
-            guard state.sequence < UInt64.max else { throw LOCALBStatus.registryCorrupt }
-            let payload = try LOCALBPairingEventCodec.encodeCredentialDisposition(
-                credentialID: credentialID, digest: digest, reason: "time-to-live elapsed"
-            )
-            let event = Event(sequence: state.sequence + 1, timestampMilliseconds: now,
-                              kind: .pairingCredentialExpired, subjectID: credentialID,
-                              payload: payload, previousHash: state.headHash)
             try appendEventLocked(event, directoryFD: directoryFD)
             return try Self.checkpoint(for: replayJournal(directoryFD: directoryFD))
         }

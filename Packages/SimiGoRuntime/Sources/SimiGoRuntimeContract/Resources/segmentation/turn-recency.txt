@@ -1,0 +1,13 @@
+# The second half of a round-asking question: it points at the most recent
+# rounds, not at a subject. Only a question with a subject word from
+# `turn-subject.txt` and a word from this file is answered by recency; a
+# question that merely mentions a session stays a search.
+# One word per line, '#' starts a comment.
+最近
+最新
+最后
+上一
+刚才
+last
+latest
+recent

@@ -19,7 +19,7 @@ final class InformationPreparationDegradeTests: XCTestCase {
     }
 
     func testCarrierFailureForwardsWithoutBlock() throws {
-        let out = try HTTPServer.prepareInformationTurnDegrading(original) {
+        let out = try HTTPServer.prepareInfoTurnDegrading(original) {
             throw ESISDatabase.DatabaseError.sql("FOREIGN KEY constraint failed")
         }
         XCTAssertNil(out.turn, "读不出来就没有 turn：这一轮不结算")
@@ -27,7 +27,7 @@ final class InformationPreparationDegradeTests: XCTestCase {
     }
 
     func testDemandFailureForwardsWithoutBlock() throws {
-        let out = try HTTPServer.prepareInformationTurnDegrading(original) {
+        let out = try HTTPServer.prepareInfoTurnDegrading(original) {
             throw ESISDatabase.InformationDemandError.retrievalSettlementUnavailable(
                 "is-retrieval:x")
         }
@@ -37,7 +37,7 @@ final class InformationPreparationDegradeTests: XCTestCase {
 
     func testClientArgumentErrorsStillThrow() {
         XCTAssertThrowsError(
-            try HTTPServer.prepareInformationTurnDegrading(original) {
+            try HTTPServer.prepareInfoTurnDegrading(original) {
                 throw HTTPServer.MCPToolError.invalidArguments("root_ids must be unique")
             }
         ) { error in

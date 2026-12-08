@@ -439,7 +439,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
     /// The backend difference the audit named: GGUF exports no KV representation
     /// and wires no managed continuation. Zero-call settlement consumption is
     /// NOT one of those differences — it never touches a KV artifact, so both
-    /// carriers wire the same factory (`makeSettlementConsumptionHandler`). The
+    /// carriers wire the same factory (`makeSettleConsumeHandler`). The
     /// document has to say all of it, in the same shape MLX uses.
     func testBootstrapDocumentDeclaresBackendSpecificAuthorities() throws {
         let epoch = Date(timeIntervalSince1970: 0)

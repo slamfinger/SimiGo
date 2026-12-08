@@ -80,10 +80,6 @@ public enum PersistentSRSStatus: String, Equatable, Sendable, Error {
 
 // MARK: - UTF-8 byte identity helpers (Contract v1.8 section 7)
 
-func persistentSRSUTF8Bytes(_ s: String) -> [UInt8] {
-    Array(s.utf8)
-}
-
 func persistentSRSBytesEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
     a.count == b.count && a.elementsEqual(b)
 }

@@ -684,7 +684,7 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             // consumption authority. With nil here, the same opt-in is answered
             // `.consumptionAuthorityUnavailable`, which from outside looks like a llama.cpp
             // backend property — exactly the shape visible in CI before R-16.
-            settlementConsumption: makeSettlementConsumptionHandler(),
+            settlementConsumption: makeSettleConsumeHandler(),
             informationTurnProducer: {
                 InformationTurnProducer(modelIdentity: identity.model, identity: identity)
             },

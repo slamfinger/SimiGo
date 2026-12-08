@@ -85,7 +85,7 @@ final class RefusalSideEffectTests: XCTestCase {
             id: "state-parent", parentID: nil, modelIdentity: "mlx:m",
             position: 1, continuationID: "C-parent", anchor: "a",
             lifecycle: "saved", createdAt: Date(timeIntervalSince1970: 1_790_000_000))
-        _ = try db.recordNativeSettlementWithIdentity(
+        _ = try db.recordNativeSettleWithID(
             try settled("SECRET=NORTH>EAST"), stateID: "state-parent",
             identity: .init(model: "mlx:m", tokenizer: "tok:t"))
     }
@@ -288,7 +288,7 @@ final class RefusalSideEffectTests: XCTestCase {
             generatedText: "alpha beta gamma",
             contractJSON: InformationLoop.chatResultContractJSON,
             verifiedBindings: [:], settledAt: now)
-        let settlementID = try fixture.db.recordNativeSettlementWithIdentity(
+        let settlementID = try fixture.db.recordNativeSettleWithID(
             settled, stateID: stateID, identity: identity).uuidString
         try fixture.db.declareSettlementReuseContract(
             settlementID: settlementID,

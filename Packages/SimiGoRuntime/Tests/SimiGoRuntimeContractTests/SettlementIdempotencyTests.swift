@@ -5,7 +5,7 @@ import XCTest
 
 /// Cross-path idempotency at the common settlement entrance. Every path
 /// (chat, responses, MCP) settles through `settleTurn` →
-/// `recordNativeSettlementWithIdentityAndAdvancement`, so these are the
+/// `recordNativeSettleWithIDAndAdv`, so these are the
 /// semantics every path inherits: a declared source identity is the authority,
 /// a replay returns the existing settlement, and anything that could be an
 /// update must say so with an explicit revision.

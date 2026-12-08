@@ -1531,7 +1531,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
             sessionID: nil, summaryQuery: "continuation result")
         let userID = try db.appendChatMessage(
             sessionID: "s-existing", role: "user", content: "needle?", model: nil, createdAt: Date())
-        _ = try db.commitChatTurnWithExistingSettlement(
+        _ = try db.commitChatTurnWithSettle(
             .init(
                 sessionID: "s-existing", userMessageID: userID,
                 assistantText: "continuation result", model: "model-a", createdAt: Date()),
@@ -1675,7 +1675,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         // provenance stands.
         XCTAssertEqual(try db.provenanceMismatchAffectedSet(), [])
         for id in ids {
-            XCTAssertTrue(try db.summaryProvenanceMatchesCurrentSources(settlementID: id))
+            XCTAssertTrue(try db.summaryProvenanceMatches(settlementID: id))
         }
 
         let addrA = String(repeating: "a", count: 64)
@@ -1725,7 +1725,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         for id in ids {
             XCTAssertEqual(
                 affected.contains(id),
-                try !db.summaryProvenanceMatchesCurrentSources(settlementID: id),
+                try !db.summaryProvenanceMatches(settlementID: id),
                 "batch membership must equal the per-summary check for \(id)")
         }
     }
@@ -1999,6 +1999,18 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertTrue(terms.contains("es-is"), "terms: \(terms)")
         XCTAssertFalse(terms.contains("is"), "terms: \(terms)")
         XCTAssertFalse(terms.contains("es"), "terms: \(terms)")
+    }
+
+    /// "Read the last three rounds" asks for rounds, not for a subject, so the
+    /// usual term matching cannot answer it: the newest rounds have to be read
+    /// by recency. Mentioning a conversation is not enough on its own — only a
+    /// question that also points at recency is that kind of question.
+    func testRoundAskingQuestionIsRecognised() throws {
+        XCTAssertTrue(InformationLoop.asksForRecentTurns("读 is 最近 3 轮信息"))
+        XCTAssertTrue(InformationLoop.asksForRecentTurns("最近3轮会话 turn session"))
+        XCTAssertTrue(InformationLoop.asksForRecentTurns("show the last two rounds"))
+        XCTAssertFalse(InformationLoop.asksForRecentTurns("qoder 会话为什么失败"))
+        XCTAssertFalse(InformationLoop.asksForRecentTurns("最近的 trace 里有 swap 吗"))
     }
 
     // MARK: - The retrieval commit is one atomic claim

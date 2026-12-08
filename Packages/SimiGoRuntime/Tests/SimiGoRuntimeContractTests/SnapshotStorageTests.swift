@@ -70,7 +70,7 @@ final class SnapshotStorageTests: XCTestCase {
                                     position: 1, continuationID: "C-1", anchor: "a1",
                                     lifecycle: "saved", createdAt: Date())
         let settlementID = try db.recordNativeSettlement(try settled("SECRET=NORTH>EAST"), stateID: "state-1")
-        XCTAssertNil(try db.settlementInputSnapshotObjectID(settlementID: settlementID),
+        XCTAssertNil(try db.settleInputSnapshotObjectID(settlementID: settlementID),
                      "historical rows carry no snapshot reference and are never backfilled")
     }
 
@@ -87,13 +87,13 @@ final class SnapshotStorageTests: XCTestCase {
         let finalID = try db.writeObject(finalBytes)
         XCTAssertNotEqual(declaredID, finalID)
 
-        let settlementID = try db.recordNativeSettlementWithIdentity(
+        let settlementID = try db.recordNativeSettleWithID(
             try settled("SECRET=NORTH>EAST"),
             stateID: "state-1",
             identity: .init(model: "mlx:m", tokenizer: "tok:t"),
             inputSnapshotObjectID: finalID)
 
-        XCTAssertEqual(try db.settlementInputSnapshotObjectID(settlementID: settlementID.uuidString), finalID)
+        XCTAssertEqual(try db.settleInputSnapshotObjectID(settlementID: settlementID.uuidString), finalID)
 
         let stored = try db.readObject(finalID)
         let decoded = try Snapshot.Final.decode(stored)
@@ -115,7 +115,7 @@ final class SnapshotStorageTests: XCTestCase {
         let before = try db.count("settlements")
         let ghost = Snapshot.sha256Hex(Data("never written".utf8))
 
-        XCTAssertThrowsError(try db.recordNativeSettlementWithIdentity(
+        XCTAssertThrowsError(try db.recordNativeSettleWithID(
             try settled("SECRET=NORTH>EAST"),
             stateID: "state-1",
             identity: .init(model: "mlx:m", tokenizer: "tok:t"),

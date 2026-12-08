@@ -107,13 +107,6 @@ nonisolated final class RuntimeStateReporter: @unchecked Sendable {
         return !localInferenceRequestIDs.isEmpty || admissionLive.waiting > 0
     }
 
-    var hasLocalModelBackend: Bool {
-        liveLock.lock()
-        defer { liveLock.unlock() }
-        guard let backend = liveBackendContext?.lowercased() else { return false }
-        return backend != "cloud api" && backend != "information space"
-    }
-
     /// Clear identity on stop but keep the no-in-flight fact, so no stale port leaks.
     func clearContext() {
         liveLock.lock()

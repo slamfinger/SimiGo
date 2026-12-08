@@ -76,7 +76,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
         TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
         TurnDigestScheduler.retryMonitorInterval = previous.previousInterval
         if previous.wasRunning {
-            TurnDigestScheduler.startRoomAssignmentRetryMonitor()
+            TurnDigestScheduler.startRoomAssignRetryMonitor()
         }
     }
 
@@ -167,7 +167,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
         XCTAssertEqual(try db.pendingSpaceAssignmentRetries(), 1, "欠账在队列里")
 
         let previousMonitor = isolateRoomAssignmentRetryMonitor(interval: 0.2)
-        TurnDigestScheduler.startRoomAssignmentRetryMonitor()
+        TurnDigestScheduler.startRoomAssignRetryMonitor()
         defer { restoreRoomAssignmentRetryMonitor(previousMonitor) }
 
         let deadline = Date().addingTimeInterval(15)
@@ -216,12 +216,12 @@ final class TurnDigestAssignmentTests: XCTestCase {
                     expectedQuestionSHA256: TurnDigestText.sourceSHA256("问：这一轮进哪个房间"),
                     expectedAnswerSHA256: TurnDigestText.sourceSHA256("答：SimiGo HTTPServer"))
                 // The row is committed before requesting the wake.
-                TurnDigestScheduler.startRoomAssignmentRetryMonitor()
+                TurnDigestScheduler.startRoomAssignRetryMonitor()
             } catch {
                 NSLog("[test] idle-boundary injection failed: \(error)")
             }
         }
-        TurnDigestScheduler.startRoomAssignmentRetryMonitor()
+        TurnDigestScheduler.startRoomAssignRetryMonitor()
         defer {
             TurnDigestScheduler.retryMonitorIdleStopHookForTesting = previousHook
             restoreRoomAssignmentRetryMonitor(previousMonitor)

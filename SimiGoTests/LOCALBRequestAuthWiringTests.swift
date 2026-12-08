@@ -464,20 +464,20 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
     func testIdentitySelectionViolationPredicate() {
         for name in HTTPServer.localbIdentitySelectionHeaders() {
             XCTAssertNotNil(
-                HTTPServer.localbIdentitySelectionViolation(
+                HTTPServer.localbIdentityViolation(
                     in: [name: "value"]
                 ),
                 "\(name) with a value must be a violation"
             )
             XCTAssertNil(
-                HTTPServer.localbIdentitySelectionViolation(
+                HTTPServer.localbIdentityViolation(
                     in: [name: "  \t "]
                 ),
                 "\(name) with a whitespace-only value selects nothing"
             )
         }
         XCTAssertNil(
-            HTTPServer.localbIdentitySelectionViolation(
+            HTTPServer.localbIdentityViolation(
                 in: [
                     "content-type": "application/json",
                     "x-request-id": "abc",

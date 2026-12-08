@@ -148,7 +148,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             }
         )
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()
@@ -812,7 +812,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             cancelGeneration: true, detach: true, claimDetachSlot: { true })
         XCTAssertTrue(detachedClose.detached)
         XCTAssertEqual(
-            HTTPServer.chatTurnTerminalForCancellation(detached).rawValue,
+            HTTPServer.chatTurnTerminalOnCancel(detached).rawValue,
             "detached",
             "an orphan-yield cancellation retains the client-detached standing")
 
@@ -824,7 +824,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         XCTAssertTrue(runtimeClose.detached)
         runtime.markCancelledByRuntime()
         XCTAssertEqual(
-            HTTPServer.chatTurnTerminalForCancellation(runtime).rawValue,
+            HTTPServer.chatTurnTerminalOnCancel(runtime).rawValue,
             "cancelled",
             "Runtime shutdown overrides the earlier client detach")
 
@@ -833,7 +833,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         XCTAssertTrue(manual.markGenerationStarted())
         _ = manual.closeAndTakeRequestTask(cancelGeneration: true, detach: false)
         XCTAssertEqual(
-            HTTPServer.chatTurnTerminalForCancellation(manual).rawValue,
+            HTTPServer.chatTurnTerminalOnCancel(manual).rawValue,
             "cancelled",
             "ordinary cancellation remains cancelled")
     }

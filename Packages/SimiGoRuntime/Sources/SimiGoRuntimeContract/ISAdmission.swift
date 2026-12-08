@@ -281,7 +281,7 @@ public enum ISAdmission {
             id: childStateID, parentID: parentStateID, modelIdentity: consumer.model,
             position: 1, continuationID: UUID().uuidString, anchor: admitted.payloadDigest,
             createdAt: Date(), nextInput: admitted.recoveredValue)
-        let sid = try db.recordNativeSettlementWithIdentity(
+        let sid = try db.recordNativeSettleWithID(
             settled, stateID: childStateID, identity: consumer, childState: childState,
             settlementDependencies: [
                 .init(settlementID: admitted.settlementID, kind: "continuation-parent")

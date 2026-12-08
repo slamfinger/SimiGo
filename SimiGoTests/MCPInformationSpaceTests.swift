@@ -25,8 +25,8 @@ final class MCPInformationSpaceTests: XCTestCase {
     /// a live digest worker" — which says nothing about the suite that tripped.
     /// Drain here, where the worker was started, not in the victim.
     override func tearDown() async throws {
-        _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
-        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForDrainIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsIdleForTesting()
         try? FileManager.default.removeItem(at: dir)
     }
 
@@ -1180,16 +1180,9 @@ final class MCPInformationSpaceTests: XCTestCase {
     }
 
     func testRemoteMCPRequiresTLSWhileLoopbackCanUsePlainHTTP() {
-        let port = NWEndpoint.Port(rawValue: 8000)!
-        let loopbackV4 = NWEndpoint.hostPort(host: .ipv4(.loopback), port: port)
-        let loopbackV6 = NWEndpoint.hostPort(host: .ipv6(.loopback), port: port)
-        let remote = NWEndpoint.hostPort(
-            host: .ipv4(IPv4Address("192.0.2.10")!), port: port)
-
-        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(endpoint: loopbackV4, isTLS: false))
-        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(endpoint: loopbackV6, isTLS: false))
-        XCTAssertFalse(HTTPServer.isMCPPeerAllowed(endpoint: remote, isTLS: false))
-        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(endpoint: remote, isTLS: true))
+        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(isLoopbackPeer: true, isTLS: false))
+        XCTAssertFalse(HTTPServer.isMCPPeerAllowed(isLoopbackPeer: false, isTLS: false))
+        XCTAssertTrue(HTTPServer.isMCPPeerAllowed(isLoopbackPeer: false, isTLS: true))
     }
 
     func testJSONRPCEnvelopeAndToolArgumentShapesFailClosed() {
@@ -2246,7 +2239,7 @@ final class MCPInformationSpaceTests: XCTestCase {
             databaseURL: dbURL)
         XCTAssertEqual(begun["state_id"] as? String, stateID)
         XCTAssertEqual(
-            try db.executionStateTokenizerIdentity(stateID), "tokenizer-a")
+            try db.execStateTokenizerIdentity(stateID), "tokenizer-a")
 
         // A resume that names a different engine is provenance, not a conflict.
         _ = try HTTPServer.runMCPTool(
@@ -2300,7 +2293,7 @@ final class MCPInformationSpaceTests: XCTestCase {
         // Reopen from SQLite alone, then prove the begin-time tokenizer remains
         // authoritative: a different tokenizer cannot claim the surviving ES.
         let reopened = try ESISDatabase(url: dbURL, createIfNeeded: false)
-        XCTAssertEqual(try reopened.executionStateTokenizerIdentity(stateID), "tokenizer-a")
+        XCTAssertEqual(try reopened.execStateTokenizerIdentity(stateID), "tokenizer-a")
         reopened.close()
 
         let resumed = try HTTPServer.runMCPTool(

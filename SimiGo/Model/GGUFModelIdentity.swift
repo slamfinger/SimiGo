@@ -32,7 +32,7 @@ enum GGUFModelIdentityError: LocalizedError, Equatable {
 /// One instance is resolved at runtime start and shared by the information-turn
 /// producer, continuation admission and continuation settlement, so all three
 /// derive the same value from the same file.
-struct GGUFModelIdentity: Equatable, Sendable {
+nonisolated struct GGUFModelIdentity: Equatable, Sendable {
     /// Non-hex prefix for the per-file fallback marker produced by
     /// `unreadableMarker(forPath:)`. It can never be mistaken for a content digest.
     static let unreadableMarker = "unreadable"

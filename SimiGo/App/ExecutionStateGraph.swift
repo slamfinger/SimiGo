@@ -416,7 +416,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         // back; the UI projection is not changed until COMMIT has succeeded.
         let settlementID: UUID
         do {
-            settlementID = try db.recordNativeSettlementWithExecutionState(
+            settlementID = try db.recordNativeSettleExecState(
                 settled, state: graphState)
         } catch {
             persistError = "结算未能写入 SQLite ES/IS：\(error.localizedDescription)"
@@ -453,7 +453,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// (carrying its own `contract_id`) to `settleContinuationResult`; this
     /// constant stays the restatement default and is never silently swapped for a
     /// deriving contract.
-    static let referenceResultContractJSON: Data = Data("{\"schema_version\":\"simigo.result-contract/v1\",\"contract_id\":\"simigo.continuation.restatement\",\"fields\":{\"content\":{\"pattern\":\"^RESULT=(.+)$\",\"capture_group\":1,\"type\":\"string\",\"normalize\":\"trim\",\"nonempty\":true}},\"constraints\":[{\"kind\":\"equals_binding\",\"field\":\"content\",\"binding\":\"next_input\"}]}".utf8)
+    nonisolated static let referenceResultContractJSON: Data = Data("{\"schema_version\":\"simigo.result-contract/v1\",\"contract_id\":\"simigo.continuation.restatement\",\"fields\":{\"content\":{\"pattern\":\"^RESULT=(.+)$\",\"capture_group\":1,\"type\":\"string\",\"normalize\":\"trim\",\"nonempty\":true}},\"constraints\":[{\"kind\":\"equals_binding\",\"field\":\"content\",\"binding\":\"next_input\"}]}".utf8)
 
     /// Production settlement entry for a reference state.
     ///
@@ -495,7 +495,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         boundToState state: ExecutionStateRecord,
         producerIdentity: SettlementIdentityBinding.Identity
     ) throws -> SettlementAuthority.SettledResult {
-        let outcome = try settleProducerResultWithIdentity(
+        let outcome = try settleProducerResultWithID(
             generatedText: generatedText,
             boundToState: state,
             producerIdentity: producerIdentity
@@ -507,7 +507,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// authoritative transaction moved before any in-memory receipt mutation.
     /// The identity-bearing production path must throw on every authority write
     /// failure; a partially committed settlement is never reported as success.
-    private func settleProducerResultWithIdentity(
+    private func settleProducerResultWithID(
         generatedText: String,
         boundToState requestedState: ExecutionStateRecord,
         producerIdentity: SettlementIdentityBinding.Identity
@@ -532,7 +532,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         // One SQLite transaction creates the settlement, its native constraint
         // rows, and both producer identity bindings. The method returns the UUID
         // created by that transaction—never query the latest row for this state.
-        let settlementUUID = try db.recordNativeSettlementWithIdentity(
+        let settlementUUID = try db.recordNativeSettleWithID(
             settled,
             stateID: authoritativeState.id,
             identity: producerIdentity
@@ -635,7 +635,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         // identity bindings + the continuation-parent dependency edge + (when
         // the engine exported one) the derived KV prefix-representation
         // bindings. The method returns only after all of it committed.
-        let settlementWrite = try db.recordNativeSettlementWithIdentityAndAdvancement(
+        let settlementWrite = try db.recordNativeSettleWithIDAndAdv(
             settled,
             stateID: childStateID,
             identity: producerIdentity,

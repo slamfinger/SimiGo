@@ -249,13 +249,13 @@ final class HTTPChatParamsTests: XCTestCase {
         let server = makeServer(additionalModels: {
             [["id": "reasoning-model", "object": "model"]]
         })
-        XCTAssertTrue(server.requestUsesLocalSnapshotFeatures(
+        XCTAssertTrue(server.usesLocalSnapshotFeatures(
             ["previous_es_state_id": "es-123"], requestedModelID: "reasoning-model"))
-        XCTAssertTrue(server.requestUsesLocalSnapshotFeatures(
+        XCTAssertTrue(server.usesLocalSnapshotFeatures(
             ["fork_from_branch": "main"], requestedModelID: "reasoning-model"))
-        XCTAssertFalse(server.requestUsesLocalSnapshotFeatures(
+        XCTAssertFalse(server.usesLocalSnapshotFeatures(
             [:], requestedModelID: "reasoning-model"))
-        XCTAssertFalse(server.requestUsesLocalSnapshotFeatures(
+        XCTAssertFalse(server.usesLocalSnapshotFeatures(
             ["previous_es_state_id": "es-123"], requestedModelID: "test-org/test-model"))
     }
 
@@ -1097,9 +1097,9 @@ final class HTTPChatParamsTests: XCTestCase {
 
     func testOrdinarySessionIDHeaderIsAnUnsignedIdentitySelector() {
         XCTAssertEqual(
-            HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "codex-session"]),
+            HTTPServer.localbIdentityViolation(in: ["session-id": "codex-session"]),
             "session-id")
-        XCTAssertNil(HTTPServer.localbIdentitySelectionViolation(in: ["session-id": "  "]))
+        XCTAssertNil(HTTPServer.localbIdentityViolation(in: ["session-id": "  "]))
     }
 
     /// Shape of a real codex second turn: two developer messages, then the

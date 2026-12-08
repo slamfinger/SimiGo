@@ -326,7 +326,7 @@ class LOCALBTestCase: XCTestCase {
                 plaintextCompatibilityPort: Int(plaintextCompatPort)
             )
             if configureAuthorization {
-                server.configureLOCALBRequestAuthorization(
+                server.configureLOCALBRequestAuth(
                     coordinator: coordinator,
                     trustedCheckpoint: { trustedCheckpointBox.value }
                 )

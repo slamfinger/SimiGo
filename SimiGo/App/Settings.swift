@@ -161,9 +161,11 @@ struct Settings: View {
                 await MainActor.run { roomMessage = message }
                 return
             }
+            let resolvedRows = rows
+            let resolvedTitles = titles
             await MainActor.run {
-                rooms = rows
-                rootRoomTitles = titles
+                rooms = resolvedRows
+                rootRoomTitles = resolvedTitles
             }
         }
     }
@@ -218,11 +220,13 @@ struct Settings: View {
             } catch {
                 failure = "查接管房间失败：\(error)"
             }
+            let resolvedFailure = failure
+            let resolvedTarget = target
             await MainActor.run {
-                if let failure {
-                    roomMessage = failure
-                } else if let target {
-                    pendingDeletion = DeletionRequest(room: room, target: target)
+                if let resolvedFailure {
+                    roomMessage = resolvedFailure
+                } else if let resolvedTarget {
+                    pendingDeletion = DeletionRequest(room: room, target: resolvedTarget)
                 } else {
                     roomWithoutHome = room
                 }
@@ -311,10 +315,13 @@ struct Settings: View {
             } catch {
                 failure = "\(error)"
             }
+            let resolvedFailure = failure
+            let resolvedMoved = moved
+            let resolvedAttribution = attribution
             await MainActor.run {
-                roomMessage = failure.map { "合并失败：\($0)" }
+                roomMessage = resolvedFailure.map { "合并失败：\($0)" }
                     ?? "已合并 \(sources.count) 个名字到「\(targetTitle)」，"
-                        + "搬运 \(moved) 项归属\(attribution)"
+                        + "搬运 \(resolvedMoved) 项归属\(resolvedAttribution)"
                 selectedRooms.subtract(sources.map(\.id))
                 refreshRooms()
             }
@@ -825,11 +832,11 @@ struct Settings: View {
         // MARK: - Actions
         HStack(spacing: 12) {
             Button("保存默认") {
-                svc.saveCurrentConfigAsModelDefault()
+                svc.saveConfigAsModelDefault()
             }
 
             Button("重启服务") {
-                svc.saveCurrentConfigAsModelDefault()
+                svc.saveConfigAsModelDefault()
                 Task {
                     await svc.restartSelected()
                 }
@@ -1083,9 +1090,11 @@ struct Settings: View {
             } catch {
                 Service.log("[gaps] 数缺口失败：\(error)", level: .error)
             }
+            let resolvedCounts = counts
+            let resolvedRetry = retry
             await MainActor.run {
-                if let counts { gaps = counts }
-                spaceRetry = retry
+                if let resolvedCounts { gaps = resolvedCounts }
+                spaceRetry = resolvedRetry
             }
         }
     }
@@ -1205,7 +1214,7 @@ struct Settings: View {
     /// Backfill receipt line: counts, then failure detail — every failed round is named
     /// (malformed / HTTP / DB write); yielding and stopping are not failures and are
     /// reported separately. Detail caps at 8; the full set stays in the gap ledger.
-    private func receiptLine(title: String, result: DigestRepairReceipt) -> String {
+    nonisolated private func receiptLine(title: String, result: DigestRepairReceipt) -> String {
         var text = "\(title)：成 \(result.done) 轮，败 \(result.failed) 轮"
         if result.yielded > 0 { text += "，让位 \(result.yielded) 次" }
         if let stoppedAt = result.stoppedAt { text += "，停止于 \(stoppedAt)" }
@@ -1579,52 +1588,6 @@ struct Settings: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: width)
         }
-    }
-
-    @ViewBuilder
-    private func logPanel(title: String, isBusy: Bool, buttonTitle: String, progress: Double, log: String, action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundColor(isBusy ? .orange : .secondary)
-                Spacer()
-                Button(buttonTitle, action: action)
-                    .disabled(isBusy)
-                    .buttonStyle(.borderedProminent)
-            }
-
-            if isBusy || !log.isEmpty {
-                logView(progress: progress, log: log)
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    @ViewBuilder
-    private func logView(progress: Double, log: String) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                Text(log)
-                    .font(.system(.footnote, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(6)
-            }
-
-            if progress > 0 && progress < 1 {
-                ProgressView(value: progress)
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 4)
-            }
-        }
-        .frame(height: 140)
-        .background(Color(NSColor.textBackgroundColor))
-        .cornerRadius(6)
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.gray.opacity(0.3))
-        )
     }
 
     @ViewBuilder

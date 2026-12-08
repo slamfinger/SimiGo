@@ -49,7 +49,7 @@ final class ESISBranchDependencyScopeTests: XCTestCase {
             nextInput: "next", anchor: "atomic-fork-anchor", prefix: [],
             lifecycle: "active", checkpointIDs: [], branchID: "atomic-fork-branch")
 
-        _ = try db.recordNativeSettlementWithExecutionState(settled, state: child)
+        _ = try db.recordNativeSettleExecState(settled, state: child)
 
         let stored = try db.readGraph().states.first { $0.id == "atomic-fork" }
         XCTAssertEqual(stored?.branchID, "atomic-fork-branch")

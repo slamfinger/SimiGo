@@ -166,7 +166,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // the baseline switches the gate OFF and the two gate tests arm it
         // explicitly. Same pattern as the substitution flag above.
         setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "0", 1)
-        unsetenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT")
+        // Product default is now HOLD (2026-12-08 real-engine reading). These
+        // fixtures assert the per-turn fold shape, so the baseline is explicit
+        // OFF; the hold-arm test sets "1" below.
+        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "0", 1)
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         MessageSignatureDiagnostics.sink = nil
@@ -190,10 +193,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         TurnDigestScheduler.idleQuietPeriodForTesting = 0
         TurnDigestScheduler.admissionLivenessForTesting = nil
         DigestStubURLProtocol.responder = { _ in (503, "digest-stub-teardown-guard") }
-        let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+        let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
         // Digest handoff moved topic semantics onto its own queue (2026-12-04). A
         // pass still in flight would write into the next test's SIMIGO_HOME.
-        _ = await TurnDigestScheduler.waitForTopicsToBecomeIdleForTesting()
+        _ = await TurnDigestScheduler.waitForTopicsIdleForTesting()
         guard drained else {
             XCTFail("digest drain must release its worker ownership")
             throw NSError(
@@ -225,7 +228,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     // MARK: - Server + real authorized request
 
     @MainActor
-    private func withServer(_ run: () async throws -> Void) async throws {
+    private func withServer(
+        kv: CapabilityStatus = .unverified, _ run: () async throws -> Void
+    ) async throws {
         let stub = self.stub!
         let identity = ProducerIdentity.identity(fromPath: modelPath)
         let server = HTTPServer(
@@ -263,6 +268,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             },
             listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
             checkHealthHandler: { true },
+            kvRepresentationAvailable: kv,
             informationTurnProducer: {
                 InformationTurnProducer(
                     modelIdentity: identity.model, identity: identity)
@@ -270,7 +276,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             requestAdmission: requestAdmission
         )
         server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuthorization(
+        server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
         try server.start()
@@ -412,7 +418,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         for _ in 0..<50 {
-            _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            _ = await TurnDigestScheduler.waitForDrainIdleForTesting()
             guard TurnDigestScheduler.pendingDepth == 0 else {
                 try await Task.sleep(nanoseconds: 20_000_000)
                 continue
@@ -426,7 +432,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             // clearing the queue is an existing test-only hook, perfect for cutting that off.
             guard TurnDigestScheduler.resetQueueForTesting() else { continue }
             try await Task.sleep(nanoseconds: 30_000_000)
-            _ = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            _ = await TurnDigestScheduler.waitForDrainIdleForTesting()
             if TurnDigestScheduler.pendingDepth == 0,
                try digestText(session: session, turn: turn) == nil {
                 return
@@ -552,6 +558,13 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 ],
                 tools: tools)
             XCTAssertEqual(response.status, 200)
+        }
+        // The request's diagnostics scope closes after the response is flushed,
+        // so the terminal-gap stages (B5/B6) land just after dispatch returns.
+        // Poll for them instead of racing the scope exit.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, diagnosticPayloads(collector.lines).count < 7 {
+            try await Task.sleep(nanoseconds: 50_000_000)
         }
         let payloads = diagnosticPayloads(collector.lines)
         XCTAssertEqual(payloads.compactMap { $0["stage"] as? String }, [
@@ -2138,10 +2151,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
     /// ③ arm: below the first checkpoint the rendered array stays the client's
     /// raw history, so consecutive requests are append-only and the engine's
-    /// message-prefix gate can match. Armed explicitly; the product default is
-    /// still the 2026-12-01 per-turn fold until a real-engine reading (this arm
-    /// vs the one above, same session shape, `cacheHitTokens` per turn) says
-    /// which side pays.
+    /// message-prefix gate can match. This is the product default since the
+    /// 2026-12-08 reading (a folded leg bought 9 846 characters and cost a
+    /// 25 497-token rebuild); armed here explicitly so the arm stays testable
+    /// against the OFF baseline in setUp.
     func testHoldPreCheckpointKeepsRawHistory() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_KEEP", "2", 1)
@@ -2182,6 +2195,44 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertFalse(
                 rendered.contains { $0.contains("[Earlier turn") || $0.contains("上下文说明") },
                 "below a checkpoint nothing is rewritten")
+        }
+    }
+
+    /// The hold protects a lane whose reuse gate compares the whole array.
+    /// Every other lane keeps folding its legs: the tail leg is where most raw
+    /// bytes sit, and a prefix-caching upstream pays only the suffix after it.
+    func testHoldAppliesOnlyToTheWholePrefixLane() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "1", 1)
+        let toolCall: [String: Any] = [
+            "role": "assistant", "content": "",
+            "tool_calls": [[
+                "id": "call_1", "type": "function",
+                "function": ["name": "noop", "arguments": "{}"],
+            ]],
+        ]
+        let toolResult: [String: Any] = [
+            // Long enough that the mechanical digest is shorter than the body —
+            // a short leg's "digest" IS its text, so it would never fold.
+            "role": "tool", "tool_call_id": "call_1",
+            "content": String(repeating: "TOOL-LEG-BODY ", count: 200),
+        ]
+        let legs = [self.system, self.user("Q1-L"), toolCall, toolResult]
+        for (kv, folded) in [(CapabilityStatus.unverified, true),
+                             (CapabilityStatus.supported, false)] {
+            try await withServer(kv: kv) {
+                let session = "leg-lane-\(UUID().uuidString)"
+                // The leg enters raw, its digest is registered; the next request
+                // is the one that may rewrite it.
+                _ = try await self.dispatch(session: session, messages: legs)
+                _ = try await self.dispatch(
+                    session: session, messages: legs + [self.assistant("A1-L")])
+                let texts = self.renderedTexts(self.stub.messages)
+                // The mechanical digest keeps the head of the text, so length is
+                // the criterion, not a marker word.
+                XCTAssertEqual(
+                    texts[3].count < 2000, folded, "kv=\(kv) folded=\(folded)")
+            }
         }
     }
 
@@ -2400,7 +2451,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 "the produced digest must render without any seeded rows")
             // Let the drain finish turn 2 before teardown so no job is in
             // flight when the class-level guards go up.
-            let drained = await TurnDigestScheduler.waitForDrainToBecomeIdleForTesting()
+            let drained = await TurnDigestScheduler.waitForDrainIdleForTesting()
             XCTAssertTrue(drained, "the live drain must go idle before teardown")
         }
     }

@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // runs on every later start.
             StatusBarCoordinator.shared.showWizardIfMissingMarker()
         }
-        StatusBarCoordinator.shared.startInformationSpaceHostIfIdle()
+        StatusBarCoordinator.shared.startInfoSpaceHostIfIdle()
         // Autonomous, idempotent bootstrap: the graph/schema layer first, then
         // the FULL generation environment (managed tree, llama.cpp, hf,
         // blank-database guarantee, LOCALB state). Every step is idempotent, an
@@ -138,7 +138,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.showWizardIfMissingMarker()
-                    self?.startInformationSpaceHostIfIdle()
+                    self?.startInfoSpaceHostIfIdle()
                 }
             }
             .store(in: &cancellables)
@@ -156,7 +156,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
 
     /// Normal launch starts the model-less Information Space host; it stays down during
     /// the first-run wizard; activation on completion or installer relaunch starts it.
-    func startInformationSpaceHostIfIdle() {
+    func startInfoSpaceHostIfIdle() {
         guard !FirstRunWizard.isNeeded(), !svc.isRunning else { return }
         // An XCTest host app must not occupy the product port.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
@@ -243,56 +243,6 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
         wizardWindowController = controller
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    /// Menu entry: append an external working directory into the authoritative DB.
-    func addWorkRootFromMenu() {
-        guard let url = FirstRunWizard.pickDirectory() else { return }
-        let r = EnvManager.shared.registerWorkRoot(url.path)
-        let ok = (r["status"] as? String) == "registered"
-        notifyUser(
-            ok ? "已注册工作目录" : "注册失败",
-            ok ? "\(url.path) → \(r["root_id"] ?? "")" : (r["detail"] as? String ?? "未知错误"))
-    }
-
-    /// Menu entry: install an external binary from URL (download → bin → clear cache).
-    func installBinaryFromMenu() {
-        let alert = NSAlert()
-        alert.messageText = "安装外部二进制"
-        alert.informativeText = "输入二进制直链 URL（macOS arm64 Mach-O）："
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
-        alert.accessoryView = input
-        alert.addButton(withTitle: "安装")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn,
-            let url = URL(string: input.stringValue.trimmingCharacters(in: .whitespaces)),
-            url.scheme?.hasPrefix("http") == true
-        else { return }
-        Task { @MainActor in
-            let r = await EnvManager.shared.installExternalBinary(from: url)
-            notifyUser(
-                (r["status"] as? String) == "installed" ? "安装完成" : "安装结果",
-                "\(url.lastPathComponent): \(r["status"] ?? "?") \(r["detail"] ?? "")")
-        }
-    }
-
-    /// Menu entry: update binaries (locked llama.cpp rebuild + hf brew upgrade).
-    func updateBinariesFromMenu() async {
-        let report = await EnvManager.shared.updateInstalledBinaries()
-        let lines = report.map { key, value -> String in
-            if let v = value as? [String: Any] {
-                return "\(key): \(v["status"] ?? "?")"
-            }
-            return "\(key): \(value)"
-        }.sorted()
-        notifyUser("更新已装二进制", lines.isEmpty ? "无可更新项" : lines.joined(separator: "\n"))
-    }
-
-    private func notifyUser(_ title: String, _ text: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text
-        alert.runModal()
     }
 
     func openSettingsWindow() {

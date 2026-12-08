@@ -63,7 +63,7 @@ final class SettlementConsumptionTests: XCTestCase {
             verifiedBindings: [:], settledAt: now)
         let settlementID: String
         if bindIdentity {
-            settlementID = try fixture.db.recordNativeSettlementWithIdentity(
+            settlementID = try fixture.db.recordNativeSettleWithID(
                 settled, stateID: stateID, identity: identity).uuidString
         } else {
             settlementID = try fixture.db.recordNativeSettlement(

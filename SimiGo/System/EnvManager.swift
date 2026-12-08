@@ -12,7 +12,7 @@ public final class EnvManager: ObservableObject {
 
     /// Default cap for externally installed executables (512 MiB).
     /// Callers may supply a different explicit policy to the installer.
-    public static let defaultExternalBinaryDownloadLimitBytes: Int64 = 512 * 1_048_576
+    nonisolated public static let defaultExternalBinaryDownloadLimitBytes: Int64 = 512 * 1_048_576
 
     // MARK: - Environment
                 @Published public var statusMessage = "未构建"
@@ -33,10 +33,10 @@ public final class EnvManager: ObservableObject {
     // Single source of truth: ManagedPaths (MLX-free runtime resolver). No `models`
     // directory is ever created under the managed root — model weights stay external
     // and are referenced from the Hugging Face cache / user-selected roots only.
-    public static var simigoDir: String { ManagedPaths.managedRoot().path }
-    public static var binDir: String { ManagedPaths.bin.path }
-    public static var logsDir: String { ManagedPaths.logs.path }
-    public static var nativeMLXTraceLog: String { ManagedPaths.logs.appendingPathComponent("native_mlx_trace.log").path }
+    nonisolated public static var simigoDir: String { ManagedPaths.managedRoot().path }
+    nonisolated public static var binDir: String { ManagedPaths.bin.path }
+    nonisolated public static var logsDir: String { ManagedPaths.logs.path }
+    nonisolated public static var nativeMLXTraceLog: String { ManagedPaths.logs.appendingPathComponent("native_mlx_trace.log").path }
 
     // MARK: - Engine selection (install page)
     /// Engines selectable at install time: bundled defaults plus any operator
@@ -847,9 +847,9 @@ public final class EnvManager: ObservableObject {
             }
             try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
             let bytes = try await BinaryDownloader.download(
-                from: url, to: tmp, maximumBytes: maximumBytes) { [weak self] written, expected in
+                from: url, to: tmp, maximumBytes: maximumBytes) { written, expected in
                 Task { @MainActor in
-                    self?.reportBinaryDownload(written: written, expected: expected, name: name)
+                    self.reportBinaryDownload(written: written, expected: expected, name: name)
                 }
             }
             try Task.checkCancellation()
@@ -1255,7 +1255,7 @@ public final class EnvManager: ObservableObject {
         probe.waitUntilExit()
         return true
     }
-    public static func findTool(_ name: String) -> String? {
+    nonisolated public static func findTool(_ name: String) -> String? {
         let home = NSHomeDirectory()
         let paths = ["/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)", "/usr/bin/\(name)", "\(home)/.local/bin/\(name)", "\(binDir)/\(name)"]
 
@@ -1269,7 +1269,7 @@ public final class EnvManager: ObservableObject {
     }
 
     // MARK: - llama-server Detection
-    public static func findSystemLlamaServer() -> String? {
+    nonisolated public static func findSystemLlamaServer() -> String? {
         let fm = FileManager.default
         let home = NSHomeDirectory()
         let source = "\(simigoDir)/llama.cpp"

@@ -155,7 +155,7 @@ nonisolated enum CloudAPIProfileError: LocalizedError, Equatable, Sendable {
 
 /// Provider API keys are independent of LOCALB signing and transport identities.
 /// Secrets never enter UserDefaults, profile JSON, request logs, or trace data.
-nonisolated final class CloudAPIKeychainStore: @unchecked Sendable {
+nonisolated final class CloudAPIKeychainStore: Sendable {
     static let shared = CloudAPIKeychainStore()
 
     private let service = "com.simigo.cloud-api"

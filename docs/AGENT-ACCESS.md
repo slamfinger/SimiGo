@@ -172,7 +172,7 @@ Responses 的作用域 = 显式会话 → `codex-thread:<thread>` → 同样的�
 这类轮次仍然前置检索并结算。Responses 的复用短路同样跳过工具续轮：请求尾部（最后一条
 user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项时 `isToolContinuation`
 为真，两条 Responses 路径都直接进入生成
-（`SimiGo/Protocol/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
+（`SimiGo/Protocol/Wire/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
 
 > 原缺陷 **D-1**（Responses 在工具续轮上仍可命中复用，返回不带 `function_call` 的旧文本、
 > 截断工具循环）已由上述守卫关闭。原始登记与三选项分析保留在
@@ -381,7 +381,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 > 历史注记：早期版本的 begin 曾按 session+query 返回过 `reusable_answer` 只读提示（缺陷
 > **D-2** 记录了 `simigo_is_search` 不接受 `session_id` 时的复用失配，已随该工具接受
 > `session_id`/`request_id`/`session_ids` 而关闭，见
-> `SimiGo/Protocol/HTTPServerMCP.swift`）。该只读提示行为已按 2026-11-08 合同裁定移除：
+> `SimiGo/Protocol/Wire/HTTPServerMCP.swift`）。该只读提示行为已按 2026-11-08 合同裁定移除：
 > begin 不暴露历史答案，本节与工具描述以当前代码为准。
 
 ### 3.7 复用契约声明（显式零调用消费的前置）
@@ -390,7 +390,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 `settlement_consumption` opt-in）在写事务里第一步就读 `settlement_reuse_contracts`
 （`SettlementConsumption.consume`）：**未声明者一律拒绝、零生成**——库内是
 `Refusal.contractUndeclared`，wire 上是 `contract_undeclared`
-（`SettlementConsumptionEntry.swift:309`），无论其文本与来源多么一致。这是合同要求，
+（`SettlementEntry.swift:309`），无论其文本与来源多么一致。这是合同要求，
 不是缺陷。
 
 2026-11-16 owner 裁定开了三个入口，**同一个门**（都落到同一个库调用，无第二套声明权威）：
@@ -508,7 +508,7 @@ curl -s $BASE/v1/models | jq '.simigo'
 - 当前 Brief 的稳定章节索引会随 IS 上下文自动注入本轮提示；不依赖 MCP 握手。需要精确正文时，Agent 可直接请求受保护的 `GET /v1/simigo/brief?section=<section-number>`，或用 `?query=<term>` 取匹配章节。默认 `GET /v1/simigo/brief` 返回章节索引。响应始终限定在 HTTP 认证身份的 Brief 命名空间，并要求 `.informationRead` 权限。
 - `GET /v1/models` 顶层 `simigo.capabilities.is.brief` 会公布 Brief 的直接读取能力、`index/section/query` 三种读法及 `authenticated_client` 作用域，供 Agent 自发现；MCP 能力仍保留为兼容项。
 - `GET /v1/simigo/search` / `POST /v1/simigo/search` 是同一 InformationLoop 的 HTTP 检索面；普通 Chat / Responses 请求本身也会自动检索 IS 并把已校验片段注入模型上下文。Agent 不需要 MCP 就能完成常规 IS 检索、Brief 读取和模型回答结算。MCP 工具保留为向后兼容入口，不再是 Cloud API / 本地 API 接入 IS 的前置依赖。
-- Chat Completions 与 Responses 继续经主线 L41 `IngressNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
+- Chat Completions 与 Responses 继续经主线 L41 `IRNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
 - 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为其模型名本身，不会伪装成当前本地权重身份。
 - Digest 规则：摘要恒为确定性机械抽提——零模型调用、毫秒级、不占 backend，不区分「本地模型是否空闲」。不存在「本地模型生成高质量摘要」，也不存在「机械先落、模型后到再升级」的候补（升级会把已折好的前缀打断一次）。机械摘要经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。
 

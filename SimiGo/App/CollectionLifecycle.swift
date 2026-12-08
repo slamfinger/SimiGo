@@ -31,10 +31,6 @@ final class CollectionLifecycle: ObservableObject {
 
     var isRunning: Bool { phase == .importing }
 
-    var scanRootPath: String {
-        AppConfig.qoderScanRootPath ?? Self.defaultScanRoot.path
-    }
-
     var statusText: String {
         switch phase {
         case .idle:
@@ -50,30 +46,11 @@ final class CollectionLifecycle: ObservableObject {
         }
     }
 
-    /// Qoder's own default transcript root, used when the user has not picked a directory.
-    static let defaultScanRoot = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".qoder-cn/projects", isDirectory: true)
-
     private var runner: CollectionRunner?
     private let cancellation = ImportCancellation()
 
     private init() {
         isEnabled = AppConfig.qoderCollectionEnabled
-    }
-
-    /// Directory selection only records the path; `setEnabled(true)` runs the import, so
-    /// a panel cancel mutates no state; nil restores the Qoder default root.
-    func setScanRoot(_ url: URL?) {
-        guard let url else {
-            AppConfig.qoderScanRootPath = nil
-            return
-        }
-        var isDirectory: ObjCBool = false
-        guard
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-            isDirectory.boolValue
-        else { return }
-        AppConfig.qoderScanRootPath = url.standardizedFileURL.path
     }
 
     /// `true` triggers one import, `false` cancels one in flight. Semantics are "run once",
@@ -134,10 +111,13 @@ final class CollectionLifecycle: ObservableObject {
             }
             let undelivered = collector.statusSnapshot.pendingCount ?? 0
             collector.stop()
+            let finalTurns = turns
+            let finalFiles = files
+            let finalFailure = failure
             Task { @MainActor in
                 CollectionLifecycle.shared.finish(
-                    turns: turns, files: files, undelivered: undelivered,
-                    failure: failure)
+                    turns: finalTurns, files: finalFiles, undelivered: undelivered,
+                    failure: finalFailure)
             }
         }
     }

@@ -15,7 +15,7 @@ import SimiGoRuntimeContract
 /// rebind, re-freeze, or re-run any existing batch or experiment, and it opens
 /// no second settlement authority — it only produces the `Identity` value that
 /// `SettlementIdentityBinding` and `ISAdmission` already consume.
-enum ProducerIdentity {
+nonisolated enum ProducerIdentity {
 
     /// SHA-256 (production digest) over canonical sorted-key JSON.
     static func canonicalFingerprint(_ value: Any) -> String {
