@@ -1328,10 +1328,20 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         for executionKey: AgentExecutionKey
     ) throws -> AgentExecutionKey {
         guard RuntimeTuning.serializeGeneration else { return executionKey }
+        // One key for every agent and every branch, not just every session.
+        // MLX holds a single eval path: a second generation that enters
+        // first-compilation beside a running one blocks on mlx-swift's
+        // evalLock/CompiledFunction lock and both sit at zero output (the
+        // 1/2/4/8 request probe behind RuntimeTuning.serializeGeneration).
+        // `agent/__global_generation__/branch` left two clients on two agents,
+        // or one client on two branches, free to enter together; only main-actor
+        // isolation used to hide that. The leading underscores also sort this
+        // key before any session key, so fork's ordered acquisition takes it
+        // first and cannot hold a session while waiting for this.
         return try AgentExecutionKey(
-            agentId: executionKey.agentId,
+            agentId: "__global__",
             sessionId: "__global_generation__",
-            logicalBranchId: executionKey.logicalBranchId
+            logicalBranchId: "main"
         )
     }
 
