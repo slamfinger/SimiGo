@@ -14,8 +14,6 @@ final class TurnDigestAttributionTests: XCTestCase {
     private var previousAdmissionLivenessForTesting: (@Sendable () -> (active: Int, waiting: Int))?
     private var previousTopicSemantics: (@Sendable (String) async throws -> Bool)?
     private var previousMechanical: String?
-    private var previousLocalModelAvailable: Bool?
-    private var previousLocalInferenceBusy: Bool?
 
     private final class Stub: URLProtocol {
         nonisolated(unsafe) static var body = ""

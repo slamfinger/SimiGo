@@ -1,32 +1,8 @@
 
 import Foundation
 
-/// Entry semantics: define capability before implementation.
-/// ExecutionDecision is the decision vocabulary produced by DecisionPolicy;
-/// callers need not use it before wiring. ExecutionFacts is DecisionPolicy's
-/// pure-data input snapshot. Both are API surface only and carry no behavior.
-enum ExecutionDecision {
-    case extend
-    case restore
-    case rebuild
-    case fork
-}
-
-/// Execution facts snapshot (pure data) consumed by DecisionPolicy.
-struct ExecutionFacts {
-    var reuse: Bool
-    var rollforwardRisk: Bool
-    var deltaTokensEst: Int
-    var kvFingerprintMatch: Bool
-    var checkpointCompatible: Bool
-}
-
-import Foundation
-
-/// Layer boundary for fact → decision → execution: this file is the fact + decision
-/// layer. It contains only pure decision functions; flags are merged through
-/// ConditionalRestoreConfiguration and a per-request snapshot. Semantics stay
-/// stable.
+/// Conditional-restore decision layer: pure decision functions only. Flags are
+/// merged through ConditionalRestoreConfiguration and a per-request snapshot.
 ///
 /// Design reference: docs/architecture/EXECUTION_RUNTIME_DESIGN_V16.md.
 nonisolated enum ExecutionPolicy {

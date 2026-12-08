@@ -142,8 +142,6 @@ enum LOCALBBinary {
         output.append(contentsOf: value)
     }
 
-    static func stringBytes(_ value: String) -> [UInt8] { Array(value.utf8) }
-
     static func hexLower(_ bytes: [UInt8]) -> String {
         bytes.map { String(format: "%02x", $0) }.joined()
     }

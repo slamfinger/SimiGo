@@ -592,15 +592,6 @@ public final class HTTPServer: @unchecked Sendable {
             }
         }
 
-        /// Whether one generation can still finish after disconnect. Reading decides;
-        /// `closeAndTakeRequestTask(detach:…)` commits under the same lock.
-        var canDetachGeneration: Bool {
-            stateLock.withLock {
-                _generationStarted && !_cancellationSignalled
-                    && !_settlementClaimed && !_closed
-            }
-        }
-
         var detachedByClient: Bool {
             stateLock.withLock {
                 _detachedByClient

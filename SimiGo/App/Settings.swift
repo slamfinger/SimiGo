@@ -1591,52 +1591,6 @@ struct Settings: View {
     }
 
     @ViewBuilder
-    private func logPanel(title: String, isBusy: Bool, buttonTitle: String, progress: Double, log: String, action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundColor(isBusy ? .orange : .secondary)
-                Spacer()
-                Button(buttonTitle, action: action)
-                    .disabled(isBusy)
-                    .buttonStyle(.borderedProminent)
-            }
-
-            if isBusy || !log.isEmpty {
-                logView(progress: progress, log: log)
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    @ViewBuilder
-    private func logView(progress: Double, log: String) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                Text(log)
-                    .font(.system(.footnote, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(6)
-            }
-
-            if progress > 0 && progress < 1 {
-                ProgressView(value: progress)
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 4)
-            }
-        }
-        .frame(height: 140)
-        .background(Color(NSColor.textBackgroundColor))
-        .cornerRadius(6)
-        .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.gray.opacity(0.3))
-        )
-    }
-
-    @ViewBuilder
     private func commandLogView(log: String) -> some View {
         ScrollViewReader { proxy in
             ScrollView {

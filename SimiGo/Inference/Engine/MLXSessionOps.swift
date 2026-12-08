@@ -289,12 +289,6 @@ extension NativeMLX {
         return (restored, metadata)
     }
 
-    func integrationSnapshot() -> (activeRequests: Int, activeGenerations: Int, sessions: Int) {
-        state.withLock {
-            ($0.activeRequestTasks.count, $0.activeRequestTasks.count, $0.sessions.count)
-        }
-    }
-
     /// Regression witness only. Return a strong reference so ObjectIdentifier
     /// reuse cannot make a removed session look like its replacement.
     func integrationSessionWitness(

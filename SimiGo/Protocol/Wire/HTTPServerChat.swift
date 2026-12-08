@@ -3141,16 +3141,6 @@ extension HTTPServer {
         }
     }
 
-    /// Fold before the window, not after it. The hold buys prefix stability by
-    /// sending the tail raw; past this point the raw tail is what kills the
-    /// round, so stability is no longer the thing being bought. Two characters
-    /// per token is the estimate the boundary line already uses, and it is
-    /// conservative for ASCII tool output.
-    static func overFoldPressure(original: [JSONValue], windowTokens: Int?) -> Bool {
-        guard let windowTokens, windowTokens > 0 else { return false }
-        return promptChars(of: original) * 5 > windowTokens * 6
-    }
-
     private static func replaceContent(
         of messages: inout [JSONValue], at index: Int, with block: String
     ) -> Bool {
