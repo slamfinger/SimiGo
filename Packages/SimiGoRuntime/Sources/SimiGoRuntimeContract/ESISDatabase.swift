@@ -4784,7 +4784,7 @@ try apply(stmt)
             // become authoritative while silently dropping a source it claims,
             // and a dependency that cannot be recorded rolls the settle back.
             for dependency in declaredDependencies {
-                try appendDependencyInTransaction(
+                _ = try appendDependencyInTransaction(
                     dependencyID: Self.settlementDependencyID(
                         settlementID: settlementID, dependencyID: dependency.dependencyID),
                     contentAddress: dependency.contentAddress,
@@ -7104,7 +7104,7 @@ try apply(stmt)
     /// problem: `assignTurnSpace` deletes then writes its turn; replay is idempotent.
     public func clearSpaceAssignmentPending(sessionID: String, turnIndex: Int) throws {
         try ensureRoomSchema()
-        try transactionResult {
+        _ = try transactionResult {
             try execBinding("""
             DELETE FROM space_assignment_retry
              WHERE session_id=? AND turn_index=?;
@@ -7316,7 +7316,7 @@ try apply(stmt)
         try ensureRoomSchema()
         let pending = try pendingSpaceAssignmentRetries()
         guard pending > 0 else { return 0 }
-        try transactionResult {
+        _ = try transactionResult {
             try execBinding("""
             UPDATE space_assignment_retry
                SET attempts=0, last_error=NULL, next_attempt_at=?;

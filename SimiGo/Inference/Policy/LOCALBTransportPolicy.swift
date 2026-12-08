@@ -1,5 +1,5 @@
 import Foundation
-import LOCALBCore
+@preconcurrency import LOCALBCore
 
 /// Single LOCALB transport-policy decision point for every HTTPServer
 /// construction site in the product (NativeMLX, OversizedRuntime,

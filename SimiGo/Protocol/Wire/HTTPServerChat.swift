@@ -878,7 +878,7 @@ extension HTTPServer {
         RuntimeTraceLogger.shared.trace(
             "[IS_PHASE] scope=\(RuntimeTraceLogger.short(infoSession)) "
                 + phaseMarks.items.joined(separator: " "))
-        var candidate = loop.contextBlock(candidateResolution)
+        let candidate = loop.contextBlock(candidateResolution)
         // The prompt carries the consumption contract and this turn's retrieval,
         // nothing else from the IS. The project brief is a retrieval source — one
         // of the layers keyword search reads (brief paragraph, digest, full text,
@@ -3207,7 +3207,7 @@ extension HTTPServer {
     ///    an unknown opener and is demoted. Demoting settles the turn onto the block
     ///    before it instead of onto the summary, which is the one mis-settle that
     ///    writes a garbage turn into the digest chain.
-    static func userBlockKinds(
+    nonisolated static func userBlockKinds(
         in messages: [JSONValue]
     ) -> (kinds: [Int: UserBlockKind], question: Int?) {
         let carriers = AgentShapeTable.shared.nonQuestionPrefixes
@@ -3770,7 +3770,7 @@ extension HTTPServer {
         // qoder's first-payload watchdog waits 60s for a content token; a role-only
         // delta does not reset it: lower TTFT (KV reuse) or a client timeout helps.
         let heartbeat = startSSEHeartbeat(for: context, makeEvent: { [weak self] in
-            guard let self else { return nil }
+            guard self != nil else { return nil }
             let chunk: [String: Any] = [
                 "id": responseId,
                 "object": "chat.completion.chunk",

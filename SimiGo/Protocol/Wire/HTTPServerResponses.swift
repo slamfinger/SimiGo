@@ -2048,7 +2048,7 @@ extension HTTPServer {
                     "[PASSTHROUGH] wire=\(route.profile.wire.rawValue) "
                         + "finish=\(summary.finished ? 1 : 0) "
                         + "text=\(summary.text.count)B tools=\(summary.toolCalls.count) "
-                        + "session=\(RuntimeTraceLogger.short(parsed.sessionId ?? "-"))")
+                        + "session=\(RuntimeTraceLogger.short(parsed.sessionId))")
                 closeStream(context)
                 return TurnOutcome(success: summary.finished, reason: nil)
             } catch {

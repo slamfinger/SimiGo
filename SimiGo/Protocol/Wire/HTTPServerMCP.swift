@@ -282,20 +282,16 @@ extension HTTPServer {
 
         switch method {
         case "initialize":
-            do {
-                var result: [String: Any] = [
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": ["tools": [:] as [String: Any]],
-                    "serverInfo": ["name": "simigo", "version": mcpVersion],
-                ]
-                // initialize only negotiates the MCP protocol. Identity is
-                // authenticated by HTTP Authorization and is never emitted in _meta.
-                result["instructions"] = Self.sessionInstructions(
-                    client: clientIdentityID, databaseURL: databaseURL)
-                return Self.mcpResult(id: id, result: result)
-            } catch {
-                return Self.mcpError(id: id, code: -32001, message: String(describing: error))
-            }
+            var result: [String: Any] = [
+                "protocolVersion": "2025-06-18",
+                "capabilities": ["tools": [:] as [String: Any]],
+                "serverInfo": ["name": "simigo", "version": mcpVersion],
+            ]
+            // initialize only negotiates the MCP protocol. Identity is
+            // authenticated by HTTP Authorization and is never emitted in _meta.
+            result["instructions"] = Self.sessionInstructions(
+                client: clientIdentityID, databaseURL: databaseURL)
+            return Self.mcpResult(id: id, result: result)
         case "ping":
             return Self.mcpResult(id: id, result: [:])
         case "tools/list":
@@ -1761,7 +1757,7 @@ extension HTTPServer {
                 } else {
                     parentContinuityID = nil
                 }
-                if let clientIdentityID {
+                if clientIdentityID != nil {
                     continuityID = nil
                 } else {
                     let legacyContinuity = requestedContinuityID ?? parentContinuityID

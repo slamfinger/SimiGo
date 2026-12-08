@@ -15,7 +15,7 @@
 // NOT_INSTRUMENTED by the consumer; nothing here is inferred or faked.
 import Foundation
 
-public final class NativeMLXObservation: @unchecked Sendable {
+nonisolated public final class NativeMLXObservation: @unchecked Sendable {
     private let lock = NSLock()
 
     // Engine-runtime token observables for the most recent generate pass.

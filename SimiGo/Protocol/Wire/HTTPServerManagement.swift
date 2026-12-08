@@ -1412,7 +1412,7 @@ extension HTTPServer {
             try await handleDeclareReuseRequest(request, context: context)
 
         case ("POST", "/v1/simigo/models/load"):
-            try handleLocalModelLoadRequest(request, context: context)
+            handleLocalModelLoadRequest(request, context: context)
 
         case ("POST", "/mcp"), ("GET", "/mcp"):
             await handleMCPRequest(request, context: context)

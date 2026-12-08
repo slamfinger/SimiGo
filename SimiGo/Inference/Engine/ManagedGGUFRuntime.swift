@@ -131,7 +131,7 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                                 onToolCall: onToolCall,
                                 onReasoning: onReasoning)
                         }
-                        try? await RuntimeLifecycleCoordinator.shared.transition(
+                        _ = try? await RuntimeLifecycleCoordinator.shared.transition(
                             requestID: requestId,
                             to: .running)
                         RuntimeStateReporter.shared.beginLocalInference(requestId)

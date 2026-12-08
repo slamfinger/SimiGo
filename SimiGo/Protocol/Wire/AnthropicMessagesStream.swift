@@ -135,7 +135,7 @@ nonisolated struct AnthropicStreamEncoder {
 
 }
 
-private func anthropicFrame(_ type: String, _ object: [String: Any]) -> Data {
+nonisolated private func anthropicFrame(_ type: String, _ object: [String: Any]) -> Data {
     guard let data = try? JSONSerialization.data(withJSONObject: object) else {
         return Data()
     }

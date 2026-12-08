@@ -24,7 +24,7 @@ import SimiGoRuntimeContract
 ///
 /// No filesystem paths are published: the bootstrap document deliberately
 /// carries none, and a client selects a model by id, not by where it sits.
-enum ModelHubCatalog {
+nonisolated enum ModelHubCatalog {
     /// A resolvable load target: the id a client asked for, the path the
     /// runtime needs, and the engine that can serve it. Absent means "cannot
     /// be loaded", never "load it with whatever engine is free".

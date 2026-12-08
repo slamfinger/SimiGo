@@ -29,7 +29,7 @@ import Foundation
 /// stable.
 ///
 /// Design reference: docs/architecture/EXECUTION_RUNTIME_DESIGN_V16.md.
-enum ExecutionPolicy {
+nonisolated enum ExecutionPolicy {
 
     /// Conditional Restore config: single carrier for the three flags.
     /// (rollforwardEnabled / conditionalRestoreEnabled /

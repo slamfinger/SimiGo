@@ -224,7 +224,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// layer is allowed to care about. This is the transport's whole answer to
     /// peer trust: a Linux/Windows carrier classifies its own socket here and
     /// every layer above reads `ConnectionContext.isLoopbackPeer`.
-    static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
+    nonisolated static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
         switch endpoint {
         case .hostPort(let host, _):
             switch host {
@@ -1903,7 +1903,7 @@ public final class HTTPServer: @unchecked Sendable {
             detachedInFlight -= 1
         }
         detachedLock.unlock()
-        connectionLock.withLock {
+        _ = connectionLock.withLock {
             detachedOrphans.removeValue(forKey: key)
         }
     }

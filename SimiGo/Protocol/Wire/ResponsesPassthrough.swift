@@ -8,7 +8,7 @@ import Foundation
 /// This exists because a provider that answers `/responses` natively must not be
 /// decoded into an internal shape and re-encoded as Chat Completions first; every
 /// re-encode is a place to lose a field (custom tools, advisory parameters).
-enum ResponsesPassthrough {
+nonisolated enum ResponsesPassthrough {
     /// Which SSE vocabulary the relay reads for its ledger. The bytes are always
     /// forwarded unchanged; the dialect only decides how a text delta and a tool
     /// call are recognised.

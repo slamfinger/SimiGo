@@ -87,7 +87,7 @@ enum SessionEvictionCacheReclaim {
 }
 
 /// The same in-flight marker protects generation and lifecycle operations from LRU.
-enum SessionOperationLease {
+nonisolated enum SessionOperationLease {
     static func canAcquire(currentOwner: String?) -> Bool {
         currentOwner == nil
     }
@@ -198,7 +198,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         var postLoadWarmup = PostLoadWarmupTracker()
     }
 
-    enum Lifecycle: Equatable {
+    nonisolated enum Lifecycle: Equatable {
         case stopped
         case loading
         case running
@@ -1114,7 +1114,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     /// watchdog flipped the barrier every tick and reverted ~470 ms later
     /// (adaptive timeout needs per-session cacheProgress), which rejected any
     /// request landing in between as "not loaded" and then let the retry pass.
-    private static var minimumSuspendIdleSeconds: TimeInterval {
+    nonisolated private static var minimumSuspendIdleSeconds: TimeInterval {
         #if DEBUG
         if let override = RuntimeTuning.suspendIdleTimeoutOverrideSeconds {
             return override
@@ -1136,7 +1136,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     }
 
     /// Direct read of the same gauge Activity Monitor shows.
-    private static func memoryPressureLevel() -> Int32 {
+    nonisolated private static func memoryPressureLevel() -> Int32 {
         var level: Int32 = 0
         var size = MemoryLayout<Int32>.stride
         guard sysctlbyname(
@@ -1428,7 +1428,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             template: "thinking=\(thinkingDisabled ? "disabled" : "enabled")")
     }
 
-    private static func budgetInactiveVerdict(
+    nonisolated private static func budgetInactiveVerdict(
         _ kind: RequestBudgetVerdictKind,
         bucket: String,
         budgetMs: Int,
@@ -1881,6 +1881,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             logicalBranchId: logicalBranchId, status: .running,
             startedAt: Date()))
 
+        var taskRegistered = false
         do {
         // Global generation serialization: constant gate key makes all generations across sessions single-threaded,
         // avoiding mlx lock contention during concurrent first compilation of qwen3_5_moe's dynamic compilation
@@ -1936,21 +1937,24 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             task.cancel()
             throw registrationError
         }
-
-        // The task is registered, so every exit from here is its teardown: note the
-        // end before returning, after RELEASED on a cancel (traced as an invariant).
-        defer { RuntimeLifecycleCoordinator.shared.noteRequestTaskEnded(requestID: requestId) }
+        taskRegistered = true
 
         let result = try await withTaskCancellationHandler(
             operation: { try await task.value },
             onCancel: { task.cancel() }
         )
         lineage.end(executionId: String(executionId), status: .completed)
+        // The task is registered, so every exit from here is its teardown: note the
+        // end before returning, after RELEASED on a cancel (traced as an invariant).
+        await RuntimeLifecycleCoordinator.shared.noteRequestTaskEnded(requestID: requestId)
         return result
         } catch {
             let status: ExecutionStatus = error is CancellationError
                 ? .cancelled : .failed
             lineage.end(executionId: String(executionId), status: status)
+            if taskRegistered {
+                await RuntimeLifecycleCoordinator.shared.noteRequestTaskEnded(requestID: requestId)
+            }
             throw error
         }
     }

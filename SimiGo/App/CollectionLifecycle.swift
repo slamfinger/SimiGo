@@ -134,10 +134,13 @@ final class CollectionLifecycle: ObservableObject {
             }
             let undelivered = collector.statusSnapshot.pendingCount ?? 0
             collector.stop()
+            let finalTurns = turns
+            let finalFiles = files
+            let finalFailure = failure
             Task { @MainActor in
                 CollectionLifecycle.shared.finish(
-                    turns: turns, files: files, undelivered: undelivered,
-                    failure: failure)
+                    turns: finalTurns, files: finalFiles, undelivered: undelivered,
+                    failure: finalFailure)
             }
         }
     }

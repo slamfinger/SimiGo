@@ -78,7 +78,7 @@ nonisolated public struct ToolInvocation: Sendable {
 /// Runtime tool governance state machine.
 /// Illegal transitions are never faked into another terminal state: they are
 /// recorded as an anomaly with the state left unchanged, keeping diagnosis.
-public final class ToolGovernance: @unchecked Sendable {
+nonisolated public final class ToolGovernance: @unchecked Sendable {
     private let lock = NSLock()
     private var invocations: [String: ToolInvocation] = [:]
     private let emit: (String) -> Void

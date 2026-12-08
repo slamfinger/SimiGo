@@ -11,7 +11,7 @@ import SimiGoRuntimeContract
 
 // MARK: - Verdict
 
-public struct RequestBudgetIdentity: Hashable, Sendable {
+nonisolated public struct RequestBudgetIdentity: Hashable, Sendable {
     public let model: String
     public let tokenizer: String
     public let template: String
@@ -130,7 +130,7 @@ public struct RequestBudgetVerdict: Sendable {
 
 // MARK: - Controller
 
-public final class RequestBudgetController: @unchecked Sendable {
+nonisolated public final class RequestBudgetController: @unchecked Sendable {
 
     public static let shared = RequestBudgetController()
 
@@ -714,7 +714,7 @@ public final class RequestBudgetController: @unchecked Sendable {
 /// prompts for as long as those samples stay in the window. The warm-up turn
 /// is consumed once per load cycle and neither seeds the rate window nor
 /// leaves a "completed" observation for its payload.
-struct PostLoadWarmupTracker: Sendable {
+nonisolated struct PostLoadWarmupTracker: Sendable {
     private var measuredSinceLoad = false
 
     /// True while the first completed prefill after the last load is still
@@ -737,13 +737,13 @@ struct PostLoadWarmupTracker: Sendable {
 
 // MARK: - Prompt digest
 
-public enum RequestBudgetDigest {
+nonisolated public enum RequestBudgetDigest {
     /// SHA256 of the rendered token sequence. Token ids already imply tokenizer and
     /// template, so same digest + same model identity = the same engine input.
     public static func of(tokens: [Int32], model: String) -> String {
         var hasher = SHA256()
         hasher.update(data: Data(model.utf8))
-        var little = tokens.map { $0.littleEndian }
+        let little = tokens.map { $0.littleEndian }
         little.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress, buffer.count > 0 else { return }
             hasher.update(

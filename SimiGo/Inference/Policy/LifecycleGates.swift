@@ -665,7 +665,7 @@ public final class RequestAdmissionScheduler: @unchecked Sendable {
 /// Generation admission must allow suspended runtimes to reach ensureLoaded()
 /// (which performs the serialized automatic resume), while rejecting the brief
 /// suspending window in which session/model references are being released.
-enum SessionGenerationAdmission {
+nonisolated enum SessionGenerationAdmission {
     static func allows(isRunning: Bool, isSuspending: Bool) -> Bool {
         isRunning && !isSuspending
     }

@@ -314,7 +314,7 @@ public struct LOCALBRegistryStore {
     func appendPairingCredentialIssued(_ credential: LOCALBPairingCredentialEntry,
                                       checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
         try withLock(exclusive: true, createRootIfMissing: false) { directoryFD in
-            var state = try replayJournal(directoryFD: directoryFD)
+            let state = try replayJournal(directoryFD: directoryFD)
             try Self.verifyCheckpoint(checkpoint, against: state)
 
             guard credential.status == .issued,

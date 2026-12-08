@@ -184,7 +184,7 @@ public extension Service {
     /// Menus and panels list only real choices: detected cloud routes + local weights.
     /// Aliases `local` and engine names (mlx / llama / gguf…) are route labels, not
     /// models; listing them gives a click that does nothing.
-    static let pseudoModelIDs: Set<String> = [
+    nonisolated static let pseudoModelIDs: Set<String> = [
         "local", "mlx", "llama", "llama.cpp", "gguf", "mlx-native",
     ]
 }
@@ -396,6 +396,8 @@ public final class Service: ObservableObject {
                     }
                 }
             }
+            let resolvedProviders = providers
+            let resolvedMissing = missing
             await MainActor.run {
                 guard self.cloudRouteGeneration == generation else {
                     Self.log(
@@ -403,7 +405,7 @@ public final class Service: ObservableObject {
                             + "（generation \(generation)）")
                     return
                 }
-                self.publishCloudRoutes(providers, missing: missing)
+                self.publishCloudRoutes(resolvedProviders, missing: resolvedMissing)
             }
         }
     }
@@ -967,7 +969,6 @@ public final class Service: ObservableObject {
 
         // The engine follows the weights: MLX directory → mlx, `.gguf` → llama.cpp.
         // A persisted engine choice must not block this; a wrong choice is auto-corrected.
-        let expectedKind: ModelKind = info.kind
         backendSelection = info.kind == .gguf ? .llamaCpp : .mlx
 
         let node = inferenceNode

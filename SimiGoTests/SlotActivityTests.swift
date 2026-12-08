@@ -172,7 +172,7 @@ final class SlotActivityTests: XCTestCase {
     }
 }
 
-private nonisolated final class BusySlotsURLProtocol: URLProtocol, @unchecked Sendable {
+private nonisolated final class BusySlotsURLProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var request: URLRequest?
 
@@ -219,7 +219,7 @@ private nonisolated final class BusySlotsURLProtocol: URLProtocol, @unchecked Se
     }
 }
 
-private nonisolated final class MissingSlotsURLProtocol: URLProtocol, @unchecked Sendable {
+private nonisolated final class MissingSlotsURLProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var unused: Int?
 

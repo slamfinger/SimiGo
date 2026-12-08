@@ -130,7 +130,7 @@ enum TurnDigestScheduler {
     /// Stop switch. Written on the main thread, read on background threads, so state
     /// must pass through a lock: `@unchecked Sendable` does not synchronize.
     /// Every generation path polls it every 300 ms and cancels the request on sight.
-    final class DigestStop: @unchecked Sendable {
+    nonisolated final class DigestStop: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
 
@@ -652,7 +652,7 @@ enum TurnDigestScheduler {
                 Service.log("[topics] \(sessionID) 话题语义未落库，保留持久缺口：\(error)",
                             level: .warning)
             }
-            topicState.sync { topicQueued.remove(sessionID) }
+            _ = topicState.sync { topicQueued.remove(sessionID) }
         }
     }
 
@@ -1108,7 +1108,7 @@ enum TurnDigestScheduler {
                     failed += 1
                     failures.append(DigestRepairReceipt.Failure(
                         key: key(item), reason: reason))
-                    state.sync { deferredKeys.insert(key(item)) }
+                    _ = state.sync { deferredKeys.insert(key(item)) }
                 case .failedRequeue(let reason, let requeue):
                     failed += 1
                     enqueueLatestUndigestedTurn(
@@ -1125,7 +1125,7 @@ enum TurnDigestScheduler {
                     key: key(item),
                     reason: DigestRepairReceipt.FailureReason.describe(error)))
                 if deferOnNonRetryable, !isRetryable(error) {
-                    state.sync { deferredKeys.insert(key(item)) }
+                    _ = state.sync { deferredKeys.insert(key(item)) }
                 }
                 Service.log(
                     "[digest] \(logLabel(item))失败：\(error)", level: .error)

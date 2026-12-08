@@ -280,7 +280,7 @@ public struct InferenceNodeConfiguration: Sendable, Equatable {
             : bindHost
     }
 
-    private static func normalizeHost(_ host: String) -> String {
+    nonisolated private static func normalizeHost(_ host: String) -> String {
         let value = host.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? InferenceNodeDefaults.defaultBindHost : value
     }

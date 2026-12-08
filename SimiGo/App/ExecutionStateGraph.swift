@@ -453,7 +453,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// (carrying its own `contract_id`) to `settleContinuationResult`; this
     /// constant stays the restatement default and is never silently swapped for a
     /// deriving contract.
-    static let referenceResultContractJSON: Data = Data("{\"schema_version\":\"simigo.result-contract/v1\",\"contract_id\":\"simigo.continuation.restatement\",\"fields\":{\"content\":{\"pattern\":\"^RESULT=(.+)$\",\"capture_group\":1,\"type\":\"string\",\"normalize\":\"trim\",\"nonempty\":true}},\"constraints\":[{\"kind\":\"equals_binding\",\"field\":\"content\",\"binding\":\"next_input\"}]}".utf8)
+    nonisolated static let referenceResultContractJSON: Data = Data("{\"schema_version\":\"simigo.result-contract/v1\",\"contract_id\":\"simigo.continuation.restatement\",\"fields\":{\"content\":{\"pattern\":\"^RESULT=(.+)$\",\"capture_group\":1,\"type\":\"string\",\"normalize\":\"trim\",\"nonempty\":true}},\"constraints\":[{\"kind\":\"equals_binding\",\"field\":\"content\",\"binding\":\"next_input\"}]}".utf8)
 
     /// Production settlement entry for a reference state.
     ///

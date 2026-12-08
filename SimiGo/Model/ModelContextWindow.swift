@@ -15,7 +15,7 @@ import SimiGoRuntimeContract
 /// Since 2026-12-06 the rebuild trigger reads the same ruler: simigo rebuilds at
 /// ~200K prompt tokens of ITS rendered prompt, not on the agent's compaction
 /// boundary (the client compacts on its own history, which is a different size).
-enum ModelContextWindow {
+nonisolated enum ModelContextWindow {
     static let cloudDeclared = 200_000
 
     /// Context windows the provider actually reported in `/v1/models`.

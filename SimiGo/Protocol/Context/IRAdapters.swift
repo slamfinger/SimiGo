@@ -27,7 +27,7 @@ nonisolated public enum IRAdapterError: Error, Equatable, Sendable, CustomString
 /// request declares. Failing the whole face on an unrecognized type blinds it.
 /// Unrecognized types enter the digest structurally: name from `name` →
 /// `function.name` → type name; body = remainder after type/name/description.
-private func opaqueToolSpec(
+nonisolated private func opaqueToolSpec(
     _ object: [String: JSONValue], type: String
 ) -> IRToolSpec {
     let name = object["name"]?.string
@@ -48,7 +48,7 @@ private func opaqueToolSpec(
 /// Read the optional OpenAI function strict flag without confusing the
 /// JSONValue.bool enum case with a computed Bool property. A present value of
 /// the wrong JSON type is malformed and must not be silently ignored.
-private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
+nonisolated private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
     guard let value else { return nil }
     guard case .bool(let flag) = value else {
         throw IRAdapterError.malformedMessage("\(field) must be a boolean")
@@ -58,19 +58,19 @@ private func strictFlag(_ value: JSONValue?, field: String) throws -> Bool? {
 
 /// The raw text of a custom tool's `input`. A string is itself; anything else is
 /// its JSON text, which is what the wire parser already sends upstream.
-private func inputText(_ value: JSONValue?) -> String {
+nonisolated private func inputText(_ value: JSONValue?) -> String {
     guard let value else { return "" }
     if case .string(let text) = value { return text }
     return ChatIRAdapter.canonicalJSON(value) ?? ""
 }
 
-private func isJSONObject(_ text: String) -> Bool {
+nonisolated private func isJSONObject(_ text: String) -> Bool {
     (try? JSONSerialization.jsonObject(with: Data(text.utf8))) is [String: Any]
 }
 
 /// Text surface of a Responses content value: a string, one text part, or a list
 /// of text parts joined. Nil when the value carries a non-text part.
-private func contentText(_ value: JSONValue) -> String? {
+nonisolated private func contentText(_ value: JSONValue) -> String? {
     switch value {
     case .null:
         return ""
@@ -96,7 +96,7 @@ private func contentText(_ value: JSONValue) -> String? {
 
 /// A tool output as text: its text surface when it has one, otherwise its JSON
 /// text. The upstream receives text either way, so the ledger must see the same.
-private func outputText(_ value: JSONValue?) -> String {
+nonisolated private func outputText(_ value: JSONValue?) -> String {
     guard let value else { return "" }
     if case .string(let text) = value { return text }
     if let text = contentText(value), !text.isEmpty { return text }

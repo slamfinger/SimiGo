@@ -212,7 +212,7 @@ extension HTTPServer {
         // Keeps the cold-prefill silence window alive; cancelled on handler close.
         // makeEvent: emits a real in-protocol event (empty text delta) during silence.
         let heartbeat = startSSEHeartbeat(for: context, makeEvent: { [weak self] in
-            guard let self else { return nil }
+            guard self != nil else { return nil }
             let chunk: [String: Any] = [
                 "id": responseId,
                 "object": "text_completion",

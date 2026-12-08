@@ -7,31 +7,41 @@ import XCTest
 /// call. Who answers may change; what the host can reach may not.
 final class BackendInstallKeepsCloudRoutesTests: XCTestCase {
     private func server(modelId: String, withCloudRoutes: Bool) -> HTTPServer {
-        HTTPServer(
+        let generate: HTTPServer.GenerateHandler = { _, _, _, _, _, _, _, _, _, _ in
+            GenerationResult(text: "", usage: nil, completion: .complete)
+        }
+        let fork: HTTPServer.ForkBranchHandler = { _, _, _, target in
+            SessionCacheMetadata(
+                storageKey: "t/\(target)", modelId: modelId,
+                savedAt: Date(), history: [])
+        }
+        let delete: HTTPServer.DeleteBranchHandler = { _, _, _, _ in
+            BranchDeletionOutcome(
+                deletedBranch: "", hadLiveSession: false,
+                hadCheckpointFile: false, generation: 1,
+                remainingLiveBranches: [], remainingCheckpointBranches: [])
+        }
+        let list: HTTPServer.ListBranchesHandler = { _, _ in (live: [], checkpoints: []) }
+        let health: HTTPServer.CheckHealthHandler = { true }
+        let passthrough: (@Sendable (String) -> PassthroughRoute?)?
+        let probe: (@Sendable (String) async -> Bool)?
+        if withCloudRoutes {
+            passthrough = { _ in nil }
+            probe = { _ in false }
+        } else {
+            passthrough = nil
+            probe = nil
+        }
+        return HTTPServer(
             port: 0,
             modelId: modelId,
-            generateHandler: { _, _, _, _, _, _, _, _, _, _ in
-                GenerationResult(text: "", usage: nil, completion: .complete)
-            },
-            forkBranchHandler: { _, _, _, target in
-                SessionCacheMetadata(
-                    storageKey: "t/\(target)", modelId: modelId,
-                    savedAt: Date(), history: [])
-            },
-            deleteBranchHandler: { _, _, _, _ in
-                BranchDeletionOutcome(
-                    deletedBranch: "", hadLiveSession: false,
-                    hadCheckpointFile: false, generation: 1,
-                    remainingLiveBranches: [], remainingCheckpointBranches: [])
-            },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
-            checkHealthHandler: { true },
-            passthroughProfileProvider: withCloudRoutes
-                ? { _ in nil }
-                : nil,
-            unknownModelProbe: withCloudRoutes
-                ? { _ in false }
-                : nil)
+            generateHandler: generate,
+            forkBranchHandler: fork,
+            deleteBranchHandler: delete,
+            listBranchesHandler: list,
+            checkHealthHandler: health,
+            passthroughProfileProvider: passthrough,
+            unknownModelProbe: probe)
     }
 
     func testLocalEngineInstallKeepsTheHostsCloudRoutes() {
