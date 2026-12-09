@@ -438,7 +438,7 @@ nonisolated func cleanupOwnedProcessesOnPort(_ port: Int, executable: String) as
     for pid in pids {
         let command = await processCommandLine(pid)
         if isProcessMatch(command, executable: executable) {
-            await ProcessTermination.killTree(pid: pid)
+            _ = await ProcessTermination.killTree(pid: pid)
             _ = ProcessTermination.kill(pid: pid)
         } else {
             foundForeignProcess = true

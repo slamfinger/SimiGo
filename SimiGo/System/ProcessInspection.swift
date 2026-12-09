@@ -22,7 +22,9 @@ public enum ProcessInspection: Sendable {
         #if os(Windows)
         return await Task.detached(priority: .utility) { windowsProcessTable() }.value
         #else
-        let output = await run("/usr/bin/env", arguments: ["ps", "-axo", "pid=,ppid=,command="])
+        // `-e` lists every process; `-a` excludes session leaders, which hides
+        // a process the sweep is meant to see when it leads its own session.
+        let output = await run("/usr/bin/env", arguments: ["ps", "-e", "-o", "pid=,ppid=,command="])
             return output.split(separator: "\n").compactMap { line -> ProcessSnapshot? in
                 let fields = line.split(
                     separator: " ", maxSplits: 2, omittingEmptySubsequences: true)

@@ -19,6 +19,11 @@ public enum ProcessTermination: Sendable {
         defer { CloseHandle(handle) }
         return WaitForSingleObject(handle, 0) == DWORD(WAIT_TIMEOUT)
         #else
+        #if os(Linux)
+        // A killed child stays a zombie until its parent reaps it, and
+        // `kill(pid, 0)` succeeds for a zombie. Ask the kernel for the state.
+        if let state = linuxState(pid), state == "Z" { return false }
+        #endif
         #if canImport(Darwin)
         let result = Darwin.kill(pid, 0)
         #else
@@ -28,6 +33,20 @@ public enum ProcessTermination: Sendable {
         return errno == EPERM
         #endif
     }
+
+    #if os(Linux)
+    /// The one-letter state from `/proc/<pid>/stat`; nil when the pid is gone.
+    private static func linuxState(_ pid: Int32) -> Character? {
+        guard let stat = try? String(
+            contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8) else { return nil }
+        // The command name is parenthesised and may contain spaces or braces.
+        guard let close = stat.lastIndex(of: ")") else { return nil }
+        let rest = stat[stat.index(after: close)...]
+            .split(separator: " ", omittingEmptySubsequences: true)
+        guard let state = rest.first, state.count == 1 else { return nil }
+        return state.first
+    }
+    #endif
 
     public static func terminate(pid: Int32) -> Bool {
         guard isValidPID(pid) else { return false }
