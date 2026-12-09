@@ -823,7 +823,10 @@ jobs:
     # directory open. Those tests do real scans and settlements now, and the
     # Windows runner is an order of magnitude slower at file work than Linux,
     # so 35 minutes cuts the run off mid-suite.
-    timeout-minutes: 60
+    # Windows runs this suite an order of magnitude slower at file work than
+    # Linux; 60 minutes was already cutting it off mid-run before any test name
+    # could reach the log.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
     steps:
       - uses: actions/checkout@v4
       # swift-actions/setup-swift only ships Ubuntu/macOS toolchains and its
@@ -844,13 +847,30 @@ jobs:
           swift-build: 6.1.3-RELEASE
       - name: Show toolchain
         run: swift --version
-      - name: Run cross-platform Contract, socket, process support, and headless tests
-        # A test that hangs must still say where it stopped. Redirected output on
-        # Windows is block-buffered, so a stuck run produced a log with nothing
-        # in it at all; unbuffered stdout keeps the last started suite visible.
+      # The suite runs in slices, not one command. Windows buffers the test
+      # bundle's stdout until it exits, so one slow or stuck test left a log with
+      # no test output at all and no way to name it. A slice's output appears when
+      # that slice exits, and the step name says which slice the run died in.
+      - name: Cross-platform process, socket, headless and host tests
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path .
+        run: >
+          swift test --package-path . --filter
+          "SimiGoProcessSupportTests|SimiGoPlatformSocketsTests|SimiGoHeadlessTests|ExternalBrainTests|SimiGoInferenceHostTests"
+      - name: Contract tests outside the ES/IS file suites
+        env:
+          NSUnbufferedIO: "YES"
+        run: >
+          swift test --package-path . --filter "SimiGoRuntimeContractTests"
+          --skip "InformationLoopTests|BootstrapTests|ESISDatabaseG2Tests|ESISCarrierTests"
+      - name: Contract information-loop and bootstrap tests
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "InformationLoopTests|BootstrapTests"
+      - name: Contract ES/IS carrier tests
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "ESISDatabaseG2Tests|ESISCarrierTests"
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
   # requires executed == expected && skipped == 0 && failed == 0; a runner that
