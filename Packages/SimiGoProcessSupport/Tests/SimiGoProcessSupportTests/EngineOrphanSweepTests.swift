@@ -109,32 +109,27 @@ final class EngineOrphanSweepTests: XCTestCase {
     private func spawnOrphanedEngine() async throws -> Int32 {
         let shell = Process()
         shell.standardError = FileHandle.nullDevice
+        shell.standardOutput = FileHandle.nullDevice
+        // The pid comes through a file on both platforms: the orphan keeps a
+        // copy of any pipe the shell hands it, so reading that pipe to EOF
+        // waits for the orphan instead of for the shell.
+        let pidFile = directory.appendingPathComponent("engine.pid")
         #if os(Windows)
-        let pipe = Pipe()
-        shell.standardOutput = pipe
         let root = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
         shell.executableURL = URL(fileURLWithPath: root)
             .appendingPathComponent("System32/WindowsPowerShell/v1.0/powershell.exe")
         let output = directory.appendingPathComponent("engine.log").path
         let errors = directory.appendingPathComponent("engine.err").path
         shell.arguments = ["-NoProfile", "-NonInteractive", "-Command",
-            "Start-Process -FilePath '\(engine.path)' -ArgumentList '/c','ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden -RedirectStandardOutput '\(output)' -RedirectStandardError '\(errors)' | Select-Object -ExpandProperty Id"]
-        try shell.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        shell.waitUntilExit()
-        let pid = try XCTUnwrap(Int32(String(decoding: data, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)))
+            "(Start-Process -FilePath '\(engine.path)' -ArgumentList '/c','ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden -RedirectStandardOutput '\(output)' -RedirectStandardError '\(errors)').Id | Out-File -Encoding ascii -NoNewline '\(pidFile.path)'"]
         #else
-        // The pid comes through a file: the orphan keeps a copy of any pipe the
-        // shell hands it, so reading that pipe to EOF waits for the orphan.
-        let pidFile = directory.appendingPathComponent("engine.pid")
-        shell.standardOutput = FileHandle.nullDevice
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
         shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 & echo $! > '\(pidFile.path)'"]
+        #endif
         try shell.run()
-        // The shell is not waited for: on this platform it can stay in the
-        // process table for as long as the background job it started lives,
-        // and the whole point of the fixture is that the job outlives it.
+        // The shell is not waited for: it can stay in the process table for as
+        // long as the job it started lives, and the fixture's whole point is
+        // that the job outlives it.
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline,
               (try? String(contentsOfFile: pidFile.path, encoding: .utf8)) == nil {
@@ -142,7 +137,6 @@ final class EngineOrphanSweepTests: XCTestCase {
         }
         let pid = try XCTUnwrap(Int32(try String(contentsOfFile: pidFile.path, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
-        #endif
         try await waitUntilVisible(pid: pid)
         return pid
     }

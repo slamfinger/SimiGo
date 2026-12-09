@@ -52,6 +52,14 @@ enum EngineOrphanSweep {
             _ = ProcessTermination.kill(pid: orphan.pid)
             trace("[ENGINE] orphan_sigkill pid=\(orphan.pid)")
         }
+        // SIGKILL is not the exit itself: the kernel still has to tear the
+        // address space down. Waiting here is what makes the caller's next
+        // step safe — a load that starts now would still meet the old weights.
+        let killedBy = Date().addingTimeInterval(2)
+        while !alive.isEmpty, Date() < killedBy {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            alive = alive.filter { ProcessTermination.isRunning(pid: $0.pid) }
+        }
         return orphans
     }
 
