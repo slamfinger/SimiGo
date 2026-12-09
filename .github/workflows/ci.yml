@@ -841,8 +841,6 @@ jobs:
       - name: Show toolchain
         run: swift --version
       - name: Run cross-platform Contract, socket, process support, and headless tests
-        env:
-          SIMIGO_DIAG_WINSQLITE: '1'
         run: swift test --package-path .
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate

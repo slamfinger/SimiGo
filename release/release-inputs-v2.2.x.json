@@ -325,6 +325,10 @@
       "output": "Packages/SimiGoRuntime/Sources/CSQLite/shim.h"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/CSQLite/sqlite3.h",
+      "output": "Packages/SimiGoRuntime/Sources/CSQLite/sqlite3.h"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift",
       "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift"
     },
