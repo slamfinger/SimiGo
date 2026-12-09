@@ -1,6 +1,20 @@
 // swift-tools-version:5.9
 
+import Foundation
 import PackageDescription
+
+// `winsqlite3.h` ships in the Windows SDK, which Clang does not search by
+// default; the MSVC environment exposes the directories in `INCLUDE`.
+let windowsSQLiteIncludes: [String] = {
+    #if os(Windows)
+    return (ProcessInfo.processInfo.environment["INCLUDE"] ?? "")
+        .split(separator: ";")
+        .filter { !$0.isEmpty }
+        .flatMap { ["-Xcc", "-I\($0)"] }
+    #else
+    return []
+    #endif
+}()
 
 /// Standalone runtime package consumed by the public SimiGo app.
 ///
@@ -36,6 +50,8 @@ let package = Package(
             // The segmentation word lists are data, not code: replacing them
             // must not require a rebuild of the algorithm.
             resources: [.copy("Resources/segmentation")],
+            swiftSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
                 .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
@@ -58,7 +74,9 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",
-            dependencies: ["SimiGoRuntimeContract", "CSQLite"]
+            dependencies: ["SimiGoRuntimeContract", "CSQLite"],
+            swiftSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
         ),
         .testTarget(
             name: "ExternalBrainTests",

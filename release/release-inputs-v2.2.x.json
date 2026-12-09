@@ -273,8 +273,8 @@
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/OpenAIRelay.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/main.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/main.swift"
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/SimiGoHeadlessMain.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/SimiGoHeadlessMain.swift"
     },
     {
       "path": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift",

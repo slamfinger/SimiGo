@@ -1,6 +1,20 @@
 // swift-tools-version:5.9
 
+import Foundation
 import PackageDescription
+
+// `winsqlite3.h` ships in the Windows SDK, which Clang does not search by
+// default; the MSVC environment exposes the directories in `INCLUDE`.
+let windowsSQLiteIncludes: [String] = {
+    #if os(Windows)
+    return (ProcessInfo.processInfo.environment["INCLUDE"] ?? "")
+        .split(separator: ";")
+        .filter { !$0.isEmpty }
+        .flatMap { ["-Xcc", "-I\($0)"] }
+    #else
+    return []
+    #endif
+}()
 
 let package = Package(
     name: "SimiGoCore",
@@ -20,6 +34,8 @@ let package = Package(
             dependencies: ["CSQLite"],
             path: "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract",
             resources: [.copy("Resources/segmentation")],
+            swiftSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
                 .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
@@ -37,7 +53,10 @@ let package = Package(
                 "EnvManager.swift", "ProcessInspection.swift", "ProcessRunner.swift", "ProcessTermination.swift",
                 "Service.swift",
             ],
-            sources: ["PlatformSockets.swift"]
+            sources: ["PlatformSockets.swift"],
+            linkerSettings: [
+                .linkedLibrary("ws2_32", .when(platforms: [.windows]))
+            ]
         ),
         .testTarget(
             name: "SimiGoPlatformSocketsTests",
@@ -85,7 +104,9 @@ let package = Package(
         .testTarget(
             name: "SimiGoRuntimeContractTests",
             dependencies: ["SimiGoRuntimeContract", "CSQLite"],
-            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests"
+            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests",
+            swiftSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
         ),
         .testTarget(
             name: "ExternalBrainTests",

@@ -696,7 +696,11 @@ try bind(prevStmt, 1, rootID)
             rootDirectoryFD: rootDirectoryFD, relativePath: relativePath, count: 512),
             !data.isEmpty
         else { return false }
-        return data.withUnsafeBytes { memchr($0.baseAddress, 0, $0.count) != nil }
+        return data.withUnsafeBytes { buffer in
+            // Glibc's `memchr` takes a non-optional pointer; Darwin's is optional.
+            guard let base = buffer.baseAddress else { return false }
+            return memchr(base, 0, buffer.count) != nil
+        }
     }
 
     /// First `count` bytes of a source, read through the pinned root descriptor.

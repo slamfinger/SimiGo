@@ -8,7 +8,7 @@ import Glibc
 #endif
 
 #if os(Windows)
-public typealias Socket = UInt64
+public typealias Socket = SOCKET
 #else
 public typealias Socket = Int32
 #endif
@@ -20,7 +20,7 @@ public struct SocketError: Error, LocalizedError {
 
 public enum PlatformSockets: Sendable {
     #if os(Windows)
-    private static let invalidSocket = UInt64.max
+    private static let invalidSocket = Socket.max
     private static let startupLock = NSLock()
     private static var started = false
 
@@ -38,7 +38,7 @@ public enum PlatformSockets: Sendable {
     public static func listen(port: UInt16) throws -> Socket {
         #if os(Windows)
         try initializeWindows()
-        let descriptor = socket(AF_INET, Int32(SOCK_STREAM), 0)
+        let descriptor = WinSDK.socket(AF_INET, Int32(SOCK_STREAM), 0)
         guard descriptor != invalidSocket else { throw SocketError(message: "socket") }
         // Windows SO_REUSEADDR permits duplicate active binds, unlike POSIX.
         #else
@@ -55,21 +55,29 @@ public enum PlatformSockets: Sendable {
         var address = sockaddr_in()
         #if os(Windows)
         address.sin_family = u_short(AF_INET)
+        address.sin_addr.S_un.S_addr = 0x0100007f
         #else
         address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = 0x0100007f
         #endif
         address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = 0x0100007f
+        #if os(Windows)
+        let addressLength = Int32(MemoryLayout<sockaddr_in>.size)
+        #else
+        let addressLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+        #endif
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                bind(descriptor, $0, addressLength)
             }
         }
         guard bound == 0 else {
-            close(descriptor)
+            Self.close(descriptor)
             throw SocketError(message: "bind")
         }
-        #if canImport(Darwin)
+        #if os(Windows)
+        let listening = WinSDK.listen(descriptor, 128)
+        #elseif canImport(Darwin)
         let listening = Darwin.listen(descriptor, 128)
         #else
         // Qualified: inside `listen` an unqualified call resolves to this
@@ -77,7 +85,7 @@ public enum PlatformSockets: Sendable {
         let listening = Glibc.listen(descriptor, 128)
         #endif
         guard listening == 0 else {
-            close(descriptor)
+            Self.close(descriptor)
             throw SocketError(message: "listen")
         }
         #if canImport(Darwin)
@@ -89,7 +97,11 @@ public enum PlatformSockets: Sendable {
 
     public static func port(of descriptor: Socket) -> UInt16? {
         var address = sockaddr_in()
+        #if os(Windows)
+        var length: Int32 = Int32(MemoryLayout<sockaddr_in>.size)
+        #else
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        #endif
         let result = withUnsafeMutablePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 getsockname(descriptor, $0, &length)
@@ -101,7 +113,8 @@ public enum PlatformSockets: Sendable {
 
     public static func accept(_ descriptor: Socket) -> Socket? {
         #if os(Windows)
-        let client = accept(descriptor, nil, nil)
+        // Qualified: `accept` also names a method on WinSDK's socket wrapper.
+        let client = WinSDK.accept(descriptor, nil, nil)
         if client == invalidSocket {
             return WSAGetLastError() == WSAEINTR ? Self.accept(descriptor) : nil
         }
@@ -123,8 +136,8 @@ public enum PlatformSockets: Sendable {
     ) -> Int? {
         let count = buffer.withUnsafeMutableBytes { raw -> Int in
             #if os(Windows)
-            let result = recv(descriptor, raw.baseAddress, Int32(raw.count), 0)
-            if result == UInt64(bitPattern: Int64(SOCKET_ERROR)) {
+            let result = WinSDK.recv(descriptor, raw.baseAddress, Int32(raw.count), 0)
+            if result == SOCKET_ERROR {
                 return WSAGetLastError() == WSAEINTR ? -2 : -1
             }
             #else
@@ -139,8 +152,8 @@ public enum PlatformSockets: Sendable {
 
     public static func send(_ descriptor: Socket, bytes: UnsafeRawPointer, count: Int) -> Int {
         #if os(Windows)
-        let result = send(descriptor, bytes, Int32(count), 0)
-        if result == UInt64(bitPattern: Int64(SOCKET_ERROR)) {
+        let result = WinSDK.send(descriptor, bytes, Int32(count), 0)
+        if result == SOCKET_ERROR {
             return WSAGetLastError() == WSAEINTR ? -2 : -1
         }
         return Int(result)
@@ -158,7 +171,7 @@ public enum PlatformSockets: Sendable {
 
     public static func shutdown(_ descriptor: Socket) {
         #if os(Windows)
-        _ = shutdown(descriptor, Int32(SD_BOTH))
+        _ = WinSDK.shutdown(descriptor, SD_BOTH)
         #else
         #if canImport(Darwin)
         _ = Darwin.shutdown(descriptor, Int32(SHUT_RDWR))
