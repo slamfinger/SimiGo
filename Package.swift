@@ -1,0 +1,81 @@
+// swift-tools-version:5.9
+
+import PackageDescription
+
+let package = Package(
+    name: "SimiGoCore",
+    products: [
+        .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
+        .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
+        .executable(name: "simigo-headless", targets: ["SimiGoHeadless"])
+    ],
+    targets: [
+        .systemLibrary(
+            name: "CSQLite",
+            path: "Packages/SimiGoRuntime/Sources/CSQLite"
+        ),
+        .target(
+            name: "SimiGoRuntimeContract",
+            dependencies: ["CSQLite"],
+            path: "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract",
+            resources: [.copy("Resources/segmentation")],
+            linkerSettings: [
+                .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
+                .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
+            ]
+        ),
+        .target(
+            name: "ExternalBrain",
+            path: "Packages/SimiGoRuntime/Sources/ExternalBrain"
+        ),
+        .target(
+            name: "SimiGoPlatformSockets",
+            path: "SimiGo/System",
+            exclude: [
+                "Detector.swift", "EngineIdentityLedger.swift", "EngineOrphanSweep.swift",
+                "EnvManager.swift", "ProcessInspection.swift", "ProcessRunner.swift", "ProcessTermination.swift",
+                "Service.swift",
+            ],
+            sources: ["PlatformSockets.swift"]
+        ),
+        .testTarget(
+            name: "SimiGoPlatformSocketsTests",
+            dependencies: ["SimiGoPlatformSockets"],
+            path: "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests"
+        ),
+        .target(
+            name: "SimiGoProcessSupport",
+            path: "SimiGo/System",
+            exclude: [
+                "Detector.swift", "EngineIdentityLedger.swift", "EngineOrphanSweep.swift",
+                "EnvManager.swift", "PlatformSockets.swift", "Service.swift",
+            ],
+            sources: ["ProcessInspection.swift", "ProcessRunner.swift", "ProcessTermination.swift"]
+        ),
+        .testTarget(
+            name: "SimiGoProcessSupportTests",
+            dependencies: ["SimiGoPlatformSockets", "SimiGoProcessSupport"],
+            path: "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests"
+        ),
+        .testTarget(
+            name: "SimiGoRuntimeContractTests",
+            dependencies: ["SimiGoRuntimeContract", "CSQLite"],
+            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests"
+        ),
+        .testTarget(
+            name: "ExternalBrainTests",
+            dependencies: ["ExternalBrain"],
+            path: "Packages/SimiGoRuntime/Tests/ExternalBrainTests"
+        ),
+        .executableTarget(
+            name: "SimiGoHeadless",
+            dependencies: ["SimiGoPlatformSockets"],
+            path: "Packages/SimiGoHeadless/Sources/SimiGoHeadless"
+        ),
+        .testTarget(
+            name: "SimiGoHeadlessTests",
+            dependencies: ["SimiGoHeadless"],
+            path: "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests"
+        )
+    ]
+)

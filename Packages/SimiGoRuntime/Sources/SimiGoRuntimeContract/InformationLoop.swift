@@ -1,5 +1,7 @@
-import CryptoKit
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 /// The product-side closed loop: ES defines a demand, IS resolves it against the
 /// settled physical index and the chat store, the result is settled and bound,
@@ -1949,6 +1951,26 @@ private struct StreamingSHA256 {
         return digest.map { String(format: "%02x", Int($0)) }.joined()
     }
 }
+
+#if !canImport(CryptoKit)
+// shortcut: records are buffered for the portable digest; replace if Windows profiling shows excess memory.
+private struct StreamingSHA256 {
+    private var data = Data()
+    private(set) var count = 0
+
+    mutating func appendRecord(_ value: String) {
+        let bytes = Data(value.utf8)
+        var byteCount = UInt64(bytes.count).bigEndian
+        data.append(withUnsafeBytes(of: &byteCount) { Data($0) })
+        data.append(bytes)
+        count += 1
+    }
+
+    mutating func finalizeHex() -> String {
+        NativeSHA256.hexDigest(data)
+    }
+}
+#endif
 
 private extension JSONEncoder {
     static var sorted: JSONEncoder {

@@ -1,12 +1,9 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 import SimiGo2Experimental
-
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 
 /// The host-side runtime seam, kept out of `Service.swift` because that file is
 /// the macOS shell: it imports AppKit, SwiftUI and Combine. Nothing here needs
@@ -101,7 +98,13 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         var environment = ProcessRunner.env()
         if config.kind == .gguf {
             let binDirectory = (config.executable as NSString).deletingLastPathComponent
-            environment["PATH"] = "\(binDirectory):/opt/homebrew/bin:/usr/local/bin:\(environment["PATH"] ?? "")"
+            #if os(Windows)
+            let searchDirectories = [binDirectory]
+            #else
+            let searchDirectories = [binDirectory, "/opt/homebrew/bin", "/usr/local/bin"]
+            #endif
+            environment = ProcessRunner.prependingToPath(
+                searchDirectories, environment: environment)
         }
 
         task.environment = environment
@@ -197,7 +200,8 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
             for pid in pids {
                 let command = await processCommandLine(pid)
                 if isProcessMatch(command, executable: config.executable) {
-                    kill(pid, SIGKILL)
+                    await killProcessTree(pid: pid)
+                    _ = ProcessTermination.kill(pid: pid)
                 } else {
                     foreignProcessFound = true
                 }
@@ -250,7 +254,8 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
             }
 
             if task.isRunning {
-                kill(task.processIdentifier, SIGKILL)
+                await killProcessTree(pid: task.processIdentifier)
+                _ = ProcessTermination.kill(pid: task.processIdentifier)
             }
 
             if task.isRunning {
@@ -304,10 +309,12 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         }
 
         if process.isRunning {
-            kill(pid, SIGKILL)
+            await killProcessTree(pid: pid)
         }
 
-        await killProcessTree(pid: pid)
+        if process.isRunning {
+            _ = ProcessTermination.kill(pid: pid)
+        }
 
         if process.isRunning {
             process.waitUntilExit()
@@ -327,7 +334,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     // MARK: Process Tree
 
     private func killProcessTree(pid: Int32) async {
-        _ = await runShell("pkill -9 -P \(pid) 2>/dev/null")
+        _ = await ProcessTermination.killTree(pid: pid)
     }
 
     // MARK: Ready Check
@@ -379,40 +386,16 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
 // MARK: - Child-process helpers
 
-/// Shared by the host and the process-backed runtime. They are shell calls,
-/// not UI: a port replaces these five functions, nothing else.
-nonisolated func runShell(_ command: String) async -> String {
-    await Task.detached(priority: .utility) {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        task.arguments = ["-c", command]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        do {
-            try task.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            return String(data: data, encoding: .utf8) ?? ""
-        } catch {
-            return ""
-        }
-    }.value
-}
-
 nonisolated func processIDsOnPort(_ port: Int) async -> [Int32] {
-    let output = await runShell("lsof -nP -tiTCP:\(port) -sTCP:LISTEN 2>/dev/null")
-    return output.split(whereSeparator: \.isNewline).compactMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    await ProcessInspection.processIDsOnPort(port)
 }
 
 nonisolated func processCommandLine(_ pid: Int32) async -> String {
-    await runShell("ps -p \(pid) -o command= 2>/dev/null")
+    await ProcessInspection.processCommandLine(pid)
 }
 
 nonisolated func isProcessMatch(_ command: String, executable: String) -> Bool {
-    let expectedName = URL(fileURLWithPath: executable).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !expectedName.isEmpty else { return false }
-    return command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().contains(expectedName)
+    ProcessInspection.isProcessMatch(command, executable: executable)
 }
 
 nonisolated func cleanupOwnedProcessesOnPort(_ port: Int, executable: String) async -> Bool {
@@ -422,7 +405,8 @@ nonisolated func cleanupOwnedProcessesOnPort(_ port: Int, executable: String) as
     for pid in pids {
         let command = await processCommandLine(pid)
         if isProcessMatch(command, executable: executable) {
-            kill(pid, SIGKILL)
+            await ProcessTermination.killTree(pid: pid)
+            _ = ProcessTermination.kill(pid: pid)
         } else {
             foundForeignProcess = true
         }

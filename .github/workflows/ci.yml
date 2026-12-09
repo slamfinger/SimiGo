@@ -694,7 +694,9 @@ jobs:
           set -euo pipefail
           package="$RUNNER_TEMP/simigo-runtime-contract-package"
           mkdir -p "$package/Sources/SimiGoRuntimeContract"
+          mkdir -p "$package/Sources/CSQLite"
           mkdir -p "$package/Tests/SimiGoRuntimeContractTests"
+          cp -R Packages/SimiGoRuntime/Sources/CSQLite/. "$package/Sources/CSQLite/"
           cp -R Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/. \
             "$package/Sources/SimiGoRuntimeContract/"
           cp -R Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/. \
@@ -710,8 +712,10 @@ jobs:
                   .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"])
               ],
               targets: [
+                  .systemLibrary(name: "CSQLite"),
                   .target(
                       name: "SimiGoRuntimeContract",
+                      dependencies: ["CSQLite"],
                       // Mirror the real manifest: the tokenizer word lists are
                       // bundle resources, and `Bundle.module` only exists when
                       // the synthesized target declares them too.
@@ -720,7 +724,7 @@ jobs:
                   ),
                   .testTarget(
                       name: "SimiGoRuntimeContractTests",
-                      dependencies: ["SimiGoRuntimeContract"]
+                      dependencies: ["SimiGoRuntimeContract", "CSQLite"]
                   )
               ]
           )
@@ -802,6 +806,21 @@ jobs:
           echo "SCOPE|exact SimiGoRuntimeContract source and test files, compiled in an isolated minimal SwiftPM package"
           echo "SCOPE|does not build the full SimiGoRuntime package manifest or SimiGo2Experimental/MLX target"
           echo "SCOPE|no claim about external models or model E2E"
+
+  runtime-contract-cross-platform-tests:
+    name: SimiGoCore cross-platform tests (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+      - name: Show toolchain
+        run: swift --version
+      - name: Run cross-platform Contract, socket, process support, and headless tests
+        run: swift test --package-path .
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
   # requires executed == expected && skipped == 0 && failed == 0; a runner that
