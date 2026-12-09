@@ -80,9 +80,12 @@ public final class HTTPServer: @unchecked Sendable {
             self.bodyTimeout = bodyTimeout
         }
 
-        /// Body deadline follows `tuning.requestBodyTimeoutSeconds` (default 60).
+        /// Deadlines follow `config.json` (`tuning.request*TimeoutSeconds`,
+        /// `tuning.maxConnections`), falling back to the code defaults.
         public static var production: RequestLimits {
             RequestLimits(
+                maxConnections: RuntimeConfig.tuning.maxConnections,
+                headerTimeout: .seconds(RuntimeConfig.tuning.requestHeaderTimeoutSeconds),
                 bodyTimeout: .seconds(RuntimeConfig.tuning.requestBodyTimeoutSeconds))
         }
     }

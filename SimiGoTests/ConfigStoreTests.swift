@@ -2,7 +2,7 @@ import XCTest
 
 @testable import SimiGo
 
-/// `config/config.json` is the only owner of parameters. These pin the four
+/// `config.json` is the only owner of parameters. These pin the four
 /// behaviours the migration depends on: legacy values move in and leave the
 /// plist, the file is the source of truth across launches, a hand-edit is seen
 /// without a restart, and an unreadable file is kept rather than overwritten.
@@ -25,7 +25,35 @@ final class ConfigStoreTests: XCTestCase {
     }
 
     private var fileURL: URL {
-        root.appendingPathComponent("config/config.json")
+        root.appendingPathComponent("config.json")
+    }
+
+    func testFirstReadCreatesTheFileWithDefaults() throws {
+        let store = ConfigStore(root: root, defaults: defaults)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path),
+                       "nothing is written until a parameter is read")
+        XCTAssertEqual(store.string(for: .apiPort), AppKey.apiPort.defaultValue)
+
+        let written = try JSONDecoder().decode(
+            ConfigStore.Document.self, from: Data(contentsOf: fileURL))
+        XCTAssertEqual(written.version, ConfigStore.Document.currentVersion)
+        XCTAssertEqual(written.tuning.idleUnloadSeconds, 30)
+    }
+
+    func testLegacyNestedPathIsMovedNotCopied() throws {
+        let legacyDir = root.appendingPathComponent("config", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try Data(#"{"settings": {"APIPort": "8123"}}"#.utf8)
+            .write(to: legacyDir.appendingPathComponent("config.json"))
+
+        let store = ConfigStore(root: root, defaults: defaults)
+        XCTAssertEqual(store.string(for: .apiPort), "8123")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: legacyDir.appendingPathComponent("config.json").path),
+            "the old file is renamed, never left behind as a second owner")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDir.path))
     }
 
     func testWritesToConfigFileAndSurvivesReload() throws {
@@ -75,6 +103,8 @@ final class ConfigStoreTests: XCTestCase {
         let store = ConfigStore(root: root, defaults: defaults)
         XCTAssertEqual(store.tuning.idleUnloadSeconds, 30)
         XCTAssertEqual(store.tuning.prefillStepChunks, [2048, 1024, 512])
+        XCTAssertEqual(store.tuning.maxConnections, 64)
+        XCTAssertEqual(store.tuning.budgetCalibrationMaxAgeDays, 30)
 
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -84,6 +114,13 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(store.tuning.idleUnloadSeconds, 12)
         XCTAssertEqual(store.tuning.sseHeartbeatSeconds, 5)
         XCTAssertEqual(store.string(for: .apiPort), AppKey.apiPort.defaultValue)
+
+        // ... and it is upgraded in place to show every knob with its default.
+        let upgraded = try JSONDecoder().decode(
+            ConfigStore.Document.self, from: Data(contentsOf: fileURL))
+        XCTAssertEqual(upgraded.version, ConfigStore.Document.currentVersion)
+        XCTAssertEqual(upgraded.tuning.idleUnloadSeconds, 12, "an explicit value survives")
+        XCTAssertEqual(upgraded.tuning.requestHeaderTimeoutSeconds, 10)
     }
 
     func testHandEditIsPickedUpWithoutRestart() throws {

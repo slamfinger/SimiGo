@@ -6,7 +6,7 @@ import SimiGoRuntimeContract
 // environment, so a fresh install (or a clean root) reaches the state where
 // Execution State and Information Space can actually run:
 //
-//   1. managed directory tree        (`<root>/{bin,sources,build,manifests,logs,staging,locks}`)
+//   1. managed directory tree        (`<root>/{bin,sources,build,manifests,logs,staging,config}`)
 //   2. llama.cpp toolchain           (version-locked source build -> `bin/llama-server`,
 //                                     build caches pruned to binaries only)
 //   3. hf CLI                        (self-bootstrap: pinned uv -> managed CPython ->

@@ -144,7 +144,7 @@ public enum APIListenMode: String, CaseIterable, Codable, Sendable {
 /// Before this, three stores held the same class of thing: `UserDefaults` (an
 /// opaque plist) for settings, one `Data` blob per model inside that plist, and
 /// plain code constants for the runtime knobs. All three now live in
-/// `<managed root>/config/config.json`:
+/// `<managed root>/config.json`:
 ///
 /// - `settings` — the `AppKey` surface (ports, roots, contract addendum, …);
 /// - `models`   — the per-model generation parameters;
@@ -160,13 +160,18 @@ public enum APIListenMode: String, CaseIterable, Codable, Sendable {
 /// with.
 final class ConfigStore: @unchecked Sendable {
     struct Document: Codable {
+        /// Bumped when a new block of defaults is added: an older file is
+        /// re-written once so the knobs appear in it with their code defaults
+        /// instead of staying invisible until somebody changes them.
+        static let currentVersion = 3
+
         var version: Int
         var settings: [String: String]
         var models: [String: ModelConfig]
         var tuning: Tuning
 
         init(
-            version: Int = 1,
+            version: Int = Document.currentVersion,
             settings: [String: String] = [:],
             models: [String: ModelConfig] = [:],
             tuning: Tuning = Tuning()
@@ -207,10 +212,27 @@ final class ConfigStore: @unchecked Sendable {
     private var stamp: Stamp?
 
     init(root: URL, defaults: UserDefaults = .standard) {
-        fileURL = root
-            .appendingPathComponent("config", isDirectory: true)
-            .appendingPathComponent("config.json")
+        fileURL = root.appendingPathComponent("config.json")
         self.defaults = defaults
+        Self.moveLegacyFileIfNeeded(from: root, to: fileURL)
+    }
+
+    /// 2.2.7 kept the file one level down (`config/config.json`). The move is a
+    /// rename, not a copy, so there is never a second file that could disagree.
+    private static func moveLegacyFileIfNeeded(from root: URL, to fileURL: URL) {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: fileURL.path) else { return }
+        let legacyDir = root.appendingPathComponent("config", isDirectory: true)
+        let legacy = legacyDir.appendingPathComponent("config.json")
+        guard fm.fileExists(atPath: legacy.path) else { return }
+        do {
+            try fm.moveItem(at: legacy, to: fileURL)
+            // Only removes the directory when nothing else was left in it.
+            try? fm.removeItem(at: legacyDir)
+        } catch {
+            NSLog("SimiGo config move from legacy path failed: %@",
+                  String(describing: error))
+        }
     }
 
     // MARK: - Reading
@@ -282,6 +304,10 @@ final class ConfigStore: @unchecked Sendable {
         if let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode(Document.self, from: data) {
             document = stored
+            if stored.version < Document.currentVersion {
+                document.version = Document.currentVersion
+                persist()
+            }
             return
         }
         if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -370,10 +396,47 @@ public struct Tuning: Codable, Equatable, Sendable {
     public var sseHeartbeatSeconds: Double = 5
     /// Deadline for reading a request body (headers are separate).
     public var requestBodyTimeoutSeconds: Double = 60
+    /// Deadline for reading request headers.
+    public var requestHeaderTimeoutSeconds: Double = 10
+    /// Concurrent incomplete HTTP connections.
+    public var maxConnections: Int = 64
     /// Prefill chunk size per tier; index 0 is the shallow tier.
     public var prefillStepChunks: [Int] = [2048, 1024, 512]
     /// Upper bound of tiers 0 and 1, in tokens this turn actually prefills.
     public var prefillStepTierBounds: [Int] = [64_000, 96_000]
+    /// Checkpoint restore instead of a full rebuild when the delta is small.
+    public var conditionalRestoreEnabled: Bool = true
+    /// Above this delta (rough tokens), hand back to extend instead of restore.
+    public var conditionalRestoreMaxDeltaTokens: Int = 8192
+    /// Cadence of the turn-digest room-assignment retry sweep.
+    public var digestRetryMonitorSeconds: Double = 30
+    /// How long a budget observation stays usable (covers the 0.2 s retry cadence).
+    public var budgetObservationTTLSeconds: Double = 1800
+    /// How long a repeated rejection is answered from cache.
+    public var budgetRejectCacheTTLSeconds: Double = 600
+    /// How long measured prefill rates in `budget-calibration.json` stay usable.
+    public var budgetCalibrationMaxAgeDays: Double = 30
+    /// Samples younger than this keep their measured rate as-is.
+    public var budgetFreshSampleAgeSeconds: Double = 2 * 3600
+    /// Older samples are dropped: paging and thermal drift make them stale.
+    public var budgetMaxSampleAgeSeconds: Double = 7 * 24 * 3600
+    /// Multiplier applied to a sample older than `budgetFreshSampleAgeSeconds`.
+    public var budgetStaleSamplePenalty: Double = 1.25
+    /// Below this many samples the safety margin widens instead of trusting p10.
+    public var budgetFewSampleCount: Int = 3
+    /// Margin used while the sample count is still under
+    /// `budgetFewSampleCount`.
+    public var budgetFewSampleMargin: Double = 1.5
+    /// `/v1/responses` store: retained responses, and how long each is retained.
+    public var responsesStoreMaxCount: Int = 64
+    public var responsesStoreTTLSeconds: Double = 1800
+    /// `/v1/models` discovery cache: a directory walk per request would be a
+    /// syscall storm on a hot endpoint.
+    public var modelCatalogTTLSeconds: Double = 15
+    /// Upstream deadline for one streamed cloud relay (seconds).
+    public var upstreamStreamTimeoutSeconds: Double = 3600
+    /// Requests allowed in flight into the generation window (1 = strict serial).
+    public var requestConcurrencyLevel: Int = 1
 
     public init() {}
 
@@ -393,12 +456,66 @@ public struct Tuning: Codable, Equatable, Sendable {
         requestBodyTimeoutSeconds =
             try container.decodeIfPresent(Double.self, forKey: .requestBodyTimeoutSeconds)
             ?? base.requestBodyTimeoutSeconds
+        requestHeaderTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .requestHeaderTimeoutSeconds)
+            ?? base.requestHeaderTimeoutSeconds
+        maxConnections =
+            try container.decodeIfPresent(Int.self, forKey: .maxConnections)
+            ?? base.maxConnections
         prefillStepChunks =
             try container.decodeIfPresent([Int].self, forKey: .prefillStepChunks)
             ?? base.prefillStepChunks
         prefillStepTierBounds =
             try container.decodeIfPresent([Int].self, forKey: .prefillStepTierBounds)
             ?? base.prefillStepTierBounds
+        conditionalRestoreEnabled =
+            try container.decodeIfPresent(Bool.self, forKey: .conditionalRestoreEnabled)
+            ?? base.conditionalRestoreEnabled
+        conditionalRestoreMaxDeltaTokens =
+            try container.decodeIfPresent(Int.self, forKey: .conditionalRestoreMaxDeltaTokens)
+            ?? base.conditionalRestoreMaxDeltaTokens
+        digestRetryMonitorSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .digestRetryMonitorSeconds)
+            ?? base.digestRetryMonitorSeconds
+        budgetObservationTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetObservationTTLSeconds)
+            ?? base.budgetObservationTTLSeconds
+        budgetRejectCacheTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetRejectCacheTTLSeconds)
+            ?? base.budgetRejectCacheTTLSeconds
+        budgetCalibrationMaxAgeDays =
+            try container.decodeIfPresent(Double.self, forKey: .budgetCalibrationMaxAgeDays)
+            ?? base.budgetCalibrationMaxAgeDays
+        budgetFreshSampleAgeSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetFreshSampleAgeSeconds)
+            ?? base.budgetFreshSampleAgeSeconds
+        budgetMaxSampleAgeSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetMaxSampleAgeSeconds)
+            ?? base.budgetMaxSampleAgeSeconds
+        budgetStaleSamplePenalty =
+            try container.decodeIfPresent(Double.self, forKey: .budgetStaleSamplePenalty)
+            ?? base.budgetStaleSamplePenalty
+        budgetFewSampleCount =
+            try container.decodeIfPresent(Int.self, forKey: .budgetFewSampleCount)
+            ?? base.budgetFewSampleCount
+        budgetFewSampleMargin =
+            try container.decodeIfPresent(Double.self, forKey: .budgetFewSampleMargin)
+            ?? base.budgetFewSampleMargin
+        responsesStoreMaxCount =
+            try container.decodeIfPresent(Int.self, forKey: .responsesStoreMaxCount)
+            ?? base.responsesStoreMaxCount
+        responsesStoreTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .responsesStoreTTLSeconds)
+            ?? base.responsesStoreTTLSeconds
+        modelCatalogTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .modelCatalogTTLSeconds)
+            ?? base.modelCatalogTTLSeconds
+        upstreamStreamTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .upstreamStreamTimeoutSeconds)
+            ?? base.upstreamStreamTimeoutSeconds
+        requestConcurrencyLevel =
+            try container.decodeIfPresent(Int.self, forKey: .requestConcurrencyLevel)
+            ?? base.requestConcurrencyLevel
     }
 }
 

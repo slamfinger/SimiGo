@@ -94,7 +94,7 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
     /// — the DMG shipped to users — keep only the `keepsInProduction` categories.
     /// `SIMIGO_TRACE_DIAGNOSTICS=1` enables diagnostics explicitly (=1/0 overrides
     /// the build default); the Settings "Diagnostic Logs" toggle persists to
-    /// `config/config.json`, and `SIMIGO_TRACE_VERBOSE=1` also enables everything.
+    /// `config.json`, and `SIMIGO_TRACE_VERBOSE=1` also enables everything.
     ///
     /// Priority: VERBOSE env var > DIAGNOSTICS env var > Settings > build default.
     /// Read on every access, never cached: a Settings change applies to the next line.

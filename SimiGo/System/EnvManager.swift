@@ -57,7 +57,11 @@ public final class EnvManager: ObservableObject {
     public func engineStage(for id: String) -> EngineStage {
         guard let recipe = availableEngines.first(where: { $0.id == id }) else { return .absent }
         let binaryPresent = Self.findSystemLlamaServer() != nil
-        let sourcePinned = FileManager.default.fileExists(atPath: ManagedPaths.sources.path)
+        // The clone, not the parent directory: bootstrap always creates
+        // `sources/`, so testing the parent reported "source pinned" on a
+        // machine where nothing had ever been cloned.
+        let sourcePinned = FileManager.default.fileExists(
+            atPath: ManagedPaths.sources.appendingPathComponent("llama.cpp/.git").path)
         let driverAdapted = id == "mlx-native" ? true : binaryPresent
         return EngineRegistry.resolveStage(recipe: recipe,
                                                  sourcePresentAtPinnedRef: sourcePinned,

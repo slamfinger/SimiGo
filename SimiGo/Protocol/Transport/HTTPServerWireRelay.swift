@@ -82,7 +82,7 @@ extension HTTPServer {
                 closeStream(context)
                 return .failed("credential_unavailable")
             }
-            request.timeoutInterval = 3600
+            request.timeoutInterval = RuntimeConfig.tuning.upstreamStreamTimeoutSeconds
 
             do {
                 let summary = try await ResponsesPassthrough.relay(
@@ -162,7 +162,7 @@ extension HTTPServer {
                 status: 500, context: context)
             return .failed("credential_unavailable")
         }
-        request.timeoutInterval = 3600
+        request.timeoutInterval = RuntimeConfig.tuning.upstreamStreamTimeoutSeconds
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)

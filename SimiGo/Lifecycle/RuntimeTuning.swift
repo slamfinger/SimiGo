@@ -88,21 +88,25 @@ nonisolated enum RuntimeTuning {
         return "off"
     }
 
-    /// Responses store is protocol state, not inference memory.
-    static let responsesStoreMaxCount = 64
-    static let responsesStoreTTLSeconds: TimeInterval = 1800
+    /// Responses store is protocol state, not inference memory
+    /// (`tuning.responsesStoreMaxCount`, `tuning.responsesStoreTTLSeconds`).
+    static var responsesStoreMaxCount: Int { RuntimeConfig.tuning.responsesStoreMaxCount }
+    static var responsesStoreTTLSeconds: TimeInterval { RuntimeConfig.tuning.responsesStoreTTLSeconds }
 
     /// Cap on requests in flight into the generation window (concurrency 1/2/4).
     /// The level limits only how many requests are in flight, not the model runtime's
     /// concurrency bound: generation stays under the `serializeGeneration` global
     /// single-flight, so level 1 matches it and 2/4 only let further requests finish
     /// IS, budget, and identity prep and queue instead of blocking at the HTTP layer.
-    static let requestConcurrencyLevel: Int = {
-        guard let raw = ProcessInfo.processInfo.environment["SIMIGO_CONCURRENCY_LEVEL"],
-              let level = Int(raw),
-              [1, 2, 4].contains(level) else { return 1 }
-        return level
-    }()
+    /// `tuning.requestConcurrencyLevel` (default 1); the env var stays as the
+    /// research override and wins when it holds 1, 2 or 4.
+    static var requestConcurrencyLevel: Int {
+        if let raw = ProcessInfo.processInfo.environment["SIMIGO_CONCURRENCY_LEVEL"],
+           let level = Int(raw), [1, 2, 4].contains(level) {
+            return level
+        }
+        return RuntimeConfig.tuning.requestConcurrencyLevel
+    }
 
     /// Global serialization of generation.
     ///
@@ -353,13 +357,16 @@ nonisolated enum RuntimeTuning {
     /// rollforwardEnabled is on, pass unconditionally without the delta gate; this
     /// flag independently controls checkpoint persistence and conditional trigger.
     /// False reverts to pure extend. Gray validation in progress.
-    static var conditionalRestoreEnabled = true
+    /// `tuning.conditionalRestoreEnabled` (default true).
+    static var conditionalRestoreEnabled = RuntimeConfig.tuning.conditionalRestoreEnabled
 
     /// Conditional Restore delta gate (rough tokens = added-message compact-JSON
     /// chars / 4): above it, hand back to extend. On large delta turns restore's
     /// per-token degradation (94-139 tok/s vs extend-hit 389-476) overtakes the
     /// rebuild-avoidance gain; 8192 is the expected-cost crossover at hit 0.5-0.8.
-    static var conditionalRestoreMaxDeltaTokens = 8192
+    /// `tuning.conditionalRestoreMaxDeltaTokens` (default 8192).
+    static var conditionalRestoreMaxDeltaTokens =
+        RuntimeConfig.tuning.conditionalRestoreMaxDeltaTokens
 
     /// Per-generation KV token limit (official maxKVSize); nil = ctx only.
     static var maxKVSize: Int? = nil
@@ -408,7 +415,7 @@ nonisolated enum RuntimeTuning {
     /// whole trade. One number, no tiers, no pressure branch — measured cold
     /// prefill prices it (see `[MLX] prefill`), not an estimate.
     ///
-    /// Read from `config/config.json` (`tuning.idleUnloadSeconds`, default 30).
+    /// Read from `config.json` (`tuning.idleUnloadSeconds`, default 30).
     static var idleUnloadSeconds: TimeInterval { RuntimeConfig.tuning.idleUnloadSeconds }
 
     /// Upper bound on the wait for memory to settle after an unload

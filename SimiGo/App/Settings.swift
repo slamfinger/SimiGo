@@ -43,7 +43,7 @@ struct Settings: View {
     @State private var contractLoaded = false
     /// Read failure differs from “does not exist”; on failure, keep the last good body.
     @State private var contractReadError: String?
-    /// Both live in `config/config.json`; `@AppStorage` writes the legacy plist,
+    /// Both live in `config.json`; `@AppStorage` writes the legacy plist,
     /// which is exactly the second owner this change removed.
     @State private var contractAddendum = AppConfig.isContractAddendum
     @State private var traceDiagnostics =

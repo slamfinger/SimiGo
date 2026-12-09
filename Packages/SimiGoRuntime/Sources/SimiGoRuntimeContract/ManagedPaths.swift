@@ -39,21 +39,20 @@ public enum ManagedPaths {
     public static var manifests: URL { managedRoot().appendingPathComponent("manifests", isDirectory: true) }
     public static var logs: URL { managedRoot().appendingPathComponent("logs", isDirectory: true) }
     public static var staging: URL { managedRoot().appendingPathComponent("staging", isDirectory: true) }
-    public static var locks: URL { managedRoot().appendingPathComponent("locks", isDirectory: true) }
-    /// Every non-secret parameter lives in one file here: settings, per-model
-    /// generation parameters, and the runtime tuning knobs.
-    public static var config: URL { managedRoot().appendingPathComponent("config", isDirectory: true) }
-    public static var configFile: URL { config.appendingPathComponent("config.json") }
+    /// Every non-secret parameter lives in this one file at the managed root:
+    /// settings, per-model generation parameters, and the runtime tuning knobs.
+    /// Created with its defaults on first launch, hand-editable afterwards.
+    public static var configFile: URL { managedRoot().appendingPathComponent("config.json") }
 
     /// The authoritative ES/IS database file (Phase 2). Lives directly in the managed root.
     public static var databaseURL: URL { managedRoot().appendingPathComponent("simigo.sqlite3") }
 
     /// The subdirectories bootstrap is allowed to create (idempotent). Never `work`/`models`.
-    public static let creatableSubdirectories: [URL] = [bin, sources, build, manifests, logs, staging, locks, config]
+    public static let creatableSubdirectories: [URL] = [bin, sources, build, manifests, logs, staging]
 
     /// Names of the runtime subdirectories that MAY be created under a managed root.
     /// "work" and "models" are intentionally absent and are forbidden (see forbiddenSubdirectories).
-    public static let creatableSubdirectoryNames: [String] = ["bin", "sources", "build", "manifests", "logs", "staging", "locks", "config"]
+    public static let creatableSubdirectoryNames: [String] = ["bin", "sources", "build", "manifests", "logs", "staging"]
 
     /// External Hugging Face cache candidates, in priority order. Honors
     /// `HF_HUB_CACHE` and `HF_HOME` when set, else the `<home>/.cache/huggingface/hub`
