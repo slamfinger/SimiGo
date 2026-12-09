@@ -8,7 +8,7 @@ let package = Package(
     products: [
         .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
-        .executable(name: "simigo-headless", targets: ["SimiGoHeadless"])
+        .executable(name: "simigo-headless", targets: ["SimiGoHeadlessEntry"])
     ],
     targets: [
         .target(
@@ -96,10 +96,19 @@ let package = Package(
             dependencies: ["ExternalBrain"],
             path: "Packages/SimiGoRuntime/Tests/ExternalBrainTests"
         ),
-        .executableTarget(
+        // The relay lives in a library so the tests link it without pulling in
+        // an entry point; the executable is only the `main` shell. On Windows a
+        // test bundle that links an executable target fails with `duplicate
+        // symbol: main`.
+        .target(
             name: "SimiGoHeadless",
             dependencies: ["SimiGoPlatformSockets"],
             path: "Packages/SimiGoHeadless/Sources/SimiGoHeadless"
+        ),
+        .executableTarget(
+            name: "SimiGoHeadlessEntry",
+            dependencies: ["SimiGoHeadless"],
+            path: "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry"
         ),
         .testTarget(
             name: "SimiGoHeadlessTests",
