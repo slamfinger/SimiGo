@@ -3443,6 +3443,14 @@ extension HTTPServer {
             terminalizePendingInfoTurn(
                 information.turn, terminal: chatTurnTerminal, context: context)
         }
+        // A failed round must be on the ledger before the client can read the
+        // terminal event: the defer above runs after the stream is already
+        // closed, so a client that retries on EOF would otherwise find the
+        // ledger one round behind. Idempotent — the defer finds nothing left.
+        func closePendingTurn() {
+            terminalizePendingInfoTurn(
+                information.turn, terminal: chatTurnTerminal, context: context)
+        }
         var turnMessages = information.messages
 
         if let forkFrom =
@@ -3905,6 +3913,7 @@ extension HTTPServer {
                 evidence: [:])
             guard !context.closed else { return }
 
+            closePendingTurn()
             sendImmediateSSEChunk(
                 [
                     "error": [
@@ -3935,6 +3944,7 @@ extension HTTPServer {
                 evidence: ["demand_tokens": String(demand), "budget_tokens": String(budget)])
             guard !context.closed else { return }
 
+            closePendingTurn()
             sendImmediateSSEChunk(
                 [
                     "error": [
@@ -3965,6 +3975,7 @@ extension HTTPServer {
                 settlementsWritten: 0,
                 evidence: [:])
             guard !context.closed else { return }
+            closePendingTurn()
             sendImmediateSSEChunk(
                 ["error": ["message": error.localizedDescription, "type": code]],
                 context: context)
@@ -3984,6 +3995,7 @@ extension HTTPServer {
                 return
             }
 
+            closePendingTurn()
             let failure = Self.clientFacingFailure(error)
             sendImmediateSSEChunk(
                 [
