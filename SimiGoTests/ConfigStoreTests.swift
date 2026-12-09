@@ -56,6 +56,21 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacyDir.path))
     }
 
+    func testLegacyValuesSurviveAWriteFailure() throws {
+        defaults.set("192.168.0.9", forKey: AppKey.bonjourName.rawValue)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o500], ofItemAtPath: root.path)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o700], ofItemAtPath: root.path)
+        }
+
+        let store = ConfigStore(root: root, defaults: defaults)
+        XCTAssertEqual(store.string(for: .bonjourName), "192.168.0.9")
+        XCTAssertNotNil(defaults.object(forKey: AppKey.bonjourName.rawValue),
+                        "the plist copy is the only copy until the write lands")
+    }
+
     func testWritesToConfigFileAndSurvivesReload() throws {
         let first = ConfigStore(root: root, defaults: defaults)
         first.set("lan", for: .apiListenMode)

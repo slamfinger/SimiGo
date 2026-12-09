@@ -105,7 +105,10 @@ nonisolated enum RuntimeTuning {
            let level = Int(raw), [1, 2, 4].contains(level) {
             return level
         }
-        return RuntimeConfig.tuning.requestConcurrencyLevel
+        // The admission scheduler is constructed with this and preconditions
+        // `limit > 0`, so a hand-edited 0 must not reach it.
+        let configured = RuntimeConfig.tuning.requestConcurrencyLevel
+        return configured > 0 ? configured : 1
     }
 
     /// Global serialization of generation.

@@ -313,14 +313,25 @@ final class ConfigStore: @unchecked Sendable {
         if FileManager.default.fileExists(atPath: fileURL.path) {
             // A hand-edited file that no longer parses must not be overwritten
             // silently: keep the bytes, start from the legacy values.
-            let stamp = Int(Date().timeIntervalSince1970)
             let backup = fileURL.deletingPathExtension()
-                .appendingPathExtension("corrupt-\(stamp).json")
-            try? FileManager.default.moveItem(at: fileURL, to: backup)
-            NSLog("SimiGo config unreadable; kept at %@", backup.path)
+                .appendingPathExtension("corrupt-\(UUID().uuidString.prefix(8)).json")
+            do {
+                try FileManager.default.moveItem(at: fileURL, to: backup)
+                NSLog("SimiGo config unreadable; kept at %@", backup.path)
+            } catch {
+                // The bytes could not be preserved, so nothing may overwrite them.
+                NSLog("SimiGo config unreadable and could not be preserved: %@",
+                      String(describing: error))
+                document = Document()
+                return
+            }
         }
-        document = migratedDocument()
-        persist()
+        let (migrated, legacyKeys) = migratedDocument()
+        document = migrated
+        // The plist copy is the only remaining copy until the write succeeds.
+        if persist() {
+            for key in legacyKeys { defaults.removeObject(forKey: key) }
+        }
     }
 
     private func currentStamp() -> Stamp? {
@@ -338,17 +349,18 @@ final class ConfigStore: @unchecked Sendable {
     /// Migrated keys are deleted from the plist afterwards — a second owner is
     /// exactly what this change removes. Anything that fails to decode stays
     /// where it is rather than being destroyed.
-    private func migratedDocument() -> Document {
+    private func migratedDocument() -> (Document, [String]) {
         var document = Document()
+        var migratedKeys: [String] = []
         for key in AppKey.allCases {
             guard let value = defaults.object(forKey: key.rawValue) else { continue }
             if let text = value as? String {
                 guard !text.isEmpty else { continue }
                 document.settings[key.rawValue] = text
-                defaults.removeObject(forKey: key.rawValue)
+                migratedKeys.append(key.rawValue)
             } else if let number = value as? NSNumber {
                 document.settings[key.rawValue] = number.stringValue
-                defaults.removeObject(forKey: key.rawValue)
+                migratedKeys.append(key.rawValue)
             }
         }
         for (key, value) in defaults.dictionaryRepresentation()
@@ -357,16 +369,17 @@ final class ConfigStore: @unchecked Sendable {
                   let config = try? JSONDecoder().decode(ModelConfig.self, from: data)
             else { continue }
             document.models[String(key.dropFirst(Self.modelPrefix.count))] = config
-            defaults.removeObject(forKey: key)
+            migratedKeys.append(key)
         }
-        return document
+        return (document, migratedKeys)
     }
 
     /// Lock held by every caller.
-    private func persist() {
+    @discardableResult
+    private func persist() -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(document) else { return }
+        guard let data = try? encoder.encode(document) else { return false }
         let directory = fileURL.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(
@@ -376,8 +389,10 @@ final class ConfigStore: @unchecked Sendable {
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
             stamp = currentStamp()
+            return true
         } catch {
             NSLog("SimiGo config write failed: %@", String(describing: error))
+            return false
         }
     }
 
