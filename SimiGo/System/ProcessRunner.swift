@@ -62,7 +62,7 @@ public struct ProcessRunner: Sendable {
         #if os(Windows)
         environment.keys.first {
             $0.caseInsensitiveCompare("PATH") == .orderedSame
-        } ?? "PATH"
+        } ?? "Path"
         #else
         "PATH"
         #endif

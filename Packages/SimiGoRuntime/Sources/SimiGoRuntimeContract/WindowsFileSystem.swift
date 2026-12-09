@@ -11,13 +11,15 @@ private final class WindowsDescriptors {
     static let shared = WindowsDescriptors()
     private let lock = NSLock()
     private var entries: [Int32: WindowsDescriptor] = [:]
-    private var next: Int32 = -2
+    // Positive on purpose: every caller tests `fd >= 0` to mean "opened", the
+    // POSIX convention. A negative id reads as a failure and is thrown away.
+    private var next: Int32 = 1 << 20
 
     func add(handle: HANDLE, path: String) -> Int32 {
         lock.lock()
         defer { lock.unlock() }
         let fd = next
-        next -= 1
+        next += 1
         entries[fd] = WindowsDescriptor(handle: handle, path: path)
         return fd
     }
