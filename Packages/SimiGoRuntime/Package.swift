@@ -5,16 +5,20 @@ import PackageDescription
 
 // `winsqlite3.h` ships in the Windows SDK, which Clang does not search by
 // default; the MSVC environment exposes the directories in `INCLUDE`.
-let windowsSQLiteIncludes: [String] = {
+// The C target and the Swift importer want the flag in different spellings.
+let windowsSQLiteCFlags: [String] = {
     #if os(Windows)
     return (ProcessInfo.processInfo.environment["INCLUDE"] ?? "")
         .split(separator: ";")
         .filter { !$0.isEmpty }
-        .flatMap { ["-Xcc", "-I\($0)"] }
+        .map { "-I\($0)" }
     #else
     return []
     #endif
 }()
+
+let windowsSQLiteImportFlags: [String] =
+    windowsSQLiteCFlags.flatMap { ["-Xcc", $0] }
 
 /// Standalone runtime package consumed by the public SimiGo app.
 ///
@@ -47,8 +51,8 @@ let package = Package(
             name: "CSQLite",
             path: "Sources/CSQLite",
             publicHeadersPath: ".",
-            cSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
+            cSettings: windowsSQLiteCFlags.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteCFlags)]
         ),
         .target(
             name: "SimiGoRuntimeContract",
@@ -56,8 +60,8 @@ let package = Package(
             // The segmentation word lists are data, not code: replacing them
             // must not require a rebuild of the algorithm.
             resources: [.copy("Resources/segmentation")],
-            swiftSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)],
+            swiftSettings: windowsSQLiteImportFlags.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteImportFlags)],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
                 .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
@@ -81,8 +85,8 @@ let package = Package(
         .testTarget(
             name: "SimiGoRuntimeContractTests",
             dependencies: ["SimiGoRuntimeContract", "CSQLite"],
-            swiftSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
+            swiftSettings: windowsSQLiteImportFlags.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteImportFlags)]
         ),
         .testTarget(
             name: "ExternalBrainTests",
