@@ -804,10 +804,14 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         XCTAssertNotNil(try db.currentChatStateID(sessionID: session))
 
         let loop = InformationLoop(database: db)
+        // Scoped to this session's own chat rows: the claim is that the answer is
+        // retrievable, not that it outranks every other settled turn in the shared
+        // test database — the corpus grows with each test that now settles.
         let resolution = try loop.resolve(
             .init(
-                sessionID: session, query: query, includeChat: true,
-                chatSessionIDs: [session]))
+                sessionID: session, query: query,
+                includeRoots: false, includeChat: true,
+                chatSessionIDs: [session], limit: 200))
         XCTAssertTrue(
             resolution.hits.contains { $0.itemID.hasPrefix("chat:\(session)/") },
             "the settled GGUF answer becomes retrievable history")
@@ -918,10 +922,13 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             try db.settlementReceipt(answered.answerSettlementID)?.validity, "valid")
 
         let loop = InformationLoop(database: db)
+        // Same scope as above: the claim is that the answer stays retrievable, not
+        // that it outranks every other settled turn in the shared test database.
         let resolution = try loop.resolve(
             .init(
-                sessionID: session, query: query, includeChat: true,
-                chatSessionIDs: [session]))
+                sessionID: session, query: query,
+                includeRoots: false, includeChat: true,
+                chatSessionIDs: [session], limit: 200))
         let retrieved = resolution.hits.map(\.lineText).joined(separator: "\n")
         XCTAssertTrue(retrieved.contains(answer), "the answer stays retrievable")
         XCTAssertFalse(
