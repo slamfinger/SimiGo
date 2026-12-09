@@ -5875,7 +5875,7 @@ try apply(stmt)
 
         let rootFD = try openDirectoryNoFollow(atPath: expected.path)
         defer { LibC.close(rootFD) }
-        var openedInfo = stat()
+        var openedInfo = FileStat()
         guard LibC.fstat(rootFD, &openedInfo) == 0,
               Int64(openedInfo.st_dev) == expected.device,
               UInt64(openedInfo.st_ino) == expected.inode else {

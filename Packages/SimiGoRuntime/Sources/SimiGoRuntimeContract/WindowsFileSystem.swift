@@ -45,7 +45,7 @@ private func windowsSetError(_ code: DWORD) {
     case DWORD(ERROR_ACCESS_DENIED), DWORD(ERROR_SHARING_VIOLATION), DWORD(ERROR_LOCK_VIOLATION):
         errno = EACCES
     case DWORD(ERROR_REPARSE_POINT_ENCOUNTERED), DWORD(ERROR_CANT_RESOLVE_FILENAME):
-        errno = ELOOP
+        errno = LibC.symlinkLoopErrorCode
     default:
         errno = EIO
     }
@@ -82,7 +82,7 @@ private func openWindowsFile(
         if info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0,
            !inspectReparsePoint {
             CloseHandle(handle)
-            errno = ELOOP
+            errno = LibC.symlinkLoopErrorCode
             return nil
         }
         if directory, info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_DIRECTORY) == 0 {
@@ -126,7 +126,9 @@ private func windowsFinalPath(_ handle: HANDLE) -> String? {
             handle, units.baseAddress, DWORD(units.count), DWORD(FILE_NAME_NORMALIZED))
     }
     guard length > 0, length < DWORD(buffer.count) else { return nil }
-    var path = String(decodingCString: buffer, as: UTF16.self)
+    let path = buffer.withUnsafeBufferPointer {
+        String(decodingCString: $0.baseAddress!, as: UTF16.self)
+    }
     if path.hasPrefix("\\\\?\\UNC\\") {
         path = "\\\\" + path.dropFirst(8)
     } else if path.hasPrefix("\\\\?\\") {

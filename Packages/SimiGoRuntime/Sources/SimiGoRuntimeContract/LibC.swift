@@ -120,8 +120,10 @@ enum LibC {
     }()
 
     #if os(Windows)
-    // Windows reports a symlink loop as a Win32 error, not as `errno`.
-    static let symlinkLoopErrorCode: Int32 = -1
+    // The CRT has no ELOOP. This value is private to the package: the Windows
+    // file layer writes it into `errno` when it refuses a reparse point, so the
+    // POSIX-shaped callers classify the refusal the same way on every platform.
+    static let symlinkLoopErrorCode: Int32 = 114
     #else
     static let symlinkLoopErrorCode: Int32 = ELOOP
     #endif
