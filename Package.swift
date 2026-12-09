@@ -25,17 +25,18 @@ let package = Package(
         .executable(name: "simigo-headless", targets: ["SimiGoHeadless"])
     ],
     targets: [
-        .systemLibrary(
+        .target(
             name: "CSQLite",
-            path: "Packages/SimiGoRuntime/Sources/CSQLite"
+            path: "Packages/SimiGoRuntime/Sources/CSQLite",
+            publicHeadersPath: ".",
+            cSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
         ),
         .target(
             name: "SimiGoRuntimeContract",
             dependencies: ["CSQLite"],
             path: "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract",
             resources: [.copy("Resources/segmentation")],
-            swiftSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
                 .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
@@ -104,9 +105,7 @@ let package = Package(
         .testTarget(
             name: "SimiGoRuntimeContractTests",
             dependencies: ["SimiGoRuntimeContract", "CSQLite"],
-            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests",
-            swiftSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
+            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests"
         ),
         .testTarget(
             name: "ExternalBrainTests",

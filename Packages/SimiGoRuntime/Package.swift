@@ -43,15 +43,19 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-transformers.git", from: "1.3.3"),
     ],
     targets: [
-        .systemLibrary(name: "CSQLite"),
+        .target(
+            name: "CSQLite",
+            path: "Sources/CSQLite",
+            publicHeadersPath: ".",
+            cSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
+        ),
         .target(
             name: "SimiGoRuntimeContract",
             dependencies: ["CSQLite"],
             // The segmentation word lists are data, not code: replacing them
             // must not require a rebuild of the algorithm.
             resources: [.copy("Resources/segmentation")],
-            swiftSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
                 .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
@@ -74,9 +78,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",
-            dependencies: ["SimiGoRuntimeContract", "CSQLite"],
-            swiftSettings: windowsSQLiteIncludes.isEmpty
-                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
+            dependencies: ["SimiGoRuntimeContract", "CSQLite"]
         ),
         .testTarget(
             name: "ExternalBrainTests",
