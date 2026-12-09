@@ -228,12 +228,14 @@ extension LibC {
             errno = EBADF
             return -1
         }
-        var result: Int64 = 0
-        guard SetFilePointerEx(entry.handle, offset, &result, DWORD(whence)) else {
+        var distance = LARGE_INTEGER()
+        distance.QuadPart = offset
+        var result = LARGE_INTEGER()
+        guard SetFilePointerEx(entry.handle, distance, &result, DWORD(whence)) else {
             windowsSetError(GetLastError())
             return -1
         }
-        return result
+        return result.QuadPart
     }
 
     static func fstat(_ fd: Int32, _ info: UnsafeMutablePointer<FileStat>) -> Int32 {
