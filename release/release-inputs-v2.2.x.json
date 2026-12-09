@@ -321,6 +321,10 @@
       "output": "Packages/SimiGoRuntime/Sources/CSQLite/module.modulemap"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/CSQLite/shim.c",
+      "output": "Packages/SimiGoRuntime/Sources/CSQLite/shim.c"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/CSQLite/shim.h",
       "output": "Packages/SimiGoRuntime/Sources/CSQLite/shim.h"
     },
