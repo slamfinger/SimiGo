@@ -1245,6 +1245,10 @@
       "output": "SimiGoTests/CompletionsBoundaryHTTPTests.swift"
     },
     {
+      "path": "SimiGoTests/ConfigStoreTests.swift",
+      "output": "SimiGoTests/ConfigStoreTests.swift"
+    },
+    {
       "path": "SimiGoTests/ConsumptionContractAttachTests.swift",
       "output": "SimiGoTests/ConsumptionContractAttachTests.swift"
     },
