@@ -112,8 +112,10 @@ private func fillWindowsStat(
     let seconds = Int64(ticks / 10_000_000) - 11_644_473_600
     statInfo.pointee.st_mtim = FileTimeSpec(
         tv_sec: seconds, tv_nsec: Int64(ticks % 10_000_000) * 100)
-    let changeTicks = (UInt64(info.ftChangeTime.dwHighDateTime) << 32)
-        | UInt64(info.ftChangeTime.dwLowDateTime)
+    // BY_HANDLE_FILE_INFORMATION has no change time; creation time is the
+    // closest stable timestamp the handle exposes.
+    let changeTicks = (UInt64(info.ftCreationTime.dwHighDateTime) << 32)
+        | UInt64(info.ftCreationTime.dwLowDateTime)
     statInfo.pointee.st_ctim = FileTimeSpec(
         tv_sec: Int64(changeTicks / 10_000_000) - 11_644_473_600,
         tv_nsec: Int64(changeTicks % 10_000_000) * 100)
@@ -126,7 +128,7 @@ private func windowsFinalPath(_ handle: HANDLE) -> String? {
             handle, units.baseAddress, DWORD(units.count), DWORD(FILE_NAME_NORMALIZED))
     }
     guard length > 0, length < DWORD(buffer.count) else { return nil }
-    let path = buffer.withUnsafeBufferPointer {
+    var path = buffer.withUnsafeBufferPointer {
         String(decodingCString: $0.baseAddress!, as: UTF16.self)
     }
     if path.hasPrefix("\\\\?\\UNC\\") {
