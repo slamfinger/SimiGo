@@ -152,7 +152,9 @@ final class ElementDigestSubstitutionTests: XCTestCase {
 
     /// Long single-line text: over the head/tail budget, under the line-count floor.
     private func longReading(_ seed: String) -> String {
-        String(repeating: seed, count: 400) + "\n" + String(repeating: seed, count: 80)
+        // Over the head/tail floor (900 + 240 + 120 bytes): under it the tool
+        // rule is identity by contract, and the fixture would test nothing.
+        String(repeating: seed, count: 700) + "\n" + String(repeating: seed, count: 80)
     }
 
     /// The fold is a function of the array, not of what arrived before it: an
