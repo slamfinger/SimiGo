@@ -116,7 +116,14 @@ final class EngineOrphanSweepTests: XCTestCase {
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
         shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 & echo $! > '\(pidFile.path)'"]
         try shell.run()
-        shell.waitUntilExit()
+        // The shell is not waited for: on this platform it can stay in the
+        // process table for as long as the background job it started lives,
+        // and the whole point of the fixture is that the job outlives it.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline,
+              (try? String(contentsOfFile: pidFile.path, encoding: .utf8)) == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
         let pid = try XCTUnwrap(Int32(try String(contentsOfFile: pidFile.path, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         #endif

@@ -25,9 +25,23 @@ final class ProcessTerminationTests: XCTestCase {
         let killedTree = await ProcessTermination.killTree(pid: shell.processIdentifier)
         XCTAssertTrue(killedTree)
         waitForExit(shell)
-        XCTAssertFalse(ProcessTermination.isRunning(pid: shell.processIdentifier))
+        XCTAssertFalse(
+            ProcessTermination.isRunning(pid: shell.processIdentifier),
+            "the shell survived killTree: \(probe(shell.processIdentifier))")
         waitUntilStopped(pid: descendant)
-        XCTAssertFalse(ProcessTermination.isRunning(pid: descendant))
+        XCTAssertFalse(
+            ProcessTermination.isRunning(pid: descendant),
+            "the descendant survived killTree: \(probe(descendant))")
+    }
+
+    /// The kernel's own view of the pid, so a Linux-only failure says why.
+    private func probe(_ pid: Int32) -> String {
+        #if os(Linux)
+        return (try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8))
+            ?? "absent from /proc"
+        #else
+        return "state unavailable"
+        #endif
     }
 
     func testInvalidAndSelfPIDsAreRejected() async {
