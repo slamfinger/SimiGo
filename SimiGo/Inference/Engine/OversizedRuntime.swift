@@ -1,6 +1,7 @@
 import Foundation
 import LOCALBCore
 import Synchronization
+import SimiGoRuntimeContract
 import SimiGo2Experimental
 
 /// v2.0 beta — oversized-model execution runtime.

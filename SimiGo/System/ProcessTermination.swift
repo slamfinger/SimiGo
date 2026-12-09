@@ -29,6 +29,20 @@ public enum ProcessTermination: Sendable {
         #endif
     }
 
+    public static func terminate(pid: Int32) -> Bool {
+        guard isValidPID(pid) else { return false }
+        #if os(Windows)
+        return kill(pid: pid)
+        #else
+        #if canImport(Darwin)
+        let result = Darwin.kill(pid, SIGTERM)
+        #else
+        let result = Glibc.kill(pid, SIGTERM)
+        #endif
+        return result == 0
+        #endif
+    }
+
     public static func kill(pid: Int32) -> Bool {
         guard isValidPID(pid) else { return false }
         #if os(Windows)

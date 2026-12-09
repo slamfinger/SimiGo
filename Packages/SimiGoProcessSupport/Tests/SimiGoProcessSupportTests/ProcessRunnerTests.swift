@@ -25,7 +25,7 @@ final class ProcessRunnerTests: XCTestCase {
         #if os(Windows)
         home = #"C:\Users\tester"#
         #else
-        home = "/Users/tester"
+        home = "/home/tester"
         #endif
         let managedBin = "\(home)/.simigo/bin"
         let existingPath = ["/usr/bin", "/bin"].joined(separator: separator)

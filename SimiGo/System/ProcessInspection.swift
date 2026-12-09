@@ -3,7 +3,42 @@ import Foundation
 import WinSDK
 #endif
 
+public struct ProcessSnapshot: Sendable, Equatable {
+    public let pid: Int32
+    public let parentPID: Int32
+    public let command: String
+    public let executableName: String
+
+    public init(pid: Int32, parentPID: Int32, command: String, executableName: String) {
+        self.pid = pid
+        self.parentPID = parentPID
+        self.command = command
+        self.executableName = executableName
+    }
+}
+
 public enum ProcessInspection: Sendable {
+    public static func processTable() async -> [ProcessSnapshot] {
+        #if os(Windows)
+        return await Task.detached(priority: .utility) { windowsProcessTable() }.value
+        #else
+        let output = await run("/usr/bin/env", arguments: ["ps", "-axo", "pid=,ppid=,command="])
+            return output.split(separator: "\n").compactMap { line -> ProcessSnapshot? in
+                let fields = line.split(
+                    separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+                guard fields.count == 3,
+                      let pid = Int32(fields[0]),
+                      let parent = Int32(fields[1])
+                else { return nil }
+                let command = String(fields[2])
+                let executable = command.split(separator: " ").first.map(String.init) ?? ""
+                return ProcessSnapshot(
+                    pid: pid, parentPID: parent, command: command,
+                    executableName: (executable as NSString).lastPathComponent)
+            }
+        #endif
+    }
+
     public static func processIDsOnPort(_ port: Int) async -> [Int32] {
         guard (1...65535).contains(port) else { return [] }
         #if os(Windows)
@@ -42,6 +77,28 @@ public enum ProcessInspection: Sendable {
     }
 
     #if os(Windows)
+    private static func windowsProcessTable() -> [ProcessSnapshot] {
+        let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
+        guard snapshot != INVALID_HANDLE_VALUE else { return [] }
+        defer { CloseHandle(snapshot) }
+        var entry = PROCESSENTRY32W()
+        entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
+        guard Process32FirstW(snapshot, &entry) else { return [] }
+        var rows: [ProcessSnapshot] = []
+        repeat {
+            let name = withUnsafePointer(to: entry.szExeFile) {
+                $0.withMemoryRebound(to: WCHAR.self, capacity: 260) {
+                    String(decodingCString: $0, as: UTF16.self)
+                }
+            }
+            rows.append(ProcessSnapshot(
+                pid: Int32(bitPattern: entry.th32ProcessID),
+                parentPID: Int32(bitPattern: entry.th32ParentProcessID),
+                command: name, executableName: name))
+        } while Process32NextW(snapshot, &entry)
+        return rows
+    }
+
     private static func windowsProcessIDsOnPort(_ port: Int) -> [Int32] {
         var size: DWORD = 16_384
         var table: UnsafeMutableRawPointer?

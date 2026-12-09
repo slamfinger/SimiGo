@@ -6,11 +6,10 @@ import Combine
 import Synchronization
 import SystemConfiguration
 
-public enum InferenceNodeDefaults {
-    nonisolated public static let apiPort: Int = 8000
-    nonisolated public static let defaultBindHost: String = "127.0.0.1"
-    nonisolated public static let lanBindHost: String = "0.0.0.0"
-
+/// macOS half of the node defaults: Bonjour host naming and LAN address
+/// predicates. `apiPort`, `defaultBindHost` and `lanBindHost` live in the
+/// portable `InferenceNodeCore.swift`.
+public extension InferenceNodeDefaults {
     /// Bonjour SRV points to macOS LocalHostName, not the service label or
     /// the potentially DNS-overridden gethostname value.
     nonisolated public static var localAdvertisedHost: String {

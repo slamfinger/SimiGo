@@ -82,7 +82,17 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
         let slots = Self.engineSlots()
         let launchArgs = Self.pinningLoopbackHost(
             backendConfig.args(info, config, enginePort))
-        let engine = ProcessRuntime(config: backendConfig, launchArgs: launchArgs)
+        let engine = ProcessRuntime(
+            config: backendConfig,
+            launchArgs: launchArgs,
+            log: { message, level in Service.log(message, level: level.serviceLevel) },
+            recordLaunch: { path, resolver, args in
+                EngineIdentityLedger.record(
+                    reason: EngineIdentityLedger.Reason.launch,
+                    executablePath: path,
+                    resolver: resolver,
+                    launchArgs: args)
+            })
         let alias = modelName(from: info.path)
 
         Service.log(

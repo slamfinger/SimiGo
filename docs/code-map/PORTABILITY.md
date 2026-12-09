@@ -30,11 +30,11 @@
 | Protocol / Continuation | 6 | 1,592 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
 | Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
-| Inference / Policy | 9 | 3,158 | 近可移植 | 含宿主接缝（Runtime / 进程后端）；shell 调用 lsof/ps |
+| Inference / Policy | 9 | 3,158 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
 | Inference / Memory · Engine | 13 | 8,482 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,078 | 部分 | 依赖引擎快照类型 |
 | App | 15 | 7,064 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
-| System | 6 | 3,696 | 不可移植 | launchctl / brew 路径（宿主接缝已移出到 Policy） |
+| System | 6 | 3,696 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
 ## 3. 三条边界（做完的）
 
@@ -109,16 +109,42 @@ shortcut: POSIX `pkill -P` 只覆盖直接子进程；引擎会派生孙进程�
 `lsof`/`ps` 与可执行文件基名匹配。命令以参数数组启动，不拼接 shell。端口归属与身份检查的 3 个测试
 随根包执行，Windows WinSDK 分支仍需 CI 原生验证。
 
-`EngineOrphanSweep` 仍为 macOS 实现；完整 `RuntimeHost` 还依赖未移植的 MLX 宿主类型，不能把进程层
-可编译等同于桌面推理已在 Windows 运行。macOS 的进程终止测试随根包全量测试通过。
+### 孤儿引擎清扫：`EngineOrphanSweep`
+
+根包从 `SimiGo/System/EngineOrphanSweep.swift` 编译该文件，`Service` 在每次本地加载前调用。它只读
+`ProcessInspection.processTable()`，因此两端共用同一张进程表：POSIX 走 `ps -axo pid=,ppid=,command=`，
+Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变——不是自己的子进程、父进程不是活着的
+SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `SIGKILL`，Windows 直接
+`TerminateProcess`，随后用 `isRunning` 复核。3 个测试（孤儿被终止、自己的子进程不动、选择规则）
+随根包执行；Windows 分支由 CI 原生编译并运行同一组测试。
+
+### 推理宿主：`RuntimeHost`
+
+`Inference/Policy/RuntimeHost.swift`（`Runtime` 协议 + `ProcessRuntime`）现在随根包的
+`SimiGoInferenceHost` 目标编译，macOS 应用仍编译同一份文件。为此把三处仅属于外壳的依赖改成注入：
+
+- UI 日志走 `log: (String, HostLogLevel) -> Void`，`BackendConfig` 的 macOS 查找链走
+  `shellResolution` 闭包，引擎身份账本走 `recordLaunch` 闭包。默认值在无外壳宿主上是静默。
+- `gatewayBackend`（`HTTPServer.Backend`）只在有 wire 层时存在：该目标用 `SIMIGO_CORE_PACKAGE`
+  定义排除它，`#if` 而不是 `canImport(Network)`，因为 macOS 上 Network 可导入但 HTTPServer 不在包里。
+- `AsyncLock` 移到 `SimiGoRuntimeContract`（两个包都编译该目录），MLX 目标不再因一个锁被迫参与。
+
+`BackendConfig` 的 `executableResolution` 在无外壳时解析 `~/.simigo/bin/llama-server[.exe]`，
+与自举安装目录一致；macOS 的顺序（AppConfig → Homebrew/系统 → 默认路径）原样保留在
+`Service.swift` 的 `shellResolution` 里。3 个宿主测试（缺失可执行文件被报告且启动被记账、
+参数模板不重算、未启动时 stop 安全）随根包执行。
+
+不能把宿主可编译等同于桌面推理已在 Windows 运行：`ManagedGGUFRuntime` 仍依赖 `HTTPServer` 与
+`MainActor` 的节点配置，桌面 Transport 与外壳仍未移植（见 §4）。
 
 ## 4. 换平台要补的五件事
 
 1. **HTTP 监听器**：实现 accept / send / receive / cancel 四个动作，替换 `Transport`。
    Wire 层除 §5 那两处直接写以外不需要改。
 2. **进程启动**：`System/EnvManager.swift` 里的 brew、llama.cpp 构建、`launchctl` 全部是 macOS 路径。
-   接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit。
-   终止动作与 `lsof`/`ps` 检查均已跨平台化，接缝仍依赖未移植的 MLX 宿主类型。
+   接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit，
+   并可脱离 MLX 与 wire 层单独编译；外壳相关的三件事已改为注入（见 §3）。剩下的 macOS 路径在
+   `EnvManager` 的安装/构建流程，不在接缝里。
 3. **凭据保管**：`Security`（Keychain）→ DPAPI / libsecret。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。

@@ -1,0 +1,135 @@
+import Foundation
+import XCTest
+@testable import SimiGoProcessSupport
+
+final class EngineOrphanSweepTests: XCTestCase {
+    private enum FixtureError: Error {
+        case processNotVisible(Int32)
+    }
+
+    private var directory: URL!
+    private var engine: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orphan-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true)
+        #if os(Windows)
+        engine = directory.appendingPathComponent("fake-engine.exe")
+        let command = ProcessInfo.processInfo.environment["ComSpec"] ?? #"C:\Windows\System32\cmd.exe"#
+        try FileManager.default.copyItem(atPath: command, toPath: engine.path)
+        #else
+        engine = directory.appendingPathComponent("fake-engine")
+        try FileManager.default.createSymbolicLink(
+            atPath: engine.path, withDestinationPath: "/bin/sleep")
+        #endif
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testEngineWhoseAppIsGoneIsTerminated() async throws {
+        let pid = try await spawnOrphanedEngine()
+
+        let victims = await EngineOrphanSweep.sweep(executables: [engine.path])
+
+        XCTAssertEqual(victims.map(\.pid), [pid])
+        XCTAssertFalse(ProcessTermination.isRunning(pid: pid))
+    }
+
+    func testOwnChildIsNotSwept() async throws {
+        let child = try spawnEngine()
+        defer { cleanup(child) }
+        try await waitUntilVisible(pid: child.processIdentifier)
+
+        let victims = await EngineOrphanSweep.sweep(executables: [engine.path])
+
+        XCTAssertTrue(victims.isEmpty)
+        XCTAssertTrue(child.isRunning)
+    }
+
+    func testOrphanSelectionProtectsSelfChildrenAndLiveApp() {
+        let selfPID = Int32(ProcessInfo.processInfo.processIdentifier)
+        let appName: String
+        let appCommand: String
+        #if os(Windows)
+        appName = "SimiGo.exe"
+        appCommand = #"C:\SimiGo\SimiGo.exe"#
+        #else
+        appName = "SimiGo"
+        appCommand = "/Applications/SimiGo.app/Contents/MacOS/SimiGo"
+        #endif
+        let rows = [
+            ProcessSnapshot(pid: 101, parentPID: 99, command: engine.lastPathComponent, executableName: engine.lastPathComponent),
+            ProcessSnapshot(pid: 102, parentPID: selfPID, command: engine.lastPathComponent, executableName: engine.lastPathComponent),
+            ProcessSnapshot(pid: 103, parentPID: 1, command: appCommand, executableName: appName),
+            ProcessSnapshot(pid: 104, parentPID: 103, command: engine.lastPathComponent, executableName: engine.lastPathComponent),
+            ProcessSnapshot(pid: 105, parentPID: 99, command: "other-engine", executableName: "other-engine"),
+            ProcessSnapshot(pid: selfPID, parentPID: 1, command: engine.lastPathComponent, executableName: engine.lastPathComponent),
+        ]
+
+        let orphans = EngineOrphanSweep.findOrphans(
+            in: rows, executables: [engine.path], selfPID: selfPID)
+
+        XCTAssertEqual(orphans.map(\.pid), [101])
+    }
+
+    private func spawnEngine() throws -> Process {
+        let task = Process()
+        task.executableURL = engine
+        #if os(Windows)
+        task.arguments = ["/c", "ping -n 30 127.0.0.1 >nul"]
+        #else
+        task.arguments = ["30"]
+        #endif
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        return task
+    }
+
+    private func spawnOrphanedEngine() async throws -> Int32 {
+        let shell = Process()
+        let pipe = Pipe()
+        shell.standardOutput = pipe
+        shell.standardError = FileHandle.nullDevice
+        #if os(Windows)
+        let root = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        shell.executableURL = URL(fileURLWithPath: root)
+            .appendingPathComponent("System32/WindowsPowerShell/v1.0/powershell.exe")
+        let output = directory.appendingPathComponent("engine.log").path
+        let errors = directory.appendingPathComponent("engine.err").path
+        shell.arguments = ["-NoProfile", "-NonInteractive", "-Command",
+            "Start-Process -FilePath '\(engine.path)' -ArgumentList '/c','ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden -RedirectStandardOutput '\(output)' -RedirectStandardError '\(errors)' | Select-Object -ExpandProperty Id"]
+        #else
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 & echo $!"]
+        #endif
+        try shell.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        shell.waitUntilExit()
+        let pid = try XCTUnwrap(Int32(String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        try await waitUntilVisible(pid: pid)
+        return pid
+    }
+
+    private func waitUntilVisible(pid: Int32) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            let rows = await ProcessInspection.processTable()
+            if rows.contains(where: { $0.pid == pid }) { return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        throw FixtureError.processNotVisible(pid)
+    }
+
+    private func cleanup(_ process: Process) {
+        if process.isRunning {
+            _ = ProcessTermination.kill(pid: process.processIdentifier)
+            process.waitUntilExit()
+        }
+    }
+}

@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "SimiGoCore",
+    platforms: [.macOS(.v14)],
     products: [
         .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
@@ -47,15 +48,39 @@ let package = Package(
             name: "SimiGoProcessSupport",
             path: "SimiGo/System",
             exclude: [
-                "Detector.swift", "EngineIdentityLedger.swift", "EngineOrphanSweep.swift",
+                "Detector.swift", "EngineIdentityLedger.swift",
                 "EnvManager.swift", "PlatformSockets.swift", "Service.swift",
             ],
-            sources: ["ProcessInspection.swift", "ProcessRunner.swift", "ProcessTermination.swift"]
+            sources: [
+                "EngineOrphanSweep.swift", "ProcessInspection.swift",
+                "ProcessRunner.swift", "ProcessTermination.swift",
+            ]
         ),
         .testTarget(
             name: "SimiGoProcessSupportTests",
             dependencies: ["SimiGoPlatformSockets", "SimiGoProcessSupport"],
             path: "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests"
+        ),
+        .target(
+            name: "SimiGoInferenceHost",
+            dependencies: ["SimiGoRuntimeContract", "SimiGoProcessSupport"],
+            path: "SimiGo",
+            sources: [
+                "Inference/Policy/RuntimeHost.swift",
+                "Model/InferenceNodeCore.swift",
+                "Model/ModelTypes.swift",
+                "Observability/TraceLogger.swift",
+                "System/BackendConfig.swift",
+            ],
+            // This target is the host without the macOS wire layer: no
+            // `HTTPServer`, so `Runtime.gatewayBackend` has no type to name,
+            // and the process helpers are a module rather than same-target files.
+            swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
+        ),
+        .testTarget(
+            name: "SimiGoInferenceHostTests",
+            dependencies: ["SimiGoInferenceHost"],
+            path: "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests"
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",

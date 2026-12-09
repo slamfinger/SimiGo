@@ -3,15 +3,31 @@ import Foundation
 import FoundationNetworking
 #endif
 import Synchronization
-import SimiGo2Experimental
+import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoProcessSupport
+#endif
 
 /// The host-side runtime seam, kept out of `Service.swift` because that file is
 /// the macOS shell: it imports AppKit, SwiftUI and Combine. Nothing here needs
 /// any of them, so a Windows/Linux host can compile this file — and the GGUF
 /// backend that conforms to it — without the UI.
 ///
-/// `Runtime` is the lifecycle half; `HTTPServer.Backend` is the answering half.
-/// The gateway installs whichever backend the loaded weights chose.
+/// `Runtime` is the lifecycle half; `HTTPServer.Backend` is the answering half
+/// and lives in the wire layer, which a headless host does not compile. The
+/// host log and the engine-identity ledger are injected: the shell owns the log
+/// panel and the ledger's CryptoKit dependency, and a headless host has neither.
+
+// MARK: - Host Log
+
+/// Severity for the injected host log, mirroring the shell's `Service.LogLevel`
+/// without importing it.
+public enum HostLogLevel: Int, Sendable {
+    case debug
+    case info
+    case warning
+    case error
+}
 
 // MARK: - Error
 
@@ -37,8 +53,12 @@ public protocol Runtime: AnyObject, Sendable {
     var isRunning: Bool { get }
     var isGenerating: Bool { get }
     var isInProcess: Bool { get }
+    // `SIMIGO_CORE_PACKAGE` is set only for the portable host target, where the
+    // wire layer (and therefore `HTTPServer.Backend`) is not compiled at all.
+    #if !SIMIGO_CORE_PACKAGE
     /// Resident gateway backend view: local engine loaded with `servesHTTP: false`.
     var gatewayBackend: HTTPServer.Backend? { get }
+    #endif
     func start(_ info: ModelInfo, port: Int) async throws
     func start(port: Int) async throws
     func stop() async
@@ -54,13 +74,18 @@ public extension Runtime {
             "当前推理后端需要本地模型，不能使用无模型启动入口")
     }
 
+    #if !SIMIGO_CORE_PACKAGE
     /// Resident gateway's backend view: provided when a local engine loads with
     /// `servesHTTP: false`; gateway holds the sole listener. No external/cloud copy.
     var gatewayBackend: HTTPServer.Backend? { nil }
+    #endif
 }
 
 // MARK: - External Process Runtime
 
+/// `Mutex` is macOS 15; the app's deployment target is far above that, and the
+/// portable target is only compile-checked there.
+@available(macOS 15, *)
 final class ProcessRuntime: Runtime, @unchecked Sendable {
     private struct State: @unchecked Sendable {
         var process: Process?
@@ -78,14 +103,26 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     private let state = Mutex(State())
     private let config: BackendConfig
     private let launchArgs: [String]
+    private let log: @Sendable (String, HostLogLevel) -> Void
+    private let recordLaunch: @Sendable (_ executablePath: String, _ resolver: String, _ launchArgs: [String]) -> Void
 
     var isInProcess: Bool { false }
     var isRunning: Bool { state.withLock { $0.isRunning } }
     var isGenerating: Bool { false }
 
-    init(config: BackendConfig, launchArgs: [String]) {
+    /// `log` and `recordLaunch` are the two shell-owned side effects: the UI log
+    /// panel and the engine identity ledger (CryptoKit). Defaults keep a
+    /// headless host silent instead of failing to compile.
+    init(
+        config: BackendConfig,
+        launchArgs: [String],
+        log: @escaping @Sendable (String, HostLogLevel) -> Void = { _, _ in },
+        recordLaunch: @escaping @Sendable (String, String, [String]) -> Void = { _, _, _ in }
+    ) {
         self.config = config
         self.launchArgs = launchArgs
+        self.log = log
+        self.recordLaunch = recordLaunch
     }
 
     // MARK: Process Creation
@@ -153,7 +190,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
             let exitCode = process.terminationStatus
             if exitCode != 0 {
-                Service.log("❌ \(self.config.name) 异常退出 (Exit Code: \(exitCode))", level: .error)
+                self.log("❌ \(self.config.name) 异常退出 (Exit Code: \(exitCode))", .error)
             }
 
             self.state.withLock {
@@ -178,18 +215,14 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
             $0.healthURLString = "http://127.0.0.1:\(port)" + config.healthEndpoint
         }
 
-        Service.log("🌐 \(config.name) Endpoint: bind=127.0.0.1:\(port)")
+        log("🌐 \(config.name) Endpoint: bind=127.0.0.1:\(port)", .info)
 
         // Engine identity ledger for this launch: binary, fallback tier resolved it,
         // self-reported version, entry and sibling dylib digests, launch args digest.
         // Record only, never judge: no startup gating, no validation of self-reports.
         let resolution = config.executableResolution
         if !resolution.path.isEmpty {
-            EngineIdentityLedger.record(
-                reason: EngineIdentityLedger.Reason.launch,
-                executablePath: resolution.path,
-                resolver: resolution.resolver,
-                launchArgs: launchArgs)
+            recordLaunch(resolution.path, resolution.resolver, launchArgs)
         }
 
         let pids = await processIDsOnPort(port)
@@ -219,7 +252,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         }
 
         let task = createProcess(with: info, port: port)
-        Service.log("🚀 启动外部推理后端 \(config.name) | 端口: \(port)")
+        log("🚀 启动外部推理后端 \(config.name) | 端口: \(port)", .info)
 
         do {
             try task.run()
@@ -353,7 +386,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
             if await checkHealth() {
                 let elapsed = Date().timeIntervalSince(start)
-                Service.log("✅ \(config.name) 后端就绪 (\(String(format: "%.1f", elapsed))秒)")
+                log("✅ \(config.name) 后端就绪 (\(String(format: "%.1f", elapsed))秒)", .info)
                 return
             }
 
