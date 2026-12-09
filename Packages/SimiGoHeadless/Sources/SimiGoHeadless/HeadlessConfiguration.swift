@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 enum HeadlessError: Error, LocalizedError, Equatable {
     case configuration(String)

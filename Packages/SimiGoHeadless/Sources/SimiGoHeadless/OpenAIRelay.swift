@@ -66,6 +66,25 @@ struct OpenAIRelay: Sendable {
     }
 
     private func stream(_ request: URLRequest, writer: HTTPResponseWriter) async throws {
+        #if canImport(FoundationNetworking)
+        // shortcut: corelibs Foundation has no `URLSession.bytes`. Buffer the
+        // upstream body and relay it as one chunk: the wire bytes are identical,
+        // only the first-token latency differs. Replace when async bytes land.
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw HeadlessError.upstreamStatus(502, Data())
+        }
+        guard http.statusCode == 200 else {
+            throw HeadlessError.upstreamStatus(http.statusCode, data.prefix(64 * 1024))
+        }
+        writer.begin(status: 200, headers: [
+            "Content-Type": http.value(forHTTPHeaderField: "Content-Type") ?? "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Transfer-Encoding": "chunked",
+        ])
+        if !data.isEmpty { writer.chunk(data) }
+        writer.finish()
+        #else
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw HeadlessError.upstreamStatus(502, Data())
@@ -94,6 +113,7 @@ struct OpenAIRelay: Sendable {
         }
         if !pending.isEmpty { writer.chunk(pending) }
         writer.finish()
+        #endif
     }
 
     private func requestBody(_ body: Data) throws -> Data {
