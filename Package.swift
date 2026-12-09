@@ -37,6 +37,8 @@ let package = Package(
             dependencies: ["CSQLite"],
             path: "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract",
             resources: [.copy("Resources/segmentation")],
+            swiftSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
                 .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
@@ -105,7 +107,9 @@ let package = Package(
         .testTarget(
             name: "SimiGoRuntimeContractTests",
             dependencies: ["SimiGoRuntimeContract", "CSQLite"],
-            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests"
+            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests",
+            swiftSettings: windowsSQLiteIncludes.isEmpty
+                ? [] : [.unsafeFlags(windowsSQLiteIncludes)]
         ),
         .testTarget(
             name: "ExternalBrainTests",
