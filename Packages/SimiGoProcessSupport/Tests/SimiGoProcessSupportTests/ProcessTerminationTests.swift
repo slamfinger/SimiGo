@@ -86,10 +86,15 @@ final class ProcessTerminationTests: XCTestCase {
 
     private func waitForExit(_ process: Process) {
         let deadline = Date().addingTimeInterval(5)
-        while process.isRunning, Date() < deadline {
+        // `Process.isRunning` on corelibs stays true until the child is reaped,
+        // so ask the product's own predicate instead and then reap explicitly.
+        while ProcessTermination.isRunning(pid: process.processIdentifier),
+              Date() < deadline {
             Thread.sleep(forTimeInterval: 0.01)
         }
-        if !process.isRunning { process.waitUntilExit() }
+        if !ProcessTermination.isRunning(pid: process.processIdentifier) {
+            process.waitUntilExit()
+        }
     }
 
     private func cleanup(_ process: Process) {

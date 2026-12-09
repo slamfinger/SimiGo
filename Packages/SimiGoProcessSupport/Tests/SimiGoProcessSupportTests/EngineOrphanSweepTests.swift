@@ -92,10 +92,10 @@ final class EngineOrphanSweepTests: XCTestCase {
 
     private func spawnOrphanedEngine() async throws -> Int32 {
         let shell = Process()
-        let pipe = Pipe()
-        shell.standardOutput = pipe
         shell.standardError = FileHandle.nullDevice
         #if os(Windows)
+        let pipe = Pipe()
+        shell.standardOutput = pipe
         let root = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
         shell.executableURL = URL(fileURLWithPath: root)
             .appendingPathComponent("System32/WindowsPowerShell/v1.0/powershell.exe")
@@ -103,15 +103,23 @@ final class EngineOrphanSweepTests: XCTestCase {
         let errors = directory.appendingPathComponent("engine.err").path
         shell.arguments = ["-NoProfile", "-NonInteractive", "-Command",
             "Start-Process -FilePath '\(engine.path)' -ArgumentList '/c','ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden -RedirectStandardOutput '\(output)' -RedirectStandardError '\(errors)' | Select-Object -ExpandProperty Id"]
-        #else
-        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 & echo $!"]
-        #endif
         try shell.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         shell.waitUntilExit()
         let pid = try XCTUnwrap(Int32(String(decoding: data, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
+        #else
+        // The pid comes through a file: the orphan keeps a copy of any pipe the
+        // shell hands it, so reading that pipe to EOF waits for the orphan.
+        let pidFile = directory.appendingPathComponent("engine.pid")
+        shell.standardOutput = FileHandle.nullDevice
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 & echo $! > '\(pidFile.path)'"]
+        try shell.run()
+        shell.waitUntilExit()
+        let pid = try XCTUnwrap(Int32(try String(contentsOfFile: pidFile.path, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        #endif
         try await waitUntilVisible(pid: pid)
         return pid
     }
