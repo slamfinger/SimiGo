@@ -819,7 +819,11 @@ jobs:
         # action catches up instead of losing the lane to a runner alias.
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    # The lane was sized while most of the ES/IS suite failed on the first
+    # directory open. Those tests do real scans and settlements now, and the
+    # Windows runner is an order of magnitude slower at file work than Linux,
+    # so 35 minutes cuts the run off mid-suite.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       # swift-actions/setup-swift only ships Ubuntu/macOS toolchains and its
@@ -841,6 +845,11 @@ jobs:
       - name: Show toolchain
         run: swift --version
       - name: Run cross-platform Contract, socket, process support, and headless tests
+        # A test that hangs must still say where it stopped. Redirected output on
+        # Windows is block-buffered, so a stuck run produced a log with nothing
+        # in it at all; unbuffered stdout keeps the last started suite visible.
+        env:
+          NSUnbufferedIO: "YES"
         run: swift test --package-path .
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
