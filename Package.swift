@@ -16,6 +16,13 @@ let windowsSQLiteIncludes: [String] = {
     #endif
 }()
 
+#if os(Windows)
+if ProcessInfo.processInfo.environment["SIMIGO_DIAG_WINSQLITE"] == "1" {
+    print("WINSQLITE-INCLUDE=\(ProcessInfo.processInfo.environment["INCLUDE"] ?? "<nil>")"
+        + " flags=\(windowsSQLiteIncludes.count)")
+}
+#endif
+
 let package = Package(
     name: "SimiGoCore",
     platforms: [.macOS(.v14)],
