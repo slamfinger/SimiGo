@@ -810,8 +810,14 @@ jobs:
   runtime-contract-cross-platform-tests:
     name: SimiGoCore cross-platform tests (${{ matrix.os }})
     strategy:
+      # One runner image problem must not cancel the other OS: the Windows
+      # compile is the evidence this lane exists for.
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # ubuntu-latest moved to 26.04, which setup-swift v2 rejects
+        # ("Version 26.04 of Ubuntu is not supported"). Pin the image until the
+        # action catches up instead of losing the lane to a runner alias.
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
