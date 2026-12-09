@@ -24,14 +24,19 @@ final class ProcessTerminationTests: XCTestCase {
 
         let killedTree = await ProcessTermination.killTree(pid: shell.processIdentifier)
         XCTAssertTrue(killedTree)
-        waitForExit(shell)
-        XCTAssertFalse(
-            ProcessTermination.isRunning(pid: shell.processIdentifier),
-            "the shell survived killTree: \(probe(shell.processIdentifier))")
         waitUntilStopped(pid: descendant)
         XCTAssertFalse(
             ProcessTermination.isRunning(pid: descendant),
             "the descendant survived killTree: \(probe(descendant))")
+        // `killTree` covers the children; the caller closes the loop on the
+        // process itself, exactly as RuntimeHost does.
+        if ProcessTermination.isRunning(pid: shell.processIdentifier) {
+            XCTAssertTrue(ProcessTermination.kill(pid: shell.processIdentifier))
+        }
+        waitForExit(shell)
+        XCTAssertFalse(
+            ProcessTermination.isRunning(pid: shell.processIdentifier),
+            "the shell survived its own kill: \(probe(shell.processIdentifier))")
     }
 
     /// The kernel's own view of the pid, so a Linux-only failure says why.

@@ -36,7 +36,19 @@ final class EngineOrphanSweepTests: XCTestCase {
         let victims = await EngineOrphanSweep.sweep(executables: [engine.path])
 
         XCTAssertEqual(victims.map(\.pid), [pid])
-        XCTAssertFalse(ProcessTermination.isRunning(pid: pid))
+        XCTAssertFalse(
+            ProcessTermination.isRunning(pid: pid),
+            "the swept engine survived: \(probe(pid))")
+    }
+
+    /// The kernel's own view of the pid, so a Linux-only failure says why.
+    private func probe(_ pid: Int32) -> String {
+        #if os(Linux)
+        return (try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8))
+            ?? "absent from /proc"
+        #else
+        return "state unavailable"
+        #endif
     }
 
     func testOwnChildIsNotSwept() async throws {
