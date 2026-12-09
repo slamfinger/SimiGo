@@ -80,7 +80,11 @@ public final class HTTPServer: @unchecked Sendable {
             self.bodyTimeout = bodyTimeout
         }
 
-        public static let production = RequestLimits()
+        /// Body deadline follows `tuning.requestBodyTimeoutSeconds` (default 60).
+        public static var production: RequestLimits {
+            RequestLimits(
+                bodyTimeout: .seconds(RuntimeConfig.tuning.requestBodyTimeoutSeconds))
+        }
     }
 
     public typealias GenerateHandler = @Sendable (
@@ -2130,11 +2134,13 @@ public final class HTTPServer: @unchecked Sendable {
     /// parsers to ignore) during silence, and surfaces a dead connection's send error at
     /// next heartbeat → terminate → cancel generation, release the gate. It is not
     /// injected while real data flows. Streaming only; cancel the returned Task.
+    /// `interval` defaults to `tuning.sseHeartbeatSeconds` (5 s).
     func startSSEHeartbeat(
         for context: ConnectionContext,
-        interval: TimeInterval = 5,
+        interval: TimeInterval? = nil,
         makeEvent: (@Sendable () -> Data?)? = nil
     ) -> Task<Void, Never> {
+        let interval = interval ?? RuntimeConfig.tuning.sseHeartbeatSeconds
 
         let quietThreshold = interval * 0.9
 

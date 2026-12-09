@@ -90,10 +90,7 @@ public enum AppKey: String, CaseIterable, Sendable {
 /// Settings manual backfill and startup auto-backfill resolve that path only once.
 public enum SourceTimeExport {
     public static var directory: URL? {
-        guard
-            let path = UserDefaults.standard.string(
-                forKey: AppKey.sourceTimeExportDirectory.rawValue),
-            !path.isEmpty
+        guard let path = AppConfig.get(.sourceTimeExportDirectory), !path.isEmpty
         else { return nil }
         return URL(fileURLWithPath: path)
     }
@@ -142,29 +139,308 @@ public enum APIListenMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-public struct AppConfig: Sendable {
-    nonisolated(unsafe) private static let defs = UserDefaults.standard
-    nonisolated private static let modelPrefix = "model_cfg_"
+/// The one owner of every persisted parameter.
+///
+/// Before this, three stores held the same class of thing: `UserDefaults` (an
+/// opaque plist) for settings, one `Data` blob per model inside that plist, and
+/// plain code constants for the runtime knobs. All three now live in
+/// `<managed root>/config/config.json`:
+///
+/// - `settings` — the `AppKey` surface (ports, roots, contract addendum, …);
+/// - `models`   — the per-model generation parameters;
+/// - `tuning`   — values that used to be literals in the code (`Tuning`).
+///
+/// Secrets stay out: cloud keys remain Keychain items addressed by
+/// `credentialID`, and the contract body remains the IS note. Learned state
+/// (`budget-calibration.json`, `model-content-digests.json`) is also not here:
+/// it is a measurement, and a hand-editable measurement is an assertion.
+///
+/// On first launch every legacy value is copied in and then removed from
+/// `UserDefaults`, so there is exactly one owner and no stale copy to disagree
+/// with.
+final class ConfigStore: @unchecked Sendable {
+    struct Document: Codable {
+        var version: Int
+        var settings: [String: String]
+        var models: [String: ModelConfig]
+        var tuning: Tuning
 
-    nonisolated public static func set(_ val: String?, for key: AppKey) {
-        if let val {
-            defs.set(val, forKey: key.rawValue)
-        } else {
-            defs.removeObject(forKey: key.rawValue)
+        init(
+            version: Int = 1,
+            settings: [String: String] = [:],
+            models: [String: ModelConfig] = [:],
+            tuning: Tuning = Tuning()
+        ) {
+            self.version = version
+            self.settings = settings
+            self.models = models
+            self.tuning = tuning
+        }
+
+        /// Every block is optional: an older file, or one trimmed by hand to just
+        /// `{"tuning": {...}}`, still loads instead of being renamed as corrupt.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            settings =
+                try container.decodeIfPresent([String: String].self, forKey: .settings) ?? [:]
+            models =
+                try container.decodeIfPresent([String: ModelConfig].self, forKey: .models) ?? [:]
+            tuning = try container.decodeIfPresent(Tuning.self, forKey: .tuning) ?? Tuning()
         }
     }
 
-    nonisolated public static func get(_ key: AppKey) -> String? {
-        let value = defs.string(forKey: key.rawValue)
+    /// Cheap identity for "did somebody edit the file behind our back". The file
+    /// is meant to be hand-editable, so a stale in-memory copy is a bug.
+    private struct Stamp: Equatable {
+        let modified: Date
+        let size: Int
+    }
+
+    static let shared = ConfigStore(root: ManagedPaths.managedRoot())
+
+    let fileURL: URL
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+    private var document = Document()
+    private var loaded = false
+    private var stamp: Stamp?
+
+    init(root: URL, defaults: UserDefaults = .standard) {
+        fileURL = root
+            .appendingPathComponent("config", isDirectory: true)
+            .appendingPathComponent("config.json")
+        self.defaults = defaults
+    }
+
+    // MARK: - Reading
+
+    func string(for key: AppKey) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        let value = document.settings[key.rawValue]
         return (value?.isEmpty ?? true) ? key.defaultValue : value
     }
 
+    func modelConfig(named name: String) -> ModelConfig? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        return document.models[name]
+    }
+
+    var tuning: Tuning {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        return document.tuning
+    }
+
+    // MARK: - Writing
+
+    func set(_ value: String?, for key: AppKey) {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        if let value, !value.isEmpty {
+            document.settings[key.rawValue] = value
+        } else {
+            document.settings.removeValue(forKey: key.rawValue)
+        }
+        persist()
+    }
+
+    func setModelConfig(_ config: ModelConfig?, named name: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        if let config {
+            document.models[name] = config
+        } else {
+            document.models.removeValue(forKey: name)
+        }
+        persist()
+    }
+
+    func resetAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        document.settings.removeAll()
+        persist()
+    }
+
+    // MARK: - File
+
+    /// Lock held by every caller.
+    private func loadIfNeeded() {
+        let current = currentStamp()
+        if loaded, current == stamp { return }
+        loaded = true
+        stamp = current
+        if let data = try? Data(contentsOf: fileURL),
+           let stored = try? JSONDecoder().decode(Document.self, from: data) {
+            document = stored
+            return
+        }
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            // A hand-edited file that no longer parses must not be overwritten
+            // silently: keep the bytes, start from the legacy values.
+            let stamp = Int(Date().timeIntervalSince1970)
+            let backup = fileURL.deletingPathExtension()
+                .appendingPathExtension("corrupt-\(stamp).json")
+            try? FileManager.default.moveItem(at: fileURL, to: backup)
+            NSLog("SimiGo config unreadable; kept at %@", backup.path)
+        }
+        document = migratedDocument()
+        persist()
+    }
+
+    private func currentStamp() -> Stamp? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              let modified = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? Int
+        else { return nil }
+        return Stamp(modified: modified, size: size)
+    }
+
+    /// The one-time copy out of the legacy plist. Numbers are read as numbers:
+    /// `@AppStorage` Bool and the old Int writes do not come back from
+    /// `string(forKey:)`, and dropping them here would reset a live install.
+    ///
+    /// Migrated keys are deleted from the plist afterwards — a second owner is
+    /// exactly what this change removes. Anything that fails to decode stays
+    /// where it is rather than being destroyed.
+    private func migratedDocument() -> Document {
+        var document = Document()
+        for key in AppKey.allCases {
+            guard let value = defaults.object(forKey: key.rawValue) else { continue }
+            if let text = value as? String {
+                guard !text.isEmpty else { continue }
+                document.settings[key.rawValue] = text
+                defaults.removeObject(forKey: key.rawValue)
+            } else if let number = value as? NSNumber {
+                document.settings[key.rawValue] = number.stringValue
+                defaults.removeObject(forKey: key.rawValue)
+            }
+        }
+        for (key, value) in defaults.dictionaryRepresentation()
+        where key.hasPrefix(Self.modelPrefix) {
+            guard let data = value as? Data,
+                  let config = try? JSONDecoder().decode(ModelConfig.self, from: data)
+            else { continue }
+            document.models[String(key.dropFirst(Self.modelPrefix.count))] = config
+            defaults.removeObject(forKey: key)
+        }
+        return document
+    }
+
+    /// Lock held by every caller.
+    private func persist() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(document) else { return }
+        let directory = fileURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            try data.write(to: fileURL, options: [.atomic])
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            stamp = currentStamp()
+        } catch {
+            NSLog("SimiGo config write failed: %@", String(describing: error))
+        }
+    }
+
+    static let modelPrefix = "model_cfg_"
+}
+
+/// Runtime knobs that used to be code constants. Same file as the settings, so
+/// a window (30 s residency, 2048-token prefill chunk) is a file edit.
+public struct Tuning: Codable, Equatable, Sendable {
+    /// Idle time before a resident model is unloaded. Cold prefill of this
+    /// library measures under a minute; 30 s is the whole trade.
+    public var idleUnloadSeconds: Double = 30
+    /// Upper bound on the wait for memory to settle after an unload.
+    public var memorySettleTimeoutSeconds: Double = 10
+    /// SSE keep-alive interval: an in-protocol comment line during silence.
+    public var sseHeartbeatSeconds: Double = 5
+    /// Deadline for reading a request body (headers are separate).
+    public var requestBodyTimeoutSeconds: Double = 60
+    /// Prefill chunk size per tier; index 0 is the shallow tier.
+    public var prefillStepChunks: [Int] = [2048, 1024, 512]
+    /// Upper bound of tiers 0 and 1, in tokens this turn actually prefills.
+    public var prefillStepTierBounds: [Int] = [64_000, 96_000]
+
+    public init() {}
+
+    /// Missing keys keep their code default.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let base = Tuning()
+        idleUnloadSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .idleUnloadSeconds)
+            ?? base.idleUnloadSeconds
+        memorySettleTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .memorySettleTimeoutSeconds)
+            ?? base.memorySettleTimeoutSeconds
+        sseHeartbeatSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .sseHeartbeatSeconds)
+            ?? base.sseHeartbeatSeconds
+        requestBodyTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .requestBodyTimeoutSeconds)
+            ?? base.requestBodyTimeoutSeconds
+        prefillStepChunks =
+            try container.decodeIfPresent([Int].self, forKey: .prefillStepChunks)
+            ?? base.prefillStepChunks
+        prefillStepTierBounds =
+            try container.decodeIfPresent([Int].self, forKey: .prefillStepTierBounds)
+            ?? base.prefillStepTierBounds
+    }
+}
+
+/// Read side of the `tuning` block. Re-read when the file changes, so an edit
+/// applies to the next turn rather than the next launch.
+public enum RuntimeConfig {
+    public static var tuning: Tuning { ConfigStore.shared.tuning }
+}
+
+public struct AppConfig: Sendable {
+    nonisolated static let modelPrefix = ConfigStore.modelPrefix
+    nonisolated private static var store: ConfigStore { .shared }
+
+    nonisolated public static func set(_ val: String?, for key: AppKey) {
+        store.set(val, for: key)
+    }
+
+    nonisolated public static func get(_ key: AppKey) -> String? {
+        store.string(for: key)
+    }
+
     nonisolated public static func reset(_ key: AppKey) {
-        defs.removeObject(forKey: key.rawValue)
+        store.set(nil, for: key)
     }
 
     nonisolated public static func resetAll() {
-        AppKey.allCases.forEach(reset)
+        store.resetAll()
+    }
+
+    /// Nil means "no preference": the build default decides (on in Debug, off
+    /// in Release). Stored as "1"/"0" like every other value.
+    nonisolated public static var traceDiagnosticsOverride: Bool? {
+        switch get(.traceDiagnostics) {
+        case "1", "true": return true
+        case "0", "false": return false
+        default: return nil
+        }
+    }
+
+    /// Served with the contract, never written back into the note.
+    nonisolated public static var isContractAddendum: String {
+        return get(.isContractAddendum) ?? ""
     }
 
     // MARK: - Cloud API profile (non-secret settings only)
@@ -411,16 +687,11 @@ public struct AppConfig: Sendable {
     // MARK: - Model Config
 
     nonisolated public static func savedConfig(for path: String) -> ModelConfig? {
-        let key = modelPrefix + modelName(from: path)
-        guard let data = defs.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(ModelConfig.self, from: data)
+        store.modelConfig(named: modelName(from: path))
     }
 
     nonisolated public static func save(_ config: ModelConfig, for path: String) {
-        let key = modelPrefix + modelName(from: path)
-        if let data = try? JSONEncoder().encode(config) {
-            defs.set(data, forKey: key)
-        }
+        store.setModelConfig(config, named: modelName(from: path))
     }
 
     nonisolated public static func recommendedConfig(for path: String) -> ModelConfig? {
@@ -428,7 +699,7 @@ public struct AppConfig: Sendable {
     }
 
     nonisolated public static func remove(for path: String) {
-        defs.removeObject(forKey: modelPrefix + modelName(from: path))
+        store.setModelConfig(nil, named: modelName(from: path))
     }
 
     // MARK: - LLaMA.cpp

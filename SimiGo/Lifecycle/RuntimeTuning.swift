@@ -375,22 +375,23 @@ nonisolated enum RuntimeTuning {
     /// (54 tok/s) while 1024 holds 173-187 tok/s with flat memory. Thresholds
     /// are frozen (RUNTIME_RELIABILITY_BACKLOG, P3); only the input changed from
     /// context depth to this turn's work.
+    /// Chunk sizes come from `tuning.prefillStepChunks` (default 2048/1024/512);
+    /// the last entry is the floor for every deeper tier.
     static func prefillStepSize(prefillTokens: Int) -> Int {
-        switch prefillStepTier(prefillTokens: prefillTokens) {
-        case 0: return 2048
-        case 1: return 1024
-        default: return 512
-        }
+        let chunks = RuntimeConfig.tuning.prefillStepChunks
+        guard let first = chunks.first else { return 2048 }
+        let tier = prefillStepTier(prefillTokens: prefillTokens)
+        return tier < chunks.count ? chunks[tier] : chunks.last ?? first
     }
 
-    /// Tier index behind the frozen thresholds. The sizing side asks for it to
-    /// know whether a byte-based estimate could land in the wrong tier.
+    /// Tier index behind `tuning.prefillStepTierBounds` (default 64k/96k). The
+    /// sizing side asks for it to know whether a byte-based estimate could land
+    /// in the wrong tier.
     static func prefillStepTier(prefillTokens: Int) -> Int {
-        switch prefillTokens {
-        case ..<64_000: return 0
-        case ..<96_000: return 1
-        default: return 2
-        }
+        let bounds = RuntimeConfig.tuning.prefillStepTierBounds
+        guard prefillTokens >= bounds.first ?? 64_000 else { return 0 }
+        guard bounds.count > 1, prefillTokens >= bounds[1] else { return 1 }
+        return 2
     }
 
     #if DEBUG
@@ -406,10 +407,15 @@ nonisolated enum RuntimeTuning {
     /// this library measures under a minute, so half a minute of residency is the
     /// whole trade. One number, no tiers, no pressure branch — measured cold
     /// prefill prices it (see `[MLX] prefill`), not an estimate.
-    static var idleUnloadSeconds: TimeInterval = 30
+    ///
+    /// Read from `config/config.json` (`tuning.idleUnloadSeconds`, default 30).
+    static var idleUnloadSeconds: TimeInterval { RuntimeConfig.tuning.idleUnloadSeconds }
 
-    /// Upper bound on the wait for memory to settle after an unload.
-    static var memorySettleTimeoutSeconds: TimeInterval = 10
+    /// Upper bound on the wait for memory to settle after an unload
+    /// (`tuning.memorySettleTimeoutSeconds`, default 10).
+    static var memorySettleTimeoutSeconds: TimeInterval {
+        RuntimeConfig.tuning.memorySettleTimeoutSeconds
+    }
 
     /// Process physical footprint (phys_footprint) — the direct observable for MLX
     /// allocations and unified-memory pressure.

@@ -43,9 +43,11 @@ struct Settings: View {
     @State private var contractLoaded = false
     /// Read failure differs from “does not exist”; on failure, keep the last good body.
     @State private var contractReadError: String?
-    @AppStorage(AppKey.isContractAddendum.rawValue) private var contractAddendum = ""
-    @AppStorage(AppKey.traceDiagnostics.rawValue)
-    private var traceDiagnostics = RuntimeTraceLogger.diagnosticsDefault
+    /// Both live in `config/config.json`; `@AppStorage` writes the legacy plist,
+    /// which is exactly the second owner this change removed.
+    @State private var contractAddendum = AppConfig.isContractAddendum
+    @State private var traceDiagnostics =
+        AppConfig.traceDiagnosticsOverride ?? RuntimeTraceLogger.diagnosticsDefault
     /// Attribution recovery: pending queue, abandoned records, room gaps select entry.
     @State private var spaceRetry: ESISDatabase.SpaceAssignmentRetryStatus?
     /// Gap stays hidden until “Refresh Status”; Start/Stop then appears to its right.
@@ -381,8 +383,7 @@ struct Settings: View {
         panel.message = "选择导出目录（会话导出 / 深寻 conversations.json / AI Studio 会话文件）"
         panel.prompt = "采集此目录"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        UserDefaults.standard.set(
-            url.path, forKey: AppKey.sourceTimeExportDirectory.rawValue)
+        AppConfig.set(url.path, for: .sourceTimeExportDirectory)
         collectionBusy = true
         showCollection("扫描中… \(url.lastPathComponent)", keep: true)
         Task.detached(priority: .utility) {
@@ -847,6 +848,11 @@ struct Settings: View {
 
             Button("重置") {
                 AppConfig.resetAll()
+                // `config.json` is the only store, so the fields mirrored in
+                // `@State` have to follow the reset themselves.
+                contractAddendum = AppConfig.isContractAddendum
+                traceDiagnostics =
+                    AppConfig.traceDiagnosticsOverride ?? RuntimeTraceLogger.diagnosticsDefault
             }
             .foregroundColor(.red)
         }
@@ -968,6 +974,9 @@ struct Settings: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 4)
                             .stroke(Color.secondary.opacity(0.3)))
+                    .onChange(of: contractAddendum) { _, value in
+                        AppConfig.set(value, for: .isContractAddendum)
+                    }
             }
         }
     }
@@ -1025,6 +1034,9 @@ struct Settings: View {
                 Toggle("诊断日志（协议、digest 管线、提示形状、工具治理）",
                        isOn: $traceDiagnostics)
                     .toggleStyle(.switch)
+                    .onChange(of: traceDiagnostics) { _, value in
+                        AppConfig.set(value ? "1" : "0", for: .traceDiagnostics)
+                    }
             }
             // The build footer and the release notes are reference material: the
             // addresses and the switch a reader comes here to use come first.

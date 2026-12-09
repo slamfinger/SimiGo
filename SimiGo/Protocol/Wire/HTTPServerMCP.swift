@@ -2317,8 +2317,7 @@ extension HTTPServer {
             // The "custom append" settings field ships with the contract or is dead
             // weight; only contract has it, and no other kind takes free text there.
             if kind == "contract" {
-                let extra = (UserDefaults.standard.string(
-                    forKey: AppKey.isContractAddendum.rawValue) ?? "")
+                let extra = AppConfig.isContractAddendum
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !extra.isEmpty {
                     response["addendum"] = extra
