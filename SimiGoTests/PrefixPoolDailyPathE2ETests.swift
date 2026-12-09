@@ -547,30 +547,33 @@ final class PrefixSeedTruncationTests: XCTestCase {
 final class NativeMLXHotPathComparisonTests: XCTestCase {
 
     func testDirectMessageComparisonMatchesLegacySignatureContract() {
-        let messages: [Chat.Message] = [
-            .system("system"),
-            .user("same"),
-            .user("different"),
-            .user("separator\u{1f}tool"),
-            .assistant("assistant"),
-            .assistant("assistant", toolCalls: []),
-            .tool("result", id: "call-a"),
-            .tool("result", id: "call-b"),
-            .assistant(String(repeating: "long-content-", count: 2_048)),
-        ]
+        // Role, text and tool presence decide identity, with two rules the engine
+        // added for the held transcript: trailing whitespace is not part of a turn,
+        // and an assistant turn that carries a tool echo still matches the same
+        // text re-sent without one. The echo rule is one-way because the caller
+        // passes (held, incoming) — only the held side is re-serialised
+        // (0663c3bc: 87k tokens were rebuilt six times without it).
+        let plain = Chat.Message.assistant("same")
+        let echoed = Chat.Message.assistant("same", toolCalls: [])
+        XCTAssertTrue(NativeMLX.messagesMatchForReuse(echoed, plain))
+        XCTAssertFalse(NativeMLX.messagesMatchForReuse(plain, echoed))
 
-        func legacySignature(_ message: Chat.Message) -> String {
-            let toolFlag = message.tool == nil ? "-" : "tool"
-            return "\(message.role.rawValue)\u{1f}\(message.content)\u{1f}\(toolFlag)"
-        }
+        let spaced = Chat.Message.user("same \n")
+        XCTAssertTrue(NativeMLX.messagesMatchForReuse(.user("same"), spaced))
 
-        for lhs in messages {
-            for rhs in messages {
-                XCTAssertEqual(
-                    NativeMLX.messagesMatchForReuse(lhs, rhs),
-                    legacySignature(lhs) == legacySignature(rhs),
-                    "direct comparison must preserve the previous role/content/tool-presence contract")
-            }
-        }
+        XCTAssertFalse(
+            NativeMLX.messagesMatchForReuse(.system("same"), .user("same")),
+            "role decides")
+        XCTAssertFalse(
+            NativeMLX.messagesMatchForReuse(.user("same"), .user("other")),
+            "text decides")
+        XCTAssertFalse(
+            NativeMLX.messagesMatchForReuse(
+                .tool("result", id: "call-a"), .assistant("result")),
+            "a tool leg is not the assistant turn")
+        XCTAssertTrue(
+            NativeMLX.messagesMatchForReuse(
+                .tool("result", id: "call-a"), .tool("result", id: "call-b")),
+            "a result's id is not part of the rendered turn")
     }
 }

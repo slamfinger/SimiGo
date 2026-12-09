@@ -530,6 +530,26 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertEqual(parsed?.5.topK, 20)
     }
 
+    /// Eligibility is declared, never inferred: a small output cap is a short
+    /// answer, not a label. Reading the cap as "side call" deleted real turns from
+    /// memory, so only an explicit scope may mark a turn internal.
+    func testLowOutputCapStaysAnOrdinaryTurn() {
+        XCTAssertEqual(
+            HTTPServer.turnEligibility(
+                from: ["max_output_tokens": 12], headers: [:]), .ordinary)
+        XCTAssertEqual(
+            HTTPServer.turnEligibility(
+                from: ["max_tokens": 64], headers: [:]), .ordinary)
+        XCTAssertEqual(
+            HTTPServer.turnEligibility(
+                from: ["metadata": ["simigo_request_scope": "internal"]], headers: [:]),
+            .internalOperation)
+        XCTAssertEqual(
+            HTTPServer.turnEligibility(
+                from: [:], headers: ["x-simigo-request-scope": "internal"]),
+            .internalOperation)
+    }
+
     /// With no request cap the local fallback stays in maxTokens but is not marked "given".
     func testMissingMaxTokensLeavesNoRequestedBudget() {
         let server = makeServer()

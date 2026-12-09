@@ -522,27 +522,14 @@ extension HTTPServer {
     /// Such a call is not recorded as a turn at all: it is not a conversation,
     /// and storing it produced fake question/answer pairs in the space.
     /// Anything else stays an ordinary turn.
-    ///
-    /// Below this cap the request cannot be a conversation answer: the client is
-    /// asking for a label, not a reply.
-    static let minimumConversationOutputTokens = 256
-
     static func turnEligibility(
         from json: [String: Any], headers: [String: String]
     ) -> ESISDatabase.ChatTurnEligibility {
-        // A bookkeeping call the client makes on its own (title generation, memory
-        // extraction) is not a conversation turn even when it declares nothing:
-        // an answer to a real question does not fit in a couple of hundred tokens,
-        // and clients cap those side calls at a few dozen. Recorded as `internal`
-        // so the call neither retrieves nor leaves a fake Q&A pair behind.
-        let cap = json["max_output_tokens"] as? Int
-            ?? json["max_completion_tokens"] as? Int
-            ?? json["max_tokens"] as? Int
-        if let cap, cap > 0, cap < Self.minimumConversationOutputTokens {
-            RuntimeTraceLogger.shared.trace(
-                "[TURN_CLASS] internal reason=output_cap cap=\(cap)")
-            return .internalOperation
-        }
+        // Not inferred from the output cap: a short answer is still an answer, and
+        // a client that wants a one-word reply sets a small cap for it. Reading the
+        // cap as "this must be a label" silently deleted every such turn from
+        // memory (no ledger row, no settlement, no reuse) — reproduced 2026-12-09
+        // by the capped-turn E2E, whose 12-token answer never reached the IS path.
         let declared = [
             (json["metadata"] as? [String: Any])?["simigo_request_scope"] as? String,
             (json["client_metadata"] as? [String: Any])?["simigo_request_scope"] as? String,
