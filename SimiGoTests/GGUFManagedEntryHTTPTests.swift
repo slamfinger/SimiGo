@@ -741,6 +741,29 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         assistantMessage(body)?["content"] as? String
     }
 
+    /// The turn's answer becomes retrievable through its digest, and the digest
+    /// runs AFTER the response bytes reach the client (the handler holds the
+    /// permit until it finishes). A dispatch returning does not mean the warm
+    /// write landed, so poll the claim instead of racing it — CI failed exactly
+    /// here at `testGGUFReasoningRidesItsOwnFieldAndIsNeverSettled`
+    /// (run 48214511862).
+    @MainActor
+    private func waitUntilRetrievable(
+        _ loop: InformationLoop, _ demand: InformationLoop.Demand,
+        timeout: TimeInterval = 5,
+        _ predicate: ([InformationLoop.Item]) -> Bool
+    ) async throws -> [InformationLoop.Item] {
+        let deadline = Date().addingTimeInterval(timeout)
+        var hits: [InformationLoop.Item] = []
+        while Date() < deadline {
+            hits = try loop.resolve(demand).hits
+            if predicate(hits) { return hits }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("timed out waiting for the turn to become retrievable")
+        return hits
+    }
+
     /// Parsed `delta` objects of a chat SSE body, in wire order.
     private func streamDeltas(_ data: Data) -> [[String: Any]] {
         String(decoding: data, as: UTF8.self)
@@ -924,12 +947,14 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         let loop = InformationLoop(database: db)
         // Same scope as above: the claim is that the answer stays retrievable, not
         // that it outranks every other settled turn in the shared test database.
-        let resolution = try loop.resolve(
+        let hits = try await waitUntilRetrievable(
+            loop,
             .init(
                 sessionID: session, query: query,
                 includeRoots: false, includeChat: true,
-                chatSessionIDs: [session], limit: 200))
-        let retrieved = resolution.hits.map(\.lineText).joined(separator: "\n")
+                chatSessionIDs: [session], limit: 200)
+        ) { $0.map(\.lineText).joined(separator: "\n").contains(answer) }
+        let retrieved = hits.map(\.lineText).joined(separator: "\n")
         XCTAssertTrue(retrieved.contains(answer), "the answer stays retrievable")
         XCTAssertFalse(
             retrieved.contains(reasoningText),
