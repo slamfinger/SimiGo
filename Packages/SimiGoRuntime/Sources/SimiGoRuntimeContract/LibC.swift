@@ -102,12 +102,29 @@ enum LibC {
         code == EINTR
     }
 
-    static let unavailableErrorCodes: [Int32] = [
-        ENOENT, ENOTDIR, EACCES, EPERM, EIO, ENOTCONN, ETIMEDOUT,
-        EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENODEV, ENXIO,
-    ]
+    static let unavailableErrorCodes: [Int32] = {
+        #if os(Windows)
+        // The C runtime has no EHOSTDOWN/EHOSTUNREACH; Winsock reports those
+        // conditions with WSA codes that never reach `errno`.
+        return [
+            ENOENT, ENOTDIR, EACCES, EPERM, EIO, ENOTCONN, ETIMEDOUT,
+            Int32(WSAEHOSTDOWN), Int32(WSAEHOSTUNREACH), Int32(WSAENETDOWN),
+            ENODEV, ENXIO,
+        ]
+        #else
+        return [
+            ENOENT, ENOTDIR, EACCES, EPERM, EIO, ENOTCONN, ETIMEDOUT,
+            EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENODEV, ENXIO,
+        ]
+        #endif
+    }()
 
+    #if os(Windows)
+    // Windows reports a symlink loop as a Win32 error, not as `errno`.
+    static let symlinkLoopErrorCode: Int32 = -1
+    #else
     static let symlinkLoopErrorCode: Int32 = ELOOP
+    #endif
 
     static func isUnavailable(_ code: Int32) -> Bool {
         unavailableErrorCodes.contains(code)
