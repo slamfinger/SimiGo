@@ -2234,6 +2234,14 @@ extension HTTPServer {
             terminalizePendingInfoTurn(
                 pendingInformationTurn, terminal: chatTurnTerminal, context: context)
         }
+        // A failed round must be on the ledger before the client can read the
+        // terminal event: the defer above runs after the stream is already
+        // closed, so a client that retries on EOF would otherwise find the
+        // ledger one round behind. Idempotent — the defer finds nothing left.
+        func closePendingTurn() {
+            terminalizePendingInfoTurn(
+                pendingInformationTurn, terminal: chatTurnTerminal, context: context)
+        }
         var isSuccess = false
         var failureReason: String?
         defer {
@@ -2781,6 +2789,7 @@ extension HTTPServer {
                 return
             }
 
+            closePendingTurn()
             let cancelledResponse: [String: Any] = [
                 "id": parsed.responseId,
                 "object": "response",
@@ -2821,6 +2830,7 @@ extension HTTPServer {
                 return
             }
 
+            closePendingTurn()
             let failedResponse: [String: Any] = [
                 "id": parsed.responseId,
                 "object": "response",
@@ -2857,6 +2867,7 @@ extension HTTPServer {
                 settlementsWritten: 0,
                 evidence: [:])
             guard !context.closed else { return }
+            closePendingTurn()
             let failedResponse: [String: Any] = [
                 "id": parsed.responseId,
                 "object": "response",
@@ -2883,6 +2894,7 @@ extension HTTPServer {
                 return
             }
 
+            closePendingTurn()
             let failure = Self.clientFacingFailure(error)
             let failedResponse: [String: Any] = [
                 "id": parsed.responseId,

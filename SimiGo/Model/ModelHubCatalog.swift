@@ -49,9 +49,9 @@ nonisolated enum ModelHubCatalog {
         var paths: [(id: String, path: String)]
     }
 
-    /// Rebuilt at most this often; a directory walk per request would be a
-    /// needless syscall storm on a hot discovery endpoint.
-    private static let ttl: TimeInterval = 15
+    /// Rebuilt at most this often (`tuning.modelCatalogTTLSeconds`); a directory
+    /// walk per request would be a needless syscall storm on a hot endpoint.
+    private static var ttl: TimeInterval { RuntimeConfig.tuning.modelCatalogTTLSeconds }
     /// Deep enough for `root/org/model`, shallow enough that a root pointed at
     /// `~` cannot turn one request into a full-disk walk.
     private static let depthLimit = 6

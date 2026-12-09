@@ -90,10 +90,7 @@ public enum AppKey: String, CaseIterable, Sendable {
 /// Settings manual backfill and startup auto-backfill resolve that path only once.
 public enum SourceTimeExport {
     public static var directory: URL? {
-        guard
-            let path = UserDefaults.standard.string(
-                forKey: AppKey.sourceTimeExportDirectory.rawValue),
-            !path.isEmpty
+        guard let path = AppConfig.get(.sourceTimeExportDirectory), !path.isEmpty
         else { return nil }
         return URL(fileURLWithPath: path)
     }
@@ -142,29 +139,440 @@ public enum APIListenMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-public struct AppConfig: Sendable {
-    nonisolated(unsafe) private static let defs = UserDefaults.standard
-    nonisolated private static let modelPrefix = "model_cfg_"
+/// The one owner of every persisted parameter.
+///
+/// Before this, three stores held the same class of thing: `UserDefaults` (an
+/// opaque plist) for settings, one `Data` blob per model inside that plist, and
+/// plain code constants for the runtime knobs. All three now live in
+/// `<managed root>/config.json`:
+///
+/// - `settings` — the `AppKey` surface (ports, roots, contract addendum, …);
+/// - `models`   — the per-model generation parameters;
+/// - `tuning`   — values that used to be literals in the code (`Tuning`).
+///
+/// Secrets stay out: cloud keys remain Keychain items addressed by
+/// `credentialID`, and the contract body remains the IS note. Learned state
+/// (`budget-calibration.json`, `model-content-digests.json`) is also not here:
+/// it is a measurement, and a hand-editable measurement is an assertion.
+///
+/// On first launch every legacy value is copied in and then removed from
+/// `UserDefaults`, so there is exactly one owner and no stale copy to disagree
+/// with.
+final class ConfigStore: @unchecked Sendable {
+    struct Document: Codable {
+        /// Bumped when a new block of defaults is added: an older file is
+        /// re-written once so the knobs appear in it with their code defaults
+        /// instead of staying invisible until somebody changes them.
+        static let currentVersion = 3
 
-    nonisolated public static func set(_ val: String?, for key: AppKey) {
-        if let val {
-            defs.set(val, forKey: key.rawValue)
-        } else {
-            defs.removeObject(forKey: key.rawValue)
+        var version: Int
+        var settings: [String: String]
+        var models: [String: ModelConfig]
+        var tuning: Tuning
+
+        init(
+            version: Int = Document.currentVersion,
+            settings: [String: String] = [:],
+            models: [String: ModelConfig] = [:],
+            tuning: Tuning = Tuning()
+        ) {
+            self.version = version
+            self.settings = settings
+            self.models = models
+            self.tuning = tuning
+        }
+
+        /// Every block is optional: an older file, or one trimmed by hand to just
+        /// `{"tuning": {...}}`, still loads instead of being renamed as corrupt.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+            settings =
+                try container.decodeIfPresent([String: String].self, forKey: .settings) ?? [:]
+            models =
+                try container.decodeIfPresent([String: ModelConfig].self, forKey: .models) ?? [:]
+            tuning = try container.decodeIfPresent(Tuning.self, forKey: .tuning) ?? Tuning()
         }
     }
 
-    nonisolated public static func get(_ key: AppKey) -> String? {
-        let value = defs.string(forKey: key.rawValue)
+    /// Cheap identity for "did somebody edit the file behind our back". The file
+    /// is meant to be hand-editable, so a stale in-memory copy is a bug.
+    private struct Stamp: Equatable {
+        let modified: Date
+        let size: Int
+    }
+
+    static let shared = ConfigStore(root: ManagedPaths.managedRoot())
+
+    let fileURL: URL
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+    private var document = Document()
+    private var loaded = false
+    private var stamp: Stamp?
+
+    init(root: URL, defaults: UserDefaults = .standard) {
+        fileURL = root.appendingPathComponent("config.json")
+        self.defaults = defaults
+        Self.moveLegacyFileIfNeeded(from: root, to: fileURL)
+    }
+
+    /// 2.2.7 kept the file one level down (`config/config.json`). The move is a
+    /// rename, not a copy, so there is never a second file that could disagree.
+    private static func moveLegacyFileIfNeeded(from root: URL, to fileURL: URL) {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: fileURL.path) else { return }
+        let legacyDir = root.appendingPathComponent("config", isDirectory: true)
+        let legacy = legacyDir.appendingPathComponent("config.json")
+        guard fm.fileExists(atPath: legacy.path) else { return }
+        do {
+            try fm.moveItem(at: legacy, to: fileURL)
+            // Only removes the directory when nothing else was left in it.
+            try? fm.removeItem(at: legacyDir)
+        } catch {
+            NSLog("SimiGo config move from legacy path failed: %@",
+                  String(describing: error))
+        }
+    }
+
+    // MARK: - Reading
+
+    func string(for key: AppKey) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        let value = document.settings[key.rawValue]
         return (value?.isEmpty ?? true) ? key.defaultValue : value
     }
 
+    func modelConfig(named name: String) -> ModelConfig? {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        return document.models[name]
+    }
+
+    var tuning: Tuning {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        return document.tuning
+    }
+
+    // MARK: - Writing
+
+    func set(_ value: String?, for key: AppKey) {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        if let value, !value.isEmpty {
+            document.settings[key.rawValue] = value
+        } else {
+            document.settings.removeValue(forKey: key.rawValue)
+        }
+        persist()
+    }
+
+    func setModelConfig(_ config: ModelConfig?, named name: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        if let config {
+            document.models[name] = config
+        } else {
+            document.models.removeValue(forKey: name)
+        }
+        persist()
+    }
+
+    func resetAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        loadIfNeeded()
+        document.settings.removeAll()
+        persist()
+    }
+
+    // MARK: - File
+
+    /// Lock held by every caller.
+    private func loadIfNeeded() {
+        let current = currentStamp()
+        if loaded, current == stamp { return }
+        loaded = true
+        stamp = current
+        if let data = try? Data(contentsOf: fileURL),
+           let stored = try? JSONDecoder().decode(Document.self, from: data) {
+            document = stored
+            if stored.version < Document.currentVersion {
+                document.version = Document.currentVersion
+                persist()
+            }
+            return
+        }
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            // A hand-edited file that no longer parses must not be overwritten
+            // silently: keep the bytes, start from the legacy values.
+            let backup = fileURL.deletingPathExtension()
+                .appendingPathExtension("corrupt-\(UUID().uuidString.prefix(8)).json")
+            do {
+                try FileManager.default.moveItem(at: fileURL, to: backup)
+                NSLog("SimiGo config unreadable; kept at %@", backup.path)
+            } catch {
+                // The bytes could not be preserved, so nothing may overwrite them.
+                NSLog("SimiGo config unreadable and could not be preserved: %@",
+                      String(describing: error))
+                document = Document()
+                return
+            }
+        }
+        let (migrated, legacyKeys) = migratedDocument()
+        document = migrated
+        // The plist copy is the only remaining copy until the write succeeds.
+        if persist() {
+            for key in legacyKeys { defaults.removeObject(forKey: key) }
+        }
+    }
+
+    private func currentStamp() -> Stamp? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              let modified = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? Int
+        else { return nil }
+        return Stamp(modified: modified, size: size)
+    }
+
+    /// The one-time copy out of the legacy plist. Numbers are read as numbers:
+    /// `@AppStorage` Bool and the old Int writes do not come back from
+    /// `string(forKey:)`, and dropping them here would reset a live install.
+    ///
+    /// Migrated keys are deleted from the plist afterwards — a second owner is
+    /// exactly what this change removes. Anything that fails to decode stays
+    /// where it is rather than being destroyed.
+    private func migratedDocument() -> (Document, [String]) {
+        var document = Document()
+        var migratedKeys: [String] = []
+        for key in AppKey.allCases {
+            guard let value = defaults.object(forKey: key.rawValue) else { continue }
+            if let text = value as? String {
+                guard !text.isEmpty else { continue }
+                document.settings[key.rawValue] = text
+                migratedKeys.append(key.rawValue)
+            } else if let number = value as? NSNumber {
+                document.settings[key.rawValue] = number.stringValue
+                migratedKeys.append(key.rawValue)
+            }
+        }
+        for (key, value) in defaults.dictionaryRepresentation()
+        where key.hasPrefix(Self.modelPrefix) {
+            guard let data = value as? Data,
+                  let config = try? JSONDecoder().decode(ModelConfig.self, from: data)
+            else { continue }
+            document.models[String(key.dropFirst(Self.modelPrefix.count))] = config
+            migratedKeys.append(key)
+        }
+        return (document, migratedKeys)
+    }
+
+    /// Lock held by every caller.
+    @discardableResult
+    private func persist() -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(document) else { return false }
+        let directory = fileURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            try data.write(to: fileURL, options: [.atomic])
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            stamp = currentStamp()
+            return true
+        } catch {
+            NSLog("SimiGo config write failed: %@", String(describing: error))
+            return false
+        }
+    }
+
+    static let modelPrefix = "model_cfg_"
+}
+
+/// Runtime knobs that used to be code constants. Same file as the settings, so
+/// a window (30 s residency, 2048-token prefill chunk) is a file edit.
+public struct Tuning: Codable, Equatable, Sendable {
+    /// Idle time before a resident model is unloaded. Cold prefill of this
+    /// library measures under a minute; 30 s is the whole trade.
+    public var idleUnloadSeconds: Double = 30
+    /// Upper bound on the wait for memory to settle after an unload.
+    public var memorySettleTimeoutSeconds: Double = 10
+    /// SSE keep-alive interval: an in-protocol comment line during silence.
+    public var sseHeartbeatSeconds: Double = 5
+    /// Deadline for reading a request body (headers are separate).
+    public var requestBodyTimeoutSeconds: Double = 60
+    /// Deadline for reading request headers.
+    public var requestHeaderTimeoutSeconds: Double = 10
+    /// Concurrent incomplete HTTP connections.
+    public var maxConnections: Int = 64
+    /// Prefill chunk size per tier; index 0 is the shallow tier.
+    public var prefillStepChunks: [Int] = [2048, 1024, 512]
+    /// Upper bound of tiers 0 and 1, in tokens this turn actually prefills.
+    public var prefillStepTierBounds: [Int] = [64_000, 96_000]
+    /// Checkpoint restore instead of a full rebuild when the delta is small.
+    public var conditionalRestoreEnabled: Bool = true
+    /// Above this delta (rough tokens), hand back to extend instead of restore.
+    public var conditionalRestoreMaxDeltaTokens: Int = 8192
+    /// Cadence of the turn-digest room-assignment retry sweep.
+    public var digestRetryMonitorSeconds: Double = 30
+    /// How long a budget observation stays usable (covers the 0.2 s retry cadence).
+    public var budgetObservationTTLSeconds: Double = 1800
+    /// How long a repeated rejection is answered from cache.
+    public var budgetRejectCacheTTLSeconds: Double = 600
+    /// How long measured prefill rates in `budget-calibration.json` stay usable.
+    public var budgetCalibrationMaxAgeDays: Double = 30
+    /// Samples younger than this keep their measured rate as-is.
+    public var budgetFreshSampleAgeSeconds: Double = 2 * 3600
+    /// Older samples are dropped: paging and thermal drift make them stale.
+    public var budgetMaxSampleAgeSeconds: Double = 7 * 24 * 3600
+    /// Multiplier applied to a sample older than `budgetFreshSampleAgeSeconds`.
+    public var budgetStaleSamplePenalty: Double = 1.25
+    /// Below this many samples the safety margin widens instead of trusting p10.
+    public var budgetFewSampleCount: Int = 3
+    /// Margin used while the sample count is still under
+    /// `budgetFewSampleCount`.
+    public var budgetFewSampleMargin: Double = 1.5
+    /// `/v1/responses` store: retained responses, and how long each is retained.
+    public var responsesStoreMaxCount: Int = 64
+    public var responsesStoreTTLSeconds: Double = 1800
+    /// `/v1/models` discovery cache: a directory walk per request would be a
+    /// syscall storm on a hot endpoint.
+    public var modelCatalogTTLSeconds: Double = 15
+    /// Upstream deadline for one streamed cloud relay (seconds).
+    public var upstreamStreamTimeoutSeconds: Double = 3600
+    /// Requests allowed in flight into the generation window (1 = strict serial).
+    public var requestConcurrencyLevel: Int = 1
+
+    public init() {}
+
+    /// Missing keys keep their code default.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let base = Tuning()
+        idleUnloadSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .idleUnloadSeconds)
+            ?? base.idleUnloadSeconds
+        memorySettleTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .memorySettleTimeoutSeconds)
+            ?? base.memorySettleTimeoutSeconds
+        sseHeartbeatSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .sseHeartbeatSeconds)
+            ?? base.sseHeartbeatSeconds
+        requestBodyTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .requestBodyTimeoutSeconds)
+            ?? base.requestBodyTimeoutSeconds
+        requestHeaderTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .requestHeaderTimeoutSeconds)
+            ?? base.requestHeaderTimeoutSeconds
+        maxConnections =
+            try container.decodeIfPresent(Int.self, forKey: .maxConnections)
+            ?? base.maxConnections
+        prefillStepChunks =
+            try container.decodeIfPresent([Int].self, forKey: .prefillStepChunks)
+            ?? base.prefillStepChunks
+        prefillStepTierBounds =
+            try container.decodeIfPresent([Int].self, forKey: .prefillStepTierBounds)
+            ?? base.prefillStepTierBounds
+        conditionalRestoreEnabled =
+            try container.decodeIfPresent(Bool.self, forKey: .conditionalRestoreEnabled)
+            ?? base.conditionalRestoreEnabled
+        conditionalRestoreMaxDeltaTokens =
+            try container.decodeIfPresent(Int.self, forKey: .conditionalRestoreMaxDeltaTokens)
+            ?? base.conditionalRestoreMaxDeltaTokens
+        digestRetryMonitorSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .digestRetryMonitorSeconds)
+            ?? base.digestRetryMonitorSeconds
+        budgetObservationTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetObservationTTLSeconds)
+            ?? base.budgetObservationTTLSeconds
+        budgetRejectCacheTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetRejectCacheTTLSeconds)
+            ?? base.budgetRejectCacheTTLSeconds
+        budgetCalibrationMaxAgeDays =
+            try container.decodeIfPresent(Double.self, forKey: .budgetCalibrationMaxAgeDays)
+            ?? base.budgetCalibrationMaxAgeDays
+        budgetFreshSampleAgeSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetFreshSampleAgeSeconds)
+            ?? base.budgetFreshSampleAgeSeconds
+        budgetMaxSampleAgeSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .budgetMaxSampleAgeSeconds)
+            ?? base.budgetMaxSampleAgeSeconds
+        budgetStaleSamplePenalty =
+            try container.decodeIfPresent(Double.self, forKey: .budgetStaleSamplePenalty)
+            ?? base.budgetStaleSamplePenalty
+        budgetFewSampleCount =
+            try container.decodeIfPresent(Int.self, forKey: .budgetFewSampleCount)
+            ?? base.budgetFewSampleCount
+        budgetFewSampleMargin =
+            try container.decodeIfPresent(Double.self, forKey: .budgetFewSampleMargin)
+            ?? base.budgetFewSampleMargin
+        responsesStoreMaxCount =
+            try container.decodeIfPresent(Int.self, forKey: .responsesStoreMaxCount)
+            ?? base.responsesStoreMaxCount
+        responsesStoreTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .responsesStoreTTLSeconds)
+            ?? base.responsesStoreTTLSeconds
+        modelCatalogTTLSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .modelCatalogTTLSeconds)
+            ?? base.modelCatalogTTLSeconds
+        upstreamStreamTimeoutSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .upstreamStreamTimeoutSeconds)
+            ?? base.upstreamStreamTimeoutSeconds
+        requestConcurrencyLevel =
+            try container.decodeIfPresent(Int.self, forKey: .requestConcurrencyLevel)
+            ?? base.requestConcurrencyLevel
+    }
+}
+
+/// Read side of the `tuning` block. Re-read when the file changes, so an edit
+/// applies to the next turn rather than the next launch.
+public enum RuntimeConfig {
+    public static var tuning: Tuning { ConfigStore.shared.tuning }
+}
+
+public struct AppConfig: Sendable {
+    nonisolated static let modelPrefix = ConfigStore.modelPrefix
+    nonisolated private static var store: ConfigStore { .shared }
+
+    nonisolated public static func set(_ val: String?, for key: AppKey) {
+        store.set(val, for: key)
+    }
+
+    nonisolated public static func get(_ key: AppKey) -> String? {
+        store.string(for: key)
+    }
+
     nonisolated public static func reset(_ key: AppKey) {
-        defs.removeObject(forKey: key.rawValue)
+        store.set(nil, for: key)
     }
 
     nonisolated public static func resetAll() {
-        AppKey.allCases.forEach(reset)
+        store.resetAll()
+    }
+
+    /// Nil means "no preference": the build default decides (on in Debug, off
+    /// in Release). Stored as "1"/"0" like every other value.
+    nonisolated public static var traceDiagnosticsOverride: Bool? {
+        switch get(.traceDiagnostics) {
+        case "1", "true": return true
+        case "0", "false": return false
+        default: return nil
+        }
+    }
+
+    /// Served with the contract, never written back into the note.
+    nonisolated public static var isContractAddendum: String {
+        return get(.isContractAddendum) ?? ""
     }
 
     // MARK: - Cloud API profile (non-secret settings only)
@@ -411,16 +819,11 @@ public struct AppConfig: Sendable {
     // MARK: - Model Config
 
     nonisolated public static func savedConfig(for path: String) -> ModelConfig? {
-        let key = modelPrefix + modelName(from: path)
-        guard let data = defs.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(ModelConfig.self, from: data)
+        store.modelConfig(named: modelName(from: path))
     }
 
     nonisolated public static func save(_ config: ModelConfig, for path: String) {
-        let key = modelPrefix + modelName(from: path)
-        if let data = try? JSONEncoder().encode(config) {
-            defs.set(data, forKey: key)
-        }
+        store.setModelConfig(config, named: modelName(from: path))
     }
 
     nonisolated public static func recommendedConfig(for path: String) -> ModelConfig? {
@@ -428,7 +831,7 @@ public struct AppConfig: Sendable {
     }
 
     nonisolated public static func remove(for path: String) {
-        defs.removeObject(forKey: modelPrefix + modelName(from: path))
+        store.setModelConfig(nil, named: modelName(from: path))
     }
 
     // MARK: - LLaMA.cpp

@@ -6,10 +6,11 @@ import SimiGoRuntimeContract
 // environment, so a fresh install (or a clean root) reaches the state where
 // Execution State and Information Space can actually run:
 //
-//   1. managed directory tree        (`<root>/{bin,sources,build,manifests,logs,staging,locks}`)
+//   1. managed directory tree        (`<root>/{bin,sources,build,manifests,logs,staging,config}`)
 //   2. llama.cpp toolchain           (version-locked source build -> `bin/llama-server`,
 //                                     build caches pruned to binaries only)
-//   3. hf CLI                        (adopt if present; else Homebrew install -> `bin/hf`)
+//   3. hf CLI                        (self-bootstrap: pinned uv -> managed CPython ->
+//                                     `huggingface_hub` -> `bin/hf`; no Homebrew)
 //   4. authoritative ES/IS database  (blank on first run, never reset after)
 //   5. work-root registration        (`SIMIGO_WORKROOT=<abs path>` -> `roots` table,
 //                                     category `work`, locator `path`)

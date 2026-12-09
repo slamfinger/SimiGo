@@ -176,20 +176,31 @@ nonisolated public final class RequestBudgetController: @unchecked Sendable {
 
     /// Recent K samples only; P10 uses these recent K with time decay.
     private static let sampleWindow = 8
-    /// Samples within 2h keep their value; older samples are scaled by 1.25x (more pessimistic).
-    /// Samples older than 7 days are excluded: paging and thermal changes make old readings stale.
-    private static let freshSampleAge: TimeInterval = 2 * 3600
-    private static let maxSampleAge: TimeInterval = 7 * 24 * 3600
-    private static let staleSamplePenalty = 1.25
-    /// Observations for the same payload are kept 30 min: enough to cover the 0.2s retry cadence.
-    private static let observationTTL: TimeInterval = 1800
-    /// A repeated rejection hits the cache, skipping rendering and tokenization.
-    private static let rejectCacheTTL: TimeInterval = 600
-    /// Calibration records are used for at most 30 days.
-    private static let calibrationMaxAge: TimeInterval = 30 * 24 * 3600
+    /// Samples within `budgetFreshSampleAgeSeconds` keep their value; older
+    /// samples are scaled by `budgetStaleSamplePenalty` (more pessimistic).
+    /// Samples older than `budgetMaxSampleAgeSeconds` are excluded: paging and
+    /// thermal changes make old readings stale.
+    private static var freshSampleAge: TimeInterval { RuntimeConfig.tuning.budgetFreshSampleAgeSeconds }
+    private static var maxSampleAge: TimeInterval { RuntimeConfig.tuning.budgetMaxSampleAgeSeconds }
+    private static var staleSamplePenalty: Double { RuntimeConfig.tuning.budgetStaleSamplePenalty }
+    /// Observations for the same payload are kept 30 min: enough to cover the
+    /// 0.2 s retry cadence (`tuning.budgetObservationTTLSeconds`).
+    private static var observationTTL: TimeInterval {
+        RuntimeConfig.tuning.budgetObservationTTLSeconds
+    }
+    /// A repeated rejection hits the cache, skipping rendering and tokenization
+    /// (`tuning.budgetRejectCacheTTLSeconds`).
+    private static var rejectCacheTTL: TimeInterval {
+        RuntimeConfig.tuning.budgetRejectCacheTTLSeconds
+    }
+    /// Calibration records are used for at most 30 days
+    /// (`tuning.budgetCalibrationMaxAgeDays`).
+    private static var calibrationMaxAge: TimeInterval {
+        RuntimeConfig.tuning.budgetCalibrationMaxAgeDays * 24 * 3600
+    }
     /// Small sample counts raise the safety margin; sufficient samples return to the design value.
-    private static let fewSampleCount = 3
-    private static let fewSampleMargin = 1.5
+    private static var fewSampleCount: Int { RuntimeConfig.tuning.budgetFewSampleCount }
+    private static var fewSampleMargin: Double { RuntimeConfig.tuning.budgetFewSampleMargin }
     private static let steadyMargin = 1.25
 
     private let lock = NSLock()

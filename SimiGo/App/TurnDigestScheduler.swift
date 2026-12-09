@@ -294,7 +294,8 @@ enum TurnDigestScheduler {
     private static let roomAssignmentRetryTimer = RoomAssignmentRetryTimer()
 
     /// Monitoring interval: 30 s in production; tests use 0.2 s and restore it.
-    static var retryMonitorInterval: TimeInterval = 30
+    /// `tuning.digestRetryMonitorSeconds` (default 30). Tests override the value.
+    static var retryMonitorInterval: TimeInterval = RuntimeConfig.tuning.digestRetryMonitorSeconds
 
     /// Race injection point (test writes only): after the heartbeat's empty-queue
     /// snapshot and before it stops the timer; inject 'write debt + wake' to force it.

@@ -94,7 +94,7 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
     /// — the DMG shipped to users — keep only the `keepsInProduction` categories.
     /// `SIMIGO_TRACE_DIAGNOSTICS=1` enables diagnostics explicitly (=1/0 overrides
     /// the build default); the Settings "Diagnostic Logs" toggle persists to
-    /// UserDefaults, and `SIMIGO_TRACE_VERBOSE=1` also enables everything.
+    /// `config.json`, and `SIMIGO_TRACE_VERBOSE=1` also enables everything.
     ///
     /// Priority: VERBOSE env var > DIAGNOSTICS env var > Settings > build default.
     /// Read on every access, never cached: a Settings change applies to the next line.
@@ -103,14 +103,9 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
         if let raw = ProcessInfo.processInfo.environment["SIMIGO_TRACE_DIAGNOSTICS"] {
             return raw == "1"
         }
-        if let stored = UserDefaults.standard.object(forKey: diagnosticsDefaultsKey) as? Bool {
-            return stored
-        }
+        if let stored = AppConfig.traceDiagnosticsOverride { return stored }
         return diagnosticsDefault
     }
-
-    /// Same key as `AppKey.traceDiagnostics`; no App import here, only the literal.
-    static let diagnosticsDefaultsKey = "simigo.traceDiagnostics"
 
     /// Production keeps only the four readings of "how fast this turn ran and how
     /// much it ate": `[MLX] prefill 17408/17408`, `[MLX] prefillStep=…`,
