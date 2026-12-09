@@ -37,8 +37,12 @@ public enum ProcessTermination: Sendable {
     #if os(Linux)
     /// The one-letter state from `/proc/<pid>/stat`; nil when the pid is gone.
     private static func linuxState(_ pid: Int32) -> Character? {
-        guard let stat = try? String(
-            contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8) else { return nil }
+        // `String(contentsOfFile:)` sizes its buffer from st_size, which procfs
+        // reports as zero, so the file has to be read through a handle.
+        guard let handle = FileHandle(forReadingAtPath: "/proc/\(pid)/stat") else { return nil }
+        defer { try? handle.close() }
+        guard let stat = String(
+            data: handle.readData(ofLength: 4096), encoding: .utf8) else { return nil }
         // The command name is parenthesised and may contain spaces or braces.
         guard let close = stat.lastIndex(of: ")") else { return nil }
         let rest = stat[stat.index(after: close)...]

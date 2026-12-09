@@ -44,8 +44,12 @@ final class EngineOrphanSweepTests: XCTestCase {
     /// The kernel's own view of the pid, so a Linux-only failure says why.
     private func probe(_ pid: Int32) -> String {
         #if os(Linux)
-        return (try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8))
-            ?? "absent from /proc"
+        guard let handle = FileHandle(forReadingAtPath: "/proc/\(pid)/stat") else {
+            return "absent from /proc"
+        }
+        defer { try? handle.close() }
+        // procfs reports st_size 0; a handle read is the reliable one.
+        return String(data: handle.readData(ofLength: 4096), encoding: .utf8) ?? "unreadable"
         #else
         return "state unavailable"
         #endif
