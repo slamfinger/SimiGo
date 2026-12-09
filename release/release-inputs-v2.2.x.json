@@ -265,6 +265,10 @@
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift"
     },
     {
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessRunner.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessRunner.swift"
+    },
+    {
       "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/LoopbackHTTPServer.swift",
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/LoopbackHTTPServer.swift"
     },
@@ -273,8 +277,8 @@
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/OpenAIRelay.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/SimiGoHeadlessMain.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/SimiGoHeadlessMain.swift"
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry/SimiGoHeadlessMain.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry/SimiGoHeadlessMain.swift"
     },
     {
       "path": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift",
