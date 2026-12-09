@@ -822,7 +822,18 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      # swift-actions/setup-swift only ships Ubuntu/macOS toolchains and its
+      # 6.1.0 default has no Windows build ("Version 6.1.0 is not available").
+      # Windows takes the swift.org installer directly instead.
       - uses: swift-actions/setup-swift@v2
+        if: runner.os != 'Windows'
+        with:
+          swift-version: '6.1.3'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.1.3-release
+          swift-build: 6.1.3-RELEASE
       - name: Show toolchain
         run: swift --version
       - name: Run cross-platform Contract, socket, process support, and headless tests

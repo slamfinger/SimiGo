@@ -42,7 +42,12 @@ public enum PlatformSockets: Sendable {
         guard descriptor != invalidSocket else { throw SocketError(message: "socket") }
         // Windows SO_REUSEADDR permits duplicate active binds, unlike POSIX.
         #else
+        #if canImport(Darwin)
         let descriptor = socket(AF_INET, Int32(SOCK_STREAM), 0)
+        #else
+        // Glibc models the socket type as an enum, not an `Int32`.
+        let descriptor = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
         guard descriptor >= 0 else { throw SocketError(message: "socket") }
         var reuse: Int32 = 1
         _ = setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
@@ -51,7 +56,7 @@ public enum PlatformSockets: Sendable {
         #if os(Windows)
         address.sin_family = u_short(AF_INET)
         #else
-        address.sin_family = UInt8(AF_INET)
+        address.sin_family = sa_family_t(AF_INET)
         #endif
         address.sin_port = port.bigEndian
         address.sin_addr.s_addr = 0x0100007f
@@ -67,7 +72,9 @@ public enum PlatformSockets: Sendable {
         #if canImport(Darwin)
         let listening = Darwin.listen(descriptor, 128)
         #else
-        let listening = listen(descriptor, 128)
+        // Qualified: inside `listen` an unqualified call resolves to this
+        // static method, not the libc function.
+        let listening = Glibc.listen(descriptor, 128)
         #endif
         guard listening == 0 else {
             close(descriptor)
@@ -102,7 +109,7 @@ public enum PlatformSockets: Sendable {
         #if canImport(Darwin)
         let client = Darwin.accept(descriptor, nil, nil)
         #else
-        let client = accept(descriptor, nil, nil)
+        let client = Glibc.accept(descriptor, nil, nil)
         #endif
         if client < 0 {
             return errno == EINTR ? Self.accept(descriptor) : nil
@@ -156,7 +163,7 @@ public enum PlatformSockets: Sendable {
         #if canImport(Darwin)
         _ = Darwin.shutdown(descriptor, Int32(SHUT_RDWR))
         #else
-        _ = shutdown(descriptor, Int32(SHUT_RDWR))
+        _ = Glibc.shutdown(descriptor, Int32(SHUT_RDWR))
         #endif
         #endif
     }
@@ -168,7 +175,7 @@ public enum PlatformSockets: Sendable {
         #if canImport(Darwin)
         Darwin.close(descriptor)
         #else
-        close(descriptor)
+        Glibc.close(descriptor)
         #endif
         #endif
     }

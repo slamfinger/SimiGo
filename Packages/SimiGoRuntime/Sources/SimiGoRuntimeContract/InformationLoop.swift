@@ -1930,6 +1930,7 @@ public struct InformationLoop {
     }
 }
 
+#if canImport(CryptoKit)
 private struct StreamingSHA256 {
     private var hasher = SHA256()
     private(set) var count = 0
@@ -1951,6 +1952,7 @@ private struct StreamingSHA256 {
         return digest.map { String(format: "%02x", Int($0)) }.joined()
     }
 }
+#endif
 
 #if !canImport(CryptoKit)
 // shortcut: records are buffered for the portable digest; replace if Windows profiling shows excess memory.
