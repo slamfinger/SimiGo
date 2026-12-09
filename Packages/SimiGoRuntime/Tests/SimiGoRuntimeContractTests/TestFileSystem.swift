@@ -31,8 +31,8 @@ enum TestFileSystem {
                     dwLowDateTime: DWORD(truncatingIfNeeded: ticks),
                     dwHighDateTime: DWORD(truncatingIfNeeded: ticks >> 32))
             }
-            let write = windowsTime(modified)
-            let read = windowsTime(access)
+            var write = windowsTime(modified)
+            var read = windowsTime(access)
             return SetFileTime(handle, &read, nil, &write)
         }
         guard result else {
