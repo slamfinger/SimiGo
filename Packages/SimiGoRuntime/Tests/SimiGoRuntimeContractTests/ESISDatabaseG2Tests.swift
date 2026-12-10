@@ -195,6 +195,7 @@ final class ESISDatabaseG2Tests: XCTestCase {
         var restoredMTime = false
         var changedCTime = false
         var mutationError: Error?
+        var mtimeDetail = ""
         db.beforeRootFileVerificationForTesting = {
             didMutate = true
             do {
@@ -210,6 +211,7 @@ final class ESISDatabaseG2Tests: XCTestCase {
                 restoredMTime =
                     before.modificationTime.tv_sec == after.modificationTime.tv_sec
                     && before.modificationTime.tv_nsec == after.modificationTime.tv_nsec
+                mtimeDetail = "\(before.modificationTime) -> \(after.modificationTime)"
                 changedCTime =
                     before.changeTime.tv_sec != after.changeTime.tv_sec
                     || before.changeTime.tv_nsec != after.changeTime.tv_nsec
@@ -223,7 +225,9 @@ final class ESISDatabaseG2Tests: XCTestCase {
             fileByteCap: 256 * 1024, maxDepth: 1))
         XCTAssertTrue(didMutate)
         XCTAssertNil(mutationError)
-        XCTAssertTrue(restoredMTime, "the probe must restore the original mtime")
+        XCTAssertTrue(
+            restoredMTime,
+            "the probe must restore the original mtime: \(mtimeDetail)")
         XCTAssertTrue(changedCTime, "the same inode rewrite must change ctime")
         XCTAssertNil(db.beforeRootFileVerificationForTesting)
         XCTAssertEqual(try db.count("external_files"), 0)
@@ -386,7 +390,7 @@ final class ESISDatabaseG2Tests: XCTestCase {
         db.beforeRootFileVerificationForTesting = {
             didReplace = true
             do {
-                try replacement.write(to: fileURL, options: .atomic)
+                try TestFileSystem.replace(fileURL, with: replacement)
             } catch {
                 mutationError = error
             }
@@ -578,6 +582,7 @@ final class ESISDatabaseG2Tests: XCTestCase {
         var mtimeRestored = false
         var ctimeChanged = false
         var mutationError: Error?
+        var mtimeDetail = ""
         db.beforeRootScanCommitForTesting = {
             didRewrite = true
             do {
@@ -594,6 +599,7 @@ final class ESISDatabaseG2Tests: XCTestCase {
                     && before.st_size == after.st_size
                 mtimeRestored = before.modificationTime.tv_sec == after.modificationTime.tv_sec
                     && before.modificationTime.tv_nsec == after.modificationTime.tv_nsec
+                mtimeDetail = "\(before.modificationTime) -> \(after.modificationTime)"
                 ctimeChanged = before.changeTime.tv_sec != after.changeTime.tv_sec
                     || before.changeTime.tv_nsec != after.changeTime.tv_nsec
             } catch {
@@ -606,7 +612,9 @@ final class ESISDatabaseG2Tests: XCTestCase {
         XCTAssertTrue(didRewrite)
         XCTAssertNil(mutationError)
         XCTAssertTrue(sameIdentityAndSize, "the probe must preserve inode and size")
-        XCTAssertTrue(mtimeRestored, "the probe must restore the original mtime")
+        XCTAssertTrue(
+            mtimeRestored,
+            "the probe must restore the original mtime: \(mtimeDetail)")
         XCTAssertTrue(ctimeChanged, "the in-place rewrite must change ctime")
         XCTAssertEqual(report.changed, 1)
         XCTAssertEqual(report.invalidatedSettlements, 1)

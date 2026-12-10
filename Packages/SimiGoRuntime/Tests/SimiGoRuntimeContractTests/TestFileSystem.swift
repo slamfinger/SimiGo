@@ -37,7 +37,9 @@ enum TestFileSystem {
             }
             var write = windowsTime(modified)
             var read = windowsTime(access)
-            return SetFileTime(handle, &read, nil, &write)
+            // lpCreationTime stays nil: passing the access time there rewrote the
+            // creation time and left the mtime as the only field in doubt.
+            return SetFileTime(handle, nil, &read, &write)
         }
         guard result else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(GetLastError()))
@@ -59,6 +61,37 @@ enum TestFileSystem {
         guard result == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(LibC.lastErrorCode))
         }
+        #endif
+    }
+
+    /// Replaces the bytes the path names while a reader may hold the file
+    /// open. POSIX `Data.write(.atomic)` does that with a rename; on Windows
+    /// the same rename is spelled out so the probe does not depend on how
+    /// Foundation implements `replaceItem`.
+    static func replace(_ url: URL, with data: Data) throws {
+        #if os(Windows)
+        let directory = url.deletingLastPathComponent()
+        let temporary = directory.appendingPathComponent(
+            ".replace-\(UUID().uuidString).tmp")
+        try data.write(to: temporary)
+        var from = Array(temporary.path.utf16)
+        from.append(0)
+        var to = Array(url.path.utf16)
+        to.append(0)
+        let moved = from.withUnsafeBufferPointer { source in
+            to.withUnsafeBufferPointer { destination in
+                MoveFileExW(
+                    source.baseAddress, destination.baseAddress,
+                    DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            }
+        }
+        guard moved else {
+            let code = GetLastError()
+            try? FileManager.default.removeItem(at: temporary)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
+        #else
+        try data.write(to: url, options: .atomic)
         #endif
     }
 
