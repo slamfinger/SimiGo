@@ -2230,6 +2230,11 @@ extension ESISDatabaseTests {
     }
 
     func testRootSettlementAbortsWhenNestedDirectoryCannotBeEnumerated() throws {
+        #if os(Windows)
+        // The probe denies the listing with mode 0, which Windows does not
+        // honor; reproducing the refusal there needs an ACL, not a mode bit.
+        throw XCTSkip("a directory mode cannot deny enumeration on Windows")
+        #endif
         let databaseURL = tempURL("enumeration-error")
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("simigo-enumeration-error-\(UUID().uuidString)", isDirectory: true)

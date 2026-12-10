@@ -262,6 +262,15 @@ public final class ESISDatabase {
         var flags: Int32 = accessFlag | SQLITE_OPEN_NOFOLLOW
         if createIfNeeded { flags |= SQLITE_OPEN_CREATE }
         let leafPath = Self.canonicalLeafPath(for: url)
+        // `SQLITE_OPEN_NOFOLLOW` is a unix-VFS flag: the Windows VFS accepts it
+        // and follows the link anyway. Judge the leaf here so both platforms
+        // refuse the same open.
+        var leafInfo = FileStat()
+        if leafPath.withCString({ LibC.lstat($0, &leafInfo) }) == 0,
+           (leafInfo.st_mode & LibC.fileTypeMask) == LibC.symbolicLinkMode {
+            throw DatabaseError.cannotOpen(
+                "database leaf is a symbolic link: \(url.lastPathComponent)")
+        }
         var db: OpaquePointer?
         let rc = sqlite3_open_v2(leafPath, &db, flags, nil)
         guard rc == SQLITE_OK, let db else {
