@@ -390,7 +390,6 @@ public final class Service: ObservableObject {
                 for model in models {
                     if let provider = try? CloudAPIGenerationProvider(
                         profile: profile, apiKey: apiKey, model: model.id,
-                        displayName: model.displayName,
                         contextWindow: model.contextWindow) {
                         providers.append(provider)
                     }
