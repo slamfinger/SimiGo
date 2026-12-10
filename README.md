@@ -1,57 +1,131 @@
 # SimiGo
 
-> **本地与云端 Agent 共用的信息空间与执行连续性运行时。**
-> macOS 菜单栏应用，单端口 8000，同时是推理入口与信息空间的宿主。
+> **A persistent information runtime for AI Agents.**
+>
+> **让 Agent 已完成的工作，活过一次模型调用。**
 
-SimiGo 让 Agent 已经完成的工作活过一次会话：结果带着来源、版本、依赖与有效性**结算**进信息空间（IS），下一次执行可以检索到它、核验它，然后直接消费，而不是重新问一遍。
+一次模型调用会结束，一个会话可以关闭，模型进程和它的 KV Cache 也可以被释放。但已经完成、仍然有效的工作，不应该因此消失。
 
-**SimiGo 不是推理引擎。** 它不替代负责推理的模型，也不替代负责规划与用工具的 Agent；它管的是这两者周围的信息与执行生命周期。研究背景、实验证据与结论边界在 [ES-IS-research](https://github.com/slamfinger/ES-IS-research)（私有仓），本仓只讲产品实现。
+SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性运行时。它把已完成的结果连同来源、版本、依赖和有效性依据一起结算保存，让后续执行可以重新检索、核验并消费，而不必把全部历史重新塞进上下文。
 
-## 装好之后有什么
+**SimiGo 不是推理引擎，也不是 Agent Planner。** 模型负责推理，Agent 负责规划和工具调用；SimiGo 管理它们周围的信息与执行生命周期。
 
-| 能力 | 现有实现 |
+---
+
+## 为什么需要 SimiGo
+
+Agent 的上下文是临时的：请求结束、会话关闭、模型卸载或上下文压缩，都会改变下一次执行能够看到的内容。
+
+仅仅保存聊天记录并不能回答几个关键问题：
+
+- 这项结果当初来自哪里、基于哪个版本？
+- 它依赖的文件、数据或其他结果是否仍然有效？
+- 新的执行能否安全地使用它，还是必须重新计算？
+- 历史中哪些内容值得保留，哪些内容应该进入当前模型上下文？
+
+SimiGo 将**执行如何继续**与**哪些信息仍然成立**分开处理，让已完成的工作不再等同于一段必须原样保留的对话历史。
+
+## 核心机制
+
+### Execution State（ES）：执行连续性的权威
+
+ES 记录执行身份、谱系、位置、分支与推进关系，决定一次执行如何继续。它不是模型进程，也不是 KV Cache 的别名。
+
+### Information Space（IS / PALACE）：已结算信息与有效性的账本
+
+IS 保存已完成的结果及其可核验依据。一个结果不只是文本，而是带有内容完整性、来源、版本、依赖闭包、有效性依据和结算合同的信息对象。
+
+后续执行使用信息前，需要重新检查结果及其依赖是否仍然有效。来源身份用于追溯；它本身不等于结果有效性的证明，也不自动成为语义复用的身份门。
+
+### Backend / carrier：实际计算的承载层
+
+MLX、llama.cpp、模型进程和 KV Cache 承担具体计算与物理状态。它们可以变化，但不能替代 ES 的执行权威或 IS 的信息有效性判断。
+
+### 一次已完成工作如何进入下一次执行
+
+```text
+旧执行 / 模型 / 工具
+        |
+        v
+   结果完成
+        |
+        v
+  语义合同与来源依据
+        |
+        v
+   ES 推进 + IS 结算
+        |
+        v
+  保存结果、版本、依赖与有效性
+        |
+        v
+  后续执行检索并重新核验
+        |
+    +---+---+
+    |       |
+    v       v
+  仍有效   缺失 / 失效 / 变化
+    |       |
+    v       v
+  消费结果  拒绝复用或按策略重算
+```
+
+这描述的是系统机制，不代表所有模型、Agent、后端和安装形态都已经完成相同范围的端到端验收。
+
+## Digest：让最小充分信息进入上下文
+
+持久化信息只有能在下一次执行中被正确使用，才真正有价值。
+
+SimiGo 的 Digest 路径把已完成的历史内容按内容折叠为摘要，并在受管推理请求中替换相应的历史消息元素；工具调用与工具结果也遵循同一内容规则。最新一轮仍保留原文。摘要携带来源信息，使呈现压缩不改变信息的核验依据。
+
+替换前需要通过覆盖和连续性校验；校验不足时采用有界 fail-open，保留相应原始内容，而不是把不完整摘要当成事实注入模型。
+
+**两种复用不可混为一谈：**
+
+- **语义信息复用（IS）**：后续执行重新核验已结算结果及其依赖；不以旧 KV 必须驻留为前提。
+- **物理前缀 / KV 复用（Backend）**：复用模型的物理表示，必须满足模型、tokenizer、KV 布局、命名空间和前缀内容等兼容条件。
+
+Digest 改变的是送入模型的上下文呈现；IS 决定信息是否仍可消费；KV 层决定物理表示是否可复用。它们相互配合，但不是同一项能力。我们不把摘要替换本身宣传为 KV 命中率或推理速度提升。
+
+## 产品现在能做什么
+
+| 能力 | 当前实现 |
 |---|---|
-| 推理入口 | 单端口 8000 挂四类协议：`/v1/chat/completions`、`/v1/completions`、`/v1/responses`、`/v1/messages`；外部 Agent 另有 `/mcp` |
-| 本地引擎 | 内置 MLX（Apple Silicon 原生）；llama.cpp / GGUF（可检测已装、按锁定版本重建、或采用外部服务端）；Ollama、LM Studio、SGLang 为「采用型」外部服务端 |
-| 云端路由 | 每个云端上游一条路由，按 provider 的模型名直呼；请求由 SimiGo 转发并进入同一条结算路径 |
-| 信息空间 | `~/.simigo/simigo.sqlite3`：内容寻址对象、结算记录、来源与依赖边、失效传播、检索结算 |
-| 轮次进库 | 新轮次写库即补机械摘要与关键词（确定性抽提，零模型调用）；按内容判据归房间，每轴最多一个房间 |
-| 摘要前缀替换 | 数组前 k−1 条按内容折叠进摘要、只有最新一条保原文；工具腿与消息元素同一规则；不满足覆盖校验时有界 fail-open，绝不渲染错误内容 |
-| 采集 | 一次按钮把目录里的会话搬进库（Markdown 导出、Codex 日志、ChatGPT 导出、Google AI Studio、DeepSeek `conversations.json`），同时回填来源时间 |
-| 缺口与补录 | 设置页显示五项缺口（轮账、时间、摘要、关键词、房间），缺了才出现「开始」，一次按序跑完 |
-| 局域网 | 可开，绑 `0.0.0.0` 并经 Bonjour 广播；非回环连接必须走 TLS 且带客户端凭证 |
-| 配置 | 一份 `~/.simigo/config.json`（`settings` / `models` / `tuning`），首次启动自动生成，可手改；密钥仍在 Keychain |
+| 受管推理入口 | 单端口提供 `/v1/chat/completions`、`/v1/completions`、`/v1/responses`、`/v1/messages` |
+| Agent 接入 | 提供 `/mcp`，外部 Agent 可显式使用信息空间与执行生命周期工具 |
+| 本地模型 | 内置 MLX；支持 llama.cpp / GGUF 的受管路径，也可采用 Ollama、LM Studio、SGLang 等外部服务端 |
+| 云端模型 | 可配置云端上游路由；受管请求进入 SimiGo 的信息检索、上下文与结算路径。云端 API 不获得本地 KV 或 ES 快照续接权限 |
+| 信息空间 | SQLite 持久化内容寻址对象、结算记录、来源与依赖关系、有效性和检索数据 |
+| 轮次整理 | 新轮次写入时生成确定性机械摘要与关键词，并按内容判据归入信息空间房间 |
+| 会话采集 | 支持从多种会话导出与客户端记录导入信息空间，包括 Markdown、Codex 日志、ChatGPT 导出、Google AI Studio 和 DeepSeek `conversations.json` |
+| Digest 替换 | 对受管请求按内容折叠历史消息与工具腿；覆盖校验不足时有界回退原文 |
+| 局域网访问 | 可启用局域网监听；非回环连接要求 TLS 与客户端凭证 |
+| 参数管理 | `~/.simigo/config.json` 统一管理 `settings`、`models`、`tuning`；密钥保存在 macOS Keychain |
 
-## 安装
+SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具规划与执行。客户端是否进入受管路径，取决于它实际使用的 SimiGo API / MCP 接入方式，而不是仅仅因为它使用某个模型。
 
-从 [Releases](https://github.com/slamfinger/SimiGo/releases) 取最新 DMG，把 `SimiGo.app` 拖进 `Applications`。产物是 ad-hoc 签名、未公证，首次打开需在「系统设置 → 隐私与安全性」放行。当前产物的身份、大小与 SHA-256 见 [RELEASE.md](RELEASE.md)。
+## 实现与证据边界
 
-## 首次启动会建什么
+我们区分**代码已经实现**、**测试覆盖**、**真实机器读数**和**跨后端验收**，不将它们互相替代。
 
-全部建在 `~/.simigo` 下，**缺什么补什么，已有的绝不动**：
+- 产品代码已有 ES 推进、IS 结算与检索、受管 Chat / Responses 路径、Digest 替换和条件复用机制。
+- MLX 与 llama.cpp / GGUF 各有其执行和载体实现；一个后端的结果不自动证明另一个后端符合相同合同。
+- 测试中的零模型调用复用，不等于已经释放旧模型进程和 KV Cache 后，再从全新执行状态完成真实模型续接。
+- Digest 的来源保真与替换正确性，不等于已证明物理 KV 命中或推理成本下降。
+- 不同 Agent、API wire、云端路由和安装版本的能力，以各自的实际接入与验收范围为准。
 
-| 路径 | 行为 |
-|---|---|
-| `simigo.sqlite3` | 不存在则新建并跑完建表/迁移；已存在则只跑幂等迁移（`schemaVersion` 不到才补，到了就跳过），不重建、不清空 |
-| `config.json` | 不存在则写入全部参数的代码默认值；已存在则读它，版本落后时原地补写新键 |
-| `bin/` `logs/` `manifests/` `sources/` `staging/` `build/` `state/` | 运行目录；`bin` 放自举下载的引擎与 `hf` |
-| `manifests/bootstrap-report.json` | 每次启动的引导报告（逐步状态、发现的模型数、schema 版本） |
+研究假设、实验设计、原始读数和日期化更正单独维护；本页只介绍产品机制与当前实现，不把研究中的目标当成已交付能力。
 
-引导永不致命：失败写进报告并记日志，应用照常启动。云端 key 不在明文里，存在 Keychain。
+## 安装与使用
 
-## 接 Agent
-
-本机回环即 owner，无凭证；局域网连接需要 Bearer 客户端凭证。接入合同、可用的 OpenAI-compatible 入口与 MCP 生命周期见 [docs/AGENT-ACCESS.md](docs/AGENT-ACCESS.md)。
-
-## 配置
-
-`~/.simigo/config.json` 三块：`settings`（端口、监听模式、引擎、模型目录、契约追加、诊断开关）、`models`（每模型生成参数：temperature、ctxSize、GPU 层数、`sleepIdleSeconds` 等）、`tuning`（运行时参数：空闲卸载 30 s、SSE 心跳 5 s、请求头/体超时、预填分档 [2048,1024,512]、并发档位、预算采样与校准有效期）。
-
-改完重启生效；`tuning` 每轮带文件时间戳复查，保存即对下一轮生效。缺键保持代码默认值，整块删掉也合法。文件解析失败时改名为 `config.corrupt-<时间戳>.json` 保留，不会被静默覆盖。详见[部署指南](部署指南.md)。
+- **下载**：前往 [GitHub Releases](https://github.com/slamfinger/SimiGo/releases) 查看已发布的安装包。请以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小和 SHA-256；主分支版本号不等于正式发布。
+- **首次启动**：SimiGo 在 `~/.simigo` 下初始化信息空间、配置和运行目录。已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
+- **接入 Agent**：本机使用 OpenAI-compatible API 或 MCP；局域网客户端使用注册的客户端凭证。具体端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
+- **配置**：`~/.simigo/config.json` 分为 `settings`、`models`、`tuning`。缺失字段采用代码默认值；云端密钥不写入该文件。
 
 ## 从源码构建
 
-需要 Apple Silicon macOS + Xcode：
+需要 Apple Silicon macOS 与 Xcode：
 
 ```bash
 git clone https://github.com/slamfinger/SimiGo.git
@@ -67,22 +141,16 @@ xcodebuild build \
   CLANG_COVERAGE_MAPPING=NO
 ```
 
-最后两个开关不能省：本机 `xcodebuild` 默认给 C 目标加 `-fprofile-instr-generate`，包会大六成（24 MB → 38 MB），测试构建还可能在 `yyjson` 上撞 `___llvm_profile_runtime` 未定义符号。打包走 `tools/make_release_dmg.sh`。模型权重不随仓库分发，由用户从模型发布方另行获取。
-
-普通 `xcodebuild test` 不构成用户数据隔离保证（App-hosted 测试可能触及真实 `~/.simigo`）；隔离边界与跑法见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 `tools/run_isolated_tests.sh`。
-
-## 不做的事
-
-- 不替代 Agent 的 planner，不接管客户端的工具规划与执行。
-- 不把「同一模型」当作结果仍然有效的证明；语义复用看结果自身的来源、依赖与有效性，只有物理 KV 表示才要求模型/tokenizer/布局相容。
-- 不承诺「所有 backend 都已通过跨载体验收」：MLX 与 llama.cpp 各有自己的读数，单侧读数不外推到另一侧。
+模型权重由用户从模型发布方另行获取并遵守其许可；本仓库不分发模型权重。普通 `xcodebuild test` 不构成用户数据隔离保证；隔离测试边界和跑法见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 `tools/run_isolated_tests.sh`。
 
 ## 文档
 
-- [文档导航](docs/README.md) · [代码地图](docs/code-map/README.md) · [架构决策](docs/decisions/README.md)
-- [当前未关闭问题](docs/knowledge/open-problems/README.md) · [工程教训](docs/lessons/README.md)
-- [部署与源码构建](部署指南.md) · [当前发布记录](RELEASE.md) · [发布历史](docs/releases/README.md)
-- 研究线（假设、实验、证据、失败记录）：[ES-IS-research](https://github.com/slamfinger/ES-IS-research) —— 本仓不保留研究副本
+- [Agent API / MCP 接入合同](docs/AGENT-ACCESS.md)
+- [架构决策索引](docs/decisions/README.md)
+- [代码地图](docs/code-map/README.md)
+- [当前未关闭问题](docs/knowledge/open-problems/README.md)
+- [部署与源码构建](部署指南.md)
+- [当前发布记录](RELEASE.md) · [发布历史](docs/releases/README.md)
 
 ## License
 
