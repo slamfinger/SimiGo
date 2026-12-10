@@ -140,8 +140,11 @@ public enum ProcessInspection: Sendable {
         defer { CloseHandle(handle) }
         var buffer = [WCHAR](repeating: 0, count: 32768)
         var length = DWORD(buffer.count)
-        let succeeded = buffer.withUnsafeMutableBufferPointer {
-            QueryFullProcessImageNameW($0.baseAddress, 0, $0.baseAddress, &length)
+        // The first argument is the process handle, not the buffer: passing the
+        // buffer there compiled (both are pointers) and every call failed, so
+        // the pid's image path was always empty on Windows.
+        let succeeded = buffer.withUnsafeMutableBufferPointer { name in
+            QueryFullProcessImageNameW(handle, 0, name.baseAddress, &length)
         }
         guard succeeded else { return "" }
         return String(decoding: buffer.prefix(Int(length)), as: UTF16.self)
