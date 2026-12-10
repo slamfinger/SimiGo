@@ -77,7 +77,7 @@ final class ModelDiscoveryTests: XCTestCase {
     func testResolveAndAbsoluteReferenceRejectExternalSnapshotSymlink() throws {
         let (hub, modelURL, _, env) = try makeHub()
         let outside = FileManager.default.temporaryDirectory
-            .appendingPathComponent("external-model-\\(UUID().uuidString).gguf")
+            .appendingPathComponent("external-model-\(UUID().uuidString).gguf")
         let alias = modelURL.deletingLastPathComponent()
             .appendingPathComponent("external.gguf")
         try Data("outside weights".utf8).write(to: outside)
