@@ -18,42 +18,19 @@ public func loadLocalModel(id: String) async throws -> String {
 
 // MARK: - Backend Configuration
 
-public struct BackendConfig: Sendable {
-    public let name: String
-    private let customExecutable: String?
-
-    /// `executable` together with WHICH of the four fallback levels produced it.
-    /// The engine identity ledger records the level, because "some binary
-    /// answered" is not the same evidence as "the operator-pinned binary
-    /// answered". Semantics of `executable` are unchanged.
-    public var executableResolution: (path: String, resolver: String) {
-        guard kind == .gguf else { return ("", "not-gguf") }
-        if let custom = customExecutable, !custom.isEmpty { return (custom, "custom") }
-        if let configured = AppConfig.llamaServerBin?.path, FileManager.default.fileExists(atPath: configured) {
-            return (configured, "app-config")
+extension HostLogLevel {
+    /// Bridge from the portable host seam onto this shell's log panel.
+    var serviceLevel: Service.LogLevel {
+        switch self {
+        case .debug: return .debug
+        case .info: return .info
+        case .warning: return .warning
+        case .error: return .error
         }
-        if let system = EnvManager.findSystemLlamaServer() { return (system, "system") }
-        return (AppConfig.defaultLlamaServerBinPath, "default")
     }
+}
 
-    public var executable: String { executableResolution.path }
-
-    /// ModelInfo + ModelConfig + Port → compiled once into launchArgs.
-    /// ProcessRuntime does not regenerate arguments.
-    public let args: @Sendable (ModelInfo, ModelConfig, Int) -> [String]
-    public let healthEndpoint: String
-    public let startupTimeout: TimeInterval
-    public let kind: ModelKind
-
-    public init(name: String, customExecutable: String? = nil, args: @escaping @Sendable (ModelInfo, ModelConfig, Int) -> [String], healthEndpoint: String, startupTimeout: TimeInterval, kind: ModelKind) {
-        self.name = name
-        self.customExecutable = customExecutable
-        self.args = args
-        self.healthEndpoint = healthEndpoint
-        self.startupTimeout = startupTimeout
-        self.kind = kind
-    }
-
+extension BackendConfig {
     // MARK: - llama.cpp Argument Builder
 
     nonisolated public static let llama = BackendConfig(
@@ -152,7 +129,17 @@ public struct BackendConfig: Sendable {
         },
         healthEndpoint: "/health",
         startupTimeout: 180,
-        kind: .gguf
+        kind: .gguf,
+        // The shell's macOS chain: configured binary, then a Homebrew/system
+        // install, then the documented default path.
+        shellResolution: {
+            if let configured = AppConfig.llamaServerBin?.path,
+               FileManager.default.fileExists(atPath: configured) {
+                return (configured, "app-config")
+            }
+            if let system = EnvManager.findSystemLlamaServer() { return (system, "system") }
+            return (AppConfig.defaultLlamaServerBinPath, "default")
+        }
     )
 }
 
@@ -243,6 +230,9 @@ public final class Service: ObservableObject {
     // MARK: Init
 
     public init() {
+        // The portable trace logger cannot read config.json itself; the shell
+        // owns the Settings toggle and hands it over once.
+        RuntimeTraceLogger.settingsOverride = { AppConfig.traceDiagnosticsOverride }
         let savedPath = AppConfig.get(.modelPath) ?? ""
         self.modelPath = savedPath
         self.backendSelection = BackendSelection(rawValue: AppConfig.get(.backendSelection) ?? "") ?? .mlx
@@ -936,7 +926,9 @@ public final class Service: ObservableObject {
         // An engine that outlived its app is invisible to arbitration: the table
         // says nothing is loaded while the weights still hold memory. Clear those
         // before loading, or the new engine coexists with the orphan.
-        await EngineOrphanSweep.sweep(executables: [BackendConfig.llama.executable])
+        await EngineOrphanSweep.sweep(
+            executables: [BackendConfig.llama.executable],
+            trace: RuntimeTraceLogger.shared.trace)
 
         guard !path.isEmpty else {
             ModelArbitration.fail()

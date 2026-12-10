@@ -1,6 +1,6 @@
 import Dispatch
 import Foundation
-import SQLite3
+import CSQLite
 import XCTest
 @testable import SimiGoRuntimeContract
 
@@ -2230,6 +2230,11 @@ extension ESISDatabaseTests {
     }
 
     func testRootSettlementAbortsWhenNestedDirectoryCannotBeEnumerated() throws {
+        #if os(Windows)
+        // The probe denies the listing with mode 0, which Windows does not
+        // honor; reproducing the refusal there needs an ACL, not a mode bit.
+        throw XCTSkip("a directory mode cannot deny enumeration on Windows")
+        #endif
         let databaseURL = tempURL("enumeration-error")
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("simigo-enumeration-error-\(UUID().uuidString)", isDirectory: true)
@@ -3072,27 +3077,34 @@ extension ESISDatabaseTests {
 
     func testCanonicalDemandInputRejectsReservedControlCharacter() throws {
         let reserved = "\u{001E}"
+        let databaseURL = tempURL("canonical-demand-reserved")
+        let db = try ESISDatabase(url: databaseURL)
+        defer { db.close(); cleanup(databaseURL) }
+        try db.runMigrations()
+
+        // Windows refuses a file name carrying a control character outright
+        // (ERROR_INVALID_NAME), so a settled inventory cannot hold one there:
+        // the platform already fails closed before the canonical form is built.
+        #if !os(Windows)
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("simigo-canonical-reserved-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         try Data("reserved source".utf8)
             .write(to: rootURL.appendingPathComponent("bad\(reserved)name.txt"))
         defer { try? FileManager.default.removeItem(at: rootURL) }
-
-        let databaseURL = tempURL("canonical-demand-reserved")
-        let db = try ESISDatabase(url: databaseURL)
-        defer { db.close(); cleanup(databaseURL) }
-        try db.runMigrations()
         _ = try db.settleWorkRootContents(
             rootID: "safe-root", rootURL: rootURL, carryText: false)
+        #endif
 
         XCTAssertThrowsError(try db.canonicalDemandInput(
             query: "bad\(reserved)query", rootIDs: ["safe-root"]))
         XCTAssertThrowsError(try db.canonicalDemandInput(
             query: "ordinary query", rootIDs: ["bad\(reserved)root"]))
+        #if !os(Windows)
         XCTAssertThrowsError(try db.canonicalDemandInput(
             query: "ordinary query", rootIDs: ["safe-root"]),
             "a source path containing the reserved control character must fail closed")
+        #endif
     }
 }
 

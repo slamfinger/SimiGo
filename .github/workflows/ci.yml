@@ -694,7 +694,9 @@ jobs:
           set -euo pipefail
           package="$RUNNER_TEMP/simigo-runtime-contract-package"
           mkdir -p "$package/Sources/SimiGoRuntimeContract"
+          mkdir -p "$package/Sources/CSQLite"
           mkdir -p "$package/Tests/SimiGoRuntimeContractTests"
+          cp -R Packages/SimiGoRuntime/Sources/CSQLite/. "$package/Sources/CSQLite/"
           cp -R Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/. \
             "$package/Sources/SimiGoRuntimeContract/"
           cp -R Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/. \
@@ -710,8 +712,10 @@ jobs:
                   .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"])
               ],
               targets: [
+                  .systemLibrary(name: "CSQLite"),
                   .target(
                       name: "SimiGoRuntimeContract",
+                      dependencies: ["CSQLite"],
                       // Mirror the real manifest: the tokenizer word lists are
                       // bundle resources, and `Bundle.module` only exists when
                       // the synthesized target declares them too.
@@ -720,7 +724,7 @@ jobs:
                   ),
                   .testTarget(
                       name: "SimiGoRuntimeContractTests",
-                      dependencies: ["SimiGoRuntimeContract"]
+                      dependencies: ["SimiGoRuntimeContract", "CSQLite"]
                   )
               ]
           )
@@ -802,6 +806,100 @@ jobs:
           echo "SCOPE|exact SimiGoRuntimeContract source and test files, compiled in an isolated minimal SwiftPM package"
           echo "SCOPE|does not build the full SimiGoRuntime package manifest or SimiGo2Experimental/MLX target"
           echo "SCOPE|no claim about external models or model E2E"
+
+  runtime-contract-cross-platform-tests:
+    name: SimiGoCore cross-platform tests (${{ matrix.os }})
+    strategy:
+      # One runner image problem must not cancel the other OS: the Windows
+      # compile is the evidence this lane exists for.
+      fail-fast: false
+      matrix:
+        # ubuntu-latest moved to 26.04, which setup-swift v2 rejects
+        # ("Version 26.04 of Ubuntu is not supported"). Pin the image until the
+        # action catches up instead of losing the lane to a runner alias.
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # The lane was sized while most of the ES/IS suite failed on the first
+    # directory open. Those tests do real scans and settlements now, and the
+    # Windows runner is an order of magnitude slower at file work than Linux,
+    # so 35 minutes cuts the run off mid-suite.
+    # Windows runs this suite an order of magnitude slower at file work than
+    # Linux; 60 minutes was already cutting it off mid-run before any test name
+    # could reach the log.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 60 }}
+    steps:
+      - uses: actions/checkout@v4
+      # swift-actions/setup-swift only ships Ubuntu/macOS toolchains and its
+      # 6.1.0 default has no Windows build ("Version 6.1.0 is not available").
+      # Windows takes the swift.org installer directly instead.
+      - uses: swift-actions/setup-swift@v2
+        if: runner.os != 'Windows'
+        with:
+          swift-version: '6.1.3'
+      # Swift on Windows resolves the Windows SDK through the MSVC environment;
+      # without it even `winsqlite3.h` is not found.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - uses: compnerd/gha-setup-swift@main
+        if: runner.os == 'Windows'
+        with:
+          swift-version: swift-6.1.3-release
+          swift-build: 6.1.3-RELEASE
+      - name: Show toolchain
+        run: swift --version
+      # The suite runs in slices, not one command. Windows buffers the test
+      # bundle's stdout until it exits, so one slow or stuck test left a log with
+      # no test output at all and no way to name it. A slice's output appears when
+      # that slice exits, and the step name says which slice the run died in.
+      # One class per slice: the last Windows run sat in the combined slice for
+      # the whole 90-minute job timeout and named nothing, so the slice had to be
+      # the class. The per-step timeout turns a hang into a failed step of known
+      # length; the first step's `swift test` builds, the rest reuse that build.
+      - name: Process support tests
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoProcessSupportTests"
+      - name: Platform socket tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoPlatformSocketsTests"
+      - name: Headless relay tests
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoHeadlessTests"
+      - name: External brain tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "ExternalBrainTests"
+      - name: Inference host tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoInferenceHostTests"
+      # One class per run. Selecting the whole contract target (63 classes,
+      # ~400 cases) makes SwiftPM on Windows die before the first test prints --
+      # "The file name is invalid" (Foundation 258) -- while one class runs
+      # fine. The loop also names the class a slow or stuck case belongs to,
+      # which is what the three hand-sliced steps used to do.
+      - name: Contract tests
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
+        env:
+          NSUnbufferedIO: "YES"
+        shell: bash
+        run: |
+          set -euo pipefail
+          classes=$(grep -rhoE '(final )?class [A-Za-z0-9_]+ *: *XCTestCase' \
+            Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests \
+            | sed 's/ *: *XCTestCase//; s/.*class //' | sort -u)
+          echo "contract classes: $(printf '%s\n' "$classes" | wc -l)"
+          for c in $classes; do
+            echo "== $c"
+            swift test --package-path . --filter "$c"
+          done
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
   # requires executed == expected && skipped == 0 && failed == 0; a runner that

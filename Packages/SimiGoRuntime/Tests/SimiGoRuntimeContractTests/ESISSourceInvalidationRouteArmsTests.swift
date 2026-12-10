@@ -1,6 +1,5 @@
-import Darwin
 import Foundation
-import SQLite3
+import CSQLite
 import XCTest
 
 @testable import SimiGoRuntimeContract
@@ -217,10 +216,7 @@ extension ESISSourceInvalidationRouteArmsTests {
         // Deletion is no more evidence of changed historical content than a
         // disconnected volume or a cloud placeholder. All reachability failures
         // are returned to this call; none may create a persisted invalidation.
-        for code in [
-            ENOENT, ENOTDIR, EACCES, EPERM, EIO, ENOTCONN, ETIMEDOUT,
-            EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENODEV, ENXIO,
-        ] {
+        for code in LibC.unavailableErrorCodes {
             let error = sourceFilesystemError(
                 path: "root/doc.md", code: code, operation: "test-read")
             guard case .sourceReadUnavailable(let path, let actualCode) = error else {
@@ -231,7 +227,7 @@ extension ESISSourceInvalidationRouteArmsTests {
         }
 
         let redirected = sourceFilesystemError(
-            path: "root/doc.md", code: ELOOP, operation: "test-open")
+            path: "root/doc.md", code: LibC.symlinkLoopErrorCode, operation: "test-open")
         guard case .sql = redirected else {
             return XCTFail("ELOOP/symlink refusal must not be downgraded to unavailable")
         }

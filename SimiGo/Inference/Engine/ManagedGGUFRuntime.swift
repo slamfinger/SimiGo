@@ -82,7 +82,17 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
         let slots = Self.engineSlots()
         let launchArgs = Self.pinningLoopbackHost(
             backendConfig.args(info, config, enginePort))
-        let engine = ProcessRuntime(config: backendConfig, launchArgs: launchArgs)
+        let engine = ProcessRuntime(
+            config: backendConfig,
+            launchArgs: launchArgs,
+            log: { message, level in Service.log(message, level: level.serviceLevel) },
+            recordLaunch: { path, resolver, args in
+                EngineIdentityLedger.record(
+                    reason: EngineIdentityLedger.Reason.launch,
+                    executablePath: path,
+                    resolver: resolver,
+                    launchArgs: args)
+            })
         let alias = modelName(from: info.path)
 
         Service.log(
@@ -307,31 +317,8 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
     }
 
     private static func nextLoopbackPort() -> Int? {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bound == 0 else { return nil }
-
-        var assigned = sockaddr_in()
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let named = withUnsafeMutablePointer(to: &assigned) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                getsockname(fd, $0, &length)
-            }
-        }
-        guard named == 0 else { return nil }
-        return Int(UInt16(bigEndian: assigned.sin_port))
+        guard let descriptor = try? PlatformSockets.listen(port: 0) else { return nil }
+        defer { PlatformSockets.close(descriptor) }
+        return PlatformSockets.port(of: descriptor).map(Int.init)
     }
 }

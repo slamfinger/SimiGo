@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// Engine processes outlive the app that spawned them.
@@ -22,31 +21,24 @@ enum EngineOrphanSweep {
     /// Async on purpose: the caller is the main actor and an engine takes up to two
     /// seconds to release memory, which is not something the UI may wait for.
     @discardableResult
-    static func sweep(executables: [String]) async -> [Orphan] {
-        let targets = Set(
-            executables.map { ($0 as NSString).lastPathComponent }.filter { !$0.isEmpty })
-        guard !targets.isEmpty else { return [] }
+    static func sweep(
+        executables: [String],
+        trace: @Sendable (String) -> Void = { _ in }
+    ) async -> [Orphan] {
+        let rows = await ProcessInspection.processTable()
+        let selfPID = Int32(ProcessInfo.processInfo.processIdentifier)
+        let orphans = findOrphans(
+            in: rows, executables: executables, selfPID: selfPID)
+            .map { Orphan(pid: $0.pid, parent: $0.parentPID, command: $0.command) }
 
-        let rows = processTable()
-        let selfPID = getpid()
-        let orphans = rows.filter { row in
-            guard row.pid != selfPID, row.parent != selfPID else { return false }
-            guard targets.contains(row.executableName) else { return false }
-            let parentCommand = rows.first { $0.pid == row.parent }?.command ?? ""
-            // Parent gone (reparented to launchd) or parent is something else:
-            // whoever asked for this engine is no longer running.
-            return !parentCommand.contains("SimiGo.app/Contents/MacOS/SimiGo")
-        }.map { Orphan(pid: $0.pid, parent: $0.parent, command: $0.command) }
-
-        RuntimeTraceLogger.shared.trace(
-            "[ENGINE] orphan_sweep found=\(orphans.count)")
+        trace("[ENGINE] orphan_sweep found=\(orphans.count)")
         guard !orphans.isEmpty else { return [] }
 
         for orphan in orphans {
-            RuntimeTraceLogger.shared.trace(
+            trace(
                 "[ENGINE] orphan_kill pid=\(orphan.pid) parent=\(orphan.parent)"
                     + " cmd=\(orphan.command.prefix(100))")
-            kill(orphan.pid, SIGTERM)
+            _ = ProcessTermination.terminate(pid: orphan.pid)
         }
         // Weights are released on exit, not on the signal: give the engine a
         // moment to unload, then stop waiting for a process that will not go.
@@ -54,52 +46,61 @@ enum EngineOrphanSweep {
         var alive = orphans
         while !alive.isEmpty, Date() < deadline {
             try? await Task.sleep(nanoseconds: 100_000_000)
-            alive = alive.filter { kill($0.pid, 0) == 0 }
+            alive = alive.filter { ProcessTermination.isRunning(pid: $0.pid) }
         }
         for orphan in alive {
-            kill(orphan.pid, SIGKILL)
-            RuntimeTraceLogger.shared.trace("[ENGINE] orphan_sigkill pid=\(orphan.pid)")
+            _ = ProcessTermination.kill(pid: orphan.pid)
+            trace("[ENGINE] orphan_sigkill pid=\(orphan.pid)")
+        }
+        // SIGKILL is not the exit itself: the kernel still has to tear the
+        // address space down. Waiting here is what makes the caller's next
+        // step safe — a load that starts now would still meet the old weights.
+        let killedBy = Date().addingTimeInterval(2)
+        while !alive.isEmpty, Date() < killedBy {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            alive = alive.filter { ProcessTermination.isRunning(pid: $0.pid) }
         }
         return orphans
     }
 
-    private struct Row {
-        let pid: Int32
-        let parent: Int32
-        let command: String
-        let executableName: String
+    static func findOrphans(
+        in rows: [ProcessSnapshot], executables: [String], selfPID: Int32
+    ) -> [ProcessSnapshot] {
+        #if os(Windows)
+        let targets = Set(executables.map { baseName(of: $0).lowercased() }
+            .filter { !$0.isEmpty })
+        #else
+        let targets = Set(executables.map { baseName(of: $0) }.filter { !$0.isEmpty })
+        #endif
+        guard !targets.isEmpty else { return [] }
+        return rows.filter { row in
+            guard row.pid != selfPID, row.parentPID != selfPID else { return false }
+            let name = row.executableName
+            #if os(Windows)
+            let targetName = name.lowercased()
+            #else
+            let targetName = name
+            #endif
+            guard targets.contains(targetName) else { return false }
+            let parent = rows.first { $0.pid == row.parentPID }
+            return !isRunningApp(parent)
+        }
     }
 
-    private static func processTable() -> [Row] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-axo", "pid=,ppid=,command="]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            RuntimeTraceLogger.shared.trace(
-                "[ENGINE] orphan_sweep ps_failed error=\(error.localizedDescription)")
-            return []
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
+    private static func isRunningApp(_ process: ProcessSnapshot?) -> Bool {
+        guard let process else { return false }
+        #if os(Windows)
+        return process.executableName.caseInsensitiveCompare("SimiGo.exe") == .orderedSame
+        #else
+        if process.command.contains("SimiGo.app/Contents/MacOS/SimiGo") { return true }
+        return process.executableName == "SimiGo"
+        #endif
+    }
 
-        return text.split(separator: "\n").compactMap { line -> Row? in
-            let fields = line.split(
-                separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard fields.count == 3,
-                  let pid = Int32(fields[0]),
-                  let parent = Int32(fields[1])
-            else { return nil }
-            let command = String(fields[2])
-            let executable = command.split(separator: " ").first.map(String.init) ?? ""
-            return Row(
-                pid: pid, parent: parent, command: command,
-                executableName: (executable as NSString).lastPathComponent)
-        }
+    /// Splits on both separators: `NSString.lastPathComponent` is POSIX-only,
+    /// so a `C:\...\llama-server.exe` would otherwise never match the table's
+    /// bare image name.
+    private static func baseName(of path: String) -> String {
+        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
     }
 }

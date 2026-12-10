@@ -21,10 +21,24 @@ enum SegmentationTables {
         else {
             preconditionFailure("segmentation table missing from the bundle: \(name).txt")
         }
-        return text.split(separator: "\n").compactMap { line in
-            let value = line.split(separator: "#", maxSplits: 1)
+        return entries(in: text)
+    }
+
+    /// One entry per line, under either line ending.
+    static func entries(in text: String) -> [String] {
+        // Split on any newline, not on the "\n" character: a checkout that
+        // writes CRLF makes "\r\n" one Character, so splitting on "\n" leaves
+        // the whole file as a single line and every table collapses to one
+        // entry -- boundaries then drops them all, because none is one
+        // character long.
+        return text.split(whereSeparator: \.isNewline).compactMap { line in
+            // `omittingEmptySubsequences: false` is what makes a comment line
+            // empty: by default the piece before the first "#" is dropped, and
+            // the comment itself becomes an entry.
+            let value = line.split(
+                separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
                 .first.map(String.init) ?? ""
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         }
     }

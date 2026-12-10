@@ -103,9 +103,13 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
         if let raw = ProcessInfo.processInfo.environment["SIMIGO_TRACE_DIAGNOSTICS"] {
             return raw == "1"
         }
-        if let stored = AppConfig.traceDiagnosticsOverride { return stored }
+        if let stored = Self.settingsOverride?() { return stored }
         return diagnosticsDefault
     }
+
+    /// The Settings toggle, injected by the shell: this file also compiles in
+    /// the portable host target, which has no `AppConfig`. Unset = build default.
+    nonisolated(unsafe) static var settingsOverride: (@Sendable () -> Bool?)?
 
     /// Production keeps only the four readings of "how fast this turn ran and how
     /// much it ate": `[MLX] prefill 17408/17408`, `[MLX] prefillStep=…`,

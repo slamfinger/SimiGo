@@ -1,4 +1,4 @@
-import SQLite3
+import CSQLite
 import XCTest
 @testable import SimiGoRuntimeContract
 

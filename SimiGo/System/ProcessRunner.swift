@@ -19,13 +19,60 @@ public struct ProcessRunner: Sendable {
         return configured.isEmpty ? defaultHFEndpoint : configured
     }
 
-    nonisolated public static func env() -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        let simigoBin = "\(NSHomeDirectory())/.simigo/bin"
-        var paths = (env["PATH"] ?? "").components(separatedBy: ":")
-        if !paths.contains(simigoBin) { paths.insert(simigoBin, at: 0) }
-        env["PATH"] = paths.joined(separator: ":")
+    nonisolated public static func env(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> [String: String] {
+        var env = prependingToPath(
+            ["\(homeDirectory)/.simigo/bin"], environment: environment)
         env["HF_ENDPOINT"] = hfEndpoint(environment: env)
         return env
+    }
+
+    nonisolated public static func prependingToPath(
+        _ directories: [String], environment: [String: String]
+    ) -> [String: String] {
+        var env = environment
+        let key = pathKey(in: environment)
+        var paths: [String]
+        if let existingPath = env[key], !existingPath.isEmpty {
+            paths = existingPath.components(separatedBy: pathSeparator)
+        } else {
+            paths = []
+        }
+        var additions: [String] = []
+        for directory in directories where !directory.isEmpty
+            && !contains(directory, in: paths) && !contains(directory, in: additions) {
+            additions.append(directory)
+        }
+        paths.insert(contentsOf: additions, at: 0)
+        env[key] = paths.joined(separator: pathSeparator)
+        return env
+    }
+
+    private static var pathSeparator: String {
+        #if os(Windows)
+        ";"
+        #else
+        ":"
+        #endif
+    }
+
+    private static func pathKey(in environment: [String: String]) -> String {
+        #if os(Windows)
+        environment.keys.first {
+            $0.caseInsensitiveCompare("PATH") == .orderedSame
+        } ?? "Path"
+        #else
+        "PATH"
+        #endif
+    }
+
+    private static func contains(_ directory: String, in paths: [String]) -> Bool {
+        #if os(Windows)
+        paths.contains { $0.caseInsensitiveCompare(directory) == .orderedSame }
+        #else
+        paths.contains(directory)
+        #endif
     }
 }

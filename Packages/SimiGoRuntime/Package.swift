@@ -30,13 +30,19 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CSQLite",
+            path: "Sources/CSQLite",
+            publicHeadersPath: "."
+        ),
+        .target(
             name: "SimiGoRuntimeContract",
+            dependencies: ["CSQLite"],
             // The segmentation word lists are data, not code: replacing them
             // must not require a rebuild of the algorithm.
             resources: [.copy("Resources/segmentation")],
             linkerSettings: [
-                // ES/IS authoritative persistence uses the system SQLite3 (MLX-free).
-                .linkedLibrary("sqlite3")
+                .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
+                .linkedLibrary("winsqlite3", .when(platforms: [.windows]))
             ]
         ),
         .target(
@@ -56,7 +62,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",
-            dependencies: ["SimiGoRuntimeContract"]
+            dependencies: ["SimiGoRuntimeContract", "CSQLite"]
         ),
         .testTarget(
             name: "ExternalBrainTests",

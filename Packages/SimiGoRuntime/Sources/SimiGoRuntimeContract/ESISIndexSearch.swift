@@ -1,10 +1,8 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
+#if os(Windows)
+import WinSDK
 #endif
 import Foundation
-import SQLite3
+import CSQLite
 
 /// Classify filesystem reachability failures as call-scoped unavailable.
 /// ENOENT/ENOTDIR (including deletion) are not evidence that a historical source
@@ -13,14 +11,10 @@ import SQLite3
 func sourceFilesystemError(
     path: String, code: Int32, operation: String
 ) -> ESISDatabase.DatabaseError {
-    let unavailableCodes: [Int32] = [
-        ENOENT, ENOTDIR, EACCES, EPERM, EIO, ENOTCONN, ETIMEDOUT,
-        EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENODEV, ENXIO,
-    ]
-    if unavailableCodes.contains(code) {
+    if LibC.isUnavailable(code) {
         return .sourceReadUnavailable(path: path, code: code)
     }
-    return .sql("\(operation): \(String(cString: strerror(code)))")
+    return .sql("\(operation): \(LibC.errorMessage(code))")
 }
 
 /// Indexing settlement and demand-driven retrieval, moved verbatim from
@@ -225,15 +219,15 @@ try bind(prevStmt, 1, rootID)
                 throw DatabaseError.sql(
                     "settleWorkRootContents: maxVisitedEntries exceeded (\(maxVisitedEntries))")
             }
-            var enumeratedInfo = stat()
+            var enumeratedInfo = FileStat()
             let lstatResult = file.path.withCString { LibC.lstat($0, &enumeratedInfo) }
             guard lstatResult == 0 else {
                 throw DatabaseError.sql(
-                    "settleWorkRootContents: cannot inspect \(file.path): \(String(cString: strerror(errno)))")
+                    "settleWorkRootContents: cannot inspect \(file.path): \(LibC.errorMessage(LibC.lastErrorCode))")
             }
             let relative = relativePath(of: file, under: scanRoot)
-            let fileType = enumeratedInfo.st_mode & S_IFMT
-            if fileType == S_IFDIR {
+            let fileType = enumeratedInfo.st_mode & LibC.fileTypeMask
+            if fileType == LibC.directoryMode {
                 if !relative.isEmpty,
                    relative.split(separator: "/").count >= maxDepth {
                     enumerator.skipDescendants()
@@ -242,7 +236,7 @@ try bind(prevStmt, 1, rootID)
             }
             guard !relative.isEmpty,
                   relative.split(separator: "/").count <= maxDepth else { continue }
-            guard fileType == S_IFREG else {
+            guard fileType == LibC.regularFileMode else {
                 throw DatabaseError.sql(
                     "settleWorkRootContents: refuses symbolic or non-regular source \(relative)")
             }
@@ -517,11 +511,11 @@ try bind(prevStmt, 1, rootID)
             // unlink of the same inode.
             for file in indexedFiles {
                 if let descriptor = file.descriptorForFinalCheck {
-                    var currentInfo = stat()
+                    var currentInfo = FileStat()
                     guard LibC.fstat(descriptor, &currentInfo) == 0 else {
                         throw DatabaseError.sql(
                             "settleWorkRootContents: final descriptor fstat failed: "
-                                + String(cString: strerror(errno)))
+                                + LibC.errorMessage(LibC.lastErrorCode))
                     }
                     let currentMTime =
                         Int64(currentInfo.modificationTime.tv_sec) * 1_000_000_000
@@ -614,21 +608,18 @@ try bind(prevStmt, 1, rootID)
     }
 
     func canonicalDirectoryPath(atPath path: String) throws -> String {
-        let resolved = path.withCString { LibC.realpath($0, nil) }
-        guard let resolved else {
-            let code = errno
+        guard let resolved = LibC.realpath(path) else {
             throw sourceFilesystemError(
-                path: path, code: code, operation: "canonicalDirectoryPath")
+                path: path, code: LibC.lastErrorCode, operation: "canonicalDirectoryPath")
         }
-        defer { free(resolved) }
-        return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+        return URL(fileURLWithPath: resolved, isDirectory: true)
             .standardizedFileURL.path
     }
 
     func openDirectoryNoFollow(atPath path: String) throws -> Int32 {
         let canonicalPath = try canonicalDirectoryPath(atPath: path)
-        guard canonicalPath == URL(fileURLWithPath: path, isDirectory: true)
-            .standardizedFileURL.path else {
+        guard LibC.pathsEqual(canonicalPath, URL(fileURLWithPath: path, isDirectory: true)
+            .standardizedFileURL.path) else {
             throw DatabaseError.sql(
                 "openDirectoryNoFollow: registered directory path now resolves elsewhere")
         }
@@ -638,30 +629,30 @@ try bind(prevStmt, 1, rootID)
         // a strict component-by-component O_NOFOLLOW walk. Resolve once, then
         // bind the opened directory descriptor to the exact lstat identity of
         // that canonical leaf. Descendant paths remain component-wise no-follow.
-        var pathInfo = stat()
+        var pathInfo = FileStat()
         let statResult = canonicalPath.withCString { LibC.lstat($0, &pathInfo) }
         guard statResult == 0 else {
             throw sourceFilesystemError(
-                path: canonicalPath, code: errno, operation: "openDirectoryNoFollow lstat")
+                path: canonicalPath, code: LibC.lastErrorCode, operation: "openDirectoryNoFollow lstat")
         }
-        guard (pathInfo.st_mode & S_IFMT) == S_IFDIR else {
+        guard (pathInfo.st_mode & LibC.fileTypeMask) == LibC.directoryMode else {
             throw DatabaseError.sql("openDirectoryNoFollow: canonical root is not a directory")
         }
         let descriptor = canonicalPath.withCString {
-            LibC.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            LibC.open($0, LibC.openDirectoryFlags)
         }
         guard descriptor >= 0 else {
             throw sourceFilesystemError(
-                path: canonicalPath, code: errno, operation: "openDirectoryNoFollow open")
+                path: canonicalPath, code: LibC.lastErrorCode, operation: "openDirectoryNoFollow open")
         }
-        var openedInfo = stat()
+        var openedInfo = FileStat()
         guard LibC.fstat(descriptor, &openedInfo) == 0 else {
-            let code = errno
+            let code = LibC.lastErrorCode
             LibC.close(descriptor)
             throw sourceFilesystemError(
                 path: canonicalPath, code: code, operation: "openDirectoryNoFollow fstat")
         }
-        guard (openedInfo.st_mode & S_IFMT) == S_IFDIR,
+        guard (openedInfo.st_mode & LibC.fileTypeMask) == LibC.directoryMode,
               openedInfo.st_dev == pathInfo.st_dev,
               openedInfo.st_ino == pathInfo.st_ino else {
             LibC.close(descriptor)
@@ -671,18 +662,18 @@ try bind(prevStmt, 1, rootID)
     }
 
     func verifyRootDescriptorStillNamed(_ descriptor: Int32, path: String) throws {
-        var opened = stat()
+        var opened = FileStat()
         guard LibC.fstat(descriptor, &opened) == 0 else {
             throw sourceFilesystemError(
-                path: path, code: errno, operation: "verifyRootDescriptorStillNamed fstat")
+                path: path, code: LibC.lastErrorCode, operation: "verifyRootDescriptorStillNamed fstat")
         }
-        var current = stat()
+        var current = FileStat()
         let result = path.withCString { LibC.lstat($0, &current) }
         guard result == 0 else {
             throw sourceFilesystemError(
-                path: path, code: errno, operation: "verifyRootDescriptorStillNamed lstat")
+                path: path, code: LibC.lastErrorCode, operation: "verifyRootDescriptorStillNamed lstat")
         }
-        guard (current.st_mode & S_IFMT) == S_IFDIR,
+        guard (current.st_mode & LibC.fileTypeMask) == LibC.directoryMode,
               opened.st_dev == current.st_dev,
               opened.st_ino == current.st_ino else {
             throw DatabaseError.sql(
@@ -705,7 +696,11 @@ try bind(prevStmt, 1, rootID)
             rootDirectoryFD: rootDirectoryFD, relativePath: relativePath, count: 512),
             !data.isEmpty
         else { return false }
-        return data.withUnsafeBytes { memchr($0.baseAddress, 0, $0.count) != nil }
+        return data.withUnsafeBytes { buffer in
+            // Glibc's `memchr` takes a non-optional pointer; Darwin's is optional.
+            guard let base = buffer.baseAddress else { return false }
+            return memchr(base, 0, buffer.count) != nil
+        }
     }
 
     /// First `count` bytes of a source, read through the pinned root descriptor.
@@ -731,7 +726,7 @@ try bind(prevStmt, 1, rootID)
         for component in components.dropLast() {
             let next = String(component).withCString {
                 LibC.openat(
-                    parentFD, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+                    parentFD, $0, LibC.openDirectoryFlags)
             }
             LibC.close(parentFD)
             guard next >= 0 else { return nil }
@@ -740,7 +735,7 @@ try bind(prevStmt, 1, rootID)
         let leaf = String(components[components.count - 1])
         let fileFD = leaf.withCString {
             LibC.openat(
-                parentFD, $0, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+                parentFD, $0, LibC.openFileFlags)
         }
         LibC.close(parentFD)
         guard fileFD >= 0 else { return nil }
@@ -778,16 +773,16 @@ try bind(prevStmt, 1, rootID)
         var parentFD = LibC.dup(rootDirectoryFD)
         guard parentFD >= 0 else {
             throw DatabaseError.sql(
-                "readRootFileNoFollow: dup failed: \(String(cString: strerror(errno)))")
+                "readRootFileNoFollow: dup failed: \(LibC.errorMessage(LibC.lastErrorCode))")
         }
         for component in components.dropLast() {
             let next = String(component).withCString {
                 LibC.openat(
                     parentFD, $0,
-                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+                    LibC.openDirectoryFlags)
             }
             guard next >= 0 else {
-                let code = errno
+                let code = LibC.lastErrorCode
                 LibC.close(parentFD)
                 throw sourceFilesystemError(
                     path: relativePath, code: code,
@@ -801,9 +796,9 @@ try bind(prevStmt, 1, rootID)
         let fileFD = leaf.withCString {
             LibC.openat(
                 parentFD, $0,
-                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+                LibC.openFileFlags)
         }
-        let openError = errno
+        let openError = LibC.lastErrorCode
         LibC.close(parentFD)
         guard fileFD >= 0 else {
             throw sourceFilesystemError(
@@ -812,12 +807,12 @@ try bind(prevStmt, 1, rootID)
         }
         defer { LibC.close(fileFD) }
 
-        var initial = stat()
+        var initial = FileStat()
         guard LibC.fstat(fileFD, &initial) == 0 else {
             throw sourceFilesystemError(
-                path: relativePath, code: errno, operation: "readRootFileNoFollow fstat")
+                path: relativePath, code: LibC.lastErrorCode, operation: "readRootFileNoFollow fstat")
         }
-        guard (initial.st_mode & S_IFMT) == S_IFREG, initial.st_size >= 0 else {
+        guard (initial.st_mode & LibC.fileTypeMask) == LibC.regularFileMode, initial.st_size >= 0 else {
             throw DatabaseError.sql("readRootFileNoFollow: source is not a regular file")
         }
         let device = Int64(initial.st_dev)
@@ -829,7 +824,7 @@ try bind(prevStmt, 1, rootID)
         let modificationNanoseconds =
             Int64(initial.modificationTime.tv_sec) * 1_000_000_000
             + Int64(initial.modificationTime.tv_nsec)
-        func changeTime(_ info: stat) -> Int64 {
+        func changeTime(_ info: FileStat) -> Int64 {
             Int64(info.changeTime.tv_sec) * 1_000_000_000
                 + Int64(info.changeTime.tv_nsec)
         }
@@ -837,7 +832,7 @@ try bind(prevStmt, 1, rootID)
         var detachedSnapshot = false
 
         func rereadWindow(
-            from offset: off_t, byteCount: Int) throws -> Data? {
+            from offset: FileOffset, byteCount: Int) throws -> Data? {
             var fresh = Data()
             fresh.reserveCapacity(byteCount)
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
@@ -845,12 +840,12 @@ try bind(prevStmt, 1, rootID)
                 let requestCount = min(buffer.count, byteCount - fresh.count)
                 let amount = buffer.withUnsafeMutableBytes { raw -> Int in
                     guard let base = raw.baseAddress else { return -1 }
-                    return LibC.pread(fileFD, base, requestCount, offset + off_t(fresh.count))
+                    return LibC.pread(fileFD, base, requestCount, offset + FileOffset(fresh.count))
                 }
-                if amount < 0 && errno == EINTR { continue }
+                if amount < 0 && LibC.isInterrupted(LibC.lastErrorCode) { continue }
                 if amount < 0 {
                     throw sourceFilesystemError(
-                        path: relativePath, code: errno,
+                        path: relativePath, code: LibC.lastErrorCode,
                         operation: "readRootFileNoFollow reread")
                 }
                 guard amount > 0 else { return nil }
@@ -861,7 +856,7 @@ try bind(prevStmt, 1, rootID)
 
         func verifyUnchanged(
             recheck readBytes: Data? = nil,
-            windowStart: off_t = 0) throws {
+            windowStart: FileOffset = 0) throws {
             // Transitional, not a contract: valid only while settlement reads disk;
             // it guards that this read's bytes are not concurrently rewritten, not
             // whether the value is still trustworthy. Once content is in the object
@@ -870,10 +865,10 @@ try bind(prevStmt, 1, rootID)
                 beforeRootFileVerificationForTesting = nil
                 hook()
             }
-            var finalInfo = stat()
+            var finalInfo = FileStat()
             guard LibC.fstat(fileFD, &finalInfo) == 0 else {
                 throw sourceFilesystemError(
-                    path: relativePath, code: errno,
+                    path: relativePath, code: LibC.lastErrorCode,
                     operation: "readRootFileNoFollow final fstat")
             }
             guard finalInfo.st_dev == initial.st_dev,
@@ -899,10 +894,10 @@ try bind(prevStmt, 1, rootID)
                 from: windowStart, byteCount: readBytes.count), fresh == readBytes else {
                 throw DatabaseError.sourceChangedWhileBeingRead(path: relativePath)
             }
-            var afterReread = stat()
+            var afterReread = FileStat()
             guard LibC.fstat(fileFD, &afterReread) == 0 else {
                 throw sourceFilesystemError(
-                    path: relativePath, code: errno,
+                    path: relativePath, code: LibC.lastErrorCode,
                     operation: "readRootFileNoFollow post-reread fstat")
             }
             guard afterReread.changeTime.tv_sec == finalInfo.changeTime.tv_sec,
@@ -918,7 +913,7 @@ try bind(prevStmt, 1, rootID)
             guard descriptor >= 0 else {
                 throw DatabaseError.sql(
                     "readRootFileNoFollow: duplicate final-check descriptor failed: "
-                        + String(cString: strerror(errno)))
+                        + LibC.errorMessage(LibC.lastErrorCode))
             }
             return descriptor
         }
@@ -944,9 +939,9 @@ try bind(prevStmt, 1, rootID)
                     "settleWorkRootContents: maxTotalBytesRead exceeded (\(maximumTotalBytesRead))")
             }
             let start = initialSize - Int64(expectedByteCount)
-            guard LibC.lseek(fileFD, off_t(start), SEEK_SET) == off_t(start) else {
+            guard LibC.lseek(fileFD, FileOffset(start), LibC.seekSet) == FileOffset(start) else {
                 throw sourceFilesystemError(
-                    path: relativePath, code: errno, operation: "readRootFileNoFollow seek")
+                    path: relativePath, code: LibC.lastErrorCode, operation: "readRootFileNoFollow seek")
             }
             var tail = Data()
             tail.reserveCapacity(expectedByteCount)
@@ -957,10 +952,10 @@ try bind(prevStmt, 1, rootID)
                     guard let base = raw.baseAddress else { return -1 }
                     return LibC.read(fileFD, base, requestCount)
                 }
-                if amount < 0 && errno == EINTR { continue }
+                if amount < 0 && LibC.isInterrupted(LibC.lastErrorCode) { continue }
                 guard amount >= 0 else {
                     throw sourceFilesystemError(
-                        path: relativePath, code: errno, operation: "readRootFileNoFollow tail read")
+                        path: relativePath, code: LibC.lastErrorCode, operation: "readRootFileNoFollow tail read")
                 }
                 if amount == 0 {
                     try verifyUnchanged()
@@ -969,7 +964,7 @@ try bind(prevStmt, 1, rootID)
                 }
                 tail.append(contentsOf: tailBuffer.prefix(amount))
             }
-            try verifyUnchanged(recheck: tail, windowStart: off_t(start))
+            try verifyUnchanged(recheck: tail, windowStart: FileOffset(start))
             guard tail.count == expectedByteCount else {
                 throw DatabaseError.sql(
                     "readRootFileNoFollow: short or inconsistent tail read")
@@ -1001,10 +996,10 @@ try bind(prevStmt, 1, rootID)
                 guard let base = raw.baseAddress else { return -1 }
                 return LibC.read(fileFD, base, requestCount)
             }
-            if amount < 0 && errno == EINTR { continue }
+            if amount < 0 && LibC.isInterrupted(LibC.lastErrorCode) { continue }
             guard amount >= 0 else {
                 throw sourceFilesystemError(
-                    path: relativePath, code: errno, operation: "readRootFileNoFollow read")
+                    path: relativePath, code: LibC.lastErrorCode, operation: "readRootFileNoFollow read")
             }
             if amount == 0 {
                 try verifyUnchanged()
@@ -1750,7 +1745,7 @@ try bind(prevStmt, 1, rootID)
             }
         }
         defer { LibC.close(rootDirectoryFD) }
-        var openedRoot = stat()
+        var openedRoot = FileStat()
         guard LibC.fstat(rootDirectoryFD, &openedRoot) == 0 else {
             throw DatabaseError.sourceUnavailable(
                 rootID: rootID, relativePath: relativePath)
@@ -1962,13 +1957,13 @@ try bind(prevStmt, 1, rootID)
     /// inode numbers are only unique within one filesystem. Inode 0 remains
     /// unsupported for persistent identity, but the pair still pins one capture.
     static func directoryIdentity(atPath path: String) throws -> RootDirectoryIdentity {
-        var info = stat()
+        var info = FileStat()
         let result = path.withCString { LibC.lstat($0, &info) }
         guard result == 0 else {
             throw sourceFilesystemError(
-                path: path, code: errno, operation: "directoryIdentity")
+                path: path, code: LibC.lastErrorCode, operation: "directoryIdentity")
         }
-        guard (info.st_mode & S_IFMT) == S_IFDIR else {
+        guard (info.st_mode & LibC.fileTypeMask) == LibC.directoryMode else {
             throw DatabaseError.sql("directoryIdentity: not a directory: \(path)")
         }
         return RootDirectoryIdentity(device: Int64(info.st_dev), inode: Int64(info.st_ino))

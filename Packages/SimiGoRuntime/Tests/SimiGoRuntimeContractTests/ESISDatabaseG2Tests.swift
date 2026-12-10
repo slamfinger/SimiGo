@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import CSQLite
 import XCTest
 @testable import SimiGoRuntimeContract
 
@@ -189,12 +189,13 @@ final class ESISDatabaseG2Tests: XCTestCase {
         let replacement = Data(repeating: 0x42, count: original.count)
         try original.write(to: fileURL)
 
-        var before = stat()
-        XCTAssertEqual(fileURL.path.withCString { Darwin.fstatat(AT_FDCWD, $0, &before, 0) }, 0)
+        var before = FileStat()
+        before = try TestFileSystem.inspect(fileURL)
         var didMutate = false
         var restoredMTime = false
         var changedCTime = false
         var mutationError: Error?
+        var mtimeDetail = ""
         db.beforeRootFileVerificationForTesting = {
             didMutate = true
             do {
@@ -203,31 +204,17 @@ final class ESISDatabaseG2Tests: XCTestCase {
                 try writer.write(contentsOf: replacement)
                 try writer.close()
 
-                var times = [
-                    timespec(tv_sec: before.st_atimespec.tv_sec,
-                             tv_nsec: before.st_atimespec.tv_nsec),
-                    timespec(tv_sec: before.st_mtimespec.tv_sec,
-                             tv_nsec: before.st_mtimespec.tv_nsec),
-                ]
-                let restoreResult = times.withUnsafeBufferPointer { buffer in
-                    fileURL.path.withCString {
-                        Darwin.utimensat(AT_FDCWD, $0, buffer.baseAddress, 0)
-                    }
-                }
-                guard restoreResult == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
+                try TestFileSystem.restoreTimes(fileURL, before)
 
-                var after = stat()
-                guard fileURL.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &after, 0) }) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
+                var after = FileStat()
+                after = try TestFileSystem.inspect(fileURL)
                 restoredMTime =
-                    before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec
-                    && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
+                    before.modificationTime.tv_sec == after.modificationTime.tv_sec
+                    && before.modificationTime.tv_nsec == after.modificationTime.tv_nsec
+                mtimeDetail = "\(before.modificationTime) -> \(after.modificationTime)"
                 changedCTime =
-                    before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec
-                    || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec
+                    before.changeTime.tv_sec != after.changeTime.tv_sec
+                    || before.changeTime.tv_nsec != after.changeTime.tv_nsec
             } catch {
                 mutationError = error
             }
@@ -238,7 +225,9 @@ final class ESISDatabaseG2Tests: XCTestCase {
             fileByteCap: 256 * 1024, maxDepth: 1))
         XCTAssertTrue(didMutate)
         XCTAssertNil(mutationError)
-        XCTAssertTrue(restoredMTime, "the probe must restore the original mtime")
+        XCTAssertTrue(
+            restoredMTime,
+            "the probe must restore the original mtime: \(mtimeDetail)")
         XCTAssertTrue(changedCTime, "the same inode rewrite must change ctime")
         XCTAssertNil(db.beforeRootFileVerificationForTesting)
         XCTAssertEqual(try db.count("external_files"), 0)
@@ -273,8 +262,8 @@ final class ESISDatabaseG2Tests: XCTestCase {
             rootID: "root-read-rename", relativePath: "source.txt")
         XCTAssertEqual(try db.settlementValidity(settlement), "valid")
 
-        var before = stat()
-        XCTAssertEqual(fileURL.path.withCString { Darwin.fstatat(AT_FDCWD, $0, &before, 0) }, 0)
+        var before = FileStat()
+        before = try TestFileSystem.inspect(fileURL)
         var didRename = false
         var changedCTime = false
         var mtimeHeld = false
@@ -282,18 +271,13 @@ final class ESISDatabaseG2Tests: XCTestCase {
         db.beforeRootFileVerificationForTesting = {
             didRename = true
             do {
-                let result = fileURL.path.withCString { from in
-                    movedURL.path.withCString { to in Darwin.rename(from, to) }
-                }
-                guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-                var after = stat()
-                guard movedURL.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &after, 0) }) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-                mtimeHeld = before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec
-                    && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
-                changedCTime = before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec
-                    || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec
+                try TestFileSystem.move(fileURL, to: movedURL)
+                var after = FileStat()
+                after = try TestFileSystem.inspect(movedURL)
+                mtimeHeld = before.modificationTime.tv_sec == after.modificationTime.tv_sec
+                    && before.modificationTime.tv_nsec == after.modificationTime.tv_nsec
+                changedCTime = before.changeTime.tv_sec != after.changeTime.tv_sec
+                    || before.changeTime.tv_nsec != after.changeTime.tv_nsec
             } catch {
                 mutationError = error
             }
@@ -339,8 +323,8 @@ final class ESISDatabaseG2Tests: XCTestCase {
             rootID: "root-read-hardlink", relativePath: "source.txt")
         XCTAssertEqual(try db.settlementValidity(settlement), "valid")
 
-        var before = stat()
-        XCTAssertEqual(fileURL.path.withCString { Darwin.fstatat(AT_FDCWD, $0, &before, 0) }, 0)
+        var before = FileStat()
+        before = try TestFileSystem.inspect(fileURL)
         var didLink = false
         var linkCountChanged = false
         var changedCTime = false
@@ -348,17 +332,12 @@ final class ESISDatabaseG2Tests: XCTestCase {
         db.beforeRootFileVerificationForTesting = {
             didLink = true
             do {
-                let result = fileURL.path.withCString { existing in
-                    twinURL.path.withCString { fresh in Darwin.link(existing, fresh) }
-                }
-                guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-                var after = stat()
-                guard fileURL.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &after, 0) }) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
+                try TestFileSystem.link(fileURL, to: twinURL)
+                var after = FileStat()
+                after = try TestFileSystem.inspect(fileURL)
                 linkCountChanged = after.st_nlink > before.st_nlink
-                changedCTime = before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec
-                    || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec
+                changedCTime = before.changeTime.tv_sec != after.changeTime.tv_sec
+                    || before.changeTime.tv_nsec != after.changeTime.tv_nsec
             } catch {
                 mutationError = error
             }
@@ -411,7 +390,7 @@ final class ESISDatabaseG2Tests: XCTestCase {
         db.beforeRootFileVerificationForTesting = {
             didReplace = true
             do {
-                try replacement.write(to: fileURL, options: .atomic)
+                try TestFileSystem.replace(fileURL, with: replacement)
             } catch {
                 mutationError = error
             }
@@ -596,14 +575,14 @@ final class ESISDatabaseG2Tests: XCTestCase {
             settlementID: settlement, binding: "content",
             rootID: "same-inode-commit-root", relativePath: "source.txt")
 
-        var before = stat()
-        XCTAssertEqual(
-            source.path.withCString { Darwin.fstatat(AT_FDCWD, $0, &before, 0) }, 0)
+        var before = FileStat()
+        before = try TestFileSystem.inspect(source)
         var didRewrite = false
         var sameIdentityAndSize = false
         var mtimeRestored = false
         var ctimeChanged = false
         var mutationError: Error?
+        var mtimeDetail = ""
         db.beforeRootScanCommitForTesting = {
             didRewrite = true
             do {
@@ -612,31 +591,17 @@ final class ESISDatabaseG2Tests: XCTestCase {
                 try writer.write(contentsOf: replacement)
                 try writer.close()
 
-                var times = [
-                    timespec(tv_sec: before.st_atimespec.tv_sec,
-                             tv_nsec: before.st_atimespec.tv_nsec),
-                    timespec(tv_sec: before.st_mtimespec.tv_sec,
-                             tv_nsec: before.st_mtimespec.tv_nsec),
-                ]
-                let restoreResult = times.withUnsafeBufferPointer { buffer in
-                    source.path.withCString {
-                        Darwin.utimensat(AT_FDCWD, $0, buffer.baseAddress, 0)
-                    }
-                }
-                guard restoreResult == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-                var after = stat()
-                guard source.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &after, 0) }) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
+                try TestFileSystem.restoreTimes(source, before)
+                var after = FileStat()
+                after = try TestFileSystem.inspect(source)
                 sameIdentityAndSize = before.st_dev == after.st_dev
                     && before.st_ino == after.st_ino
                     && before.st_size == after.st_size
-                mtimeRestored = before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec
-                    && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
-                ctimeChanged = before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec
-                    || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec
+                mtimeRestored = before.modificationTime.tv_sec == after.modificationTime.tv_sec
+                    && before.modificationTime.tv_nsec == after.modificationTime.tv_nsec
+                mtimeDetail = "\(before.modificationTime) -> \(after.modificationTime)"
+                ctimeChanged = before.changeTime.tv_sec != after.changeTime.tv_sec
+                    || before.changeTime.tv_nsec != after.changeTime.tv_nsec
             } catch {
                 mutationError = error
             }
@@ -647,7 +612,9 @@ final class ESISDatabaseG2Tests: XCTestCase {
         XCTAssertTrue(didRewrite)
         XCTAssertNil(mutationError)
         XCTAssertTrue(sameIdentityAndSize, "the probe must preserve inode and size")
-        XCTAssertTrue(mtimeRestored, "the probe must restore the original mtime")
+        XCTAssertTrue(
+            mtimeRestored,
+            "the probe must restore the original mtime: \(mtimeDetail)")
         XCTAssertTrue(ctimeChanged, "the in-place rewrite must change ctime")
         XCTAssertEqual(report.changed, 1)
         XCTAssertEqual(report.invalidatedSettlements, 1)
@@ -691,10 +658,9 @@ final class ESISDatabaseG2Tests: XCTestCase {
             settlementID: settlement, binding: "content",
             rootID: "detached-commit-root", relativePath: "source.txt")
 
-        var beforeRename = stat()
-        XCTAssertEqual(
-            source.path.withCString { Darwin.fstatat(AT_FDCWD, $0, &beforeRename, 0) }, 0)
-        var afterRename = stat()
+        var beforeRename = FileStat()
+        beforeRename = try TestFileSystem.inspect(source)
+        var afterRename = FileStat()
         var didRename = false
         var didRewrite = false
         var ctimeChangedAfterRead = false
@@ -702,15 +668,8 @@ final class ESISDatabaseG2Tests: XCTestCase {
         db.beforeRootFileVerificationForTesting = {
             didRename = true
             do {
-                let result = source.path.withCString { from in
-                    moved.path.withCString { to in Darwin.rename(from, to) }
-                }
-                guard result == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-                guard moved.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &afterRename, 0) }) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
+                try TestFileSystem.move(source, to: moved)
+                afterRename = try TestFileSystem.inspect(moved)
             } catch {
                 mutationError = error
             }
@@ -722,27 +681,12 @@ final class ESISDatabaseG2Tests: XCTestCase {
                 try writer.seek(toOffset: 0)
                 try writer.write(contentsOf: replacement)
                 try writer.close()
-                var times = [
-                    timespec(tv_sec: beforeRename.st_atimespec.tv_sec,
-                             tv_nsec: beforeRename.st_atimespec.tv_nsec),
-                    timespec(tv_sec: beforeRename.st_mtimespec.tv_sec,
-                             tv_nsec: beforeRename.st_mtimespec.tv_nsec),
-                ]
-                let restoreResult = times.withUnsafeBufferPointer { buffer in
-                    moved.path.withCString {
-                        Darwin.utimensat(AT_FDCWD, $0, buffer.baseAddress, 0)
-                    }
-                }
-                guard restoreResult == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
-                var afterRewrite = stat()
-                guard moved.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &afterRewrite, 0) }) == 0 else {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-                }
+                try TestFileSystem.restoreTimes(moved, beforeRename)
+                var afterRewrite = FileStat()
+                afterRewrite = try TestFileSystem.inspect(moved)
                 ctimeChangedAfterRead =
-                    afterRename.st_ctimespec.tv_sec != afterRewrite.st_ctimespec.tv_sec
-                    || afterRename.st_ctimespec.tv_nsec != afterRewrite.st_ctimespec.tv_nsec
+                    afterRename.changeTime.tv_sec != afterRewrite.changeTime.tv_sec
+                    || afterRename.changeTime.tv_nsec != afterRewrite.changeTime.tv_nsec
             } catch {
                 mutationError = error
             }

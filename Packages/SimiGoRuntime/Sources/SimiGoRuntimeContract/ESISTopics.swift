@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import CSQLite
 
 public enum TopicSemanticPersistenceError: Error, Equatable {
     case immutableConflict(kind: String, id: String)

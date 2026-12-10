@@ -1,11 +1,11 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
-import SimiGo2Experimental
-
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
+import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoProcessSupport
 #endif
 
 /// The host-side runtime seam, kept out of `Service.swift` because that file is
@@ -13,8 +13,21 @@ import Glibc
 /// any of them, so a Windows/Linux host can compile this file — and the GGUF
 /// backend that conforms to it — without the UI.
 ///
-/// `Runtime` is the lifecycle half; `HTTPServer.Backend` is the answering half.
-/// The gateway installs whichever backend the loaded weights chose.
+/// `Runtime` is the lifecycle half; `HTTPServer.Backend` is the answering half
+/// and lives in the wire layer, which a headless host does not compile. The
+/// host log and the engine-identity ledger are injected: the shell owns the log
+/// panel and the ledger's CryptoKit dependency, and a headless host has neither.
+
+// MARK: - Host Log
+
+/// Severity for the injected host log, mirroring the shell's `Service.LogLevel`
+/// without importing it.
+public enum HostLogLevel: Int, Sendable {
+    case debug
+    case info
+    case warning
+    case error
+}
 
 // MARK: - Error
 
@@ -40,8 +53,12 @@ public protocol Runtime: AnyObject, Sendable {
     var isRunning: Bool { get }
     var isGenerating: Bool { get }
     var isInProcess: Bool { get }
+    // `SIMIGO_CORE_PACKAGE` is set only for the portable host target, where the
+    // wire layer (and therefore `HTTPServer.Backend`) is not compiled at all.
+    #if !SIMIGO_CORE_PACKAGE
     /// Resident gateway backend view: local engine loaded with `servesHTTP: false`.
     var gatewayBackend: HTTPServer.Backend? { get }
+    #endif
     func start(_ info: ModelInfo, port: Int) async throws
     func start(port: Int) async throws
     func stop() async
@@ -57,13 +74,18 @@ public extension Runtime {
             "当前推理后端需要本地模型，不能使用无模型启动入口")
     }
 
+    #if !SIMIGO_CORE_PACKAGE
     /// Resident gateway's backend view: provided when a local engine loads with
     /// `servesHTTP: false`; gateway holds the sole listener. No external/cloud copy.
     var gatewayBackend: HTTPServer.Backend? { nil }
+    #endif
 }
 
 // MARK: - External Process Runtime
 
+/// `Mutex` is macOS 15; the app's deployment target is far above that, and the
+/// portable target is only compile-checked there.
+@available(macOS 15, *)
 final class ProcessRuntime: Runtime, @unchecked Sendable {
     private struct State: @unchecked Sendable {
         var process: Process?
@@ -81,14 +103,26 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     private let state = Mutex(State())
     private let config: BackendConfig
     private let launchArgs: [String]
+    private let log: @Sendable (String, HostLogLevel) -> Void
+    private let recordLaunch: @Sendable (_ executablePath: String, _ resolver: String, _ launchArgs: [String]) -> Void
 
     var isInProcess: Bool { false }
     var isRunning: Bool { state.withLock { $0.isRunning } }
     var isGenerating: Bool { false }
 
-    init(config: BackendConfig, launchArgs: [String]) {
+    /// `log` and `recordLaunch` are the two shell-owned side effects: the UI log
+    /// panel and the engine identity ledger (CryptoKit). Defaults keep a
+    /// headless host silent instead of failing to compile.
+    init(
+        config: BackendConfig,
+        launchArgs: [String],
+        log: @escaping @Sendable (String, HostLogLevel) -> Void = { _, _ in },
+        recordLaunch: @escaping @Sendable (String, String, [String]) -> Void = { _, _, _ in }
+    ) {
         self.config = config
         self.launchArgs = launchArgs
+        self.log = log
+        self.recordLaunch = recordLaunch
     }
 
     // MARK: Process Creation
@@ -101,7 +135,13 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         var environment = ProcessRunner.env()
         if config.kind == .gguf {
             let binDirectory = (config.executable as NSString).deletingLastPathComponent
-            environment["PATH"] = "\(binDirectory):/opt/homebrew/bin:/usr/local/bin:\(environment["PATH"] ?? "")"
+            #if os(Windows)
+            let searchDirectories = [binDirectory]
+            #else
+            let searchDirectories = [binDirectory, "/opt/homebrew/bin", "/usr/local/bin"]
+            #endif
+            environment = ProcessRunner.prependingToPath(
+                searchDirectories, environment: environment)
         }
 
         task.environment = environment
@@ -150,7 +190,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
             let exitCode = process.terminationStatus
             if exitCode != 0 {
-                Service.log("❌ \(self.config.name) 异常退出 (Exit Code: \(exitCode))", level: .error)
+                self.log("❌ \(self.config.name) 异常退出 (Exit Code: \(exitCode))", .error)
             }
 
             self.state.withLock {
@@ -175,18 +215,14 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
             $0.healthURLString = "http://127.0.0.1:\(port)" + config.healthEndpoint
         }
 
-        Service.log("🌐 \(config.name) Endpoint: bind=127.0.0.1:\(port)")
+        log("🌐 \(config.name) Endpoint: bind=127.0.0.1:\(port)", .info)
 
         // Engine identity ledger for this launch: binary, fallback tier resolved it,
         // self-reported version, entry and sibling dylib digests, launch args digest.
         // Record only, never judge: no startup gating, no validation of self-reports.
         let resolution = config.executableResolution
         if !resolution.path.isEmpty {
-            EngineIdentityLedger.record(
-                reason: EngineIdentityLedger.Reason.launch,
-                executablePath: resolution.path,
-                resolver: resolution.resolver,
-                launchArgs: launchArgs)
+            recordLaunch(resolution.path, resolution.resolver, launchArgs)
         }
 
         let pids = await processIDsOnPort(port)
@@ -197,7 +233,8 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
             for pid in pids {
                 let command = await processCommandLine(pid)
                 if isProcessMatch(command, executable: config.executable) {
-                    kill(pid, SIGKILL)
+                    await killProcessTree(pid: pid)
+                    _ = ProcessTermination.kill(pid: pid)
                 } else {
                     foreignProcessFound = true
                 }
@@ -215,7 +252,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         }
 
         let task = createProcess(with: info, port: port)
-        Service.log("🚀 启动外部推理后端 \(config.name) | 端口: \(port)")
+        log("🚀 启动外部推理后端 \(config.name) | 端口: \(port)", .info)
 
         do {
             try task.run()
@@ -250,7 +287,8 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
             }
 
             if task.isRunning {
-                kill(task.processIdentifier, SIGKILL)
+                await killProcessTree(pid: task.processIdentifier)
+                _ = ProcessTermination.kill(pid: task.processIdentifier)
             }
 
             if task.isRunning {
@@ -304,10 +342,12 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
         }
 
         if process.isRunning {
-            kill(pid, SIGKILL)
+            await killProcessTree(pid: pid)
         }
 
-        await killProcessTree(pid: pid)
+        if process.isRunning {
+            _ = ProcessTermination.kill(pid: pid)
+        }
 
         if process.isRunning {
             process.waitUntilExit()
@@ -327,7 +367,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     // MARK: Process Tree
 
     private func killProcessTree(pid: Int32) async {
-        _ = await runShell("pkill -9 -P \(pid) 2>/dev/null")
+        _ = await ProcessTermination.killTree(pid: pid)
     }
 
     // MARK: Ready Check
@@ -346,7 +386,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
             if await checkHealth() {
                 let elapsed = Date().timeIntervalSince(start)
-                Service.log("✅ \(config.name) 后端就绪 (\(String(format: "%.1f", elapsed))秒)")
+                log("✅ \(config.name) 后端就绪 (\(String(format: "%.1f", elapsed))秒)", .info)
                 return
             }
 
@@ -379,40 +419,16 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
 // MARK: - Child-process helpers
 
-/// Shared by the host and the process-backed runtime. They are shell calls,
-/// not UI: a port replaces these five functions, nothing else.
-nonisolated func runShell(_ command: String) async -> String {
-    await Task.detached(priority: .utility) {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        task.arguments = ["-c", command]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = pipe
-        do {
-            try task.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            return String(data: data, encoding: .utf8) ?? ""
-        } catch {
-            return ""
-        }
-    }.value
-}
-
 nonisolated func processIDsOnPort(_ port: Int) async -> [Int32] {
-    let output = await runShell("lsof -nP -tiTCP:\(port) -sTCP:LISTEN 2>/dev/null")
-    return output.split(whereSeparator: \.isNewline).compactMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    await ProcessInspection.processIDsOnPort(port)
 }
 
 nonisolated func processCommandLine(_ pid: Int32) async -> String {
-    await runShell("ps -p \(pid) -o command= 2>/dev/null")
+    await ProcessInspection.processCommandLine(pid)
 }
 
 nonisolated func isProcessMatch(_ command: String, executable: String) -> Bool {
-    let expectedName = URL(fileURLWithPath: executable).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !expectedName.isEmpty else { return false }
-    return command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().contains(expectedName)
+    ProcessInspection.isProcessMatch(command, executable: executable)
 }
 
 nonisolated func cleanupOwnedProcessesOnPort(_ port: Int, executable: String) async -> Bool {
@@ -422,7 +438,8 @@ nonisolated func cleanupOwnedProcessesOnPort(_ port: Int, executable: String) as
     for pid in pids {
         let command = await processCommandLine(pid)
         if isProcessMatch(command, executable: executable) {
-            kill(pid, SIGKILL)
+            _ = await ProcessTermination.killTree(pid: pid)
+            _ = ProcessTermination.kill(pid: pid)
         } else {
             foundForeignProcess = true
         }

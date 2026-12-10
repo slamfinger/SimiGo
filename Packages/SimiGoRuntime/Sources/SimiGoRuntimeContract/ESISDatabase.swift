@@ -1,10 +1,5 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
-import SQLite3
+import CSQLite
 
 /// Carrier tables hold history, not mutable state. Triggers stop ordinary
 /// UPDATE/DELETE; the authorizer additionally denies ALTER/DROP and any
@@ -202,11 +197,8 @@ public final class ESISDatabase {
     /// /var and /tmp, so resolve the parent only and keep the original leaf.
     private static func canonicalLeafPath(for url: URL) -> String {
         let parent = url.deletingLastPathComponent()
-        guard let resolved = parent.path.withCString({ LibC.realpath($0, nil) }) else {
-            return url.path
-        }
-        defer { free(resolved) }
-        return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+        guard let resolved = LibC.realpath(parent.path) else { return url.path }
+        return URL(fileURLWithPath: resolved, isDirectory: true)
             .appendingPathComponent(url.lastPathComponent).path
     }
 
@@ -270,6 +262,15 @@ public final class ESISDatabase {
         var flags: Int32 = accessFlag | SQLITE_OPEN_NOFOLLOW
         if createIfNeeded { flags |= SQLITE_OPEN_CREATE }
         let leafPath = Self.canonicalLeafPath(for: url)
+        // `SQLITE_OPEN_NOFOLLOW` is a unix-VFS flag: the Windows VFS accepts it
+        // and follows the link anyway. Judge the leaf here so both platforms
+        // refuse the same open.
+        var leafInfo = FileStat()
+        if leafPath.withCString({ LibC.lstat($0, &leafInfo) }) == 0,
+           (leafInfo.st_mode & LibC.fileTypeMask) == LibC.symbolicLinkMode {
+            throw DatabaseError.cannotOpen(
+                "database leaf is a symbolic link: \(url.lastPathComponent)")
+        }
         var db: OpaquePointer?
         let rc = sqlite3_open_v2(leafPath, &db, flags, nil)
         guard rc == SQLITE_OK, let db else {
@@ -5883,7 +5884,7 @@ try apply(stmt)
 
         let rootFD = try openDirectoryNoFollow(atPath: expected.path)
         defer { LibC.close(rootFD) }
-        var openedInfo = stat()
+        var openedInfo = FileStat()
         guard LibC.fstat(rootFD, &openedInfo) == 0,
               Int64(openedInfo.st_dev) == expected.device,
               UInt64(openedInfo.st_ino) == expected.inode else {

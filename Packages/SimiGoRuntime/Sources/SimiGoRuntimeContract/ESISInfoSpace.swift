@@ -1,10 +1,5 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
-import SQLite3
+import CSQLite
 
 /// Information Space record writes: chat turns, turn digests, external-provider
 /// turns, the MCP turn ledger and project notes, moved verbatim from

@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import CSQLite
 
 public enum TopicAssignmentKind: String, Codable, Sendable {
     case assigned

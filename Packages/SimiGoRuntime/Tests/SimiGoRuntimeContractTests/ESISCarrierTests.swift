@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import CSQLite
 import XCTest
 @testable import SimiGoRuntimeContract
 
@@ -1658,9 +1658,13 @@ final class ESISCarrierTests: XCTestCase {
         XCTAssertEqual(first.settled, 1)
         XCTAssertFalse(first.locatorIdentityChanged)
 
-        // The whole directory replaced: same path, different inode.
+        // The whole directory replaced: same path, different inode. The
+        // replacement is allocated while the old directory still exists, so the
+        // filesystem cannot hand back the inode it is about to free.
+        let replacement = root.appendingPathExtension("replacement")
+        try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: true)
         try FileManager.default.removeItem(at: root)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: replacement, to: root)
         try write("beta", to: root, name: "b.md")
 
         let second = try db.settleWorkRootContents(rootID: "w", rootURL: root)

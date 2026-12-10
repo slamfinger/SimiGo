@@ -33,6 +33,10 @@
       "output": "OPEN_SOURCE.md"
     },
     {
+      "path": "Package.swift",
+      "output": "Package.swift"
+    },
+    {
       "path": "Packages/LOCALBCore/Package.resolved",
       "output": "Packages/LOCALBCore/Package.resolved"
     },
@@ -257,6 +261,54 @@
       "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TurnAccumulatorTests.swift"
     },
     {
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift"
+    },
+    {
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessRunner.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessRunner.swift"
+    },
+    {
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/LoopbackHTTPServer.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/LoopbackHTTPServer.swift"
+    },
+    {
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/OpenAIRelay.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/OpenAIRelay.swift"
+    },
+    {
+      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry/SimiGoHeadlessMain.swift",
+      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry/SimiGoHeadlessMain.swift"
+    },
+    {
+      "path": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift",
+      "output": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift",
+      "output": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests/PlatformSocketsTests.swift",
+      "output": "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests/PlatformSocketsTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/EngineOrphanSweepTests.swift",
+      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/EngineOrphanSweepTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessInspectionTests.swift",
+      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessInspectionTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessRunnerTests.swift",
+      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessRunnerTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessTerminationTests.swift",
+      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessTerminationTests.swift"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Package.resolved",
       "output": "Packages/SimiGoRuntime/Package.resolved"
     },
@@ -269,16 +321,28 @@
       "output": "Packages/SimiGoRuntime/README.md"
     },
     {
+      "path": "Packages/SimiGoRuntime/Sources/CSQLite/module.modulemap",
+      "output": "Packages/SimiGoRuntime/Sources/CSQLite/module.modulemap"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/CSQLite/shim.c",
+      "output": "Packages/SimiGoRuntime/Sources/CSQLite/shim.c"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/CSQLite/shim.h",
+      "output": "Packages/SimiGoRuntime/Sources/CSQLite/shim.h"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/CSQLite/sqlite3.h",
+      "output": "Packages/SimiGoRuntime/Sources/CSQLite/sqlite3.h"
+    },
+    {
       "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift",
       "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/GatewayExternalSource.swift",
       "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/GatewayExternalSource.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/AsyncLock.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/AsyncLock.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ChatTemplateGeneration.swift",
@@ -351,6 +415,10 @@
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/AsyncLock.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/AsyncLock.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Bootstrap.swift",
@@ -511,6 +579,10 @@
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TurnDigest.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TurnDigest.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/WindowsFileSystem.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/WindowsFileSystem.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift",
@@ -763,6 +835,10 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SpaceAssignmentRetryTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SpaceAssignmentRetryTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TestFileSystem.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TestFileSystem.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TopicSemanticGenesisTests.swift",
@@ -1021,6 +1097,10 @@
       "output": "SimiGo/Model/InferenceNodeCfg.swift"
     },
     {
+      "path": "SimiGo/Model/InferenceNodeCore.swift",
+      "output": "SimiGo/Model/InferenceNodeCore.swift"
+    },
+    {
       "path": "SimiGo/Model/ModelContextWindow.swift",
       "output": "SimiGo/Model/ModelContextWindow.swift"
     },
@@ -1153,6 +1233,10 @@
       "output": "SimiGo/Protocol/Wire/StreamTokenFilter.swift"
     },
     {
+      "path": "SimiGo/System/BackendConfig.swift",
+      "output": "SimiGo/System/BackendConfig.swift"
+    },
+    {
       "path": "SimiGo/System/Detector.swift",
       "output": "SimiGo/System/Detector.swift"
     },
@@ -1169,8 +1253,20 @@
       "output": "SimiGo/System/EnvManager.swift"
     },
     {
+      "path": "SimiGo/System/PlatformSockets.swift",
+      "output": "SimiGo/System/PlatformSockets.swift"
+    },
+    {
+      "path": "SimiGo/System/ProcessInspection.swift",
+      "output": "SimiGo/System/ProcessInspection.swift"
+    },
+    {
       "path": "SimiGo/System/ProcessRunner.swift",
       "output": "SimiGo/System/ProcessRunner.swift"
+    },
+    {
+      "path": "SimiGo/System/ProcessTermination.swift",
+      "output": "SimiGo/System/ProcessTermination.swift"
     },
     {
       "path": "SimiGo/System/Service.swift",
