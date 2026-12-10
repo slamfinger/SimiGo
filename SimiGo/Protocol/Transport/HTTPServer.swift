@@ -261,6 +261,25 @@ public final class HTTPServer: @unchecked Sendable {
         /// time from the transport endpoint; never from a request header.
         let isLoopbackPeer: Bool
 
+        /// Terminal/keepalive write for the wire layer. `Wire/` used to call
+        /// `connection.send` itself, which kept two wire files tied to Network;
+        /// every transport-neutral caller goes through here instead.
+        func sendWireChunk(
+            _ data: Data,
+            isComplete: Bool,
+            completion: @escaping @Sendable (Error?) -> Void
+        ) {
+            connection.send(
+                content: data,
+                isComplete: isComplete,
+                completion: .contentProcessed(completion))
+        }
+
+        /// Transport-neutral cancel for the same paths.
+        func cancelWireConnection() {
+            connection.cancel()
+        }
+
         /// Server-side transport security attributes (LOCALB B1).
         /// Populated EXCLUSIVIVELY by accept() from the accepting listener's
         /// own trusted configuration state — never from request headers,

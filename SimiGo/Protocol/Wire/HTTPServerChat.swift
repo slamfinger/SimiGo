@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import SimiGoRuntimeContract
 import CryptoKit
 
@@ -4685,15 +4684,12 @@ extension HTTPServer {
         let head = Self.serializeHead(
             status: 200, reason: "OK", headers: headers, close: false)
 
-        context.connection.send(
-            content: Data(head.utf8),
-            isComplete: false,
-            completion: .contentProcessed { [weak self, weak context] error in
-                guard let self, let context, let error else { return }
-                self.terminateForClientGone(context)
-                _ = error
-            }
-        )
+        context.sendWireChunk(Data(head.utf8), isComplete: false) {
+            [weak self, weak context] error in
+            guard let self, let context, let error else { return }
+            self.terminateForClientGone(context)
+            _ = error
+        }
     }
 
     /// keepalive-mode final send: headers committed, full JSON body sent directly
