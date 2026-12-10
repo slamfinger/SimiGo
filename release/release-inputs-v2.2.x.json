@@ -1197,6 +1197,10 @@
       "output": "SimiGo/Protocol/Transport/HTTPServerWireRelay.swift"
     },
     {
+      "path": "SimiGo/Protocol/Transport/NetworkTransport.swift",
+      "output": "SimiGo/Protocol/Transport/NetworkTransport.swift"
+    },
+    {
       "path": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift",
       "output": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift"
     },

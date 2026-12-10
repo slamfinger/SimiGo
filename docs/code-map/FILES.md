@@ -188,9 +188,10 @@
 
 ## SimiGo/Protocol（26 文件 / 24,448 行）— 传输壳＋wire 面＋摘要前缀压实
 
-### Transport（2 文件 / 4,316 行）— 唯一持有 socket 的层
+### Transport（3 文件 / 4,586 行）— 唯一持有 socket 的层
 
-- **HTTPServer.swift**（4,052）— HTTP 服务器主件（NWListener 双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；`isLoopbackPeer` 在这里判定一次。
+- **HTTPServer.swift**（4,113）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **NetworkTransport.swift**（242）— Network 适配：`WireConnection` / `WireListener` 两个协议、`NWConnection` / `NWListener` 适配器、`NetworkTransport.makeListener(Configuration)`；`NW*` 与 `sec_identity_create` 只在这里。
 - **HTTPServerWireRelay.swift**（231）同线格式转发：WireTurn 描述一轮，上游字节原样回写
 
 ### Wire（11 文件 / 16,772 行）— 四个 wire 面＋MCP＋管理面

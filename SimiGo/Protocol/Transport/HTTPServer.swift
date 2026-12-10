@@ -2,7 +2,6 @@ import Foundation
 import Crypto
 import LOCALBCore
 import SimiGoRuntimeContract
-import Network
 import Synchronization
 
 /// SimiGo local / LAN-shared OpenAI-compatible HTTP server
@@ -231,28 +230,9 @@ public final class HTTPServer: @unchecked Sendable {
     /// layer is allowed to care about. This is the transport's whole answer to
     /// peer trust: a Linux/Windows carrier classifies its own socket here and
     /// every layer above reads `ConnectionContext.isLoopbackPeer`.
-    nonisolated static func isLoopback(_ endpoint: NWEndpoint) -> Bool {
-        switch endpoint {
-        case .hostPort(let host, _):
-            switch host {
-            case .ipv4(let address):
-                return address == .loopback
-            case .ipv6(let address):
-                return address.isLoopback
-            case .name(let name, _):
-                return name.caseInsensitiveCompare("localhost") == .orderedSame
-            @unknown default:
-                return false
-            }
-        case .unix:
-            return true
-        default:
-            return false
-        }
-    }
 
     nonisolated final class ConnectionContext: @unchecked Sendable {
-        let connection: NWConnection
+        let connection: any WireConnection
         let key: ObjectIdentifier
         let requestId: String
         let sendQueue: DispatchQueue
@@ -269,10 +249,7 @@ public final class HTTPServer: @unchecked Sendable {
             isComplete: Bool,
             completion: @escaping @Sendable (Error?) -> Void
         ) {
-            connection.send(
-                content: data,
-                isComplete: isComplete,
-                completion: .contentProcessed(completion))
+            connection.send(data, isComplete: isComplete, completion: completion)
         }
 
         /// Transport-neutral cancel for the same paths.
@@ -388,7 +365,7 @@ public final class HTTPServer: @unchecked Sendable {
         private var _continuationBinding: ContinuationRequestBinding?
 
         /// Peer-close watcher during generation: accept() injects a callback that arms
-        /// a 1-byte receive. A graceful client close (FIN) on NWConnection changes no
+        /// a 1-byte receive. A graceful client close changes no
         /// state; it surfaces only as EOF on the receive side. Outbound send errors
         /// cover streaming, but a non-streaming path sends zero bytes for the whole
         /// generation, so a closed client would let inference spin to natural
@@ -401,12 +378,12 @@ public final class HTTPServer: @unchecked Sendable {
         private let outboundActivity = Locked(Date())
 
         init(
-            connection: NWConnection,
+            connection: any WireConnection,
             transportSecurity: TransportSecurity = .plainHTTP
         ) {
             self.connection = connection
             self.key = ObjectIdentifier(connection)
-            self.isLoopbackPeer = HTTPServer.isLoopback(connection.endpoint)
+            self.isLoopbackPeer = connection.isLoopbackPeer
             self.transportSecurity = transportSecurity
             // Short 8-hex ID: cancellation-map key / X-Request-Id / trace display.
             // Local single-user scale: collisions negligible; traces skip UUIDs.
@@ -532,9 +509,9 @@ public final class HTTPServer: @unchecked Sendable {
         /// error fires the callback. Self-cancel ECANCELED is filtered by active.
         private func armPeerCloseWatch() {
             connection.receive(
-                minimumIncompleteLength: 1,
-                maximumLength: 1
-            ) { [weak self] data, _, isComplete, error in
+                minimum: 1,
+                maximum: 1
+            ) { [weak self] data, isComplete, error in
 
                 guard let self else {
                     return
@@ -836,11 +813,11 @@ public final class HTTPServer: @unchecked Sendable {
         }
     }
 
-    private static func endpointPort(for value: Int) -> NWEndpoint.Port? {
+    private static func endpointPort(for value: Int) -> UInt16? {
         guard (1...65535).contains(value), let rawValue = UInt16(exactly: value) else {
             return nil
         }
-        return NWEndpoint.Port(rawValue: rawValue)
+        return rawValue
     }
 
     private var listenerConfigurationFailure: ListenerConfigurationError?
@@ -1018,7 +995,7 @@ public final class HTTPServer: @unchecked Sendable {
         qos: .userInitiated
     )
 
-    private var listener: NWListener?
+    private var listener: (any WireListener)?
 
     private var connections: [ObjectIdentifier: ConnectionContext] = [:]
     private let connectionLock = NSLock()
@@ -1070,8 +1047,8 @@ public final class HTTPServer: @unchecked Sendable {
 
     private var localbSecurityMode: LOCALBSecurityMode = .secure
     private var localbTransportIdentity: LOCALBTransportIdentityHandle?
-    private var localbPlaintextCompatibilityPort: NWEndpoint.Port?
-    private var plaintextCompatListener: NWListener?
+    private var localbPlaintextCompatibilityPort: UInt16?
+    private var plaintextCompatListener: (any WireListener)?
     /// Original typed LOCALBStatus behind a fail-closed transport decision
     /// (identity corrupt / index corrupt / mismatch / …), recorded by the
     /// transport policy so start() propagates the ORIGINAL failure instead
@@ -1271,42 +1248,38 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Lifecycle
 
     private func startPlaintextCompatListener(
-        on port: NWEndpoint.Port
+        on port: UInt16
     ) throws {
         guard plaintextCompatListener == nil else { return }
-
-        let compatTCP = NWProtocolTCP.Options()
-        compatTCP.noDelay = true
-        let compatParameters = NWParameters(tls: nil, tcp: compatTCP)
-        compatParameters.allowLocalEndpointReuse = true
-        compatParameters.requiredInterfaceType = .loopback
-
-        // Do not use try?: synchronous construction failures propagate; async
-        // Network.framework bind failures are also explicitly logged below.
-        let compatListener = try NWListener(
-            using: compatParameters,
-            on: port
+        let compatListener = try NetworkTransport.makeListener(
+            .init(
+                bindHost: "127.0.0.1",
+                port: port,
+                securityMode: .plaintext,
+                bonjourServiceName: nil,
+                bonjourServiceType: nil,
+                bonjourEnabled: false
+            )
         )
-        compatListener.newConnectionHandler = {
-            [weak self] connection in
+        compatListener.setNewConnectionHandler { [weak self] connection in
             self?.accept(connection, transportSecurity: .plaintextCompatibility())
         }
-        compatListener.stateUpdateHandler = { state in
+        compatListener.setStateUpdateHandler { state in
             switch state {
             case .ready:
                 print(
                     "✅ [HTTPServer] loopback compatibility listener ready " +
-                    "127.0.0.1:\(port.rawValue)"
+                    "127.0.0.1:\(port)"
                 )
             case .failed(let error):
                 print(
                     "❌ [HTTPServer] loopback compatibility listener failed " +
-                    "127.0.0.1:\(port.rawValue): \(error.localizedDescription)"
+                    "127.0.0.1:\(port): \(error.localizedDescription)"
                 )
             case .cancelled:
                 print(
                     "🛑 [HTTPServer] loopback compatibility listener stopped " +
-                    "127.0.0.1:\(port.rawValue)"
+                    "127.0.0.1:\(port)"
                 )
             default:
                 break
@@ -1316,12 +1289,10 @@ public final class HTTPServer: @unchecked Sendable {
         compatListener.start(queue: queue)
     }
 
-    /// Wait for the actual Network.framework listener state. Constructing an
-    /// NWListener is not evidence that its port was bound: address-in-use and
-    /// interface failures are delivered asynchronously.
+    /// Wait for the listener state; creation alone does not prove a successful bind.
     @MainActor
     private func waitUntilReady(
-        _ candidate: NWListener,
+        _ candidate: any WireListener,
         endpoint: String,
         timeout: Duration
     ) async throws {
@@ -1376,7 +1347,7 @@ public final class HTTPServer: @unchecked Sendable {
             // an explicitly configured loopback compatibility listener only
             // when one exists; otherwise the single TLS listener is also the
             // local inference endpoint.
-            let requiredLocalListener: NWListener?
+            let requiredLocalListener: (any WireListener)?
             if isLoopbackBind {
                 requiredLocalListener = listener ?? plaintextCompatListener
             } else {
@@ -1443,9 +1414,6 @@ public final class HTTPServer: @unchecked Sendable {
             throw ListenerConfigurationError.invalidPort(port)
         }
 
-        let tcpOptions = NWProtocolTCP.Options()
-        tcpOptions.noDelay = true
-
         let isLoopback = InferenceNodeDefaults.isLoopbackBindHost(bindHost)
 
         if case .secure = localbSecurityMode,
@@ -1455,8 +1423,8 @@ public final class HTTPServer: @unchecked Sendable {
             try startPlaintextCompatListener(on: compatPort)
         }
 
-        var bonjourServiceType = "_http._tcp"
-        let parameters: NWParameters
+        let securityMode: NetworkTransport.SecurityMode
+        let bonjourServiceType: String
         let acceptSecurity: ConnectionContext.TransportSecurity
         switch localbSecurityMode {
         case .secure:
@@ -1474,7 +1442,7 @@ public final class HTTPServer: @unchecked Sendable {
                 if plaintextCompatListener != nil {
                     print(
                         "⚠️ [HTTPServer] LAN TLS unavailable (\(failure)); " +
-                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort?.rawValue ?? 0)"
+                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort ?? 0)"
                     )
                     return
                 }
@@ -1484,28 +1452,16 @@ public final class HTTPServer: @unchecked Sendable {
                 if plaintextCompatListener != nil {
                     print(
                         "⚠️ [HTTPServer] LAN TLS identity missing; " +
-                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort?.rawValue ?? 0)"
+                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort ?? 0)"
                     )
                     return
                 }
                 throw LOCALBStatus.transportIdentityMissing
             }
-            guard let secIdentity = sec_identity_create(identity.secIdentity) else {
-                if plaintextCompatListener != nil {
-                    print(
-                        "⚠️ [HTTPServer] LAN TLS identity unusable; " +
-                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort?.rawValue ?? 0)"
-                    )
-                    return
-                }
-                throw LOCALBStatus.transportIdentityMismatch
-            }
-            let tlsOptions = NWProtocolTLS.Options()
-            sec_protocol_options_set_local_identity(
-                tlsOptions.securityProtocolOptions,
-                secIdentity
+            securityMode = .tls(
+                identity: identity.secIdentity,
+                spkiSHA256Hex: identity.spkiSHA256Hex
             )
-            parameters = NWParameters(tls: tlsOptions, tcp: tcpOptions)
             bonjourServiceType = "_simigo._tcp"
             acceptSecurity = .tls(spkiSHA256Hex: identity.spkiSHA256Hex)
         case .legacyPlaintextCompat:
@@ -1513,21 +1469,32 @@ public final class HTTPServer: @unchecked Sendable {
             guard isLoopback else {
                 throw LOCALBStatus.plaintextNotAllowedOnLAN
             }
-            parameters = NWParameters(tls: nil, tcp: tcpOptions)
+            securityMode = .plaintext
+            bonjourServiceType = "_http._tcp"
             acceptSecurity = .plainHTTP
         }
 
-        parameters.allowLocalEndpointReuse = true
-        if isLoopback {
-            parameters.requiredInterfaceType = .loopback
-        }
-
-        let newListener: NWListener
+        let newListener: any WireListener
         do {
-            newListener = try NWListener(
-                using: parameters,
-                on: endpointPort
+            newListener = try NetworkTransport.makeListener(
+                .init(
+                    bindHost: bindHost,
+                    port: endpointPort,
+                    securityMode: securityMode,
+                    bonjourServiceName: "SimiGo",
+                    bonjourServiceType: bonjourServiceType,
+                    bonjourEnabled: bonjourEnabled
+                )
             )
+        } catch NetworkTransport.Failure.identityUnusable {
+            if plaintextCompatListener != nil {
+                print(
+                    "⚠️ [HTTPServer] LAN TLS identity unusable; " +
+                    "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort ?? 0)"
+                )
+                return
+            }
+            throw LOCALBStatus.transportIdentityMismatch
         } catch {
             // Do not discard a working local service because the LAN listener
             // failed to bind. With no local listener, propagate the failure.
@@ -1541,22 +1508,11 @@ public final class HTTPServer: @unchecked Sendable {
             throw error
         }
 
-        if !isLoopback && bonjourEnabled {
-            newListener.service = NWListener.Service(
-                name: "SimiGo",
-                type: bonjourServiceType,
-                domain: nil,
-                txtRecord: nil
-            )
-        }
-
-        newListener.newConnectionHandler = {
-            [weak self] connection in
+        newListener.setNewConnectionHandler { [weak self] connection in
             self?.accept(connection, transportSecurity: acceptSecurity)
         }
 
-        newListener.stateUpdateHandler = {
-            [weak self] state in
+        newListener.setStateUpdateHandler { [weak self] state in
             guard let self else { return }
             switch state {
             case .ready:
@@ -1628,7 +1584,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// Blocks until the listener reports `.cancelled`, or the deadline passes.
     /// Called only from `stop()`; a cancel that is already complete returns at once.
     private static func waitUntilCancelled(
-        _ listener: NWListener, timeout: TimeInterval = 1.0
+        _ listener: any WireListener, timeout: TimeInterval = 1.0
     ) {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -1640,7 +1596,7 @@ public final class HTTPServer: @unchecked Sendable {
     // MARK: - Connection Lifecycle
 
     private func accept(
-        _ connection: NWConnection,
+        _ connection: any WireConnection,
         transportSecurity: ConnectionContext.TransportSecurity = .plainHTTP
     ) {
         // Bound sockets before allocating a ConnectionContext, receive task,
@@ -1659,16 +1615,17 @@ public final class HTTPServer: @unchecked Sendable {
             return context
         }
         guard let context else {
-            // An accepted NWConnection is still in setup until it is started.
+            // An accepted connection is still in setup until it is started.
             // Starting then immediately cancelling makes the over-cap refusal
             // observable to a TLS peer; cancelling an unstarted accepted
             // connection can leave the remote handshake waiting indefinitely.
-            connection.start(queue: queue)
-            connection.cancel()
+            let wireConnection: any WireConnection = connection
+            wireConnection.start(queue: queue)
+            wireConnection.cancel()
             return
         }
 
-        connection.stateUpdateHandler = {
+        context.connection.setWireStateUpdateHandler {
             [weak self, weak context] state in
 
             guard let self, let context else {
@@ -1711,7 +1668,7 @@ public final class HTTPServer: @unchecked Sendable {
         // freeze all connection I/O and listener callbacks, which would make the
         // service globally unresponsive. With per-connection isolation, a block stalls
         // only that connection; other connections and the listener keep running.
-        connection.start(queue: DispatchQueue(
+        context.connection.start(queue: DispatchQueue(
             label: "com.simigo.httpserver.conn.\(context.key)"))
 
         let task = Task {
@@ -1741,7 +1698,7 @@ public final class HTTPServer: @unchecked Sendable {
                 )
 
             } catch HTTPServerError.requestReadTimedOut {
-                // The receive deadline cancels the underlying NWConnection;
+                // The receive deadline cancels the underlying connection;
                 // terminate removes the context and releases its admission slot.
                 self.terminateForClientGone(context)
 
@@ -2205,9 +2162,9 @@ public final class HTTPServer: @unchecked Sendable {
                     // satisfy.
                     if let makeEvent, let event = makeEvent() {
                         context.connection.send(
-                            content: event,
+                            event,
                             isComplete: false,
-                            completion: .contentProcessed {
+                            completion: {
                                 [weak self, weak context] error in
 
                                 guard
@@ -2226,9 +2183,9 @@ public final class HTTPServer: @unchecked Sendable {
                         )
                     } else {
                         context.connection.send(
-                            content: Data(": keepalive\n\n".utf8),
+                            Data(": keepalive\n\n".utf8),
                             isComplete: false,
-                            completion: .contentProcessed {
+                            completion: {
                                 [weak self, weak context] error in
 
                                 guard
@@ -3176,7 +3133,7 @@ public final class HTTPServer: @unchecked Sendable {
     func sendJSON(
         _ object: [String: Any],
         status: Int,
-        on connection: NWConnection,
+        on connection: any WireConnection,
         context: ConnectionContext,
         extraHeaders: [String: String] = [:]
     ) {
@@ -3229,7 +3186,7 @@ public final class HTTPServer: @unchecked Sendable {
         status: Int,
         headers: [String: String],
         body: Data,
-        on connection: NWConnection,
+        on connection: any WireConnection,
         context: ConnectionContext,
         close: Bool
     ) -> Bool {
@@ -3299,11 +3256,10 @@ public final class HTTPServer: @unchecked Sendable {
             }
 
             context.connection.send(
-                content: data,
+                data,
                 isComplete: close,
-                completion:
-                    .contentProcessed {
-                        [weak self, weak context] error in
+                completion: {
+                    [weak self, weak context] error in
 
                         guard
                             let self,
@@ -3393,7 +3349,7 @@ public final class HTTPServer: @unchecked Sendable {
     func sendError(
         _ message: String,
         status: Int,
-        on connection: NWConnection,
+        on connection: any WireConnection,
         context: ConnectionContext,
         errorKind: String? = nil,
         reasonCode: String? = nil
@@ -3803,7 +3759,7 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     private func readRequest(
-        from connection: NWConnection
+        from connection: any WireConnection
     ) async throws -> HTTPRequest {
         let clock = ContinuousClock()
         let headerDeadline = clock.now.advanced(by: requestLimits.headerTimeout)
@@ -3850,8 +3806,9 @@ public final class HTTPServer: @unchecked Sendable {
                 // No Expect header.
             } else if normalizedExpect == "100-continue" {
                 connection.send(
-                    content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8),
-                    completion: .contentProcessed { _ in })
+                    Data("HTTP/1.1 100 Continue\r\n\r\n".utf8),
+                    isComplete: false,
+                    completion: { _ in })
             } else {
                 throw HTTPServerError.expectationFailed
             }
@@ -3907,7 +3864,7 @@ public final class HTTPServer: @unchecked Sendable {
     }
 
     private func receiveBeforeDeadline(
-        from connection: NWConnection,
+        from connection: any WireConnection,
         min: Int,
         max: Int,
         deadline: ContinuousClock.Instant
@@ -3936,8 +3893,8 @@ public final class HTTPServer: @unchecked Sendable {
                 return result
             } catch {
                 group.cancelAll()
-                // receiveAsync's cancellation handler cancels NWConnection,
-                // forcing the outstanding Network.framework callback to resume.
+                // receiveAsync's cancellation handler cancels the connection,
+                // forcing the outstanding receive callback to resume.
                 connection.cancel()
                 throw error
             }
@@ -4014,9 +3971,9 @@ private extension NSLock {
     }
 }
 
-// MARK: - NWConnection Async Receive
+// MARK: - Wire Connection Async Receive
 
-private extension NWConnection {
+private extension WireConnection {
     func receiveAsync(
         min: Int = 1,
         max: Int = 32 * 1024
@@ -4025,9 +3982,9 @@ private extension NWConnection {
             try await withCheckedThrowingContinuation {
                 continuation in
                 receive(
-                    minimumIncompleteLength: min,
-                    maximumLength: max
-                ) { data, _, _, error in
+                    minimum: min,
+                    maximum: max
+                ) { data, _, error in
                     if let error {
                         continuation.resume(throwing: error)
                     } else {
@@ -4036,8 +3993,8 @@ private extension NWConnection {
                 }
             }
         } onCancel: {
-            // Cancelling the Swift task alone does not cancel Network.framework's
-            // pending receive. Cancel the connection so the callback resumes.
+            // Cancelling the Swift task alone does not cancel a pending receive.
+            // Cancel the connection so the callback resumes.
             self.cancel()
         }
     }
@@ -4062,9 +4019,9 @@ extension HTTPServer {
             headers: headers, close: false)
 
         context.connection.send(
-            content: Data(head.utf8),
+            Data(head.utf8),
             isComplete: false,
-            completion: .contentProcessed { [weak self, weak context] error in
+            completion: { [weak self, weak context] error in
                 guard let self, let context, let error else { return }
                 self.terminateForClientGone(context)
                 _ = error
@@ -4114,9 +4071,9 @@ extension HTTPServer {
         payload.append(contentsOf: "\n\n".utf8)
 
         context.connection.send(
-            content: payload,
+            payload,
             isComplete: false,
-            completion: .contentProcessed { [weak self, weak context] error in
+            completion: { [weak self, weak context] error in
                 guard let self, let context else { return }
                 if error != nil {
                     self.terminateForClientGone(context)
@@ -4139,9 +4096,9 @@ extension HTTPServer {
         context.touchOutboundActivity()
 
         context.connection.send(
-            content: data,
+            data,
             isComplete: close,
-            completion: .contentProcessed { [weak self, weak context] error in
+            completion: { [weak self, weak context] error in
                 guard let self, let context else { return }
 
                 if error != nil {
