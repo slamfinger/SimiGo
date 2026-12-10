@@ -5,6 +5,7 @@ import XCTest
 final class EngineOrphanSweepTests: XCTestCase {
     private enum FixtureError: Error {
         case processNotVisible(Int32)
+        case engineNeverAppeared
     }
 
     private var directory: URL!
@@ -110,10 +111,6 @@ final class EngineOrphanSweepTests: XCTestCase {
         let shell = Process()
         shell.standardError = FileHandle.nullDevice
         shell.standardOutput = FileHandle.nullDevice
-        // The pid comes through a file on both platforms: the orphan keeps a
-        // copy of any pipe the shell hands it, so reading that pipe to EOF
-        // waits for the orphan instead of for the shell.
-        let pidFile = directory.appendingPathComponent("engine.pid")
         #if os(Windows)
         let root = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
         shell.executableURL = URL(fileURLWithPath: root)
@@ -121,24 +118,32 @@ final class EngineOrphanSweepTests: XCTestCase {
         let output = directory.appendingPathComponent("engine.log").path
         let errors = directory.appendingPathComponent("engine.err").path
         shell.arguments = ["-NoProfile", "-NonInteractive", "-Command",
-            "(Start-Process -FilePath '\(engine.path)' -ArgumentList '/c','ping -n 30 127.0.0.1' -PassThru -WindowStyle Hidden -RedirectStandardOutput '\(output)' -RedirectStandardError '\(errors)').Id | Out-File -Encoding ascii -NoNewline '\(pidFile.path)'"]
+            "Start-Process -FilePath '\(engine.path)' -ArgumentList '/c','ping -n 30 127.0.0.1' -WindowStyle Hidden -RedirectStandardOutput '\(output)' -RedirectStandardError '\(errors)'"]
         #else
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 & echo $! > '\(pidFile.path)'"]
+        shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 &"]
         #endif
         try shell.run()
         // The shell is not waited for: it can stay in the process table for as
         // long as the job it started lives, and the fixture's whole point is
         // that the job outlives it.
+        return try await waitForEngine()
+    }
+
+    /// The pid comes from the table, not from `$!`: on Linux the shell forks a
+    /// child that stays `sh` until it execs, and `$!` names that child. Waiting
+    /// for the image name is the same judgement the sweep makes.
+    private func waitForEngine() async throws -> Int32 {
+        let name = engine.lastPathComponent
         let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline,
-              (try? String(contentsOfFile: pidFile.path, encoding: .utf8)) == nil {
+        while Date() < deadline {
+            let rows = await ProcessInspection.processTable()
+            if let row = rows.first(where: { $0.executableName == name }) {
+                return row.pid
+            }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        let pid = try XCTUnwrap(Int32(try String(contentsOfFile: pidFile.path, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)))
-        try await waitUntilVisible(pid: pid)
-        return pid
+        throw FixtureError.engineNeverAppeared
     }
 
     private func waitUntilVisible(pid: Int32) async throws {
