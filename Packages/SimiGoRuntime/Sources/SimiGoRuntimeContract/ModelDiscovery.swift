@@ -129,7 +129,7 @@ extension ModelDiscovery {
     public static func reference(forAbsolutePath path: String,
                                  env: [String: String] = ProcessInfo.processInfo.environment,
                                  fm: FileManager = .default) -> ModelReference? {
-        guard path.hasPrefix("/"), !path.contains("\\0") else { return nil }
+        guard isAbsolutePath(path), !path.contains("\0") else { return nil }
         let url = URL(fileURLWithPath: path).standardizedFileURL
         var isDirectoryValue: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDirectoryValue),
@@ -161,12 +161,26 @@ extension ModelDiscovery {
     }
 
     private static func isValidRelativePath(_ path: String) -> Bool {
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\\0") else { return false }
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0") else { return false }
         let components = path.split(separator: "/", omittingEmptySubsequences: false)
         guard !components.isEmpty else { return false }
         return components.allSatisfy { component in
             !component.isEmpty && component != "." && component != ".."
         }
+    }
+
+    /// Absolute on the platform this build targets. A leading slash test alone
+    /// rejects every Windows path, and a reference that was never made is a
+    /// model the app cannot find.
+    private static func isAbsolutePath(_ path: String) -> Bool {
+        #if os(Windows)
+        let units = Array(path)
+        let driveRooted = units.count >= 3 && units[1] == ":"
+            && (units[2] == "/" || units[2] == "\\")
+        return driveRooted || path.hasPrefix("\\\\") || path.hasPrefix("//")
+        #else
+        return path.hasPrefix("/")
+        #endif
     }
 
     private static func isDirectory(_ url: URL, fm: FileManager) -> Bool {
