@@ -124,9 +124,10 @@ final class EngineOrphanSweepTests: XCTestCase {
         shell.arguments = ["-c", "\(engine.path) 300 >/dev/null 2>&1 &"]
         #endif
         try shell.run()
-        // The shell is not waited for: it can stay in the process table for as
-        // long as the job it started lives, and the fixture's whole point is
-        // that the job outlives it.
+        // The shell forks and exits; the job outlives it, which is the point.
+        // Waiting reaps the shell: an unreaped one leaves Foundation's task
+        // bookkeeping unable to end a later `waitUntilExit`.
+        shell.waitUntilExit()
         return try await waitForEngine()
     }
 
