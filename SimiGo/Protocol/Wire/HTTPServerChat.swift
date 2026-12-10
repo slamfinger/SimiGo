@@ -1,6 +1,6 @@
 import Foundation
 import SimiGoRuntimeContract
-import CryptoKit
+import Crypto
 
 extension HTTPServer {
     /// The client-facing shape of a turn failure. Internal error text (module,

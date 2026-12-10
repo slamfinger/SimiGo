@@ -1,5 +1,5 @@
 import Foundation
-import CryptoKit
+import Crypto
 import SimiGoRuntimeContract
 
 /// Request budget fails fast; an over-budget turn returns 503.

@@ -20,6 +20,7 @@
 		C1632B312FB5000000D1EF95 /* ExternalBrain in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B302FB5000000D1EF95 /* ExternalBrain */; };
 		C1632B162FB5000000D1EF95 /* LOCALBCore in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B152FB5000000D1EF95 /* LOCALBCore */; };
 		C1632B262FB5000000D1EF95 /* SimiGoCollection in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B252FB5000000D1EF95 /* SimiGoCollection */; };
+		C1632B402FB5000000D1EF95 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B412FB5000000D1EF95 /* Crypto */; };
 		C1632B202FB5000000D1EF95 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = C1632AE63028D60C00D1EF95 /* MLX */; };
 		C1632B212FB5000000D1EF95 /* SimiGo2Experimental in Frameworks */ = {isa = PBXBuildFile; productRef = C1632B112FB5000000D1EF95 /* SimiGo2Experimental */; };
 		C1632B222FB5000000D1EF95 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = C1632AE93028D77B00D1EF95 /* MLXLLM */; };
@@ -73,6 +74,7 @@
 				C1632B312FB5000000D1EF95 /* ExternalBrain in Frameworks */,
 				C1632B162FB5000000D1EF95 /* LOCALBCore in Frameworks */,
 				C1632B262FB5000000D1EF95 /* SimiGoCollection in Frameworks */,
+				C1632B402FB5000000D1EF95 /* Crypto in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -150,6 +152,7 @@
 				C1632B302FB5000000D1EF95 /* ExternalBrain */,
 				C1632B152FB5000000D1EF95 /* LOCALBCore */,
 				C1632B252FB5000000D1EF95 /* SimiGoCollection */,
+				C1632B412FB5000000D1EF95 /* Crypto */,
 			);
 			productName = SimiGo;
 			productReference = C138807D2FB37213009F04D2 /* SimiGo.app */;
@@ -218,6 +221,7 @@
 				C1632B102FB5000000D1EF95 /* XCLocalSwiftPackageReference "SimiGoRuntime" */,
 				C1632B172FB5000000D1EF95 /* XCLocalSwiftPackageReference "LOCALBCore" */,
 				C1632B272FB5000000D1EF95 /* XCLocalSwiftPackageReference "SimiGoCollection" */,
+				C1632B422FB5000000D1EF95 /* XCRemoteSwiftPackageReference "swift-crypto" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = C138807E2FB37213009F04D2 /* Products */;
@@ -554,6 +558,14 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/SimiGoCollection;
 		};
+		C1632B422FB5000000D1EF95 /* XCRemoteSwiftPackageReference "swift-crypto" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-crypto.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 4.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -621,6 +633,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C1632B272FB5000000D1EF95 /* XCLocalSwiftPackageReference "SimiGoCollection" */;
 			productName = SimiGoCollection;
+		};
+		C1632B412FB5000000D1EF95 /* Crypto */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C1632B422FB5000000D1EF95 /* XCRemoteSwiftPackageReference "swift-crypto" */;
+			productName = Crypto;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

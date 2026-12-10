@@ -2,7 +2,7 @@ import Darwin
 import Dispatch
 import Foundation
 import Combine
-import CryptoKit
+import Crypto
 import SimiGoRuntimeContract
 
 /// Manages external process dependencies and the shared command console.

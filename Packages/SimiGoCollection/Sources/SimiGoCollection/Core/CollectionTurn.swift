@@ -1,4 +1,4 @@
-import CryptoKit
+import Crypto
 import Foundation
 
 /// Source-neutral digest used by every adapter and by the durable inbox.

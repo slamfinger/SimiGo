@@ -18,8 +18,16 @@ let package = Package(
         // Not linked into the app: the app tails a root, it never needs this.
         .executable(name: "simigo-qoder-turns", targets: ["QoderTurns"]),
     ],
+    dependencies: [
+        // CryptoKit does not exist off Apple. swift-crypto's `Crypto` module is
+        // the same API (and on Apple it is backed by CryptoKit).
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
+    ],
     targets: [
-        .target(name: "SimiGoCollection"),
+        .target(
+            name: "SimiGoCollection",
+            dependencies: [.product(name: "Crypto", package: "swift-crypto")]
+        ),
         .executableTarget(name: "QoderTurns", dependencies: ["SimiGoCollection"]),
         .testTarget(
             name: "SimiGoCollectionTests",

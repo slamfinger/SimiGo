@@ -1,5 +1,5 @@
 import Foundation
-import CryptoKit
+import Crypto
 
 /// Presentation-only filter for streamed text. Tool-call parsing and generation
 /// remain entirely in mlx-swift-lm.

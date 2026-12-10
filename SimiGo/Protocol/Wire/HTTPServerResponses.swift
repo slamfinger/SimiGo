@@ -1,6 +1,6 @@
 import Foundation
 import CoreFoundation
-import CryptoKit
+import Crypto
 import SimiGoRuntimeContract
 
 /// SimiGo local / LAN-shared OpenAI-compatible HTTP server
