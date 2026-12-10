@@ -2023,17 +2023,13 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertGreaterThan(SegmentationTables.turnRecency.count, 0, "turn-recency")
     }
 
-    /// What the bundled table actually is on this runner: the head scalars as
-    /// hex, so a line ending or an encoding difference names itself instead of
-    /// being inferred from a downstream mismatch.
-    func testSegmentationTableBytes() throws {
-        let url = try XCTUnwrap(Bundle.module.url(
-            forResource: "boundaries", withExtension: "txt", subdirectory: "segmentation"))
-        let data = try Data(contentsOf: url)
-        let head = String(decoding: data, as: UTF8.self).unicodeScalars.prefix(24)
-            .map { String($0.value, radix: 16) }
-            .joined(separator: " ")
-        XCTAssertEqual(data.count, 0, "boundaries bytes=\(data.count) head=\(head)")
+    /// A checkout that writes CRLF must read the same table as one that writes
+    /// LF: `\r\n` is one Character in Swift, so a table split on the "\n"
+    /// character alone stays a single line and silently loses every entry.
+    func testSegmentationTableReadsEitherLineEnding() {
+        XCTAssertEqual(SegmentationTables.entries(in: "# c\n的\n了\n"), ["的", "了"])
+        XCTAssertEqual(SegmentationTables.entries(in: "# c\r\n的\r\n了\r\n"), ["的", "了"])
+        XCTAssertEqual(SegmentationTables.entries(in: "的\r了\r"), ["的", "了"])
     }
 
     // MARK: - The retrieval commit is one atomic claim
