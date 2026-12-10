@@ -70,6 +70,7 @@ let package = Package(
             dependencies: ["SimiGoRuntimeContract", "SimiGoProcessSupport"],
             path: "SimiGo",
             sources: [
+                "Inference/Policy/ToolGovernance.swift",
                 "Inference/Policy/RuntimeHost.swift",
                 "Model/InferenceNodeCore.swift",
                 "Model/ModelTypes.swift",

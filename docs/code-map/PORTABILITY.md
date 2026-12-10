@@ -25,6 +25,7 @@
 | ProcessInspection | 1 | — | **可移植，Windows 待 CI** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | PlatformSockets | 1 | — | **可移植，Windows 待 CI** | loopback socket 共用层；Windows Winsock / POSIX 分支已纳入根包测试 |
 | Model 内容身份 | 1 | 512 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
+| Inference / Policy 工具治理 | 1 | 269 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,469 | 近可移植 | `Security` 2 处已 `canImport` 守卫；Darwin 2 处 |
 | Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
@@ -32,6 +33,13 @@
 | Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
 | Inference / Policy | 9 | 3,158 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
+
+Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
+
+- `ExecutionPolicy.swift`：`RuntimeTuning`（外壳配置入口）不在核心包里，屏蔽它就等于改掉这个配置入口。
+- `RequestBudget.swift`：`import Crypto`（swift-crypto），根包没有这个依赖；要么把哈希换成 `NativeSHA256`，要么给包加依赖。
+- `LifecycleGates.swift`：`AgentExecutionKey` 定义在 `Protocol/Wire/StreamTokenFilter.swift`，跟着它纳入就等于把 wire 拉进核心。
+- `ExecutionLineage.swift`：`Synchronization.Mutex` 要求 macOS 15，而根包声明 `.macOS(.v14)`。
 | Inference / Memory · Engine | 13 | 8,482 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,078 | 部分 | 依赖引擎快照类型 |
 | App | 15 | 7,064 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
