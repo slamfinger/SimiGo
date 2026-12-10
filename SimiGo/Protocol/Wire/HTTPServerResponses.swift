@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import CoreFoundation
 import CryptoKit
 import SimiGoRuntimeContract
@@ -2062,17 +2061,15 @@ extension HTTPServer {
     /// Ends an SSE stream the way every other path does: a final empty send, then
     /// close the connection. Shared so a new adapter cannot invent its own ending.
     func closeStream(_ context: ConnectionContext) {
-        context.connection.send(
-            content: Data(), isComplete: true,
-            completion: .contentProcessed { [weak self, weak context] error in
-                guard let self, let context else { return }
-                if error != nil {
-                    self.terminateForClientGone(context)
-                } else {
-                    self.finish(context)
-                    context.connection.cancel()
-                }
-            })
+        context.sendWireChunk(Data(), isComplete: true) { [weak self, weak context] error in
+            guard let self, let context else { return }
+            if error != nil {
+                self.terminateForClientGone(context)
+            } else {
+                self.finish(context)
+                context.cancelWireConnection()
+            }
+        }
     }
 
     /// The request body is the client's own object, re-serialized only so the wire
@@ -2113,9 +2110,7 @@ extension HTTPServer {
         var payload = Data("event:response.failed\ndata: ".utf8)
         payload.append(data)
         payload.append(contentsOf: "\n\n".utf8)
-        context.connection.send(
-            content: payload, isComplete: false,
-            completion: .contentProcessed { _ in })
+        context.sendWireChunk(payload, isComplete: false) { _ in }
     }
 
     /// A complete Responses stream for text simigo composed itself: created,
@@ -4198,38 +4193,17 @@ extension HTTPServer {
                     index ==
                     events.count - 1
 
-                context.connection.send(
-                    content: payload,
-                    isComplete: isLast,
-                    completion:
-                        .contentProcessed {
-                            [weak self, weak context]
-                            error in
-
-                            guard
-                                let self,
-                                let context
-                            else {
-                                return
-                            }
-
-                            if error != nil {
-
-                                self.terminateForClientGone(
-                                    context
-                                )
-
-                            } else if isLast {
-
-                                self.finish(
-                                    context
-                                )
-
-                                context.connection
-                                    .cancel()
-                            }
-                        }
-                )
+                context.sendWireChunk(
+                    payload, isComplete: isLast
+                ) { [weak self, weak context] error in
+                    guard let self, let context else { return }
+                    if error != nil {
+                        self.terminateForClientGone(context)
+                    } else if isLast {
+                        self.finish(context)
+                        context.cancelWireConnection()
+                    }
+                }
             }
         }
     }
