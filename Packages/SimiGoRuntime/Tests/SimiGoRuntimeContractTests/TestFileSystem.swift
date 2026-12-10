@@ -30,7 +30,7 @@ enum TestFileSystem {
             defer { CloseHandle(handle) }
             func windowsTime(_ time: FileTimeSpec) -> FILETIME {
                 let ticks = UInt64(time.tv_sec + 11_644_473_600) * 10_000_000
-                    + UInt64(time.tv_nsec) / 1_000
+                    + UInt64(time.tv_nsec) / 100
                 return FILETIME(
                     dwLowDateTime: DWORD(truncatingIfNeeded: ticks),
                     dwHighDateTime: DWORD(truncatingIfNeeded: ticks >> 32))
@@ -74,22 +74,39 @@ enum TestFileSystem {
         let temporary = directory.appendingPathComponent(
             ".replace-\(UUID().uuidString).tmp")
         try data.write(to: temporary)
-        var from = Array(temporary.path.utf16)
-        from.append(0)
-        var to = Array(url.path.utf16)
-        to.append(0)
-        let moved = from.withUnsafeBufferPointer { source in
-            to.withUnsafeBufferPointer { destination in
-                MoveFileExW(
-                    source.baseAddress, destination.baseAddress,
-                    DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        func moveIntoPlace() -> Bool {
+            var from = Array(temporary.path.utf16)
+            from.append(0)
+            var to = Array(url.path.utf16)
+            to.append(0)
+            return from.withUnsafeBufferPointer { source in
+                to.withUnsafeBufferPointer { destination in
+                    MoveFileExW(
+                        source.baseAddress, destination.baseAddress,
+                        DWORD(MOVEFILE_REPLACE_EXISTING))
+                }
             }
         }
-        guard moved else {
-            let code = GetLastError()
-            try? FileManager.default.removeItem(at: temporary)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        // The destination is held open by the probe's own reader, which shares
+        // delete, so the rename is legal -- but the runner's scanner also opens
+        // freshly written bytes with no share mode, and its refusal is
+        // transient. Wait it out rather than report it as this probe's verdict.
+        var code: DWORD = 0
+        for attempt in 0..<20 {
+            if moveIntoPlace() { return }
+            code = GetLastError()
+            let busy = code == DWORD(ERROR_ACCESS_DENIED)
+                || code == DWORD(ERROR_SHARING_VIOLATION)
+            if !busy || attempt == 19 { break }
+            Thread.sleep(forTimeInterval: 0.05)
         }
+        throw NSError(
+            domain: NSPOSIXErrorDomain, code: Int(code),
+            userInfo: [
+                NSLocalizedDescriptionKey:
+                    "MoveFileExW refused \(url.path), win32 \(code)"
+            ])
         #else
         try data.write(to: url, options: .atomic)
         #endif
