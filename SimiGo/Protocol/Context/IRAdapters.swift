@@ -1,4 +1,4 @@
-import CryptoKit
+import Crypto
 import Foundation
 
 /// Explicit rejection of ingress shapes outside the canonical IR minimal set.

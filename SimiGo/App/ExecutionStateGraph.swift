@@ -1,4 +1,4 @@
-import CryptoKit
+import Crypto
 import Combine
 import SwiftUI
 import SimiGoRuntimeContract

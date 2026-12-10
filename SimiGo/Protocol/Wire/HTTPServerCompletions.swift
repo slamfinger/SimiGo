@@ -1,5 +1,5 @@
 import Foundation
-import CryptoKit
+import Crypto
 
 /// SimiGo OpenAI-compatible HTTP server shared on localhost / LAN
 ///

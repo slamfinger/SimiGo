@@ -26,7 +26,7 @@
 | PlatformSockets | 1 | — | **可移植，Windows 待 CI** | loopback socket 共用层；Windows Winsock / POSIX 分支已纳入根包测试 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,469 | 近可移植 | `Security` 2 处已 `canImport` 守卫；Darwin 2 处 |
-| Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 CryptoKit |
+| Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 6 | 1,592 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
 | Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
@@ -155,8 +155,9 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 - Wire 层已不再命名 Network：keepalive / 终态写走 `ConnectionContext.sendWireChunk(_:isComplete:completion:)`，
   取消走 `cancelWireConnection()`；`Wire/` 下没有 `import Network`。剩下认 `NWListener` / `NWConnection`
   的只有 `Transport/HTTPServer.swift` 自己，换监听器只动这一个文件。
-- `CryptoKit` 20 个文件。Linux 上没有 CryptoKit，需换成 swift-crypto 的 `Crypto`
-  （Xcode 工程目前没有引入 swift-crypto 产品）。
+- 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
+  `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
+  只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
 - 未守卫的 `import Darwin` 还有 13 个文件（App 2、System 4、Model 2 +
   Collection 4 + LOCALB 2 + Experimental 1）。
 - Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 分支已进入 CI，但本机没有

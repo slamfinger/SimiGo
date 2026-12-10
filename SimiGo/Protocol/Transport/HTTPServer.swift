@@ -1,5 +1,5 @@
 import Foundation
-import CryptoKit
+import Crypto
 import LOCALBCore
 import SimiGoRuntimeContract
 import Network

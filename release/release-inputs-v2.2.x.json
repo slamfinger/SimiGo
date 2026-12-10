@@ -93,6 +93,10 @@
       "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTransportIdentityStoreTests.swift"
     },
     {
+      "path": "Packages/SimiGoCollection/Package.resolved",
+      "output": "Packages/SimiGoCollection/Package.resolved"
+    },
+    {
       "path": "Packages/SimiGoCollection/Package.swift",
       "output": "Packages/SimiGoCollection/Package.swift"
     },
