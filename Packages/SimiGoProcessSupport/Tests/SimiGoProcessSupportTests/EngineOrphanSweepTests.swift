@@ -164,7 +164,7 @@ final class EngineOrphanSweepTests: XCTestCase {
         // sweep itself uses, so wait on that instead.
         let deadline = Date().addingTimeInterval(3)
         while ProcessTermination.isRunning(pid: process.processIdentifier), Date() < deadline {
-            usleep(20_000)
+            Thread.sleep(forTimeInterval: 0.02)
         }
     }
 }
