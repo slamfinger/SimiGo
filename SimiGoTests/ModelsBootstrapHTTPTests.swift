@@ -188,6 +188,30 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
         }
     }
 
+    /// `local` is the only local name, and it names the model serving now:
+    /// the listener's own id is not a second row to import.
+    @MainActor
+    func testLocalRowNamesTheModelServingNow() async throws {
+        let health = HealthFlag()
+        ModelArbitration.settle(loaded: "org/serving-model", engine: "mlx")
+        defer { ModelArbitration.forget() }
+        try await withServer(health: health) { port in
+            let (status, body) = try await getModels(port: port)
+            XCTAssertEqual(status, 200)
+            let models = try XCTUnwrap(body["data"] as? [[String: Any]])
+            XCTAssertEqual(models.compactMap { $0["id"] as? String }, ["local"])
+
+            let local = try XCTUnwrap(models.first)
+            XCTAssertEqual(local["state"] as? String, "loaded")
+            XCTAssertEqual(local["serves"] as? String, "org/serving-model")
+            XCTAssertEqual(local["engine"] as? String, "mlx")
+
+            let (detailStatus, detail) = try await getModel(id: "local", port: port)
+            XCTAssertEqual(detailStatus, 200)
+            XCTAssertEqual(detail["serves"] as? String, "org/serving-model")
+        }
+    }
+
     // MARK: - Discovery content
 
     @MainActor
