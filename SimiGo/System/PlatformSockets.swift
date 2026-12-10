@@ -131,6 +131,50 @@ public enum PlatformSockets: Sendable {
         return client
     }
 
+    public enum AcceptResult: Sendable {
+        case connection(Socket)
+        case timedOut
+        case failed
+    }
+
+    /// Waits up to `waitingMilliseconds` for a client.
+    ///
+    /// A blocking `accept` cannot be woken on Windows: `shutdown` fails on a
+    /// listening socket, so a cancelled server leaves the call parked and the
+    /// cooperative thread it sits on is gone for good. `select` with a deadline
+    /// returns control to the caller's loop, which can then see its task
+    /// cancelled and stop.
+    public static func accept(_ descriptor: Socket, waitingMilliseconds: Int32) -> AcceptResult {
+        var set = fd_set()
+        #if os(Windows)
+        set.fd_count = 1
+        set.fd_array.0 = descriptor
+        var timeout = timeval(tv_sec: 0, tv_usec: waitingMilliseconds * 1000)
+        let ready = WinSDK.select(0, &set, nil, nil, &timeout)
+        if ready == 0 { return .timedOut }
+        if ready == SOCKET_ERROR { return .failed }
+        #else
+        // FD_ZERO/FD_SET are macros; the set is a words array on both platforms
+        // and descriptors are numbered from zero, so setting the bit directly
+        // is what the macros would do.
+        withUnsafeMutableBytes(of: &set) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            raw.storeBytes(
+                of: UInt32(1) << UInt32(Int(descriptor) % 32),
+                toByteOffset: (Int(descriptor) / 32) * 4, as: UInt32.self)
+        }
+        var timeout = timeval(tv_sec: 0, tv_usec: suseconds_t(waitingMilliseconds) * 1000)
+        #if canImport(Darwin)
+        let ready = Darwin.select(descriptor + 1, &set, nil, nil, &timeout)
+        #else
+        let ready = Glibc.select(descriptor + 1, &set, nil, nil, &timeout)
+        #endif
+        if ready == 0 { return .timedOut }
+        if ready < 0 { return .failed }
+        #endif
+        return Self.accept(descriptor).map(AcceptResult.connection) ?? .failed
+    }
+
     public static func receive(
         _ descriptor: Socket, maximum: Int, into buffer: inout [UInt8]
     ) -> Int? {

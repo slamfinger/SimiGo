@@ -78,16 +78,23 @@ actor LoopbackHTTPServer {
         try Task.checkCancellation()
         await withTaskCancellationHandler {
             // shortcut: loopback connections are serial; add a bounded connection pool if multi-client latency matters.
-            while !Task.isCancelled {
+            accepting: while !Task.isCancelled {
                 let accepted = await Task.detached {
-                    PlatformSockets.accept(descriptor)
+                    PlatformSockets.accept(descriptor, waitingMilliseconds: 250)
                 }.value
-                guard let connection = accepted else { break }
-                let bytes = await Task.detached {
-                    receiveRequest(connection: connection)
-                }.value
-                await handle(bytes, connection: connection)
-                PlatformSockets.close(connection)
+                switch accepted {
+                case .connection(let connection):
+                    let bytes = await Task.detached {
+                        receiveRequest(connection: connection)
+                    }.value
+                    await handle(bytes, connection: connection)
+                    PlatformSockets.close(connection)
+                case .timedOut:
+                    // The loop's only job here is to re-check cancellation.
+                    continue
+                case .failed:
+                    break accepting
+                }
             }
         } onCancel: {
             PlatformSockets.shutdown(descriptor)
