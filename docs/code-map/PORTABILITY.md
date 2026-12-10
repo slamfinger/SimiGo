@@ -30,7 +30,7 @@
 | LOCALBCore | 6 | 5,469 | 近可移植 | `Security` 2 处已 `canImport` 守卫；Darwin 2 处 |
 | Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 6 | 1,592 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
-| Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
+| Protocol / Transport | 3 | 4,586 | 接缝就位，无第二实现 | Network 只在 `NetworkTransport.swift`；listener / connection 都过 `WireListener` / `WireConnection` |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
 | Inference / Policy | 9 | 3,158 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
 
@@ -78,8 +78,12 @@ Windows Winsock 分支仍需 CI 原生编译验证。
 
 ### socket：`Transport` 与 `PlatformSockets`
 
-桌面 `Protocol/Transport/HTTPServer.swift` 仍独占产品监听器，认识 `NWListener` / `NWConnection`。
-上层问它的只有两件事：
+桌面 `Protocol/Transport/HTTPServer.swift` 不认识 Network：接受连接、发、收、取消都走
+`WireConnection`，创建/启动/停止监听器走 `WireListener`，工厂入参是平台中立的
+`NetworkTransport.Configuration`（bind host、`UInt16` 端口、plaintext / TLS 身份与 SPKI、
+Bonjour）。`NWListener` / `NWConnection` / `NWProtocolTLS` / `sec_identity_create` 只出现在
+`NetworkTransport.swift`，换平台就是再写一个同协议的文件，`HTTPServer` 不动。
+上层问 transport 的只有两件事：
 
 - `ConnectionContext.isLoopbackPeer`：是不是本机对端（loopback / unix socket）。由
   transport 在 accept 时判定一次，MCP 与 management 不再自己解析 endpoint 类型。
@@ -148,8 +152,8 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 
 ## 4. 换平台要补的五件事
 
-1. **HTTP 监听器**：实现 accept / send / receive / cancel 四个动作，替换 `Transport`。
-   Wire 层除 §5 那两处直接写以外不需要改。
+1. **HTTP 监听器**：照 `WireListener` / `WireConnection` 再写一份 (Winsock / POSIX socket)，
+   同目录新文件即可；`HTTPServer` 与 Wire 层不动。
 2. **进程启动**：`System/EnvManager.swift` 里的 brew、llama.cpp 构建、`launchctl` 全部是 macOS 路径。
    接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit，
    并可脱离 MLX 与 wire 层单独编译；外壳相关的三件事已改为注入（见 §3）。剩下的 macOS 路径在
@@ -162,8 +166,9 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 ## 5. 未收口（现状，不是计划）
 
 - Wire 层已不再命名 Network：keepalive / 终态写走 `ConnectionContext.sendWireChunk(_:isComplete:completion:)`，
-  取消走 `cancelWireConnection()`；`Wire/` 下没有 `import Network`。剩下认 `NWListener` / `NWConnection`
-  的只有 `Transport/HTTPServer.swift` 自己，换监听器只动这一个文件。
+  取消走 `cancelWireConnection()`。`Transport` 也过门：`WireConnection` 与 `WireListener` 两个协议
+  定义在 `Transport/NetworkTransport.swift`，`NW*` 与 `Security` 只在该文件；`HTTPServer.swift`
+  已经没有 `import Network`。第二份实现是换平台的唯一新增。
 - 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
   `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
   只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
