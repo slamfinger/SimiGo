@@ -4,7 +4,6 @@ import SwiftUI
 import Combine
 import Synchronization
 import SimiGoRuntimeContract
-import Darwin
 
 // MARK: - Local model switch entry
 

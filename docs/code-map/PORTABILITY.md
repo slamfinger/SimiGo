@@ -158,8 +158,17 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 - 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
   `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
   只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
-- 未守卫的 `import Darwin` 还有 13 个文件（App 2、System 4、Model 2 +
-  Collection 4 + LOCALB 2 + Experimental 1）。
+- 未守卫的 `import Darwin` 剩 9 个产品文件。三处是死导入，本次删除：
+  `System/Service.swift`、`Model/InferenceNodeCfg.swift`、`LOCALBCore/LOCALBI0Support.swift`。
+  剩下 9 个各自要补什么：
+  - App 1：`BootstrapRunner.swift`（`lstat` 判 legacy 图是否存在）
+  - System 1：`EnvManager.swift`（`rename` 原子落位引擎二进制）
+  - Model 1：`GGUFModelIdentity.swift`（`fstatat`/`open`/`fstat`/`read` 算内容摘要）
+  - Collection 4：`RootFileIdentity`、`CollectionLease`、`TranscriptTailer`、
+    `Core/CollectionCandidateInbox`（`stat`/`fstat`/`open`/`pread`/`realpath`/`write`，且禁跟随）
+  - LOCALB 1：`LOCALBRegistryStore.swift`（`lstat`/`fstat`/`flock`）
+  - Experimental 1：`SimiGo2Experimental/PrefixSnapshotStore.swift`（`stat`/`open`/`fstat`/`O_EXCL` 建文件）
+  - `SimiGoRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
 - Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 分支已进入 CI，但本机没有
   Windows 工具链，不能把源码适配等同于原生 Windows 验证通过。下一次接 Windows 工具链时，
   从根目录的 Contract 与 `simigo-headless` 开始，再补桌面 Transport 与推理载体。

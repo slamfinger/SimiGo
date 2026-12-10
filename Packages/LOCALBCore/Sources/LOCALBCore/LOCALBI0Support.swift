@@ -27,7 +27,6 @@
 // suite.
 
 import Crypto
-import Darwin
 import Foundation
 
 public enum PersistentSRSStatus: String, Equatable, Sendable, Error {

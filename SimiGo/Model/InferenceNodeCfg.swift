@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 import AppKit
 import SwiftUI
 import Combine
