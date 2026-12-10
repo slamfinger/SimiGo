@@ -8,10 +8,10 @@
 | 版本性质 | 正式发布（交付形态收口：一处配置，产品仓只留产品代码） |
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `SimiGo-v2.2.8-1-e3a790e6.dmg` |
-| 大小 | 23,906,663 bytes |
-| DMG SHA-256 | `40ee037c073d461dcc579cb1768693bd4763201b37527bb57a451b816cf71c3b` |
-| 可执行文件 SHA-256 前八位 | `e3a790e6` |
+| 产物 | `SimiGo-v2.2.8-1-b75cdec6.dmg` |
+| 大小 | 23,910,881 bytes |
+| DMG SHA-256 | `ba87117763162d30ef20b8d682f67cd18a18cc8c2252f4c8cfeef35b1433d06a` |
+| 可执行文件 SHA-256 前八位 | `b75cdec6` |
 | 签名 | ad-hoc，未公证；首次打开需在「系统设置 → 隐私与安全性」放行 |
 
 DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
