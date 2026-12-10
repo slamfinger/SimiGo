@@ -121,7 +121,7 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
                 await self?.checkHealth() ?? false
             },
             additionalModelEntriesProvider: {
-                cloudRoutes.modelEntries + ModelHubCatalog.entries()
+                cloudRoutes.modelEntries
             },
             cancelGenerationHandler: { requestId in
                 cloudRoutes.cancel(requestId: requestId)
@@ -214,7 +214,7 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
         }
         throw ServiceError.backendNotAvailable(
             asked + "。云端：填 GET /v1/models 里列出的模型名（设置面板没配 Key 就没有云端条目）；"
-                + "本地：id 是 org/name 形，先 POST /v1/simigo/models/load {\"id\":\"…\"} 加载，"
-                + "等它变成 loaded 再重试。")
+                + "本地：填 local；本机加载哪个权重由操作者在设置面板选，SimiGo 自己切换，"
+                + "切好后重发这一轮。")
     }
 }

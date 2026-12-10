@@ -18,6 +18,7 @@
 - [v2.2.7](RELEASE_NOTES_v2.2.7.md)
 - [v2.2.7 (2)](RELEASE_NOTES_v2.2.7-2.md)
 - [v2.2.7 (3)](RELEASE_NOTES_v2.2.7-3.md)
+- [v2.2.8](RELEASE_NOTES_v2.2.8.md)
 - [历史候选：v2.2.4 build 34](HISTORICAL_CANDIDATE_v2.2.4-34.md)（未公开发布的本地候选，仅溯源）
 
 ## Technical baselines

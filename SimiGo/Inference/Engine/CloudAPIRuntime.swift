@@ -7,7 +7,6 @@ import SimiGoRuntimeContract
 /// Absent means empty: a missing context length is not 128k, it is "unknown".
 nonisolated struct ProbedCloudModel: Sendable, Equatable {
     let id: String
-    var displayName: String?
     var contextWindow: Int?
 }
 
@@ -93,16 +92,12 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
         var models: [ProbedCloudModel] = []
         for entry in entries {
             let id: String?
-            let displayName: String?
             let contextWindow: Int?
             if let text = entry as? String {
                 id = text
-                displayName = nil
                 contextWindow = nil
             } else if let object = entry as? [String: Any] {
                 id = (object["id"] as? String) ?? (object["name"] as? String)
-                displayName = (object["display_name"] as? String)
-                    ?? (object["displayName"] as? String)
                 contextWindow = ["context_length", "context_window",
                                  "max_model_len", "max_context_length"]
                     .lazy
@@ -110,7 +105,6 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
                     .first
             } else {
                 id = nil
-                displayName = nil
                 contextWindow = nil
             }
             guard let trimmedID = id?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -123,8 +117,6 @@ nonisolated final class OpenAICompatibleClient: @unchecked Sendable {
             ModelContextWindow.record(modelID: trimmedID, contextWindow: contextWindow)
             models.append(ProbedCloudModel(
                 id: trimmedID,
-                displayName: displayName?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
                 contextWindow: contextWindow))
         }
         return models
@@ -153,7 +145,6 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         profile: CloudAPIProfile,
         apiKey: String,
         model: String? = nil,
-        displayName: String? = nil,
         contextWindow: Int? = nil
     ) throws {
         _ = apiKey
@@ -172,11 +163,9 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
         self.profile = normalized
         self.routeModelID = trimmedModel
         self.providerModelID = trimmedModel
-        self.displayName = displayName
         self.contextWindow = contextWindow
     }
 
-    private let displayName: String?
     private let contextWindow: Int?
 
     /// Nothing is in flight here: generation is relayed by the HTTP layer, so
@@ -202,7 +191,6 @@ nonisolated final class CloudAPIGenerationProvider: @unchecked Sendable {
             "object": "model",
             "created": Int(Date().timeIntervalSince1970),
             "owned_by": "simigo-cloud-api",
-            "display_name": displayName ?? "Cloud API · \(profile.name)",
             "provider_model": providerModelID,
             "simigo": simigo,
         ]
@@ -348,7 +336,6 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
                   let model = listed.first(where: { $0.id == modelID }),
                   let provider = try? CloudAPIGenerationProvider(
                       profile: profile, apiKey: apiKey, model: model.id,
-                      displayName: model.displayName,
                       contextWindow: model.contextWindow)
             else { continue }
             state.withLock { $0.providers[modelID] = provider }
