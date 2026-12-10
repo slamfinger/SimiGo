@@ -28,4 +28,22 @@ final class NativeSHA256Tests: XCTestCase {
         XCTAssertEqual(digest, digest.lowercased())
         XCTAssertTrue(digest.allSatisfy { $0.isHexDigit })
     }
+
+    /// A model checkpoint is hashed in reader-sized chunks, so a chunk that ends
+    /// mid-block must not change the answer. Chunk 1 and 4096 also cross the
+    /// buffered-block boundary in both directions.
+    func testChunkedUpdatesAgreeWithOneCall() {
+        let bytes = Data((0..<(4096 + 37)).map { UInt8($0 % 251) })
+        let whole = NativeSHA256.hexDigest(bytes)
+        for chunk in [1, 7, 63, 64, 65, 1000, 4096] {
+            var hasher = NativeSHA256.Hasher()
+            var offset = 0
+            while offset < bytes.count {
+                let end = min(offset + chunk, bytes.count)
+                hasher.update(bytes.subdata(in: offset..<end))
+                offset = end
+            }
+            XCTAssertEqual(hasher.finalize(), whole, "chunk size \(chunk)")
+        }
+    }
 }

@@ -86,4 +86,13 @@ public enum SettlementAuthority {
     public static func payloadDigest(_ payload: Data) -> String {
         NativeSHA256.hexDigest(payload)
     }
+
+    /// SHA-256 over canonical sorted-key JSON: the one fingerprint formula for
+    /// producer and consumer identities. Sorted keys make the digest independent
+    /// of dictionary order, so a re-derivation on another platform matches.
+    public static func canonicalFingerprint(_ value: Any) -> String {
+        let canonical = (try? JSONSerialization.data(
+            withJSONObject: value, options: [.sortedKeys])) ?? Data()
+        return payloadDigest(canonical)
+    }
 }

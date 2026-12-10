@@ -880,6 +880,11 @@ jobs:
         env:
           NSUnbufferedIO: "YES"
         run: swift test --package-path . --filter "SimiGoInferenceHostTests"
+      - name: Model identity tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoModelIdentityTests"
       # One class per run. Selecting the whole contract target (63 classes,
       # ~400 cases) makes SwiftPM on Windows die before the first test prints --
       # "The file name is invalid" (Foundation 258) -- while one class runs

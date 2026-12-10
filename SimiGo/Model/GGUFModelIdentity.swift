@@ -1,5 +1,3 @@
-import Crypto
-import Darwin
 import Foundation
 import SimiGoRuntimeContract
 
@@ -127,9 +125,11 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
                 // The name is a convention, the bytes are the object. A blob
                 // rewritten under its old name must lose the identity it no
                 // longer holds instead of inheriting settlements from it.
+                #if !SIMIGO_CORE_PACKAGE
                 Service.log(
                     "HF blob 名与字节摘要不一致，以字节为准: \(resolved.path)",
                     level: .warning)
+                #endif
                 source = .fileContents
             }
         } else {
@@ -187,26 +187,26 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
     }
 
     private static func identityParts(of url: URL) -> FileIdentityParts? {
-        var info = stat()
-        // `Darwin.stat` is shadowed by the `stat` struct on some toolchains (the CI
-        // runner reads it as a call to the struct's memberwise init), so ask through
-        // `fstatat`, whose name has no struct twin. Flags 0 follow a symlinked model
-        // the way the content read below does.
-        guard url.path.withCString({ Darwin.fstatat(AT_FDCWD, $0, &info, 0) }) == 0
+        var info = FileStat()
+        // Follows a symlinked model the way the content read below does.
+        guard url.path.withCString({ LibC.stat($0, &info) }) == 0
         else { return nil }
         return identityParts(from: info)
     }
 
-    private static func identityParts(from info: stat) -> FileIdentityParts? {
-        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0 else { return nil }
+    private static func identityParts(from info: FileStat) -> FileIdentityParts? {
+        guard info.st_mode & LibC.fileTypeMask == LibC.regularFileMode, info.st_size >= 0
+        else { return nil }
+        let modified = info.modificationTime
+        let changed = info.changeTime
         return FileIdentityParts(
             size: Int64(info.st_size),
             device: UInt64(info.st_dev),
             inode: UInt64(info.st_ino),
-            modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
-            modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
-            changedSeconds: Int64(info.st_ctimespec.tv_sec),
-            changedNanoseconds: Int64(info.st_ctimespec.tv_nsec))
+            modifiedSeconds: Int64(modified.tv_sec),
+            modifiedNanoseconds: Int64(modified.tv_nsec),
+            changedSeconds: Int64(changed.tv_sec),
+            changedNanoseconds: Int64(changed.tv_nsec))
     }
 
     /// An unreadable file cannot be identified by its contents. Keep that
@@ -223,7 +223,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
     /// Content digest only. Byte count is included so a hash collision across
     /// differently sized files is still a distinct identity.
     static func contentFingerprint(sha256: String, byteCount: Int64) -> String {
-        ProducerIdentity.canonicalFingerprint([
+        SettlementAuthority.canonicalFingerprint([
             "model_format": "gguf",
             "content_sha256": sha256,
             "content_bytes": byteCount,
@@ -231,7 +231,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
     }
 
     static func tokenizerFingerprint(modelContentSHA256: String) -> String {
-        ProducerIdentity.canonicalFingerprint([
+        SettlementAuthority.canonicalFingerprint([
             "tokenizer_scope": "embedded_in_model_file",
             "derivation": "model_file_bound",
             "model_content_sha256": modelContentSHA256,
@@ -386,18 +386,18 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
         /// Any bad cache state is a miss: the caller re-hashes the model bytes.
         private func readLedger(at url: URL) -> BlobDigestLedger {
             let descriptor = url.path.withCString {
-                Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+                LibC.open($0, LibC.openFileFlags)
             }
             guard descriptor >= 0 else { return BlobDigestLedger() }
-            defer { Darwin.close(descriptor) }
+            defer { LibC.close(descriptor) }
 
-            var before = stat()
-            guard Darwin.fstat(descriptor, &before) == 0,
-                  (before.st_mode & S_IFMT) == S_IFREG,
-                  before.st_uid == getuid(),
+            var before = FileStat()
+            guard LibC.fstat(descriptor, &before) == 0,
+                  before.st_mode & LibC.fileTypeMask == LibC.regularFileMode,
+                  LibC.isOwnedByCurrentUser(before),
                   before.st_nlink == 1,
                   before.st_size >= 0,
-                  before.st_size <= off_t(GGUFModelIdentity.maximumBlobLedgerBytes)
+                  before.st_size <= FileOffset(GGUFModelIdentity.maximumBlobLedgerBytes)
             else {
                 return BlobDigestLedger()
             }
@@ -406,7 +406,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
                 let count = buffer.withUnsafeMutableBytes { raw in
-                    Darwin.read(descriptor, raw.baseAddress, raw.count)
+                    LibC.read(descriptor, raw.baseAddress, raw.count)
                 }
                 if count > 0 {
                     guard count <= GGUFModelIdentity.maximumBlobLedgerBytes - data.count else {
@@ -415,20 +415,24 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
                     data.append(contentsOf: buffer.prefix(count))
                 } else if count == 0 {
                     break
-                } else if errno != EINTR {
+                } else if !LibC.isInterrupted(LibC.lastErrorCode) {
                     return BlobDigestLedger()
                 }
             }
 
-            var after = stat()
-            guard Darwin.fstat(descriptor, &after) == 0,
-                  before.st_dev == after.st_dev,
+            var after = FileStat()
+            guard LibC.fstat(descriptor, &after) == 0 else { return BlobDigestLedger() }
+            let beforeModified = before.modificationTime
+            let beforeChanged = before.changeTime
+            let afterModified = after.modificationTime
+            let afterChanged = after.changeTime
+            guard before.st_dev == after.st_dev,
                   before.st_ino == after.st_ino,
                   before.st_size == after.st_size,
-                  before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
-                  before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
-                  before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
-                  before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec,
+                  beforeModified.tv_sec == afterModified.tv_sec,
+                  beforeModified.tv_nsec == afterModified.tv_nsec,
+                  beforeChanged.tv_sec == afterChanged.tv_sec,
+                  beforeChanged.tv_nsec == afterChanged.tv_nsec,
                   let value = try? JSONDecoder().decode(BlobDigestLedger.self, from: data),
                   value.entries.count <= GGUFModelIdentity.maximumBlobLedgerEntries,
                   value.entries.values.allSatisfy({
@@ -453,15 +457,15 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
         of url: URL, expectedIdentity: FileIdentityParts?
     ) throws -> String {
         let descriptor = url.path.withCString {
-            Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            LibC.open($0, LibC.openFileFlags)
         }
         guard descriptor >= 0 else {
             throw GGUFModelIdentityError.unreadable(url.path)
         }
-        defer { Darwin.close(descriptor) }
+        defer { LibC.close(descriptor) }
 
-        var beforeInfo = stat()
-        guard Darwin.fstat(descriptor, &beforeInfo) == 0,
+        var beforeInfo = FileStat()
+        guard LibC.fstat(descriptor, &beforeInfo) == 0,
               let openedIdentity = identityParts(from: beforeInfo)
         else {
             throw GGUFModelIdentityError.unreadable(url.path)
@@ -470,29 +474,29 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
             throw GGUFModelIdentityError.changedDuringRead(url.path)
         }
 
-        var hasher = SHA256()
+        var hasher = NativeSHA256.Hasher()
         var buffer = [UInt8](repeating: 0, count: 4 * 1024 * 1024)
         while true {
             let count = buffer.withUnsafeMutableBytes { raw in
-                Darwin.read(descriptor, raw.baseAddress, raw.count)
+                LibC.read(descriptor, raw.baseAddress, raw.count)
             }
             if count > 0 {
-                hasher.update(data: Data(buffer.prefix(count)))
+                hasher.update(Data(buffer.prefix(count)))
                 if Task.isCancelled { throw CancellationError() }
             } else if count == 0 {
                 break
-            } else if errno != EINTR {
+            } else if !LibC.isInterrupted(LibC.lastErrorCode) {
                 throw GGUFModelIdentityError.unreadable(url.path)
             }
         }
 
-        var afterInfo = stat()
-        guard Darwin.fstat(descriptor, &afterInfo) == 0,
+        var afterInfo = FileStat()
+        guard LibC.fstat(descriptor, &afterInfo) == 0,
               identityParts(from: afterInfo) == openedIdentity
         else {
             throw GGUFModelIdentityError.changedDuringRead(url.path)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize()
     }
 
     private static func provenance(

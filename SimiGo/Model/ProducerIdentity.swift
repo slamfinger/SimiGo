@@ -19,9 +19,7 @@ nonisolated enum ProducerIdentity {
 
     /// SHA-256 (production digest) over canonical sorted-key JSON.
     static func canonicalFingerprint(_ value: Any) -> String {
-        let canonical = (try? JSONSerialization.data(
-            withJSONObject: value, options: [.sortedKeys])) ?? Data()
-        return SettlementAuthority.payloadDigest(canonical)
+        SettlementAuthority.canonicalFingerprint(value)
     }
 
     /// Stable model binding fingerprint: repo/revision/root provenance plus

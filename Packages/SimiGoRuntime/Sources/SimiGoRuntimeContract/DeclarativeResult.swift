@@ -601,15 +601,15 @@ public enum NativeDeclarativeResultContractValidator {
     }
 }
 
-/// Portable SHA-256 implementation used only for deterministic contract digests.
+/// Portable SHA-256 used only for deterministic contract digests.
 /// Keeping this implementation local avoids shell tools or runtime-dependent digest APIs.
-enum NativeSHA256 {
-    private static let initialState: [UInt32] = [
+public enum NativeSHA256 {
+    static let initialState: [UInt32] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
         0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
     ]
 
-    private static let roundConstants: [UInt32] = [
+    static let roundConstants: [UInt32] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
         0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -620,18 +620,18 @@ enum NativeSHA256 {
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
     ]
 
-    private static func rotateRight(_ value: UInt32, by amount: UInt32) -> UInt32 {
+    static func rotateRight(_ value: UInt32, by amount: UInt32) -> UInt32 {
         (value >> amount) | (value << (32 - amount))
     }
 
-    private static let hexAlphabet: [UInt8] = Array("0123456789abcdef".utf8)
+    static let hexAlphabet: [UInt8] = Array("0123456789abcdef".utf8)
 
     /// `String(format: "%02x", …)` builds a C string per byte and cost ~19 µs
     /// per digest: measured 2026-12-04, 400 k digests 7 740 ms that way and
     /// 104 ms with a nibble table, identical output. The chat candidate loop
     /// formats one digest per candidate row, so on the live space this was
     /// 227 ms of a 1.65 s information-space phase.
-    private static func hexString<S: Sequence>(_ bytes: S) -> String
+    static func hexString<S: Sequence>(_ bytes: S) -> String
     where S.Element == UInt8 {
         var out: [UInt8] = []
         out.reserveCapacity(64)
@@ -642,25 +642,72 @@ enum NativeSHA256 {
         return String(decoding: out, as: UTF8.self)
     }
 
-    static func hexDigest(_ data: Data) -> String {
+    /// Incremental digest. A model checkpoint is multi-gigabyte and arrives in
+    /// whatever chunks the reader hands over, so the bytes cannot be held in
+    /// memory to be hashed in one call.
+    public struct Hasher {
         #if canImport(CryptoKit)
-        return hexString(CryptoKit.SHA256.hash(data: data))
+        private var crypto = CryptoKit.SHA256()
+
+        public init() {}
+
+        public mutating func update(_ data: Data) {
+            crypto.update(data: data)
+        }
+
+        public mutating func finalize() -> String {
+            hexString(crypto.finalize())
+        }
         #else
-        return portableHexDigest(data)
+        private var state = NativeSHA256.initialState
+        private var pending: [UInt8] = []
+        private var byteCount: UInt64 = 0
+
+        public init() {}
+
+        public mutating func update(_ data: Data) {
+            byteCount &+= UInt64(data.count)
+            pending.append(contentsOf: data)
+            let usable = pending.count - pending.count % 64
+            guard usable > 0 else { return }
+            NativeSHA256.compress(pending, endingAt: usable, into: &state)
+            pending.removeFirst(usable)
+        }
+
+        public mutating func finalize() -> String {
+            var message = pending
+            let bitLength = byteCount &* 8
+            message.append(0x80)
+            while message.count % 64 != 56 { message.append(0) }
+            for shift in stride(from: 56, through: 0, by: -8) {
+                message.append(UInt8((bitLength >> UInt64(shift)) & 0xff))
+            }
+            var state = self.state
+            NativeSHA256.compress(message, endingAt: message.count, into: &state)
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(32)
+            for word in state {
+                bytes.append(UInt8((word >> 24) & 0xff))
+                bytes.append(UInt8((word >> 16) & 0xff))
+                bytes.append(UInt8((word >> 8) & 0xff))
+                bytes.append(UInt8(word & 0xff))
+            }
+            return hexString(bytes)
+        }
         #endif
     }
 
-    private static func portableHexDigest(_ data: Data) -> String {
-        var message = Array(data)
-        let bitLength = UInt64(message.count) &* 8
-        message.append(0x80)
-        while message.count % 64 != 56 { message.append(0) }
-        for shift in stride(from: 56, through: 0, by: -8) {
-            message.append(UInt8((bitLength >> UInt64(shift)) & 0xff))
-        }
+    public static func hexDigest(_ data: Data) -> String {
+        var hasher = Hasher()
+        hasher.update(data)
+        return hasher.finalize()
+    }
 
-        var state = initialState
-        for blockStart in stride(from: 0, to: message.count, by: 64) {
+    /// Compress whole 64-byte blocks: `message[0..<endingAt]`.
+    static func compress(
+        _ message: [UInt8], endingAt: Int, into state: inout [UInt32]
+    ) {
+        for blockStart in stride(from: 0, to: endingAt, by: 64) {
             var words = [UInt32](repeating: 0, count: 64)
             for index in 0..<16 {
                 let offset = blockStart + index * 4
@@ -694,15 +741,6 @@ enum NativeSHA256 {
             state[4] = state[4] &+ e; state[5] = state[5] &+ f
             state[6] = state[6] &+ g; state[7] = state[7] &+ h
         }
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(32)
-        for word in state {
-            bytes.append(UInt8((word >> 24) & 0xff))
-            bytes.append(UInt8((word >> 16) & 0xff))
-            bytes.append(UInt8((word >> 8) & 0xff))
-            bytes.append(UInt8(word & 0xff))
-        }
-        return hexString(bytes)
     }
 }
 
