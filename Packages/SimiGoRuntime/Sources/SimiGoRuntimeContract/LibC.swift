@@ -154,7 +154,15 @@ enum LibC {
         return String(cString: resolved)
         #else
         let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        return FileManager.default.fileExists(atPath: resolved) ? resolved : nil
+        guard FileManager.default.fileExists(atPath: resolved) else {
+            // Callers map the error by `errno`; without this the value is
+            // whatever the last unrelated call left behind, and a root that is
+            // gone reads as a plain SQL failure instead of an unavailable
+            // source.
+            errno = ENOENT
+            return nil
+        }
+        return resolved
         #endif
     }
 

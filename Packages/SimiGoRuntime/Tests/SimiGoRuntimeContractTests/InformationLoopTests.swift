@@ -2613,6 +2613,12 @@ extension InformationLoopTests {
     /// matching file keeps the cached hit list identical, so the old basis would
     /// incorrectly reuse the previous empty-or-same-hit result.
     func testDemandBasisLengthPrefixesNewlineBearingFileIdentities() throws {
+        #if os(Windows)
+        // The collision needs a directory name holding a newline, and Windows
+        // rejects control characters in names outright: the hazard cannot exist
+        // there, so neither can the fixture that proves it is handled.
+        throw XCTSkip("a file name cannot carry a newline on Windows")
+        #endif
         let (url, db) = try open("stream-basis-newline-collision")
         let root = try makeWorkRoot()
         defer {

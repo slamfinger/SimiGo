@@ -24,7 +24,10 @@ enum SegmentationTables {
         return text.split(separator: "\n").compactMap { line in
             let value = line.split(separator: "#", maxSplits: 1)
                 .first.map(String.init) ?? ""
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
+            // A checkout that writes CRLF leaves the carriage return on every
+            // entry: a boundary stops being one character, and a stop word or a
+            // recency word never matches. The line separator is not data.
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         }
     }
