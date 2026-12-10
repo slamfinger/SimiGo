@@ -19,8 +19,8 @@ public typealias FileOffset = Glibc.off_t
 public typealias FileTimeSpec = Glibc.timespec
 public typealias FileMode = Glibc.mode_t
 #elseif canImport(WinSDK)
-typealias FileOffset = Int64
-typealias FileMode = UInt16
+public typealias FileOffset = Int64
+public typealias FileMode = UInt16
 public struct FileTimeSpec {
     public var tv_sec: Int64
     public var tv_nsec: Int64
