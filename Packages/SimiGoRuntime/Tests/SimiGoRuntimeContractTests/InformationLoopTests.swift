@@ -2013,6 +2013,16 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertFalse(InformationLoop.asksForRecentTurns("最近的 trace 里有 swap 吗"))
     }
 
+    /// A table that reads as empty is a packaging fault, and it is silent: no
+    /// stop word is removed, no boundary cuts a run, no recency word matches.
+    /// These are the counts as built; a zero names the file to look at.
+    func testSegmentationTablesAreLoaded() {
+        XCTAssertGreaterThan(SegmentationTables.stopwords.count, 0, "stopwords")
+        XCTAssertGreaterThan(SegmentationTables.boundaries.count, 0, "boundaries")
+        XCTAssertGreaterThan(SegmentationTables.turnSubjects.count, 0, "turn-subject")
+        XCTAssertGreaterThan(SegmentationTables.turnRecency.count, 0, "turn-recency")
+    }
+
     // MARK: - The retrieval commit is one atomic claim
 
     /// A source that moves between the read and the write refuses the whole
