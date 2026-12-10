@@ -431,8 +431,8 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             String(retrievalRowsBefore + 1),
             "the refused request resolves its own IS demand once (derived row)")
 
-        // (1) No model surfaces from /v1/models either: the host reports only
-        // its own identity.
+        // (1) The list publishes one local name, `local`, not the host's own
+        // pseudo-route: an Agent that imports it must be able to route it.
         let models = sendRequest(
             port: port, spkiHex: nil,
             request: "GET /v1/models HTTP/1.1\r\n"
@@ -440,9 +440,11 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
                 + "Connection: close\r\n\r\n")
         XCTAssertTrue(
             try XCTUnwrap(statusLine(of: models)).contains(" 200 "))
-        XCTAssertTrue(
-            String(decoding: models ?? Data(), as: UTF8.self)
-                .contains("simigo-information-space"))
+        let modelListText = String(decoding: models ?? Data(), as: UTF8.self)
+        XCTAssertFalse(
+            modelListText.contains("simigo-information-space"),
+            "the host's pseudo-route is not a model an Agent may import")
+        XCTAssertTrue(modelListText.contains("\"local\""))
 
         await runtime.stop()
         XCTAssertFalse(runtime.isRunning)
@@ -642,9 +644,11 @@ final class InformationSpaceHostE2ETests: LOCALBTestCase {
             port: port, spkiHex: host.spkiHex, request: readRequest)
         XCTAssertTrue(
             try XCTUnwrap(statusLine(of: readResponse)).contains(" 200 "))
-        XCTAssertTrue(
-            String(decoding: readResponse ?? Data(), as: UTF8.self)
-                .contains("simigo-information-space"))
+        let readListText = String(decoding: readResponse ?? Data(), as: UTF8.self)
+        XCTAssertFalse(
+            readListText.contains("simigo-information-space"),
+            "the host's pseudo-route is not a model an Agent may import")
+        XCTAssertTrue(readListText.contains("\"local\""))
 
         await activated.stop()
         XCTAssertFalse(activated.isRunning)

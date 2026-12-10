@@ -1093,6 +1093,21 @@ extension HTTPServer {
         return entry
     }
 
+    /// The one local name the list publishes. `local` names whatever this
+    /// machine has loaded; the serving model's facts (window, capabilities)
+    /// ride along so a client still reads them under one name instead of
+    /// having to import a weight it cannot tell apart from a switch.
+    private func publishedLocalEntry() -> [String: Any] {
+        var entry = ModelHubCatalog.aliasEntry()
+        let serving = modelEntryDocument()
+        for key in ["backend", "architecture", "contextLength",
+                    "effectiveContextLength", "capabilities", "runtime",
+                    "protocolEndpoints", "context_length"] {
+            if let value = serving[key] { entry[key] = value }
+        }
+        return entry
+    }
+
     /// Bootstrap metadata served as the top-level `simigo` object of
     /// `/v1/models`.
     ///
@@ -1468,10 +1483,13 @@ extension HTTPServer {
         case ("GET", "/v1/models"),
              ("GET", "/models"):
 
-            let entry = modelEntryDocument()
-            let additionalEntries = additionalModelEntriesProvider().filter {
-                ($0["id"] as? String) != modelId
-            }
+            // One local name, not a catalogue: this machine serves one engine, so
+            // every other weight on disk is a switch, not a second model an Agent
+            // could import. The listener's own id stays out for the same reason —
+            // a real model would be a second name for `local`, and the
+            // information-space host's id is a pseudo-route no request routes to.
+            let localEntry = publishedLocalEntry()
+            let additionalEntries = additionalModelEntriesProvider()
 
             // Discovery only: what this endpoint serves and how a request
             // declares its scope. Built from static declarations plus a liveness
@@ -1486,7 +1504,7 @@ extension HTTPServer {
             sendJSON(
                 [
                     "object": "list",
-                    "data": [entry] + additionalEntries,
+                    "data": [localEntry] + additionalEntries,
                     "simigo": bootstrap,
                 ],
                 status: 200,
@@ -1503,9 +1521,11 @@ extension HTTPServer {
             let requestedID = rawID.removingPercentEncoding ?? rawID
             let entry = requestedID == modelId
                 ? modelEntryDocument()
-                : additionalModelEntriesProvider().first {
-                    ($0["id"] as? String) == requestedID
-                }
+                : requestedID == ModelRouteID.localAlias
+                    ? publishedLocalEntry()
+                    : additionalModelEntriesProvider().first {
+                        ($0["id"] as? String) == requestedID
+                    }
             guard let entry else {
                 sendError("Unknown model: \(requestedID)", status: 404,
                           on: context.connection, context: context)
