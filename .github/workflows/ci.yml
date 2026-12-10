@@ -880,20 +880,16 @@ jobs:
         env:
           NSUnbufferedIO: "YES"
         run: swift test --package-path . --filter "SimiGoInferenceHostTests"
-      - name: Contract tests outside the ES/IS file suites
+      # One step for the contract target. It used to be three: everything but
+      # the ES/IS file suites, then those suites in two groups. The subtraction
+      # needs `--skip`, and on Windows that flag kills the run before the first
+      # test prints ("The file name is invalid", Foundation 258), so the target
+      # runs whole instead. The per-OS cap bounds a stuck case.
+      - name: Contract tests
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 20 }}
         env:
           NSUnbufferedIO: "YES"
-        run: >
-          swift test --package-path . --filter "SimiGoRuntimeContractTests"
-          --skip "InformationLoopTests|BootstrapTests|ESISDatabaseG2Tests|ESISCarrierTests"
-      - name: Contract information-loop and bootstrap tests
-        env:
-          NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "InformationLoopTests|BootstrapTests"
-      - name: Contract ES/IS carrier tests
-        env:
-          NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "ESISDatabaseG2Tests|ESISCarrierTests"
+        run: swift test --package-path . --filter "SimiGoRuntimeContractTests"
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
   # requires executed == expected && skipped == 0 && failed == 0; a runner that
