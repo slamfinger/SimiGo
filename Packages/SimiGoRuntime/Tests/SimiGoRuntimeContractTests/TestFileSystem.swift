@@ -75,37 +75,34 @@ enum TestFileSystem {
             ".replace-\(UUID().uuidString).tmp")
         try data.write(to: temporary)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        func moveIntoPlace() -> Bool {
-            var from = Array(temporary.path.utf16)
-            from.append(0)
-            var to = Array(url.path.utf16)
-            to.append(0)
-            return from.withUnsafeBufferPointer { source in
+        var from = Array(temporary.path.utf16)
+        from.append(0)
+        var to = Array(url.path.utf16)
+        to.append(0)
+        func withPaths<T>(
+            _ body: (UnsafePointer<WCHAR>, UnsafePointer<WCHAR>) -> T
+        ) -> T {
+            from.withUnsafeBufferPointer { source in
                 to.withUnsafeBufferPointer { destination in
-                    MoveFileExW(
-                        source.baseAddress, destination.baseAddress,
-                        DWORD(MOVEFILE_REPLACE_EXISTING))
+                    body(source.baseAddress!, destination.baseAddress!)
                 }
             }
         }
-        // The destination is held open by the probe's own reader, which shares
-        // delete, so the rename is legal -- but the runner's scanner also opens
-        // freshly written bytes with no share mode, and its refusal is
-        // transient. Wait it out rather than report it as this probe's verdict.
-        var code: DWORD = 0
-        for attempt in 0..<20 {
-            if moveIntoPlace() { return }
-            code = GetLastError()
-            let busy = code == DWORD(ERROR_ACCESS_DENIED)
-                || code == DWORD(ERROR_SHARING_VIOLATION)
-            if !busy || attempt == 19 { break }
-            Thread.sleep(forTimeInterval: 0.05)
+        // `MoveFileExW` renames *away* from an open file (the sibling probe does
+        // that) but refuses to rename *onto* one, even though the reader shares
+        // delete. `ReplaceFileW` is the API for that case: the reader keeps its
+        // handle and its bytes, the name takes the new content.
+        if withPaths({ MoveFileExW($0, $1, DWORD(MOVEFILE_REPLACE_EXISTING)) }) {
+            return
         }
+        let moveCode = GetLastError()
+        if withPaths({ ReplaceFileW($1, $0, nil, 0, nil, nil) }) { return }
         throw NSError(
-            domain: NSPOSIXErrorDomain, code: Int(code),
+            domain: NSPOSIXErrorDomain, code: Int(moveCode),
             userInfo: [
                 NSLocalizedDescriptionKey:
-                    "MoveFileExW refused \(url.path), win32 \(code)"
+                    "replace refused \(url.path): MoveFileExW win32 \(moveCode), "
+                    + "ReplaceFileW win32 \(GetLastError())"
             ])
         #else
         try data.write(to: url, options: .atomic)
