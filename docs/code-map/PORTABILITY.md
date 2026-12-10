@@ -152,8 +152,9 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 
 ## 5. 未收口（现状，不是计划）
 
-- `Wire/HTTPServerChat.swift`、`Wire/HTTPServerResponses.swift` 仍 direct-call
-  `context.connection.send(...)`（keepalive 终态写），这两个文件仍 `import Network`。
+- Wire 层已不再命名 Network：keepalive / 终态写走 `ConnectionContext.sendWireChunk(_:isComplete:completion:)`，
+  取消走 `cancelWireConnection()`；`Wire/` 下没有 `import Network`。剩下认 `NWListener` / `NWConnection`
+  的只有 `Transport/HTTPServer.swift` 自己，换监听器只动这一个文件。
 - `CryptoKit` 20 个文件。Linux 上没有 CryptoKit，需换成 swift-crypto 的 `Crypto`
   （Xcode 工程目前没有引入 swift-crypto 产品）。
 - 未守卫的 `import Darwin` 还有 13 个文件（App 2、System 4、Model 2 +
