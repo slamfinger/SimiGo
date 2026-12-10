@@ -99,28 +99,7 @@ nonisolated enum ModelHubCatalog {
         // exactly one cold prefill, because the engines are exclusive and the
         // old one is unloaded before the new one starts.
         let arbitration = ModelArbitration.current
-        var out: [[String: Any]] = []
-        // Alias entries come first: an alias names no weight set, only the local
-        // model serving right now. Hardware serves one engine at a time, so the
-        // Agent config hardcodes this one name and never tracks model names.
-        var alias: [String: Any] = [
-            "id": ModelRouteID.localAlias,
-            "object": "model",
-            "created": Int(now.timeIntervalSince1970),
-            "owned_by": "simigo-local",
-        ]
-        if let loaded = arbitration.loaded {
-            alias["state"] = "loaded"
-            alias["serves"] = loaded
-            if let engine = arbitration.engine { alias["engine"] = engine }
-        } else if let loading = arbitration.loading {
-            alias["state"] = "loading"
-            alias["serves"] = loading
-        } else {
-            alias["state"] = "on_disk"
-            alias["switch"] = "cold_prefill"
-        }
-        out.append(alias)
+        var out: [[String: Any]] = [aliasEntry(now: now)]
         out.append(contentsOf: scan.found.map { found in
             var entry: [String: Any] = [
                 "id": found.id,
@@ -141,6 +120,31 @@ nonisolated enum ModelHubCatalog {
             return entry
         })
         return out
+    }
+
+    /// The alias row: it names no weight set, only the local model serving right
+    /// now. Hardware serves one engine at a time, so the Agent config hardcodes
+    /// this one name and never tracks model names.
+    static func aliasEntry(now: Date = Date()) -> [String: Any] {
+        let arbitration = ModelArbitration.current
+        var alias: [String: Any] = [
+            "id": ModelRouteID.localAlias,
+            "object": "model",
+            "created": Int(now.timeIntervalSince1970),
+            "owned_by": "simigo-local",
+        ]
+        if let loaded = arbitration.loaded {
+            alias["state"] = "loaded"
+            alias["serves"] = loaded
+            if let engine = arbitration.engine { alias["engine"] = engine }
+        } else if let loading = arbitration.loading {
+            alias["state"] = "loading"
+            alias["serves"] = loading
+        } else {
+            alias["state"] = "on_disk"
+            alias["switch"] = "cold_prefill"
+        }
+        return alias
     }
 
     /// Alias resolution: `local` → local model serving now; other names pass through.

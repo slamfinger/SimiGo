@@ -48,9 +48,9 @@ final class CloudAPIModelProbeTests: XCTestCase {
             """.utf8)
 
         XCTAssertEqual(OpenAICompatibleClient.parseModels(data), [
-            ProbedCloudModel(id: "a", displayName: "Model A", contextWindow: 1_000_000),
-            ProbedCloudModel(id: "b", displayName: nil, contextWindow: 32_768),
-            ProbedCloudModel(id: "c", displayName: nil, contextWindow: nil),
+            ProbedCloudModel(id: "a", contextWindow: 1_000_000),
+            ProbedCloudModel(id: "b", contextWindow: 32_768),
+            ProbedCloudModel(id: "c", contextWindow: nil),
         ])
     }
 
@@ -95,6 +95,12 @@ final class CloudAPIModelProbeTests: XCTestCase {
         XCTAssertEqual(knownSimigo["context_window"] as? Int, 1_000_000)
         let unknownSimigo = try XCTUnwrap(unknown.modelEntry["simigo"] as? [String: Any])
         XCTAssertNil(unknownSimigo["context_window"])
+
+        // One name per row. A second, human-facing name is what an Agent client
+        // imports instead of the model: the row said "Cloud API · <profile>"
+        // while the route upstream is `model-a`.
+        XCTAssertEqual(known.modelEntry["id"] as? String, "model-a")
+        XCTAssertNil(known.modelEntry["display_name"])
     }
 
     func testProfileModelListURLSitsNextToChatCompletions() throws {

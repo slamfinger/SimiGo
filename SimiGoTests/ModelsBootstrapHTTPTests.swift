@@ -120,7 +120,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             XCTAssertEqual(status, 200)
             let models = try XCTUnwrap(body["data"] as? [[String: Any]])
             XCTAssertEqual(models.compactMap { $0["id"] as? String }, [
-                "bootstrap-test-model", "reasoning-model",
+                "local", "reasoning-model",
             ])
 
             let (detailStatus, detail) = try await getModel(
@@ -176,13 +176,39 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             let data = try XCTUnwrap(body["data"] as? [[String: Any]])
             XCTAssertEqual(data.count, 1)
             let model = try XCTUnwrap(data.first)
-            XCTAssertEqual(model["id"] as? String, "bootstrap-test-model")
+            // The local side has one name, `local`: a catalog of on-disk weights
+            // would read to an Agent as choices, and this machine serves one.
+            XCTAssertEqual(model["id"] as? String, "local")
             XCTAssertEqual(model["object"] as? String, "model")
-            XCTAssertEqual(model["owned_by"] as? String, "simigo")
+            XCTAssertEqual(model["owned_by"] as? String, "simigo-local")
             XCTAssertNotNil(model["created"] as? Int)
             XCTAssertNil(
                 model["simigo"],
                 "the extension belongs to the list response, not the model object")
+        }
+    }
+
+    /// `local` is the only local name, and it names the model serving now:
+    /// the listener's own id is not a second row to import.
+    @MainActor
+    func testLocalRowNamesTheModelServingNow() async throws {
+        let health = HealthFlag()
+        ModelArbitration.settle(loaded: "org/serving-model", engine: "mlx")
+        defer { ModelArbitration.forget() }
+        try await withServer(health: health) { port in
+            let (status, body) = try await getModels(port: port)
+            XCTAssertEqual(status, 200)
+            let models = try XCTUnwrap(body["data"] as? [[String: Any]])
+            XCTAssertEqual(models.compactMap { $0["id"] as? String }, ["local"])
+
+            let local = try XCTUnwrap(models.first)
+            XCTAssertEqual(local["state"] as? String, "loaded")
+            XCTAssertEqual(local["serves"] as? String, "org/serving-model")
+            XCTAssertEqual(local["engine"] as? String, "mlx")
+
+            let (detailStatus, detail) = try await getModel(id: "local", port: port)
+            XCTAssertEqual(detailStatus, 200)
+            XCTAssertEqual(detail["serves"] as? String, "org/serving-model")
         }
     }
 

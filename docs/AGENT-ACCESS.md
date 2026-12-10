@@ -102,9 +102,15 @@ SimiGo 的核心只认规则（需求、摘要、结算），不为某个客户�
 
 `demoted>0` 或 `question` 指到了不像问题的那条，就是该形状的某条规则没兜住；按证据修规则，不加客户端分支。
 
-### 2.1.3 本地模型发现：`data` 里那些带 `/` 的 id 从哪来
+### 2.1.3 本地模型：列表里只有一个 `local`
 
-发现不绑定某一个目录。SimiGo 扫两类位置：
+`/v1/models` 的本地一侧只公布 `local`，它是「本机当前加载的那个」的别名：
+`state`（`loaded`/`loading`/`on_disk`）、`serves`（真实权重 id）与 `engine` 随行。
+本机只服务一个引擎，磁盘上的其余权重是「切换」，不是第二个模型，因此不逐条公布；
+Agent 导入列表时只会看到 `local` 和云端模型。请求里写 `local` 即可，SimiGo 解析它，
+客户端不必猜模型名。
+
+本机可装载哪些权重由设置面板登记与选择，扫描不绑定某一个目录：
 
 | 位置 | id 形态 | 说明 |
 | --- | --- | --- |
@@ -115,11 +121,9 @@ SimiGo 的核心只认规则（需求、摘要、结算），不为某个客户�
 `quantization` 且有 `.safetensors/.bin/.weights`；或目录里有主 GGUF（`mmproj`、
 `dflash`、`mtp` 是它的兄弟文件，不算模型）。
 
-`state` 是 `loaded` / `loading` / `on_disk`。`on_disk` 的本地 id 不能直接推理：先
-`POST /v1/simigo/models/load {"id": "<id>"}`（202），再轮询 `/v1/models` 到它变
-`loaded`。换本地模型就是换引擎：MLX 与 llama.cpp 互斥、旧引擎先卸载，代价是一次冷
-prefill。云端模型名（不带 `/`，无前缀）不是切换，只是把请求交给 SimiGo 已注册的
-转发路由；`local` 是「本机当前加载的那个」的别名，由 SimiGo 解析，客户端不必猜名字。
+换本地模型就是换引擎：MLX 与 llama.cpp 互斥、旧引擎先卸载，代价是一次冷 prefill；
+操作者在设置面板选中后由 SimiGo 完成切换，Agent 不承担 load/poll。云端模型名
+（不带 `/`，无前缀）不是切换，只是把请求交给 SimiGo 已注册的转发路由。
 
 ### 2.2 每轮自动发生什么
 
