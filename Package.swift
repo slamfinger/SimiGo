@@ -70,6 +70,7 @@ let package = Package(
             dependencies: ["SimiGoRuntimeContract", "SimiGoProcessSupport"],
             path: "SimiGo",
             sources: [
+                "Inference/Policy/ToolGovernance.swift",
                 "Inference/Policy/RuntimeHost.swift",
                 "Model/InferenceNodeCore.swift",
                 "Model/ModelTypes.swift",
@@ -85,6 +86,21 @@ let package = Package(
             name: "SimiGoInferenceHostTests",
             dependencies: ["SimiGoInferenceHost"],
             path: "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests"
+        ),
+        // Model content identity: pure Foundation + Crypto + the libc gate, so
+        // the Windows and Linux lanes compile and hash through the same code
+        // the app runs. No shell, no AppKit, no wire layer.
+        .target(
+            name: "SimiGoModelIdentity",
+            dependencies: ["SimiGoRuntimeContract"],
+            path: "SimiGo",
+            sources: ["Model/GGUFModelIdentity.swift"],
+            swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
+        ),
+        .testTarget(
+            name: "SimiGoModelIdentityTests",
+            dependencies: ["SimiGoModelIdentity", "SimiGoRuntimeContract"],
+            path: "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests"
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",

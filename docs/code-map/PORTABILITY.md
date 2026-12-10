@@ -24,6 +24,8 @@
 | ProcessTermination | 1 | — | **可移植，Windows 待 CI** | 单进程与进程树终止共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | ProcessInspection | 1 | — | **可移植，Windows 待 CI** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | PlatformSockets | 1 | — | **可移植，Windows 待 CI** | loopback socket 共用层；Windows Winsock / POSIX 分支已纳入根包测试 |
+| Model 内容身份 | 1 | 512 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
+| Inference / Policy 工具治理 | 1 | 269 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,469 | 近可移植 | `Security` 2 处已 `canImport` 守卫；Darwin 2 处 |
 | Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
@@ -31,6 +33,13 @@
 | Protocol / Transport | 2 | 4,316 | 不可移植 | `NWListener` / `NWConnection` / TLS |
 | Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
 | Inference / Policy | 9 | 3,158 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
+
+Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
+
+- `ExecutionPolicy.swift`：`RuntimeTuning`（外壳配置入口）不在核心包里，屏蔽它就等于改掉这个配置入口。
+- `RequestBudget.swift`：`import Crypto`（swift-crypto），根包没有这个依赖；要么把哈希换成 `NativeSHA256`，要么给包加依赖。
+- `LifecycleGates.swift`：`AgentExecutionKey` 定义在 `Protocol/Wire/StreamTokenFilter.swift`，跟着它纳入就等于把 wire 拉进核心。
+- `ExecutionLineage.swift`：`Synchronization.Mutex` 要求 macOS 15，而根包声明 `.macOS(.v14)`。
 | Inference / Memory · Engine | 13 | 8,482 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,078 | 部分 | 依赖引擎快照类型 |
 | App | 15 | 7,064 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
@@ -158,12 +167,18 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 - 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
   `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
   只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
-- 未守卫的 `import Darwin` 剩 9 个产品文件。三处是死导入，本次删除：
+- 模型内容身份已过门：`Model/GGUFModelIdentity.swift` 不再直接 `import Darwin`，摘要走
+  `NativeSHA256.Hasher`（Apple 用 CryptoKit，其他平台用包内可移植实现），文件系统走
+  `LibC.stat` / `open` / `fstat` / `read` / `close`。该文件随根包 `SimiGoModelIdentity`
+  目标编译，Windows 与 Linux 车道原生编译并运行 4 个身份用例（摘要等于字节摘要、同字节两次
+  解析一致、重写后身份改变、目录被拒），加 1 个分块摘要用例。门的公开面因此扩到
+  `LibC` 的文件调用与 `FileStat` 字段，Windows 侧新增 `LibC.stat`（跟随符号链接，与
+  POSIX `fstatat(..., 0)` 同义）。
+- 未守卫的 `import Darwin` 剩 8 个产品文件。三处是死导入，已删除：
   `System/Service.swift`、`Model/InferenceNodeCfg.swift`、`LOCALBCore/LOCALBI0Support.swift`。
-  剩下 9 个各自要补什么：
+  剩下 8 个各自要补什么：
   - App 1：`BootstrapRunner.swift`（`lstat` 判 legacy 图是否存在）
   - System 1：`EnvManager.swift`（`rename` 原子落位引擎二进制）
-  - Model 1：`GGUFModelIdentity.swift`（`fstatat`/`open`/`fstat`/`read` 算内容摘要）
   - Collection 4：`RootFileIdentity`、`CollectionLease`、`TranscriptTailer`、
     `Core/CollectionCandidateInbox`（`stat`/`fstat`/`open`/`pread`/`realpath`/`write`，且禁跟随）
   - LOCALB 1：`LOCALBRegistryStore.swift`（`lstat`/`fstat`/`flock`）

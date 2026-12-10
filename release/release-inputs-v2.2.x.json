@@ -293,6 +293,10 @@
       "output": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift"
     },
     {
+      "path": "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests/ModelIdentityTests.swift",
+      "output": "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests/ModelIdentityTests.swift"
+    },
+    {
       "path": "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests/PlatformSocketsTests.swift",
       "output": "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests/PlatformSocketsTests.swift"
     },

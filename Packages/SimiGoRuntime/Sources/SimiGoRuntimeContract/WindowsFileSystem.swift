@@ -62,14 +62,16 @@ private func withWidePath<T>(
 }
 
 private func openWindowsFile(
-    _ path: String, directory: Bool, inspectReparsePoint: Bool = false
+    _ path: String, directory: Bool, inspectReparsePoint: Bool = false,
+    follow: Bool = false
 ) -> HANDLE? {
     withWidePath(path) { units -> HANDLE? in
         guard let handle = CreateFileW(
             units.baseAddress, DWORD(GENERIC_READ),
             DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil,
             DWORD(OPEN_EXISTING),
-            DWORD(FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT),
+            DWORD(FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS)
+                | (follow ? 0 : DWORD(FILE_FLAG_OPEN_REPARSE_POINT)),
             nil), handle != INVALID_HANDLE_VALUE else {
             windowsSetError(GetLastError())
             return nil
@@ -81,7 +83,7 @@ private func openWindowsFile(
             windowsSetError(code)
             return nil
         }
-        if info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0,
+        if !follow, info.dwFileAttributes & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0,
            !inspectReparsePoint {
             CloseHandle(handle)
             errno = LibC.symlinkLoopErrorCode
@@ -154,7 +156,7 @@ private func windowsFinalPath(_ handle: HANDLE) -> String? {
 }
 
 extension LibC {
-    static func open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32 {
+    public static func open(_ path: UnsafePointer<CChar>, _ flags: Int32) -> Int32 {
         let value = String(cString: path)
         guard let handle = openWindowsFile(value, directory: false) else { return -1 }
         return WindowsDescriptors.shared.add(handle: handle, path: value)
@@ -177,7 +179,7 @@ extension LibC {
     }
 
     @discardableResult
-    static func close(_ fd: Int32) -> Int32 {
+    public static func close(_ fd: Int32) -> Int32 {
         guard let entry = WindowsDescriptors.shared.remove(fd) else {
             errno = EBADF
             return -1
@@ -200,7 +202,7 @@ extension LibC {
         return WindowsDescriptors.shared.add(handle: duplicate, path: entry.path)
     }
 
-    static func read(
+    public static func read(
         _ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int
     ) -> Int {
         guard let entry = WindowsDescriptors.shared.get(fd), count >= 0 else {
@@ -252,7 +254,7 @@ extension LibC {
         return result.QuadPart
     }
 
-    static func fstat(_ fd: Int32, _ info: UnsafeMutablePointer<FileStat>) -> Int32 {
+    public static func fstat(_ fd: Int32, _ info: UnsafeMutablePointer<FileStat>) -> Int32 {
         guard let entry = WindowsDescriptors.shared.get(fd) else {
             errno = EBADF
             return -1
@@ -282,6 +284,25 @@ extension LibC {
         if windowsInfo.dwFileAttributes & DWORD(FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             info.pointee.st_mode = 0xa000
         }
+        return 0
+    }
+
+    /// `stat` with the symlink followed, matching `fstatat(..., 0)` on POSIX:
+    /// the handle describes the target, not the link.
+    public static func stat(
+        _ path: UnsafePointer<CChar>, _ info: UnsafeMutablePointer<FileStat>
+    ) -> Int32 {
+        let value = String(cString: path)
+        guard let handle = openWindowsFile(value, directory: false, follow: true) else {
+            return -1
+        }
+        defer { CloseHandle(handle) }
+        var windowsInfo = BY_HANDLE_FILE_INFORMATION()
+        guard GetFileInformationByHandle(handle, &windowsInfo) else {
+            windowsSetError(GetLastError())
+            return -1
+        }
+        fillWindowsStat(handle, windowsInfo, into: info)
         return 0
     }
 }
