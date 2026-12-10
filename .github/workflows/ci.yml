@@ -889,7 +889,7 @@ jobs:
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 20 }}
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . -v --filter "SimiGoRuntimeContractTests"
+        run: swift test --package-path . --filter "ChatRoundTextTests"
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
   # requires executed == expected && skipped == 0 && failed == 0; a runner that
