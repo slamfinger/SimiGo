@@ -2023,6 +2023,19 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertGreaterThan(SegmentationTables.turnRecency.count, 0, "turn-recency")
     }
 
+    /// What the bundled table actually is on this runner: the head scalars as
+    /// hex, so a line ending or an encoding difference names itself instead of
+    /// being inferred from a downstream mismatch.
+    func testSegmentationTableBytes() throws {
+        let url = try XCTUnwrap(Bundle.module.url(
+            forResource: "boundaries", withExtension: "txt", subdirectory: "segmentation"))
+        let data = try Data(contentsOf: url)
+        let head = String(decoding: data, as: UTF8.self).unicodeScalars.prefix(24)
+            .map { String($0.value, radix: 16) }
+            .joined(separator: " ")
+        XCTAssertEqual(data.count, 0, "boundaries bytes=\(data.count) head=\(head)")
+    }
+
     // MARK: - The retrieval commit is one atomic claim
 
     /// A source that moves between the read and the write refuses the whole
