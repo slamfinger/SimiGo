@@ -851,12 +851,35 @@ jobs:
       # bundle's stdout until it exits, so one slow or stuck test left a log with
       # no test output at all and no way to name it. A slice's output appears when
       # that slice exits, and the step name says which slice the run died in.
-      - name: Cross-platform process, socket, headless and host tests
+      # One class per slice: the last Windows run sat in the combined slice for
+      # the whole 90-minute job timeout and named nothing, so the slice had to be
+      # the class. The per-step timeout turns a hang into a failed step of known
+      # length; the first step's `swift test` builds, the rest reuse that build.
+      - name: Process support tests
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
           NSUnbufferedIO: "YES"
-        run: >
-          swift test --package-path . --filter
-          "SimiGoProcessSupportTests|SimiGoPlatformSocketsTests|SimiGoHeadlessTests|ExternalBrainTests|SimiGoInferenceHostTests"
+        run: swift test --package-path . --filter "SimiGoProcessSupportTests"
+      - name: Platform socket tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoPlatformSocketsTests"
+      - name: Headless relay tests
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoHeadlessTests"
+      - name: External brain tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "ExternalBrainTests"
+      - name: Inference host tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoInferenceHostTests"
       - name: Contract tests outside the ES/IS file suites
         env:
           NSUnbufferedIO: "YES"
