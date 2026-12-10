@@ -114,13 +114,25 @@ private func fillWindowsStat(
     let seconds = Int64(ticks / 10_000_000) - 11_644_473_600
     statInfo.pointee.st_mtim = FileTimeSpec(
         tv_sec: seconds, tv_nsec: Int64(ticks % 10_000_000) * 100)
-    // BY_HANDLE_FILE_INFORMATION has no change time; creation time is the
-    // closest stable timestamp the handle exposes.
-    let changeTicks = (UInt64(info.ftCreationTime.dwHighDateTime) << 32)
-        | UInt64(info.ftCreationTime.dwLowDateTime)
+    // `BY_HANDLE_FILE_INFORMATION` has no change time, and creation time does
+    // not move when a file is rewritten or renamed -- using it would make the
+    // root-read check accept a same-size rewrite whose mtime was restored.
+    // `FILE_BASIC_INFO` carries the real change time; creation time survives
+    // only as the fallback for a handle that cannot answer the query.
+    let changeTicks = windowsChangeTime(handle)
+        ?? ((UInt64(info.ftCreationTime.dwHighDateTime) << 32)
+            | UInt64(info.ftCreationTime.dwLowDateTime))
     statInfo.pointee.st_ctim = FileTimeSpec(
         tv_sec: Int64(changeTicks / 10_000_000) - 11_644_473_600,
         tv_nsec: Int64(changeTicks % 10_000_000) * 100)
+}
+
+private func windowsChangeTime(_ handle: HANDLE) -> UInt64? {
+    var basic = FILE_BASIC_INFO()
+    guard GetFileInformationByHandleEx(
+        handle, FileBasicInfo, &basic, DWORD(MemoryLayout<FILE_BASIC_INFO>.size))
+    else { return nil }
+    return UInt64(bitPattern: basic.ChangeTime.QuadPart)
 }
 
 private func windowsFinalPath(_ handle: HANDLE) -> String? {

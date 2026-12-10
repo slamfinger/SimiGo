@@ -18,7 +18,11 @@ enum TestFileSystem {
         let modified = info.modificationTime
         #if os(Windows)
         let value = url.path
-        let result = Array(value.utf16).withUnsafeBufferPointer { units -> Bool in
+        // `CreateFileW` reads a NUL-terminated string: without the terminator it
+        // walks past the buffer and fails with ERROR_INVALID_NAME.
+        var widePath = Array(value.utf16)
+        widePath.append(0)
+        let result = widePath.withUnsafeBufferPointer { units -> Bool in
             guard let handle = CreateFileW(
                 units.baseAddress, DWORD(FILE_WRITE_ATTRIBUTES), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
                 nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_BACKUP_SEMANTICS), nil),
@@ -63,6 +67,23 @@ enum TestFileSystem {
     }
 
     static func link(_ source: URL, to destination: URL) throws {
+        #if os(Windows)
+        // `FileManager.linkItem` does not create a hard link on Windows; link
+        // the two directory entries to one file id the way the API does.
+        var sourcePath = Array(source.path.utf16)
+        sourcePath.append(0)
+        var destinationPath = Array(destination.path.utf16)
+        destinationPath.append(0)
+        let created = sourcePath.withUnsafeBufferPointer { from in
+            destinationPath.withUnsafeBufferPointer { to in
+                CreateHardLinkW(to.baseAddress, from.baseAddress, nil)
+            }
+        }
+        guard created else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(GetLastError()))
+        }
+        #else
         try FileManager.default.linkItem(at: source, to: destination)
+        #endif
     }
 }
