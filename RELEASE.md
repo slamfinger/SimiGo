@@ -14,10 +14,10 @@
 | --- | --- |
 | Release | [SimiGo v2.2.8](https://github.com/slamfinger/SimiGo/releases/tag/v2.2.8)（Latest） |
 | tag | `v2.2.8` |
-| 文件 | `SimiGo-v2.2.8-1-e3a790e6.dmg` |
-| 大小 | 23,906,663 bytes |
-| DMG SHA-256 | `40ee037c073d461dcc579cb1768693bd4763201b37527bb57a451b816cf71c3b` |
-| 可执行文件 SHA-256 | `e3a790e64f0f57ea118b05ba1ff3e2a2eec0baf3b37eeb6eecef99366367a180` |
+| 文件 | `SimiGo-v2.2.8-1-b75cdec6.dmg` |
+| 大小 | 23,910,881 bytes |
+| DMG SHA-256 | `ba87117763162d30ef20b8d682f67cd18a18cc8c2252f4c8cfeef35b1433d06a` |
+| 可执行文件 SHA-256 | `b75cdec6376d13fffc07f4643780fcc8a0303a541ec0cb8007356d1b830774f8` |
 | 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 1` |
 | 签名 | ad-hoc，未公证。首次打开需在「系统设置 → 隐私与安全性」放行 |
 | 平台 | Apple Silicon，macOS 26.4 及以上 |
