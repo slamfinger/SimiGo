@@ -4,14 +4,14 @@
 
 | 项 | 值 |
 | --- | --- |
-| 版本 / 构建号 | 2.2.8 / 1 |
+| 版本 / 构建号 | 2.2.8 / 2 |
 | 版本性质 | 正式发布（交付形态收口：一处配置，产品仓只留产品代码） |
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `SimiGo-v2.2.8-1-b75cdec6.dmg` |
-| 大小 | 23,910,881 bytes |
-| DMG SHA-256 | `ba87117763162d30ef20b8d682f67cd18a18cc8c2252f4c8cfeef35b1433d06a` |
-| 可执行文件 SHA-256 前八位 | `b75cdec6` |
+| 产物 | `SimiGo-v2.2.8-2-73ed828d.dmg` |
+| 大小 | 23,899,286 bytes |
+| DMG SHA-256 | `e2ec1a9da3e70b5f4e1042c0de3bccbd8c301d4776c08b82b043d9c3e6070659` |
+| 可执行文件 SHA-256 前八位 | `73ed828d` |
 | 签名 | ad-hoc，未公证；首次打开需在「系统设置 → 隐私与安全性」放行 |
 
 DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
@@ -72,7 +72,7 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 - 发布链：`release_chain.py` 7/7 PASS；`release_manifest.py check` PASS（525 输入 / 7 排除 /
   532 候选）；`open_source_audit.sh` 全 PASS。
 - 打包核对：`hdiutil verify` VALID；`codesign --verify --deep --strict` 通过（adhoc）；
-  包内 2.2.8 / 1，24 个文件，无 sqlite / jsonl / log；可执行文件路径字面量已擦除。
+  包内 2.2.8 / 2，24 个文件，无 sqlite / jsonl / log；可执行文件路径字面量已擦除。
 
 ## 九、边界（这一版没有证明的）
 
@@ -83,3 +83,11 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 - Real MLX governed KV restore 在本版按预注册跳过，未在本版执行。
 - `config.json` 的迁移只在开发机上验证：从旧 plist 读到的值与写入 `config.json` 的值一致，
   没有在全新机器上跑「零配置首启」。
+
+## 十、本构建（2）相对（1）
+
+- `/v1/models` 一行一个名字：本地只公布 `local`，云端行用供应商自己的模型 id（#494）。
+  客户端按名字选模型时，不再看到本机导入清单里的多行本地副本，也不会把
+  `Cloud API · …` 这类展示名当成模型名回送。
+- 发布页正文与 `RELEASE.md` 对齐到实际上传的资产：上一版正文写的是重建前的哈希，
+  与下载到的文件不一致；本版正文里的文件名、大小与 SHA-256 都取自这颗 DMG。
