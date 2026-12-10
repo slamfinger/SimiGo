@@ -157,9 +157,14 @@ final class EngineOrphanSweepTests: XCTestCase {
     }
 
     private func cleanup(_ process: Process) {
-        if process.isRunning {
-            _ = ProcessTermination.kill(pid: process.processIdentifier)
-            process.waitUntilExit()
+        guard process.isRunning else { return }
+        _ = ProcessTermination.kill(pid: process.processIdentifier)
+        // `waitUntilExit` blocked here after the kill in 4 of 13 local runs, with
+        // no child left in the table; the pid going quiet is the judgement the
+        // sweep itself uses, so wait on that instead.
+        let deadline = Date().addingTimeInterval(3)
+        while ProcessTermination.isRunning(pid: process.processIdentifier), Date() < deadline {
+            usleep(20_000)
         }
     }
 }
