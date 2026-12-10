@@ -880,16 +880,26 @@ jobs:
         env:
           NSUnbufferedIO: "YES"
         run: swift test --package-path . --filter "SimiGoInferenceHostTests"
-      # One step for the contract target. It used to be three: everything but
-      # the ES/IS file suites, then those suites in two groups. The subtraction
-      # needs `--skip`, and on Windows that flag kills the run before the first
-      # test prints ("The file name is invalid", Foundation 258), so the target
-      # runs whole instead. The per-OS cap bounds a stuck case.
+      # One class per run. Selecting the whole contract target (63 classes,
+      # ~400 cases) makes SwiftPM on Windows die before the first test prints --
+      # "The file name is invalid" (Foundation 258) -- while one class runs
+      # fine. The loop also names the class a slow or stuck case belongs to,
+      # which is what the three hand-sliced steps used to do.
       - name: Contract tests
-        timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 20 }}
+        timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "ChatRoundTextTests"
+        shell: bash
+        run: |
+          set -euo pipefail
+          classes=$(grep -rhoE '(final )?class [A-Za-z0-9_]+ *: *XCTestCase' \
+            Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests \
+            | sed 's/ *: *XCTestCase//; s/.*class //' | sort -u)
+          echo "contract classes: $(printf '%s\n' "$classes" | wc -l)"
+          for c in $classes; do
+            echo "== $c"
+            swift test --package-path . --filter "$c"
+          done
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
   # requires executed == expected && skipped == 0 && failed == 0; a runner that
