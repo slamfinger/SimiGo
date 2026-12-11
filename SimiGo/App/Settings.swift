@@ -928,13 +928,13 @@ struct Settings: View {
 
     /// Contract cell: the body is read-only (sole source: the kind=contract
     /// note). Below it is the human-written custom appendix: it ships with
-    /// the contract (MCP appends it) but never writes back — an editable body
+    /// the contract (appended to the instruction block each turn) but never writes back — an editable body
     /// is no longer the same agreement; fixed defaults stay display-only.
     @ViewBuilder
     private var contractBox: some View {
         sectionBox("IS 消费契约") {
             VStack(alignment: .leading, spacing: 8) {
-                // SimiGo composes the body and delivers it in the MCP handshake, so
+                // SimiGo composes the body and delivers it in the instruction block, so
                 // the panel reports only presence and version, plus a human appendix.
                 if let note = contractNote {
                     HStack(spacing: 6) {

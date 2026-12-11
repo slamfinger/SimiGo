@@ -198,10 +198,9 @@
 
 - **HTTPServerChat.swift**（4,904）— Chat 端点（recordReusedAnswer commit-first 四路＋摘要前缀替换门：覆盖/连续性/轮账校验，一轮滞后容忍，bounded fail-open）。
 - **HTTPServerResponses.swift**（4,338）— Responses 端点（流式/非流式/预检/risk 门）。
-- **HTTPServerMCP.swift**（3,114）— MCP 层（16 工具定义＋runMCPTool＋三入口一扇门 declareReuseContract）。
+- **HTTPServerTools.swift**（2,323）— IS/ES 工具层（search / status / roots / settlement / reuse / chat / note / brief 分页＋runInformationTool）；MCP 门 2026-12-12 关闭后不再含 JSON-RPC。
 - **HTTPServerManagement.swift**（1,780）— 管理端点扩展（D4：env/engine_ledger 等）。
 - **HTTPServerCompletions.swift**（794）— Completions 端点（复用共享 SSE 发送器）。
-- **MCPReview.swift**（371）评审通道：search / read / 委派 Codex 三件 MCP 工具
 - **HTTPServerAnthropic.swift**（348）Anthropic Messages 入口面（/v1/messages）
 - **ResponsesPassthrough.swift**（387）同 wire 上游透传：只读不重编码
 - **AnthropicMessagesStream.swift**（187）把本地答案写成 Anthropic Messages SSE 词表

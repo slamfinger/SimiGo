@@ -2,7 +2,7 @@ import Foundation
 
 /// The **minimal message layer** of the canonical context IR.
 ///
-/// The semantic shapes of the three ingresses (OpenAI Chat Completions/Responses/MCP)
+/// The semantic shapes of the ingresses (OpenAI Chat Completions / Responses)
 /// converge here first, then the render layer consumes them; the wire form stays the de
 /// facto standard (OpenAI-compatible) and is not reinvented. This layer carries only
 /// semantic structure: role/text content/tool calls and declarations. Shapes outside
@@ -11,7 +11,7 @@ import Foundation
 /// so dropping or rejecting them would shift every later element.
 ///
 /// Write scope: new files only; it does not attach to the existing parse paths in
-/// HTTPServerChat/HTTPServerResponses/HTTPServerMCP. Integration is separate work.
+/// HTTPServerChat/HTTPServerResponses/HTTPServerTools. Integration is separate work.
 nonisolated public enum IRRole: String, Codable, Sendable, Equatable, CaseIterable {
     case system, developer, user, assistant, tool
     /// An item this layer does not model (reasoning, image part, …). It holds a

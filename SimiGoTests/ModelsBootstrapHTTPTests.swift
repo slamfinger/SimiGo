@@ -258,10 +258,9 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             let search = try XCTUnwrap(isCapability["search"] as? [String: Any])
             XCTAssertEqual(search["path"] as? String, "/v1/simigo/search")
             XCTAssertEqual(search["methods"] as? [String], ["GET", "POST"])
-            let mcp = try XCTUnwrap(isCapability["mcp"] as? [String: Any])
-            XCTAssertEqual(mcp["path"] as? String, "/mcp")
-            XCTAssertEqual(mcp["role"] as? String, "legacy_compatibility")
-            XCTAssertEqual(mcp["required_for_managed_agent"] as? Bool, false)
+            XCTAssertNil(
+                isCapability["mcp"],
+                "the MCP door is closed (2026-12-12); the table must not name it")
 
             let agent = try XCTUnwrap(capabilities["agent"] as? [String: Any])
             XCTAssertEqual(agent["state"] as? String, "server_managed")
@@ -283,7 +282,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             // intake mode; the configured Cloud API provider is not this path.
             let intake = try XCTUnwrap(capabilities["external_api_intake"] as? [String: Any])
             XCTAssertEqual(intake["state"] as? String, "compatibility_only")
-            XCTAssertEqual(intake["channels"] as? [String], ["mcp_legacy"])
+            XCTAssertEqual(intake["channels"] as? [String], ["http_settle"])
             XCTAssertEqual(intake["managed_generation"] as? String, "cloud_api")
 
             let scopes = try XCTUnwrap(simigo["request_scopes"] as? [String: Any])
@@ -389,7 +388,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             }
             for text in strings where text.hasPrefix("/") {
                 XCTAssertTrue(
-                    text == "/mcp" || text.hasPrefix("/v1/"),
+                    text.hasPrefix("/v1/"),
                     "only API surfaces may be named as absolute paths: \(text)")
             }
         }
