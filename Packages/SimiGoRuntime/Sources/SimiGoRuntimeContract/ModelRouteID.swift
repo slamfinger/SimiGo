@@ -3,11 +3,16 @@ import Foundation
 /// Routing criterion for a model id. Single source of truth: app-side protocol parsing,
 /// settings panel, engine selection, and in-package IS route attribution all read it.
 ///
-/// A cloud id is the provider's model name itself (`deepseek-v4.1-flash-1017`); a
-/// local id is the HuggingFace `org/name` form, e.g.
-/// `mlx-community/Qwen3-Coder-30B-A3B-4bit`, rebuilt from the cache directory
-/// `models--<org>--<repo>` by splitting on `--` and joining with `/`. Routing is
-/// one `/` test and no lookup: a client never has to know which side it is on.
+/// Two kinds of id reach this type, and they are not the same thing.
+///
+/// A model weight id names the weights: a cloud id is the provider's own model
+/// name (`deepseek-v4.1-flash-1017`), a local one is the HuggingFace `org/name`
+/// form (`mlx-community/Qwen3-Coder-30B-A3B-4bit`), rebuilt from the cache
+/// directory `models--<org>--<repo>`. `isCloud` is the one `/` test over these.
+///
+/// An agent-facing id is what a client may ask for: `local` (`localAlias`), which
+/// `ModelHubCatalog.resolveAlias` resolves to the model serving now. It carries no
+/// lookup here on purpose — this package stays free of the catalog.
 ///
 /// `cloud:` is no longer published: the colon made codex's OTEL drop the whole
 /// metric tag. It is still *read* — `normalize` strips it — because rows and
