@@ -53,6 +53,13 @@ public struct InformationLoop {
         /// Items that are already part of the live turn and must not be fed back
         /// as retrieved context (e.g. the user message being answered).
         public var excludeItemIDs: Set<String>
+        /// Sessions whose chat rows are the live turn's own footprint. They are
+        /// excluded by predicate, not by the identifier snapshot in
+        /// `excludeItemIDs`: a row that commits between that snapshot and this
+        /// read would otherwise enter the demand basis and make an exact repeat
+        /// resolve to a different demand — the answer-reuse miss on loaded
+        /// runners (P0/P1 2026-12-11).
+        public var excludedChatSessionIDs: Set<String>
         public var limit: Int
         /// Retrieval ranks by how much of the question a line carries; injection
         /// ranks by what the source is. Same scan, two readers, two orders.
@@ -71,7 +78,8 @@ public struct InformationLoop {
                     requestIdentity: String? = nil, query: String,
                     rootIDs: [String] = [], includeRoots: Bool = true,
                     includeChat: Bool = true, chatSessionIDs: [String] = [],
-                    excludeItemIDs: Set<String> = [], limit: Int = 40,
+                    excludeItemIDs: Set<String> = [],
+                    excludedChatSessionIDs: Set<String> = [], limit: Int = 40,
                     rankByScore: Bool = false,
                     retainingDemandID: String? = nil) {
             self.stateID = stateID
@@ -85,6 +93,7 @@ public struct InformationLoop {
             self.includeChat = includeChat
             self.chatSessionIDs = chatSessionIDs
             self.excludeItemIDs = excludeItemIDs
+            self.excludedChatSessionIDs = excludedChatSessionIDs
             self.limit = limit
             self.rankByScore = rankByScore
             self.retainingDemandID = retainingDemandID
@@ -628,6 +637,7 @@ public struct InformationLoop {
             // they are never joined with a delimiter.
             try database.forEachChatScopeRow(sessionIDs: requestedChatSessionIDs) { row in
                 try Self.checkCancellation()
+                guard !demand.excludedChatSessionIDs.contains(row.sessionID) else { return }
                 guard !demand.excludeItemIDs.contains(row.itemID) else { return }
                 chatScopeCount += 1
                 chatScopeInputs.appendRecord("\(row.itemID)=\(row.contentSHA256)")
@@ -640,6 +650,7 @@ public struct InformationLoop {
                 sessionIDs: requestedChatSessionIDs, matchingAny: keywords)
             { row in
                 try Self.checkCancellation()
+                guard !demand.excludedChatSessionIDs.contains(row.sessionID) else { return }
                 guard !demand.excludeItemIDs.contains(row.itemID) else { return }
                 candidatesExamined += 1
                 // Echo exclusion: this turn's question is already stored as a chat row; copies of the
@@ -697,6 +708,7 @@ public struct InformationLoop {
                 sessionIDs: demand.clientIdentityID == nil ? nil : requestedChatSessionIDs) { row in
                 try Self.checkCancellation()
                 let identity = "turn:\(row.sessionID)/\(row.turnIndex)"
+                guard !demand.excludedChatSessionIDs.contains(row.sessionID) else { return }
                 guard !demand.excludeItemIDs.contains(identity) else { return }
                 turnIdentities.insert(identity)
                 let digestSHA = NativeSHA256.hexDigest(Data(row.digest.utf8))
@@ -726,6 +738,7 @@ public struct InformationLoop {
                 newestFirst: true, limit: limit) { row in
                 try Self.checkCancellation()
                 let identity = "turn:\(row.sessionID)/\(row.turnIndex)"
+                guard !demand.excludedChatSessionIDs.contains(row.sessionID) else { return }
                 guard !demand.excludeItemIDs.contains(identity),
                       turnIdentities.insert(identity).inserted else { return }
                 let digestSHA = NativeSHA256.hexDigest(Data(row.digest.utf8))

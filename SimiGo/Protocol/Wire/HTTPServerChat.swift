@@ -940,7 +940,8 @@ extension HTTPServer {
             query: query, rootIDs: rootIDs,
             includeRoots: clientIdentityID == ESISDatabase.ownerNamespace,
             includeChat: true,
-            chatSessionIDs: [], excludeItemIDs: reuseExclusions, limit: 30,
+            chatSessionIDs: [], excludeItemIDs: reuseExclusions,
+            excludedChatSessionIDs: [infoSession], limit: 30,
             retainingDemandID: retained))
         perfMark("resolve")
         RuntimeTraceLogger.shared.trace(

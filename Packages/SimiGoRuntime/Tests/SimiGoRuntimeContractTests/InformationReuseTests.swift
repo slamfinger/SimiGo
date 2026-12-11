@@ -45,7 +45,8 @@ final class InformationReuseTests: XCTestCase {
             sessionID: sessionID, query: query)
         let resolution = try loop.resolve(.init(
             sessionID: sessionID, query: query, includeChat: true,
-            chatSessionIDs: [], excludeItemIDs: exclusions, limit: 5))
+            chatSessionIDs: [], excludeItemIDs: exclusions,
+            excludedChatSessionIDs: [sessionID], limit: 5))
         XCTAssertFalse(resolution.demandID.isEmpty)
         XCTAssertFalse(resolution.retrievalSettlementID.isEmpty)
         // Match the product order: resolve first, then commit the user/assistant
@@ -71,7 +72,8 @@ final class InformationReuseTests: XCTestCase {
             sessionID: sessionID, query: query)
         return try loop.resolve(.init(
             sessionID: sessionID, query: query, includeChat: true,
-            chatSessionIDs: [], excludeItemIDs: exclusions, limit: 5))
+            chatSessionIDs: [], excludeItemIDs: exclusions,
+            excludedChatSessionIDs: [sessionID], limit: 5))
     }
 
     private func corruptObject(_ objectID: String) throws {
@@ -283,6 +285,49 @@ final class InformationReuseTests: XCTestCase {
         XCTAssertEqual(reuse.sourceStateID, "S-1")
         // Serving a reuse is a read: it never adds a settlement of its own.
         XCTAssertEqual(try db.count("settlements"), settlementsBefore)
+    }
+
+    /// The handler takes the exclusion snapshot first and reads the demand basis
+    /// a moment later. The answer's own chat rows and turn digest commit in that
+    /// window on a loaded runner; if they are only excluded by the snapshot they
+    /// enter the basis, the exact repeat resolves to a new demand, and the reuse
+    /// gate returns "generate" (P0/P1 answer-reuse misses, 2026-12-11). Excluding
+    /// the session by predicate must keep the demand identical.
+    func testRowCommittedAfterTheExclusionSnapshotDoesNotDriftTheDemand() throws {
+        let session = "info-race"
+        let snapshot = try loop.answerReuseExclusions(
+            sessionID: session, query: query)
+        let before = try loop.resolve(.init(
+            sessionID: session, query: query, includeChat: true,
+            chatSessionIDs: [], excludeItemIDs: snapshot,
+            excludedChatSessionIDs: [session], limit: 5))
+        XCTAssertFalse(before.demandID.isEmpty)
+
+        let userID = try db.appendChatMessage(
+            sessionID: session, role: "user", content: query,
+            model: nil, createdAt: Date())
+        try db.commitChatTurn(
+            sessionID: session, userMessageID: userID,
+            assistantText: "the exit is north", model: nil, createdAt: Date())
+        try db.recordTurnDigest(
+            sessionID: session, turnIndex: 1,
+            digest: "where is the exit — the exit is north", keywords: "exit north")
+
+        let raced = try loop.resolve(.init(
+            sessionID: session, query: query, includeChat: true,
+            chatSessionIDs: [], excludeItemIDs: snapshot,
+            excludedChatSessionIDs: [session], limit: 5))
+        XCTAssertEqual(
+            raced.demandID, before.demandID,
+            "a row of this session committed after the exclusion snapshot must not drift the demand")
+        // Negative control: without the predicate the same rows do drift it,
+        // so the assertion above is sensitive to the fix rather than vacuous.
+        let drifted = try loop.resolve(.init(
+            sessionID: session, query: query, includeChat: true,
+            chatSessionIDs: [], excludeItemIDs: snapshot, limit: 5))
+        XCTAssertNotEqual(
+            drifted.demandID, before.demandID,
+            "the snapshot alone cannot cover a row that commits after it")
     }
 
 
