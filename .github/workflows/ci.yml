@@ -1134,9 +1134,9 @@ jobs:
             --cache-write-not-required \
             --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testStreamingExactRepeatIsServedWithoutModelCall \
              --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testReuseCommitFailureFallsThroughToGenerationOnBothWireModes \
-            --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testChangedCurrentDemandIsNotServedByReuse \
+            --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testChangedCurrentDemandStillServesTheSettledAnswer \
             --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testExactRepeatIsServedWithoutModelCall \
-            --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testNewCommittedInformationDoesNotReuseOlderAnswer \
+            --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testSharedChatGrowthDoesNotRevokeSettledAnswer \
              --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testReuseCommitFailureFallsThroughToGenerationOnBothWireModes \
             --only-testing SimiGoTests/MCPInformationSpaceTests/testBeginDoesNotServeSettledAnswerWithoutCurrentDemand \
             --only-testing SimiGoTests/MCPInformationSpaceTests/testBeginSettleRecordsAuthoritativeSettlement \
