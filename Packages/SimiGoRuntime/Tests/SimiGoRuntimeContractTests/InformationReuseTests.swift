@@ -146,7 +146,6 @@ final class InformationReuseTests: XCTestCase {
         XCTAssertThrowsError(try loop.reusableAnswer(
             sessionID: "info-a",
             query: query,
-            expectedDemandID: resolution.demandID,
             identity: identity),
             "a corrupt answer receipt is a persistence error, not a cache miss")
     }
@@ -275,8 +274,7 @@ final class InformationReuseTests: XCTestCase {
         let settlementsBefore = try db.count("settlements")
 
         let reuse = try XCTUnwrap(try loop.reusableAnswer(
-            sessionID: "info-a", query: query,
-            expectedDemandID: current.demandID, identity: identity))
+            sessionID: "info-a", query: query, identity: identity))
         XCTAssertEqual(reuse.text, "the exit is north")
         XCTAssertEqual(reuse.sessionID, "info-a")
         XCTAssertEqual(reuse.query, query)
@@ -331,7 +329,11 @@ final class InformationReuseTests: XCTestCase {
     }
 
 
-    func testChangedCurrentDemandCannotReuseHistoricalAnswer() throws {
+    /// The retrieval demand id hashes this session's own chat watermark, so it
+    /// changes on every turn of a live conversation. Reuse is a semantic read of
+    /// a settled answer: the question is the same and the settlement chain is
+    /// still valid, so the answer stands even though today's basis differs.
+    func testChangedCurrentDemandStillServesTheSettledAnswer() throws {
         let original = try settleAnsweredTurn()
         let changed = try loop.resolve(.init(
             sessionID: "info-a",
@@ -339,12 +341,18 @@ final class InformationReuseTests: XCTestCase {
             query: query, includeChat: false, limit: 5))
 
         XCTAssertNotEqual(changed.demandID, original.demandID)
-        XCTAssertNil(try loop.reusableAnswer(
-            sessionID: "info-a", query: query,
-            expectedDemandID: changed.demandID, identity: identity))
+        let reuse = try XCTUnwrap(try loop.reusableAnswer(
+            sessionID: "info-a", query: query, identity: identity))
+        XCTAssertEqual(reuse.text, "the exit is north")
+        XCTAssertEqual(reuse.demandID, original.demandID,
+                       "the served answer keeps the demand it was settled under")
     }
 
-    func testNewSharedChatInformationInvalidatesReuseButReplacementStaysStable() throws {
+    /// New chat rows in another session move the shared-space demand. They are
+    /// not a source of the settled answer, so the answer stays servable; a
+    /// later settlement for the same question is the one that wins, because the
+    /// lookup reads the latest published answer.
+    func testSharedChatGrowthKeepsTheAnswerAndReplacementStaysLatest() throws {
         let original = try settleAnsweredTurn()
         XCTAssertEqual(try currentReuseResolution().demandID, original.demandID)
 
@@ -360,9 +368,10 @@ final class InformationReuseTests: XCTestCase {
         let changed = try currentReuseResolution()
         XCTAssertNotEqual(changed.demandID, original.demandID,
                           "new committed information in another session changes shared-space demand")
-        XCTAssertNil(try loop.reusableAnswer(
-            sessionID: "info-a", query: query,
-            expectedDemandID: changed.demandID, identity: identity))
+        let stillServed = try XCTUnwrap(try loop.reusableAnswer(
+            sessionID: "info-a", query: query, identity: identity))
+        XCTAssertEqual(stillServed.sourceStateID, "S-1",
+                       "the older answer is not revoked by unrelated chat growth")
 
         let replacement = try settleAnsweredTurn(
             sessionID: "info-a", stateID: "S-2",
@@ -371,16 +380,9 @@ final class InformationReuseTests: XCTestCase {
         XCTAssertEqual(stableRepeat.demandID, replacement.demandID,
                        "all prior exact answers stay excluded after a replacement is settled")
         let latest = try XCTUnwrap(try loop.reusableAnswer(
-            sessionID: "info-a", query: query,
-            expectedDemandID: stableRepeat.demandID, identity: identity))
+            sessionID: "info-a", query: query, identity: identity))
         XCTAssertEqual(latest.sourceStateID, "S-2")
         XCTAssertEqual(latest.text, "the exit moved to the east wing")
-    }
-
-    func testMissingCurrentDemandCannotReuseHistoricalAnswer() throws {
-        try settleAnsweredTurn()
-        XCTAssertNil(try loop.reusableAnswer(
-            sessionID: "info-a", query: query, identity: identity))
     }
 
     /// Rule 1: nothing was ever answered for this question.
@@ -394,7 +396,7 @@ final class InformationReuseTests: XCTestCase {
             sessionID: "info-a", query: query, includeChat: false, limit: 5))
 
         XCTAssertNil(try loop.reusableAnswer(
-            sessionID: "info-a", query: query, expectedDemandID: resolution.demandID,
+            sessionID: "info-a", query: query,
             identity: identity))
     }
 
@@ -411,7 +413,7 @@ final class InformationReuseTests: XCTestCase {
             try db.settlementValidity(answer.answerSettlementID), "invalid")
 
         XCTAssertNil(try loop.reusableAnswer(
-            sessionID: "info-a", query: query, expectedDemandID: resolution.demandID,
+            sessionID: "info-a", query: query,
             identity: identity))
     }
 
@@ -488,8 +490,7 @@ final class InformationReuseTests: XCTestCase {
         ]
         for (label, engine) in engines {
             let reuse = try loop.reusableAnswer(
-                sessionID: "info-a", query: query,
-                expectedDemandID: source.demandID, identity: engine)
+                sessionID: "info-a", query: query, identity: engine)
             XCTAssertEqual(reuse?.text, "the exit is north", label)
         }
     }
@@ -501,12 +502,21 @@ final class InformationReuseTests: XCTestCase {
 
         XCTAssertNil(try loop.reusableAnswer(
             sessionID: "info-b", query: query,
-            expectedDemandID: source.demandID,
             identity: identity))
         // Case and whitespace are NOT normalized away — only exact repeats reuse.
         XCTAssertNil(try loop.reusableAnswer(
             sessionID: "info-a", query: "Where is the exit?",
-            expectedDemandID: source.demandID,
+            identity: identity))
+    }
+
+    /// Root scope is part of the question: the same words resolved against a
+    /// different root set must not borrow an answer settled under another set.
+    func testSameQuestionUnderAnotherRootScopeIsNotServable() throws {
+        _ = try settleAnsweredTurn()
+        XCTAssertNotNil(try loop.reusableAnswer(
+            sessionID: "info-a", query: query, identity: identity))
+        XCTAssertNil(try loop.reusableAnswer(
+            sessionID: "info-a", query: query, rootIDs: ["root-other"],
             identity: identity))
     }
 
@@ -523,10 +533,10 @@ final class InformationReuseTests: XCTestCase {
             sessionID: "info-a", summaryQuery: query)
 
         XCTAssertEqual(try loop.reusableAnswer(
-            sessionID: "info-a", query: query, expectedDemandID: resolution.demandID,
+            sessionID: "info-a", query: query,
             identity: .absent)?.text, "the exit is in the east wing")
         XCTAssertEqual(try loop.reusableAnswer(
-            sessionID: "info-a", query: query, expectedDemandID: resolution.demandID,
+            sessionID: "info-a", query: query,
             identity: identity)?.text, "the exit is in the east wing")
 
         // evaluate() still refuses: it remains the comparison a task opts into

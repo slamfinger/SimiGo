@@ -52,8 +52,7 @@ final class ESISArmsTests: XCTestCase {
             sessionID: "s-arm-a", query: q, includeChat: false, limit: 10))
         XCTAssertEqual(again.demandID, first.demandID, "same basis, same demand")
         let reuse = try XCTUnwrap(loop.reusableAnswer(
-            sessionID: "s-arm-a", query: q,
-            expectedDemandID: again.demandID, identity: identity))
+            sessionID: "s-arm-a", query: q, identity: identity))
         XCTAssertEqual(reuse.text, "arm a answer")
 
         let before = (settlements: try db.count("settlements"),
