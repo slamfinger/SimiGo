@@ -865,6 +865,11 @@ jobs:
         env:
           NSUnbufferedIO: "YES"
         run: swift test --package-path . --filter "SimiGoPlatformSocketsTests"
+      - name: Socket transport tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoSocketTransportTests"
       - name: Headless relay tests
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:

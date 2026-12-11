@@ -56,6 +56,11 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "SimiGoSocketTransportTests",
+            dependencies: ["SimiGoSocketTransport"],
+            path: "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests"
+        ),
+        .testTarget(
             name: "SimiGoPlatformSocketsTests",
             dependencies: ["SimiGoPlatformSockets"],
             path: "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests"
