@@ -353,6 +353,7 @@ jobs:
             -only-testing:SimiGoTests/TurnDigestRetryTests \
             -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
             -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
+            -only-testing:SimiGoTests/SideCallClassifierTests \
             -only-testing:SimiGoTests/RenderedShapeTests \
             -only-testing:SimiGoTests/ElementlessRequestTests \
             -only-testing:SimiGoTests/LOCALBRequestAuthWiringTests \
