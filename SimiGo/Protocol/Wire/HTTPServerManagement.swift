@@ -1430,8 +1430,24 @@ extension HTTPServer {
         case ("POST", "/v1/simigo/models/load"):
             handleLocalModelLoadRequest(request, context: context)
 
+        // The MCP door is closed (owner 2026-12-12): every agent, codex included,
+        // reads the IS contract over HTTP. Answer 410 rather than 404 so a client
+        // with a stale MCP entry gets one truthful, non-retryable answer that names
+        // the routes that replaced it; an auth failure or 5xx would be retried.
         case ("POST", "/mcp"), ("GET", "/mcp"):
-            await handleMCPRequest(request, context: context)
+            sendJSON(
+                [
+                    "error": "mcp_retired",
+                    "message":
+                        "The MCP door is closed. Agents use the IS contract over HTTP: "
+                        + "POST /v1/simigo/search, GET /v1/simigo/is/object, "
+                        + "POST /v1/simigo/es/consume, POST /v1/simigo/es/settle, "
+                        + "POST /v1/simigo/chats/rounds.",
+                ],
+                status: 410,
+                on: context.connection,
+                context: context
+            )
 
         case ("PUT", "/v1/simigo/roots"), ("POST", "/v1/simigo/roots"):
             try await handleSimigoRootsPutRequest(request, context: context)
