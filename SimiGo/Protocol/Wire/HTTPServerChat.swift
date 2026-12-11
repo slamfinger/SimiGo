@@ -2331,24 +2331,6 @@ extension HTTPServer {
             needIndex: needIndex, messages: messages)
     }
 
-    /// The contract a substituted request carries on its first folded element.
-    /// It is deliberately a *reader* contract: a client reaches the IS through
-    /// the HTTP routes the contract names, not through an MCP registry or an
-    /// in-process tool of ours. The names in this text are therefore the live
-    /// route names; a command that does not exist here would send the model to
-    /// a dead end. What the model must know is what the digests are, how far
-    /// they may be relied on, and what it owes when it does use an IS result.
-    static let digestConsumptionContract = """
-    [SimiGo · 上下文说明]
-    形如 [Earlier turn tN digest] 与 [Compacted turns t1..tK brief] 的段落，是 SimiGo 按已结算轮次生成的摘要，不是原始对话：
-    形如 [Earlier turn tN] 的单行占位，是同一轮里被折叠的工具读数与中间叙述；该轮内容只以 [Earlier turn tN digest] 为准。
-    · 覆盖范围内的事实可直接使用；覆盖范围外的事实按"未提供"处理，不得补写。
-    · 不得逐字引用或转述为原文；只有摘要时明说"我只有摘要"，由用户决定是否展开。
-    · 结论性回答前先查 IS：注入给你的算查过；需要更多用 POST /v1/simigo/search {"query":"关键词"}。
-    · 引用 IS 成果时给出标识（note_id / object_id / demand_id），否则不得暗示用过。
-    · 工具调用与文件改动以最新 <environment_context> 为准，本说明不替代环境信息。
-    """
-
     /// True when every message in `[from, to)` is a user message whose text is a
     /// client-injected preamble — the only gap material stale enough to replace.
     /// "Preamble" is structural: the block has nothing left after its envelope tags
@@ -2428,45 +2410,6 @@ extension HTTPServer {
         messages: [JSONValue]
     ) -> [JSONValue] {
         var applied = replacements
-        // The consumption contract rides on the first element that carries a
-        // digest header, so it sits where the digests start being readable: it
-        // costs no element, no deletion, and it is present exactly when digests
-        // are. A brief-only render (compaction with no per-turn digest left)
-        // falls back to the first folded conversational element.
-        let ordered = applied.keys.sorted()
-        let first = ordered.first { (applied[$0] ?? "").contains("digest]") }
-            ?? ordered.first(where: { index in
-            guard index >= 0, index < messages.count else { return false }
-            let role = messages[index].object?["role"]?.string
-            return role == "user" || role == "assistant"
-        })
-        if let first {
-            applied[first] = Self.digestConsumptionContract + "\n\n" + (applied[first] ?? "")
-        }
-        // Pay-gate: a fold is only a gain if the replacement is smaller than what
-        // it replaces. The contract is a fixed ~460-character toll per request and
-        // rides on the first folded element, so a short exchange can end up paying
-        // more tokens for less information (measured: 6 bytes -> 496). One account
-        // per render, over exactly the elements the loop below would rewrite; when
-        // the whole fold is not a net saving, keep the client's bytes verbatim.
-        // Fail-open in the only direction that costs nothing: it returns the input.
-        if !applied.isEmpty, RuntimeTuning.digestFoldPayGateEnabled {
-            var rawChars = 0
-            var foldedChars = 0
-            for (index, text) in applied where index >= 0 && index < messages.count {
-                guard let object = messages[index].object else { continue }
-                guard object["content"] == nil || object["content"]?.string != nil else { continue }
-                rawChars += object["content"]?.string?.count ?? 0
-                foldedChars += text.count
-            }
-            if foldedChars >= rawChars {
-                RuntimeTraceLogger.shared.trace(
-                    "[DIGEST_GATE] session=" + RuntimeTraceLogger.short(sessionID)
-                        + " skip reason=not_worth raw=\(rawChars) folded=\(foldedChars)"
-                        + " elements=\(applied.count) need=\(needIndex)")
-                return messages
-            }
-        }
         var out = messages
         for (index, text) in applied where index >= 0 && index < out.count {
             guard var object = out[index].object else { continue }

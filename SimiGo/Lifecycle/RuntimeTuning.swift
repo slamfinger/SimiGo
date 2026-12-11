@@ -228,17 +228,6 @@ nonisolated enum RuntimeTuning {
             .flatMap(Int.init) ?? 200_000)
     }
 
-    /// A fold trades client bytes for a digest header once per settled turn and
-    /// pays a fixed consumption contract once per request. Substitution alone
-    /// does not know whether that trade is a gain: a one-turn exchange renders
-    /// `READY.` (6 bytes) as 496 (contract + digest), buying fewer tokens with
-    /// more. When the whole render is not a net saving the client's own bytes
-    /// stay. Default on; `SIMIGO_DIGEST_FOLD_PAY_GATE=0` restores the
-    /// unconditional fold for shapes whose fixtures assert the substitution.
-    static var digestFoldPayGateEnabled: Bool {
-        ProcessInfo.processInfo.environment["SIMIGO_DIGEST_FOLD_PAY_GATE"] != "0"
-    }
-
     /// No-anchor baseline (no client-array history matches): the IS index keeps this
     /// many per-turn digest texts and folds the rest into the brief. Independent
     /// of checkpoint interval; it is only the display window for recent turns.
