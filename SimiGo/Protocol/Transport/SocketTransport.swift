@@ -1,4 +1,6 @@
 import Foundation
+// Foundation does not re-export Dispatch on Linux.
+import Dispatch
 #if canImport(SimiGoPlatformSockets)
 import SimiGoPlatformSockets
 #endif
