@@ -351,11 +351,11 @@ public final class EnvManager: ObservableObject {
             // No `.simigo/models`: models are never copied into the managed root.
             try fm.createDirectory(atPath: Self.logsDir, withIntermediateDirectories: true)
 
-            guard let git = Self.findTool("git") else {
+            guard let git = findTool("git") else {
                 throw NSError(domain: "EnvManager", code: 404, userInfo: [NSLocalizedDescriptionKey: "未找到 git，请先安装 Xcode Command Line Tools。"])
             }
 
-            guard let cmake = Self.findTool("cmake") else {
+            guard let cmake = findTool("cmake") else {
                 throw NSError(domain: "EnvManager", code: 404, userInfo: [NSLocalizedDescriptionKey: "未找到 cmake，请安装 cmake。"])
             }
 
@@ -524,7 +524,7 @@ public final class EnvManager: ObservableObject {
             // Hugging Face CLI: NEVER pipe a remote script to a shell (curl | bash).
             // SimiGo only adopts an already-installed `hf`; if absent, HF model
             // downloads stay unavailable until the user installs the official CLI.
-            if Self.findTool("hf") != nil {
+            if findTool("hf") != nil {
                 appendCommandLog("⚡ 已检测到官方 hf 工具，模型下载可用。")
             } else {
                 appendCommandLog("ℹ️ 未检测到 hf CLI：出于安全（禁止 curl | bash）不自动安装。如需从 Hugging Face 下载模型，请自行安装官方 CLI。")
@@ -576,7 +576,7 @@ public final class EnvManager: ObservableObject {
             }
             return ["status": "already_present", "path": existing]
         }
-        if let brew = Self.findTool("brew") {
+        if let brew = findTool("brew") {
             do {
                 appendCommandLog("📦 通过 Homebrew 安装官方 huggingface-cli …")
                 try await runCommand(brew, args: ["install", "huggingface-cli"])
@@ -598,7 +598,7 @@ public final class EnvManager: ObservableObject {
         }
         // No Homebrew: a managed virtualenv is still a package-manager install
         // (PyPI), so "hf installed by default" holds without enabling curl|bash.
-        if let python = Self.findTool("python3") {
+        if let python = findTool("python3") {
             let venv = Self.binDir + "/.hf-venv"
             do {
                 appendCommandLog("🐍 未找到 Homebrew，改用受管虚拟环境安装 huggingface_hub[cli] …")
@@ -851,7 +851,7 @@ public final class EnvManager: ObservableObject {
             }
             if let workRoot, !workRoot.isEmpty {
                 let standardized = (workRoot as NSString).standardizingPath
-                let rootID = "work-" + Self.stableRootID(forPath: standardized)
+                let rootID = "work-" + stableRootID(forPath: standardized)
                 try db.upsertRoot(
                     rootID: rootID, category: "work",
                     displayName: standardized, locatorType: "path", status: "registered")
@@ -1101,7 +1101,7 @@ public final class EnvManager: ObservableObject {
             report["llama.cpp"] = ["status": commandStatus]
         }
         // hf: brew upgrade when present.
-        if let brew = Self.findTool("brew"), Self.findTool("hf") != nil {
+        if let brew = findTool("brew"), findTool("hf") != nil {
             do {
                 try await runCommand(brew, args: ["upgrade", "huggingface-cli"])
                 report["hf"] = ["status": "upgraded"]
@@ -1197,7 +1197,7 @@ public final class EnvManager: ObservableObject {
         do {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let rootID = "work-" + Self.stableRootID(forPath: standardized)
+            let rootID = "work-" + stableRootID(forPath: standardized)
             try db.upsertRoot(
                 rootID: rootID, category: "work", displayName: standardized,
                 locatorType: "path", status: "registered")
@@ -1228,17 +1228,6 @@ public final class EnvManager: ObservableObject {
         } catch {
             return ["status": "failed", "detail": error.localizedDescription]
         }
-    }
-
-    /// Stable root id for a registered work root: FNV-1a over the
-    /// standardized path — reproducible across runs, no crypto requirement.
-    nonisolated static func stableRootID(forPath path: String) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in path.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 0x100000001b3
-        }
-        return String(format: "%016x", hash)
     }
 
     /// Run a command and return its trimmed stdout (used by hf provisioning).
@@ -1434,18 +1423,6 @@ public final class EnvManager: ObservableObject {
         }
         probe.waitUntilExit()
         return true
-    }
-    nonisolated public static func findTool(_ name: String) -> String? {
-        let home = NSHomeDirectory()
-        let paths = ["/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)", "/usr/bin/\(name)", "\(home)/.local/bin/\(name)", "\(binDir)/\(name)"]
-
-        for path in paths {
-            if FileManager.default.isExecutableFile(atPath: path) {
-                return path
-            }
-        }
-
-        return nil
     }
 
     // MARK: - llama-server Detection

@@ -338,16 +338,3 @@ func settlementConsumptionTerminal(for error: Error) -> ContinuationTerminal {
 public typealias SettlementConsumptionHandler =
     @Sendable (_ entry: SettlementConsumptionEntry) async throws
         -> SettlementConsumptionOutcome
-
-// MARK: - Production adapter (carrier-neutral wiring)
-
-/// The one native consumption authority. It is deliberately NOT named after a
-/// carrier: the transaction it drives names no engine and never touches a KV,
-/// so MLX and llama.cpp both wire this same handler.
-func makeSettleConsumeHandler() -> SettlementConsumptionHandler {
-    return { entry in
-        try await MainActor.run {
-            try ProducerIdentity.consumeSettlement(entry: entry)
-        }
-    }
-}

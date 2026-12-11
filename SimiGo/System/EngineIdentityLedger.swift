@@ -210,7 +210,7 @@ nonisolated enum EngineIdentityLedger {
     static func fileDigest(at url: URL, withMtime: Bool = false) -> FileDigest? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
             let size = attrs[.size] as? Int,
-            let sha = try? NativeMLX.sha256HexOfFile(at: url)
+            let sha = try? sha256HexOfFile(at: url)
         else { return nil }
         let modified = withMtime
             ? (attrs[.modificationDate] as? Date).map { timestamp($0) } : nil

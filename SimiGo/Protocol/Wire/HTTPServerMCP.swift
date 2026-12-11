@@ -1347,7 +1347,7 @@ extension HTTPServer {
                 throw MCPToolError.invalidArguments("not a directory: \(standardized)")
             }
             let db = try openESISDatabase(databaseURL)
-            let rootID = "work-" + EnvManager.stableRootID(forPath: standardized)
+            let rootID = "work-" + stableRootID(forPath: standardized)
             try db.upsertRoot(
                 rootID: rootID, category: "work", displayName: standardized,
                 locatorType: "path", status: "registered")
