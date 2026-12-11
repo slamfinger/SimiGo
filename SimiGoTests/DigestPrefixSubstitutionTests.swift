@@ -160,12 +160,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // 2026-11-23 ruling); ON-arm tests setenv "1" below. Decouples the
         // test baseline from the product default so both stay testable.
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "0", 1)
-        // The fold pay-gate is ON in the product (a fold that is not shorter
-        // than what it replaces is not a gain). These fixtures are short on
-        // purpose — they assert the substitution shape, not its economics — so
-        // the baseline switches the gate OFF and the two gate tests arm it
-        // explicitly. Same pattern as the substitution flag above.
-        setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "0", 1)
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         MessageSignatureDiagnostics.sink = nil
@@ -203,7 +197,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
-        unsetenv("SIMIGO_DIGEST_FOLD_PAY_GATE")
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_DIGEST_COMPACTION_KEEP")
         unsetenv("SIMIGO_DIGEST_COMPACTION_BUDGET_CHARS")
@@ -496,9 +489,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     }
 
     /// A substitution rewrites element TEXT in place, so the client's array keeps
-    /// its count, order, roles and tool_call ids. A folded element therefore
-    /// ENDS with the digest header — the consumption contract may be prepended
-    /// to the very first folded element — and its neighbours keep their bytes.
+    /// its count, order, roles and tool_call ids. A folded element therefore ends
+    /// with the digest header, and its neighbours keep their bytes.
     private func assertFolded(
         _ rendered: [String], at index: Int, _ header: String,
         file: StaticString = #filePath, line: UInt = #line
@@ -1183,14 +1175,12 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// Pay-gate, short side. A settled turn whose whole raw text is shorter than
-    /// the digest header plus the per-request contract is a net loss to fold
-    /// (measured 6 bytes -> 496). With the gate armed the render returns the
-    /// client's array untouched: no contract, no pointer, no rewrite.
-    func testFoldPayGateKeepsShortExchangeVerbatim() async throws {
+    /// R-33: a covered turn folds on first arrival even when its digest is
+    /// longer than the short answer it replaces. Rendering adds no separate,
+    /// hardcoded SimiGo-specific instruction block.
+    func testFirstArrivalFoldsShortExchangeWithoutPayGate() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "1", 1)
-        let session = "gate-short-\(UUID().uuidString)"
+        let session = "first-arrival-short-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GS")])
             try await self.seedDigest(session: session, turn: 1, text: "DIGEST-GS-TEXT")
@@ -1200,24 +1190,22 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             _ = try await self.dispatch(session: session, messages: history)
             let rendered = self.stub.messages
             XCTAssertEqual(rendered.count, history.count)
-            for (index, message) in history.enumerated() {
-                XCTAssertEqual(
-                    rendered[index].object?["content"]?.messageText,
-                    message["content"] as? String,
-                    "element \(index) keeps the client's own bytes")
-            }
-            XCTAssertFalse(self.renderedTexts(rendered).contains {
-                $0.contains("[Earlier turn") || $0.contains("上下文说明")
-            }, "a net-loss fold must not be rendered")
+            self.assertFolded(
+                self.renderedTexts(rendered), at: 2, "[Earlier turn t1 digest] DIGEST-GS-TEXT")
+            XCTAssertEqual(
+                rendered[2].object?["content"]?.messageText,
+                "[Earlier turn t1 digest] DIGEST-GS-TEXT",
+                "folding must not prepend a second hardcoded instruction block")
+            XCTAssertTrue(
+                (rendered[3].object?["content"]?.messageText ?? "").hasSuffix("Q2-GS"),
+                "the frontier question stays raw")
         }
     }
 
-    /// Pay-gate, gain side. The same shape with a long settled answer still
-    /// folds; the gate is one byte account over the rendered elements and does
-    /// not touch the client's questions or the frontier.
-    func testFoldPayGateStillFoldsWhenNetSaving() async throws {
+    /// A long covered answer folds through the same pure array path as a short
+    /// one; only the latest question remains raw.
+    func testFirstArrivalFoldsLargeCoveredAnswer() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "1", 1)
         let session = "gate-long-\(UUID().uuidString)"
         let longAnswer = "LONG-ANSWER-" + String(repeating: "内容", count: 600)
         try await withServer {
@@ -2212,8 +2200,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             let rendered = self.renderedTexts(self.stub.messages)
             XCTAssertEqual(rendered.first, "DIGEST-SPIKE-TRUNK-SYSTEM")
             XCTAssertTrue(rendered.last?.hasSuffix("Q5-K") == true)
-            // The consumption contract quotes the brief header while explaining
-            // it, so match the header as an element *start*, not as a substring.
+            // No checkpoint brief has been rendered yet; the per-turn digest
+            // below is present only where the array actually folds that turn.
             XCTAssertFalse(
                 rendered.contains { $0.hasPrefix("[Compacted turns") },
                 "no checkpoint yet")
