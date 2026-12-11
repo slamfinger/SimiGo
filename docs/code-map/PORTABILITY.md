@@ -31,6 +31,7 @@ main @ #507 的 run #2117 与 PR #508 的 run #2118 两条车道均通过。
 | PlatformSockets | 1 | — | **可移植** | loopback socket 共用层；Windows Winsock / POSIX 分支在两条车道原生执行 |
 | Protocol / Transport（socket 切片） | 2 | 225 | **可移植** | `WireTransport.swift` + `SocketTransport.swift`，根包 `SimiGoSocketTransport` 目标；3 例在两条车道原生执行。只收 loopback、无 TLS |
 | Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
+| Model 请求值类型 | 1 | 215 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,486 | 近可移植 | 两处 `Security` 使用已 `canImport` 守卫，但 `LOCALBTransportIdentityStore.swift` 第 3 行的 `import Security` 和 `LOCALBRegistryStore.swift` 第 2 行的 `import Darwin` 没有守卫，非 Apple 平台没有对应模块可导入 |
@@ -220,6 +221,11 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
     relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 11 个文件（16,770 行）
     必须一起进去，它们自己的闭包还没有逐层清点。
   - `LOCALBCore`（见 §2）。
+- Wire 层读请求靠一个只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
+  类型 ID 的 `NSNumber`。`JSONValue.any` 有 15 处调用靠它区分 `true` / `false` 与 `0` / `1`，另有 12 处
+  直接写 `CFGetTypeID` 判断。`TypesBridge.swift` 因此进根包（`SimiGoInferenceHost`，显式
+  `import CoreFoundation`），`JSONValueTests` 把 `JSONSerialization` 与 `JSONDecoder` 两条读入路径钉在
+  Windows / Ubuntu 车道上。
 - 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
   `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
   只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
