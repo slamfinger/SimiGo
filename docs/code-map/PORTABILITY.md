@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-12 现树（main @ #509）。
+**快照**：2026-12-12 现树（main @ #512）。
 **用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -38,7 +38,7 @@ main @ #507 的 run #2117 与 PR #508 的 run #2118 两条车道均通过。
 | Protocol / Context | 7 | 1,782 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 6 | 1,594 | 近可移植 | `SettlementEntry` 的 `import CoreFoundation` 在 Windows 上没有对应模块 |
 | Protocol / Transport | 5 | 4,791 | 第二实现已合并，未接入非 Apple 运行时 | Network 仍只在 `NetworkTransport.swift`；`HTTPServer` 只在 App 目标编译，`start()` 仍直接命名 `NetworkTransport.SecurityMode` / `Configuration` / `Failure`（见 §3、§5） |
-| Protocol / Wire | 11 | 16,770 | 部分 | Chat / Responses 仍直接写 connection；同样只在 App 目标编译 |
+| Protocol / Wire | 11 | 16,768 | 部分 | Chat / Responses 仍直接写 connection；同样只在 App 目标编译 |
 | Inference / Policy | 9 | 3,173 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
 
 Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
@@ -218,7 +218,7 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
   - `HTTPServer` 这个类不自包含：`route` 声明在 `HTTPServerManagement.swift`，`resolveExplicitSession` /
     `resolveThreadId` / `resolveExplicitBranch` / `normalizedSessionTopology` / `closeStream` /
     `passthroughRequest` 在 `HTTPServerResponses.swift`，`corsHeaders` 在 `HTTPServerCompletions.swift`，
-    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 11 个文件（16,770 行）
+    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 11 个文件（16,768 行）
     必须一起进去，它们自己的闭包还没有逐层清点。
   - `LOCALBCore`（见 §2）。
 - Wire 层读请求靠一个此前只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
