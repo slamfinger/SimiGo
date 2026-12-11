@@ -914,4 +914,32 @@ public struct LOCALBKeychainSignerStore {
         return key
     }
 }
+
+#else
+
+/// ponytail: off Apple there is no Keychain for the record-signing key, so
+/// both entry points fail closed and a non-Apple host never signs a record.
+/// Stage 4 replaces this with a real secret store (DPAPI / libsecret).
+public struct LOCALBKeychainSignerStore {
+    public let service: String
+    public let account: String
+    public let keychainPath: String?
+
+    public init(service: String = "com.simigo.localb-production-signer",
+                account: String = "signing-key-v1",
+                keychainPath: String? = nil) {
+        self.service = service
+        self.account = account
+        self.keychainPath = keychainPath
+    }
+
+    public func loadExisting() throws -> Curve25519.Signing.PrivateKey {
+        throw LOCALBStatus.keychainUnavailable
+    }
+
+    public func loadOrCreate() throws -> Curve25519.Signing.PrivateKey {
+        throw LOCALBStatus.keychainUnavailable
+    }
+}
+
 #endif

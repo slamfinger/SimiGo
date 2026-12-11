@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+#if canImport(Security)
 import Security
 
 // MARK: - Legacy keychain-file API bindings
@@ -56,6 +57,8 @@ private func unlockKeychainFile(_ keychain: SecKeychain?) -> OSStatus {
         legacyKeychainUnlock(keychain, 0, password, 1)
     }
 }
+#endif
+
 import SwiftASN1
 import X509
 
@@ -855,6 +858,42 @@ public struct LOCALBKeychainScope {
     func deleteScoped(_ query: [String: Any]) {
         guard let resolved = try? queryScope(query) else { return }
         SecItemDelete(resolved as CFDictionary)
+    }
+}
+
+#else
+
+/// A loaded LOCALB transport (TLS) identity off Apple: the certificate DER and
+/// the SPKI fingerprint only. There is no `SecIdentity` to hand to
+/// `NWProtocolTLS`, because no platform TLS identity store exists yet.
+public struct LOCALBTransportIdentityHandle {
+    public let certificateDER: [UInt8]
+    public let spkiSHA256Hex: String
+}
+
+/// ponytail: off Apple there is no Keychain, so the transport identity cannot
+/// be loaded or created and both entry points fail closed — a non-Apple host
+/// serves plaintext loopback only, which never reaches this identity. Stage 4
+/// gives this a real store (DPAPI on Windows, libsecret on Linux).
+public struct LOCALBTransportIdentityStore {
+    public let service: String
+    public let account: String
+    public let keychainPath: String?
+
+    public init(service: String = "com.simigo.localb-transport-identity",
+                account: String = "tls-identity-v1",
+                keychainPath: String? = nil) {
+        self.service = service
+        self.account = account
+        self.keychainPath = keychainPath
+    }
+
+    public func loadExisting() throws -> LOCALBTransportIdentityHandle {
+        throw LOCALBStatus.transportIdentityMissing
+    }
+
+    public func loadOrCreate() throws -> LOCALBTransportIdentityHandle {
+        throw LOCALBStatus.transportIdentityMissing
     }
 }
 
