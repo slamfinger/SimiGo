@@ -4,9 +4,9 @@ import Foundation
 ///
 /// Shape is decided by topology, not by client name: a block that is only envelope
 /// tags is a carrier, the last remaining `user` block is the question, and a
-/// summary-sized block behind it is demoted. Only two literals survive here, and
-/// both are cross-client protocol strings rather than per-Agent data — any client
-/// that relays a compaction writes the same sentence.
+/// summary-sized block behind it is demoted. Only protocol strings survive here:
+/// the sentence a client writes when it relays a compaction or reminds itself
+/// mid-turn. A client with a different tag is a new signature, not a new branch.
 nonisolated final class AgentShapeTable: Sendable {
     static let shared = AgentShapeTable()
 
@@ -20,6 +20,15 @@ nonisolated final class AgentShapeTable: Sendable {
     /// conversation turn.
     private static let compactionRequestOpeners = [
         "You are performing a CONTEXT CHECKPOINT COMPACTION"
+    ]
+
+    /// A harness-injected runtime reminder riding inside a live turn. It is a
+    /// `user` block on the wire but carries no demand: MiniMax Code's
+    /// "[runaway guard]" message ends with "This is a temporary runtime reminder
+    /// for the current Turn only". The tag alone or the sentence alone is not
+    /// enough — a user may quote either while asking about it.
+    private static let runtimeReminderSignatures: [(tag: String, declares: String)] = [
+        ("[runaway guard]", "temporary runtime reminder for the current turn")
     ]
 
     /// Every non-question opener in effect.
@@ -37,5 +46,14 @@ nonisolated final class AgentShapeTable: Sendable {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return false }
         return Self.compactionRequestOpeners.contains { body.hasPrefix($0) }
+    }
+
+    /// True when a `user` message is the harness reminding itself mid-turn.
+    func isRuntimeReminder(_ text: String) -> Bool {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !body.isEmpty else { return false }
+        return Self.runtimeReminderSignatures.contains {
+            body.hasPrefix($0.tag) && body.contains($0.declares)
+        }
     }
 }

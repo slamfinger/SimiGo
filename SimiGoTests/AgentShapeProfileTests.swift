@@ -11,6 +11,19 @@ final class AgentShapeProfileTests: XCTestCase {
         .object(["role": .string("user"), "content": .string(text)])
     }
 
+    /// The block MiniMax Code injects when a tool call repeats (2026-12-11
+    /// 18:31:00). It is a `user` message on the wire and says what it is.
+    private let runtimeReminder = """
+        [runaway guard] The immediately repeated tool action has now occurred 3 times \
+        with the same arguments. Do not repeat it unchanged. Inspect the results \
+        already available, then either change strategy with a concrete expected state \
+        change, or report the blocker. Repetition alone does not establish that the \
+        task is complete or impossible. This is a temporary runtime reminder for the \
+        current Turn only, not a user preference or a durable rule; do not save this \
+        reminder or generalize it into Memory, Skills, or other persistent \
+        instruction files for future Turns or sessions.
+        """
+
     func testCompactionOpenersAreRecognized() {
         let table = AgentShapeTable.shared
         XCTAssertTrue(table.opensCompactionRequest(
@@ -62,6 +75,46 @@ final class AgentShapeProfileTests: XCTestCase {
         let result = HTTPServer.userBlockKinds(in: messages)
         XCTAssertEqual(result.question, 0)
         XCTAssertEqual(result.kinds[1], .carrierPrefix)
+    }
+
+    /// A harness reminder mid-turn is not a second question. Settling onto it
+    /// records the reminder as the round's question and leaves the human's
+    /// question with no answer, so its answer cannot be retrieved by what was
+    /// actually asked.
+    func testRuntimeReminderBehindQuestionIsNotTheQuestion() {
+        let messages: [JSONValue] = [
+            block("查看minimax会话结果"),
+            .object(["role": .string("assistant"), "content": .string("")]),
+            block(runtimeReminder),
+        ]
+        let result = HTTPServer.userBlockKinds(in: messages)
+        XCTAssertEqual(result.question, 0)
+        XCTAssertEqual(result.kinds[0], .question)
+        XCTAssertEqual(result.kinds[2], .runtimeReminder)
+        XCTAssertEqual(HTTPServer.lastGenuineQuestionIndex(in: messages), 0)
+    }
+
+    /// With nothing else in the array the reminder leaves the request
+    /// question-less: the continuation path may fold legs, but no turn may be
+    /// settled onto the reminder text.
+    func testRuntimeReminderAloneIsNotAQuestion() {
+        let messages: [JSONValue] = [block(runtimeReminder)]
+        let result = HTTPServer.userBlockKinds(in: messages)
+        XCTAssertNil(result.question)
+        XCTAssertEqual(result.kinds[0], .runtimeReminder)
+    }
+
+    /// The signature needs both halves. A user quoting the sentence — or the tag
+    /// — is asking, not reminding.
+    func testQuotedReminderTextIsStillAQuestion() {
+        let messages: [JSONValue] = [
+            block("解释这句话：\"temporary runtime reminder for the current Turn only\""),
+            block("[runaway guard] 是什么意思？"),
+        ]
+        let result = HTTPServer.userBlockKinds(in: messages)
+        XCTAssertEqual(result.question, 1)
+        XCTAssertEqual(result.kinds[0], .turn)
+        XCTAssertEqual(result.kinds[1], .question)
     }
 
     /// The same shape with an opener the table does not know: a summary-sized block

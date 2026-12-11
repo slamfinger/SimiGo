@@ -2890,6 +2890,36 @@ extension ESISDatabaseTests {
 }
 
 extension ESISDatabaseTests {
+    /// The last stored question, read through the object the chat row points at.
+    /// The side-call classifier compares against it: an empty chat row or an
+    /// assistant row must never look like a question.
+    func testLatestUserQuestionTextReadsTheStoredQuestion() throws {
+        let (url, db) = try open("latest-question")
+        defer { db.close(); cleanup(url) }
+        XCTAssertNil(try db.latestUserQuestionText(sessionID: "s"))
+        _ = try db.appendChatMessage(
+            sessionID: "s", role: "user", content: "查看进展",
+            model: nil, createdAt: Date(), requestID: "r1")
+        XCTAssertEqual(try db.latestUserQuestionText(sessionID: "s"), "查看进展")
+        _ = try db.appendChatMessage(
+            sessionID: "s", role: "user", content: "新问题",
+            model: nil, createdAt: Date(), requestID: "r2")
+        XCTAssertEqual(try db.latestUserQuestionText(sessionID: "s"), "新问题")
+        _ = try db.appendChatMessage(
+            sessionID: "x", role: "assistant", content: "回答",
+            model: nil, createdAt: Date(), requestID: "r3")
+        XCTAssertNil(try db.latestUserQuestionText(sessionID: "x"),
+                     "an assistant row is not a question")
+        // This process's own digest prompt is stored as a local user row too.
+        // It is bookkeeping, not something the client asked: a side call must
+        // still compare against the real question behind it.
+        _ = try db.appendChatMessage(
+            sessionID: "s", role: "user", content: "你在给一个信息空间写轮次摘要",
+            model: nil, createdAt: Date(), eligibility: .internalOperation,
+            requestID: "r4")
+        XCTAssertEqual(try db.latestUserQuestionText(sessionID: "s"), "新问题")
+    }
+
     func testServerSettlementAllocatesOneTurnForSevenConcurrentDuplicates() throws {
         let (url, db) = try open("l63-concurrent-duplicates")
         defer { db.close(); cleanup(url) }

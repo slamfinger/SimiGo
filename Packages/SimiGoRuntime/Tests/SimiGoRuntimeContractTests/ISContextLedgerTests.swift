@@ -139,7 +139,12 @@ nonisolated final class ISContextLedgerTests: XCTestCase {
             "an index that was never injected must not get another occurrence's block")
     }
 
-    func testSameIndexWithDifferentTextStartsANewOccurrence() {
+    /// A client's side call re-sends the same question at the same index with
+    /// different text (qoder title generation, 2026-12-11). It is its own
+    /// occurrence: it must not evict the turn's frozen block, or the next
+    /// request of the real loop re-freezes from a drifted candidate and breaks
+    /// the prefix at the question message (`lcp=2`, 9 messages re-prefilled).
+    func testSameIndexWithDifferentTextKeepsBothOccurrences() {
         let ledger = ISContextLedger()
         _ = ledger.stabilize(
             scope: "s", userText: "q1", index: 2, block: "BLOCK-1",
@@ -149,8 +154,14 @@ nonisolated final class ISContextLedgerTests: XCTestCase {
             resolution: Self.resolution())
         XCTAssertEqual(second.block, "BLOCK-2")
         XCTAssertFalse(second.isReplay)
-        XCTAssertNil(ledger.frozenBlock(scope: "s", userText: "q1", index: 2))
+        XCTAssertEqual(ledger.frozenBlock(scope: "s", userText: "q1", index: 2), "BLOCK-1")
         XCTAssertEqual(ledger.frozenBlock(scope: "s", userText: "q2", index: 2), "BLOCK-2")
+        XCTAssertEqual(ledger.count, 2)
+        XCTAssertTrue(
+            ledger.stabilize(
+                scope: "s", userText: "q1", index: 2, block: "BLOCK-NEW",
+                resolution: Self.resolution()).isReplay,
+            "the turn still replays its own frozen block after the side call")
     }
 
     func testRefreshReplacesOnlyTheTargetOccurrence() {
@@ -186,6 +197,59 @@ nonisolated final class ISContextLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.frozenBlock(scope: "s", userText: "q1", index: 1), "b1")
         XCTAssertEqual(
             ledger.frozenBlock(scope: "s", userText: "extra", index: capacity), "newest")
+    }
+
+    /// Observation seam for the side-call classifier: the first request of a
+    /// session sets the surface, a later request with a different leading
+    /// system/developer block is reported as a mismatch (qoder title calls).
+    func testSurfaceFingerprintEstablishesBaselineAndReportsMismatch() {
+        let ledger = ISContextLedger()
+        let first = ledger.observeSurface(scope: "s", fingerprint: "MAIN")
+        XCTAssertTrue(first.matches)
+        XCTAssertTrue(first.firstSighting)
+        XCTAssertEqual(first.baseline, "MAIN")
+        let repeatMain = ledger.observeSurface(scope: "s", fingerprint: "MAIN")
+        XCTAssertTrue(repeatMain.matches)
+        XCTAssertFalse(repeatMain.firstSighting)
+        let side = ledger.observeSurface(scope: "s", fingerprint: "TITLE")
+        XCTAssertFalse(side.matches)
+        XCTAssertFalse(side.firstSighting)
+        XCTAssertEqual(side.baseline, "MAIN", "the baseline never follows a side call")
+        XCTAssertEqual(ledger.observeSurface(scope: "a", fingerprint: "OTHER").baseline, "OTHER")
+    }
+
+    /// A kept turn moves the baseline when the client switched models or edited
+    /// its system prompt; otherwise every later request in the session reports
+    /// the same mismatch and a real turn can be read as a side call.
+    func testAdoptedSurfaceBecomesTheNewBaseline() {
+        let ledger = ISContextLedger()
+        _ = ledger.observeSurface(scope: "s", fingerprint: "MAIN")
+        ledger.adoptSurface(scope: "s", fingerprint: "MAIN-2")
+        let after = ledger.observeSurface(scope: "s", fingerprint: "MAIN-2")
+        XCTAssertTrue(after.matches)
+        XCTAssertFalse(after.firstSighting)
+        XCTAssertEqual(after.baseline, "MAIN-2")
+        let newScope = ledger.observeSurface(scope: "t", fingerprint: "T")
+        XCTAssertTrue(newScope.firstSighting, "adopting one scope leaves the others alone")
+    }
+
+    /// The digest index rides on the question, so it freezes with the occurrence:
+    /// a round that settles mid-loop must appear at the NEXT question, never by
+    /// rewriting the question the engine already committed.
+    func testIndexTextIsFrozenPerOccurrence() {
+        let ledger = ISContextLedger()
+        XCTAssertEqual(
+            ledger.stabilizedIndexText(scope: "s", userText: "q", index: 2, candidate: "IDX-1"),
+            "IDX-1")
+        XCTAssertEqual(
+            ledger.stabilizedIndexText(scope: "s", userText: "q", index: 2, candidate: "IDX-2"),
+            "IDX-1", "a mid-loop digest must not rewrite the question")
+        XCTAssertEqual(
+            ledger.stabilizedIndexText(scope: "s", userText: "title", index: 2, candidate: "IDX-S"),
+            "IDX-S", "a side call is its own occurrence")
+        XCTAssertEqual(
+            ledger.stabilizedIndexText(scope: "s", userText: "q2", index: 2, candidate: "IDX-Q2"),
+            "IDX-Q2", "the next question gets the new index")
     }
 
     /// The property the engine gate depends on: rendering the same chain twice

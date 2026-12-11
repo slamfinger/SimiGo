@@ -991,23 +991,23 @@ enum TurnDigestScheduler {
     }
 
     /// The model that answered a turn — the route that turn's side call must name.
-    /// Nil only when the ledger has no answering model recorded for it.
-    static func sourceRoute(sessionID: String, turnIndex: Int) -> String? {
-        guard let db = try? ESISDatabase(
+    /// Nil only when the ledger has no answering model recorded for it; a failed
+    /// read throws, so a transient database error is never read as "no route".
+    static func sourceRoute(sessionID: String, turnIndex: Int) throws -> String? {
+        let db = try ESISDatabase(
             url: ManagedPaths.databaseURL, createIfNeeded: true)
-        else { return nil }
         defer { db.close() }
-        return try? db.turnDigestSourceRoute(
+        return try db.turnDigestSourceRoute(
             sessionID: sessionID, turnIndex: turnIndex)
     }
 
     /// Same lookup from the `"<session>#<turn>"` reference the wire prompts carry.
     /// Session ids never contain `#`, so the last one is the separator.
-    static func sourceRoute(turnRef: String) -> String? {
+    static func sourceRoute(turnRef: String) throws -> String? {
         guard let cut = turnRef.lastIndex(of: "#"),
               let turnIndex = Int(turnRef[turnRef.index(after: cut)...])
         else { return nil }
-        return sourceRoute(sessionID: String(turnRef[..<cut]), turnIndex: turnIndex)
+        return try sourceRoute(sessionID: String(turnRef[..<cut]), turnIndex: turnIndex)
     }
 
     /// Model id → the wire that serves it, read from `/v1/models`, which publishes
@@ -1017,12 +1017,30 @@ enum TurnDigestScheduler {
     private static var wireByModel: [String: String] = [:]
     private static var wiresLoaded = false
 
+    /// What `/v1/models` says about a model id. `unlisted` is a verdict (this
+    /// host serves no such route, so no call can ever succeed); `unavailable`
+    /// is only a failed read and must stay retryable.
+    enum RouteAvailability: Sendable {
+        case served(String)
+        case unlisted
+        case unavailable
+    }
+
     static func wire(for model: String?) async -> String? {
-        guard let model, !model.isEmpty else { return nil }
-        let cached: String? = wireState.sync { wiresLoaded ? wireByModel[model] : nil }
-        if let known = cached {
-            return known
+        switch await routeAvailability(for: model) {
+        case .served(let wire): return wire
+        case .unlisted, .unavailable: return nil
         }
+    }
+
+    static func routeAvailability(for model: String?) async -> RouteAvailability {
+        guard let model, !model.isEmpty else { return .unlisted }
+        var known: String?
+        wireState.sync { known = wiresLoaded ? wireByModel[model] : nil }
+        if let known { return .served(known) }
+        // A miss is not a verdict from the cached table: a local engine started
+        // after the table was built appears in `/v1/models` with no event
+        // reaching this cache. Re-read before calling the route unserved.
         var request = URLRequest(url: resolveEndpoint(
             environment: ProcessInfo.processInfo.environment,
             configuredPort: AppConfig.apiPort, path: "/v1/models"))
@@ -1032,7 +1050,7 @@ enum TurnDigestScheduler {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = object["data"] as? [[String: Any]]
-        else { return nil }
+        else { return .unavailable }
         var table: [String: String] = [:]
         for entry in entries {
             guard let id = entry["id"] as? String else { continue }
@@ -1042,7 +1060,7 @@ enum TurnDigestScheduler {
             wireByModel = table
             wiresLoaded = true
         }
-        return table[model]
+        return table[model].map { .served($0) } ?? .unlisted
     }
 
     private static func generateWhileAdmitted(
@@ -1238,7 +1256,7 @@ enum TurnDigestScheduler {
             let outcome: KeywordRepairOutcome = try await generate(
                 TurnDigestText.keywordPrompt(
                     question: turn.question, answer: turn.answer),
-                model: sourceRoute(
+                model: try sourceRoute(
                     sessionID: turn.sessionID, turnIndex: turn.turnIndex),
                 stop: stop,
                 onYield: { yieldBox.inc() }

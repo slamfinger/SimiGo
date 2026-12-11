@@ -8,6 +8,8 @@ final class TopicSemanticCoordinatorTests: XCTestCase {
     private var previousHome: String?
     private var homeURL: URL!
     private var previousInterpreter: TopicSemanticInterpreter!
+    private var previousRouteAvailability:
+        (@Sendable (String?) async -> TurnDigestScheduler.RouteAvailability)!
 
     override func setUpWithError() throws {
         previousHome = ProcessInfo.processInfo.environment["SIMIGO_HOME"]
@@ -16,10 +18,13 @@ final class TopicSemanticCoordinatorTests: XCTestCase {
         try FileManager.default.createDirectory(at: homeURL, withIntermediateDirectories: true)
         setenv("SIMIGO_HOME", homeURL.path, 1)
         previousInterpreter = TopicSemanticCoordinator.interpreter
+        previousRouteAvailability = TopicSemanticCoordinator.routeAvailability
+        TopicSemanticCoordinator.routeAvailability = { _ in .served("chat") }
     }
 
     override func tearDown() {
         TopicSemanticCoordinator.interpreter = previousInterpreter
+        TopicSemanticCoordinator.routeAvailability = previousRouteAvailability
         if let previousHome {
             setenv("SIMIGO_HOME", previousHome, 1)
         } else {
@@ -155,5 +160,26 @@ final class TopicSemanticCoordinatorTests: XCTestCase {
         XCTAssertNil(try db.turnSemanticObservation(turnRef: "greeting#1")?.suggestedTopicID)
         XCTAssertEqual(try db.turnSemanticObservation(turnRef: "greeting#1")?.approximateSemantics,
                        "简单问候，没有具体任务")
+    }
+
+    /// codex CLI's review models never appear in `/v1/models`, and an external
+    /// round records no model. Neither can name a route, so the coordinator must
+    /// write the non-topic verdict mechanically instead of asking a model and
+    /// retrying the refused call forever.
+    func testUnservedRouteLandsNonTopicWithoutCallingAModel() async throws {
+        let db = try openDatabase()
+        defer { db.close() }
+        try seedTurn(db, session: "review", turn: 1,
+                     question: "审查这处改动", answer: "改了两行")
+        let box = RequestBox()
+        TopicSemanticCoordinator.interpreter = Interpreter(box: box)
+        TopicSemanticCoordinator.routeAvailability = { _ in .unlisted }
+
+        let processed = try await TopicSemanticCoordinator.processNext(sessionID: "review")
+        XCTAssertTrue(processed)
+        XCTAssertTrue(box.snapshot.isEmpty)
+        XCTAssertNil(try db.turnSemanticObservation(turnRef: "review#1")?.suggestedTopicID)
+        XCTAssertTrue(try db.turnsNeedingTopicSemantics(sessionID: "review").isEmpty)
+        XCTAssertTrue(try db.allTopicGenesisIDs().isEmpty)
     }
 }
