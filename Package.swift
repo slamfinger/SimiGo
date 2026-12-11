@@ -9,7 +9,8 @@ let package = Package(
         .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
         .library(name: "SimiGoHTTPServer", targets: ["SimiGoHTTPServer"]),
-        .executable(name: "simigo-headless", targets: ["SimiGoHeadlessEntry"])
+        .executable(name: "simigo-headless", targets: ["SimiGoHeadlessEntry"]),
+        .executable(name: "simigo-server", targets: ["SimiGoServerEntry"])
     ],
     dependencies: [
         .package(path: "Packages/LOCALBCore")
@@ -151,6 +152,7 @@ let package = Package(
                 "App/Config.swift",
                 "App/TopicSemanticCoordinator.swift",
                 "App/TurnDigestScheduler.swift",
+                "Headless/PortableHost.swift",
                 "Inference/Engine/CloudAPIRuntime.swift",
                 "Inference/Memory/ISKVBindAuthority.swift",
                 "Inference/Memory/SessionCacheMetadata.swift",
@@ -202,6 +204,18 @@ let package = Package(
                 "System/FileSHA256.swift",
             ],
             swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
+        ),
+        // The host entry is only the `main` shell; the wiring lives in
+        // `PortableHost` so this target cannot grow a second copy of it.
+        .executableTarget(
+            name: "SimiGoServerEntry",
+            dependencies: ["SimiGoHTTPServer"],
+            path: "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry"
+        ),
+        .testTarget(
+            name: "SimiGoHTTPServerTests",
+            dependencies: ["SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoPlatformSockets"],
+            path: "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests"
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",

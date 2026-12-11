@@ -907,6 +907,14 @@ jobs:
         env:
           NSUnbufferedIO: "YES"
         run: swift test --package-path . --filter "SimiGoSocketTransportTests"
+      # One request through the wire layer as a non-Apple host runs it: the
+      # socket listener, plaintext loopback, models and a served completion.
+      # This is the first runtime evidence the portable server target serves.
+      - name: Portable server tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoHTTPServerTests"
       - name: Headless relay tests
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
