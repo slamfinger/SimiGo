@@ -875,12 +875,12 @@ jobs:
       - name: Build LOCALBCore
         timeout-minutes: 30
         run: swift build --package-path Packages/LOCALBCore
-      # The portable HTTP/Wire server target has no test slice of its own yet;
-      # every Apple-only door inside it (TLS listener, Keychain, settlement
-      # authority) is guarded and fails closed off Apple, so a compile here is
-      # the only evidence those guards hold. It runs right after LOCALBCore
-      # because a guard break should name this target, not surface as a failed
-      # test slice 60 minutes later.
+      # Every Apple-only door inside the portable HTTP/Wire server target (TLS
+      # listener, Keychain, settlement authority) is guarded and fails closed
+      # off Apple. Its test slice further down only exercises the socket
+      # listener, so a compile here is what covers the rest. It runs right after
+      # LOCALBCore because a guard break should name this target, not surface as
+      # a failed test slice 60 minutes later.
       - name: Build the portable server target
         timeout-minutes: 30
         run: swift build --package-path . --target SimiGoHTTPServer
