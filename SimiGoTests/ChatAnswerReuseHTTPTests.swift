@@ -393,9 +393,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let statesBefore = try db.count("execution_states")
-            let settlementsBefore = try db.count("settlements")
-            let advancementsBefore = try db.count("information_advancements")
             let trigger = "fail_chat_answer_advancement_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
             try executeDatabaseSQL("""
             CREATE TRIGGER \(trigger)
@@ -422,10 +419,29 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
                     "SELECT COUNT(*) FROM chat_messages WHERE session_id='\(session)';"),
                 2,
                 "the user row plus the empty no-reply row, and nothing else")
-            XCTAssertEqual(try db.count("execution_states"), statesBefore)
-            XCTAssertEqual(try db.count("settlements"), settlementsBefore + 1,
-                           "only the IS retrieval settlement may remain")
-            XCTAssertEqual(try db.count("information_advancements"), advancementsBefore)
+            // Scope the ES/IS counts to this session too: a lingering handler
+            // from another case writes the same tables on the shared store.
+            XCTAssertEqual(
+                try scalar("""
+                SELECT COUNT(*) FROM retrieval_settlements rs
+                JOIN information_demands d ON d.demand_id=rs.demand_id
+                WHERE d.session_id='\(session)';
+                """),
+                1, "only the IS retrieval settlement may remain")
+            XCTAssertEqual(
+                try scalar("""
+                SELECT COUNT(*) FROM information_advancements a
+                JOIN information_demands d ON d.demand_id=a.demand_id
+                WHERE d.session_id='\(session)';
+                """),
+                0, "the failed answer advanced nothing")
+            XCTAssertEqual(
+                try scalar("""
+                SELECT COUNT(*) FROM execution_states e
+                JOIN information_demands d ON d.state_id=e.state_id
+                WHERE d.session_id='\(session)';
+                """),
+                0, "no execution state for a turn that never settled")
             let assistantRows = try db.chatIndexRows(sessionIDs: [session])
                 .filter { $0.role == "assistant" }
             XCTAssertEqual(assistantRows.count, 1, "the no-reply round is one row")
