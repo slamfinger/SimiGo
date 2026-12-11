@@ -37,10 +37,17 @@ final class JSONValueTests: XCTestCase {
     func testToolCallKeepsBooleanArguments() throws {
         let arguments: [String: JSONValue] = ["dryRun": .bool(true), "count": .number(1)]
         let call = ParsedToolCall(id: "call_1", name: "bash", arguments: arguments)
-        let encoded = try JSONEncoder().encode(call)
-        XCTAssertEqual(try JSONDecoder().decode(ParsedToolCall.self, from: encoded), call)
-        let rendered = try JSONSerialization.jsonObject(
-            with: Data(call.argumentsJSON.utf8))
-        XCTAssertEqual(JSONValue.any(rendered), .object(arguments))
+        let decoded = try JSONDecoder().decode(
+            ParsedToolCall.self, from: JSONEncoder().encode(call))
+        XCTAssertEqual(decoded.id, call.id)
+        XCTAssertEqual(decoded.name, call.name)
+        XCTAssertEqual(decoded.arguments, arguments)
+        // `argumentsJSON` is a rendering of the same arguments, not a canonical
+        // one: its key order follows the dictionary, so it is read back rather
+        // than compared as text.
+        for rendered in [call.argumentsJSON, decoded.argumentsJSON] {
+            let object = try JSONSerialization.jsonObject(with: Data(rendered.utf8))
+            XCTAssertEqual(JSONValue.any(object), .object(arguments))
+        }
     }
 }
