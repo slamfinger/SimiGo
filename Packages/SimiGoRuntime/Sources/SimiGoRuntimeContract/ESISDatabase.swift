@@ -3100,6 +3100,17 @@ public final class ESISDatabase {
             }
         }
 
+        if try schemaVersion() < 69 {
+            // The element digest was a render cache of a pure function: the raw
+            // text is read from the request array, folded, and never retained.
+            // Keeping a table added a write, a delete policy, and a stale-state
+            // class without changing a single rendered byte.
+            try transaction {
+                try rawExec("DROP TABLE IF EXISTS element_digests;")
+                try recordMigrationRow(69, "simigo-element-digest-cache-retired-v69")
+            }
+        }
+
         // Freed pages are not returned to the filesystem automatically, so the freelist
         // can grow large; check its size on open and VACUUM above a threshold.
         //
@@ -3150,7 +3161,7 @@ public final class ESISDatabase {
     }
 
     /// The version `runMigrations` brings a store to.
-    public static let currentSchemaVersion = 68
+    public static let currentSchemaVersion = 69
 
     /// Backfill one stable dependency identity for every legacy indexed file.
     /// Existing path-keyed bindings and dependency entries are retained.
@@ -6545,88 +6556,6 @@ try apply(stmt)
             if let c = sqlite3_column_text(stmt, 0) { terms.append(String(cString: c)) }
         }
         return terms
-    }
-
-    /// Element key digests, one read per session. A render request differs by a few
-    /// elements; per-key SQL splits one prefill into dozens of queries, so scan all.
-    ///
-    /// This is a cache read: the key already carries the digest rule's version, so a
-    /// rule change misses every old row instead of mixing two renderings.
-    public func elementDigests(sessionID: String) throws -> [String: String] {
-        guard try tableExists("element_digests") else { return [:] }
-        let stmt = try prepare("""
-        SELECT element_key, digest FROM element_digests WHERE session_id=?;
-        """)
-        defer { sqlite3_finalize(stmt) }
-        try bind(stmt, 1, sessionID)
-        var out: [String: String] = [:]
-        while try stepRowOrDone(stmt) {
-            guard let key = sqlite3_column_text(stmt, 0).map({ String(cString: $0) }) else {
-                continue
-            }
-            out[key] = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
-        }
-        return out
-    }
-
-    /// A digest is written once: a repeated key hits DO NOTHING. Rewritten bytes make
-    /// a new key, orphaning the stale row harmlessly; a table drop undoes everything.
-    public func storeElementDigests(
-        sessionID: String,
-        rows: [(key: String, role: String, textSHA256: String,
-               digest: String, bytesIn: Int, bytesOut: Int)]
-    ) throws {
-        guard !rows.isEmpty else { return }
-        let now = Self.stamp(Date())
-        try transaction {
-            for row in rows {
-                try execBinding("""
-                INSERT INTO element_digests(
-                    session_id, element_key, role, text_sha256, digest,
-                    bytes_in, bytes_out, lane, created_at)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(session_id, element_key) DO NOTHING;
-                """) { stmt in
-                    try bind(stmt, 1, sessionID)
-                    try bind(stmt, 2, row.key)
-                    try bind(stmt, 3, row.role)
-                    try bind(stmt, 4, row.textSHA256)
-                    try bind(stmt, 5, row.digest)
-                    try bind(stmt, 6, Int64(row.bytesIn))
-                    try bind(stmt, 7, Int64(row.bytesOut))
-                    try bind(stmt, 8, "mechanical")
-                    try bind(stmt, 9, now)
-                }
-            }
-        }
-    }
-
-
-    /// Drops every cached digest for this session.
-    ///
-    /// The rows are a render cache, not a record: a new first question means
-    /// another conversation under the same key, so every row is unreachable and
-    /// the next render recomputes the same bytes. Nothing else reads them, which
-    /// is why this can be a plain delete instead of a per-element keep set.
-    ///
-    /// Returns the deleted row count so callers can measure the invalidation.
-    public func clearElementDigests(sessionID: String) throws -> Int {
-        guard try tableExists("element_digests") else { return 0 }
-        var count = 0
-        do {
-            let stmt = try prepare(
-                "SELECT COUNT(*) FROM element_digests WHERE session_id=?;")
-            defer { sqlite3_finalize(stmt) }
-            try bind(stmt, 1, sessionID)
-            if try stepRowOrDone(stmt) { count = Int(sqlite3_column_int64(stmt, 0)) }
-        }
-        guard count > 0 else { return 0 }
-        try execBinding(
-            "DELETE FROM element_digests WHERE session_id=?;"
-        ) { stmt in
-            try bind(stmt, 1, sessionID)
-        }
-        return count
     }
 
     /// The digest body of one turn. Criteria read content, not just the labels on it.

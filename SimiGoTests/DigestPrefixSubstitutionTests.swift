@@ -166,10 +166,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // the baseline switches the gate OFF and the two gate tests arm it
         // explicitly. Same pattern as the substitution flag above.
         setenv("SIMIGO_DIGEST_FOLD_PAY_GATE", "0", 1)
-        // Product default is now HOLD (2026-12-08 real-engine reading). These
-        // fixtures assert the per-turn fold shape, so the baseline is explicit
-        // OFF; the hold-arm test sets "1" below.
-        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "0", 1)
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         MessageSignatureDiagnostics.sink = nil
@@ -208,7 +204,6 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         unsetenv("SIMIGO_MESSAGE_SIGNATURE_DIAGNOSTICS")
         unsetenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION")
         unsetenv("SIMIGO_DIGEST_FOLD_PAY_GATE")
-        unsetenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT")
         unsetenv("SIMIGO_CONSUMPTION_CONTRACT_V0")
         unsetenv("SIMIGO_DIGEST_COMPACTION_KEEP")
         unsetenv("SIMIGO_DIGEST_COMPACTION_BUDGET_CHARS")
@@ -388,7 +383,19 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         return String(data: data, encoding: .utf8)!
     }
 
-    private func seedDigest(session: String, turn: Int, text: String) throws {
+    private func seedDigest(session: String, turn: Int, text: String) async throws {
+        // The settle warm runs on the scheduler thread and writes the same turn
+        // (last write wins, in the row and in the in-memory chain). Seeding while
+        // it is still in flight loses the text to the mechanical digest, so wait
+        // for the worker to go idle first and let the seed be the last write.
+        //
+        // `drainQueued`: a job admitted but not started yet leaves `working`
+        // false, so the old check read "idle" with durable work still owed and
+        // the drain overwrote the seed afterwards (the CI failure this issue
+        // names). Both automatic writers insert first-writer-wins, so waiting
+        // for an empty queue makes the seed the first and last writer.
+        _ = await TurnDigestScheduler.waitForDrainIdleForTesting(
+            timeout: 5, drainQueued: true)
         // UPSERT: a folded reuse turn may already have inherited a digest
         // zero-call (fix A); seeding overrides it rather than colliding.
         try executeDatabaseSQL("""
@@ -403,6 +410,27 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         // sync memory too, else it is shadowed — a fixture bypass of the product write path.
         ISContextLedger.shared.rememberDigest(
             scope: session, turnIndex: turn, digest: text)
+    }
+
+    /// Wait until the product's own digest for this turn is durably written.
+    ///
+    /// A dispatch returning does not mean its digest write landed: the warm
+    /// path runs after the response bytes, and the drain may still be queued.
+    /// A test that seeds this turn must see the product's row first, otherwise
+    /// it seeds into a race and CI picks the winner (run 48704315508).
+    private func waitForProductDigest(
+        session: String, turn: Int, timeout: TimeInterval = 10
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if try digestText(session: session, turn: turn) != nil {
+                _ = await TurnDigestScheduler.waitForDrainIdleForTesting(
+                    timeout: 5, drainQueued: true)
+                return
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("\(session)#\(turn): the product never wrote its digest")
     }
 
     /// Create a state where "the turn exists, the digest does not".
@@ -1134,7 +1162,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 WHERE session_id='\(session)' AND turn_index=1;
                 """).first?.first, "1")
 
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-ONE-TEXT")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-ONE-TEXT")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-ON"), self.assistant("A1-ON"), self.user("Q2-ON"),
             ])
@@ -1165,7 +1193,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "gate-short-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GS")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-GS-TEXT")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-GS-TEXT")
             let history: [[String: Any]] = [
                 self.system, self.user("Q1-GS"), self.assistant("READY."), self.user("Q2-GS"),
             ]
@@ -1194,7 +1222,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let longAnswer = "LONG-ANSWER-" + String(repeating: "内容", count: 600)
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-GL")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-GL-TEXT")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-GL-TEXT")
             let history: [[String: Any]] = [
                 self.system, self.user("Q1-GL"), self.assistant(longAnswer), self.user("Q2-GL"),
             ]
@@ -1219,7 +1247,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             turnIndex: 1, records: TurnDigestText.sourceRecords(in: question))
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user(question)])
-            try self.seedDigest(session: session, turn: 1, text: "收到源记录\n" + carrier!)
+            try await self.seedDigest(session: session, turn: 1, text: "收到源记录\n" + carrier!)
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user(question), self.assistant("已收到"), self.user("下一步"),
             ])
@@ -1245,7 +1273,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let question = l3Question(version: "two")
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user(question)])
-            try self.seedDigest(session: session, turn: 1, text: "收到源记录")
+            try await self.seedDigest(session: session, turn: 1, text: "收到源记录")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user(question), self.assistant("已收到"), self.user("下一步"),
             ])
@@ -1264,7 +1292,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "default-on-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-DEF")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-DEFAULT-TEXT")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-DEFAULT-TEXT")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-DEF"), self.assistant("A1-DEF"), self.user("Q2-DEF"),
             ])
@@ -1310,7 +1338,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "empty-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-EMPTY")])
-            try self.seedDigest(session: session, turn: 1, text: "")
+            try await self.seedDigest(session: session, turn: 1, text: "")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-EMPTY"), self.assistant("A1-EMPTY"), self.user("Q2-EMPTY"),
             ])
@@ -1321,14 +1349,16 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// ON but the ledger knows more turns than the client history carries:
-    /// the mapping is unverifiable, so the original rendering stands.
-    func testLedgerHistoryMismatchFallsBack() async throws {
+    /// ON and the ledger knows a turn the client history does not carry: that
+    /// turn has no bytes on screen, so it folds nothing and blocks nothing. The
+    /// run the client DOES show still substitutes. (2026-12-11: the old rule
+    /// failed the whole chain shut on any such gap.)
+    func testPhantomLedgerTurnDoesNotBlockTheVisibleRun() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
         let session = "mismatch-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-MM")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-MM-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-MM-ONE")
             try self.executeDatabaseSQL("""
             INSERT INTO chat_turn_ledger(session_id, turn_index, request_id, seen_at)
             VALUES('\(session)', 2, 'external-2', '816900000.0');
@@ -1338,7 +1368,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             let rendered = self.renderedTexts(self.stub.messages)
             XCTAssertEqual(rendered.count, 4)
-            XCTAssertFalse(rendered.contains { $0.contains("[Earlier turn") })
+            XCTAssertTrue(rendered[1].hasSuffix("Q1-MM"))
+            self.assertFolded(rendered, at: 2, "[Earlier turn t1 digest] DIGEST-MM-ONE")
+            XCTAssertTrue(rendered[3].hasSuffix("Q2-MM"), "frontier intact")
         }
     }
 
@@ -1355,7 +1387,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.system, self.user("Q1-P"), self.assistant("A1-P"), self.user("Q2-P"),
             ])
             // Turn 2's digest is lagging; only turn 1 is covered.
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-P-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-P-ONE")
             // Digests now land at settle; to create "t2 lagging" remove its row.
             try await self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
@@ -1388,7 +1420,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-L"), self.assistant("A1-L"), self.user("Q2-L"),
             ])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-L-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-L-ONE")
             // Turn 2's settlement is still in flight: its ledger row is absent.
             try self.executeDatabaseSQL("""
             DELETE FROM chat_turn_ledger WHERE session_id='\(session)' AND turn_index=2;
@@ -1429,7 +1461,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.system, self.user("Q1-T"), self.assistant("A1-T"),
                 self.user("Q2-T"), self.assistant("A2-T"), self.user("Q3-T"),
             ])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-T-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-T-ONE")
             // Turns 2 and 3 lose their ledger anchors; their digests persist.
             try self.executeDatabaseSQL("""
             DELETE FROM chat_turn_ledger WHERE session_id='\(session)' AND turn_index>=2;
@@ -1474,7 +1506,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.user("CLIENT-NOISE-ONE"), self.user("Q2-N"),
             ])
             // Phase 1: only t1 digested — bounded fail-open with noise present.
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-N-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-N-ONE")
             // Digests now land at settle; removing t2's is what makes "only t1 has a digest".
             try await self.forgetDigest(session: session, turn: 2)
             _ = try await self.dispatch(session: session, messages: [
@@ -1494,8 +1526,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             // Phase 2: coverage completes — the full anchored chain renders
             // despite two noise messages the positional gate counted as turns.
             // The previous dispatch settled t3 (Q3-N); cover it too.
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-N-TWO")
-            try self.seedDigest(session: session, turn: 3, text: "DIGEST-N-THREE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-N-TWO")
+            try await self.seedDigest(session: session, turn: 3, text: "DIGEST-N-THREE")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-N"), self.assistant("A1-N"),
                 self.user("CLIENT-NOISE-ONE"), self.user("Q2-N"), self.assistant("A2-N"),
@@ -1527,7 +1559,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "reuse-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-R")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-R-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-R-ONE")
             // Same question again as the frontier: ES reuse, no generation.
             let second = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-R"), self.assistant(self.stub.text), self.user("Q1-R"),
@@ -1577,8 +1609,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.system, self.user("Q1-D"), self.assistant(self.stub.text),
                 self.user("Q1-D"), self.assistant(self.stub.text), self.user("Q2-D"),
             ])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-D-ONE")
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-D-TWO")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-D-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-D-TWO")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-D"), self.assistant(self.stub.text),
                 self.user("Q1-D"), self.assistant(self.stub.text),
@@ -1617,8 +1649,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             setenv("SIMIGO_IS_ANSWER_REUSE", "1", 1)
             self.stub.text = originalAnswer
             XCTAssertEqual(self.stub.generate, 2, "different answer must generate")
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-X-ONE")
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-X-TWO")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-X-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-X-TWO")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-X"), self.assistant(originalAnswer),
                 self.user("Q1-X"), self.assistant("A2-X"), self.user("Q2-X"),
@@ -1632,6 +1664,41 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             XCTAssertTrue(rendered[5].hasSuffix("Q2-X"), "frontier intact")
             XCTAssertFalse(rendered.contains { $0.contains("[Earlier turn t2") },
                            "a non-identical repeat is never folded into the head digest")
+        }
+    }
+
+    /// A ledger run whose question the client no longer shows is not a mismatch.
+    /// Only the legs that came back ride in the array, so the runs that did come
+    /// back fold and the absent one has no bytes to fold. The count guard used to
+    /// fail closed here (`anchor_count`), which shut the whole chain once a single
+    /// question was compacted away.
+    func testRunMissingFromTheClientDoesNotWedgeTheRest() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        let session = "gaprun-\(UUID().uuidString)"
+        let firstAnswer = self.stub.text
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-G"),
+            ])
+            self.stub.text = "A2-G"
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-G"), self.assistant(firstAnswer),
+                self.user("Q2-G"),
+            ])
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-G-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-G-TWO")
+            // The client compacted Q1 away: only Q2, its answer and the new
+            // frontier question are in the array.
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q2-G"), self.assistant("A2-G"),
+                self.user("Q3-G"),
+            ])
+            let rendered = self.renderedTexts(self.stub.messages)
+            XCTAssertEqual(rendered.count, 4)
+            XCTAssertEqual(rendered[0], "DIGEST-SPIKE-TRUNK-SYSTEM")
+            XCTAssertTrue(rendered[1].hasSuffix("Q2-G"), "question text stays")
+            self.assertFolded(rendered, at: 2, "[Earlier turn t2 digest] DIGEST-G-TWO")
+            XCTAssertTrue(rendered[3].hasSuffix("Q3-G"), "frontier intact")
         }
     }
 
@@ -1655,8 +1722,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             setenv("SIMIGO_IS_ANSWER_REUSE", "1", 1)
             self.stub.text = originalAnswer
             XCTAssertEqual(self.stub.generate, 2, "different answer must generate")
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-Y-ONE")
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-Y-TWO")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-Y-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-Y-TWO")
             // Client DEDUPS the retry: Q1-Y shown ONCE; a distinct frontier turn
             // extends the anchored prefix past the collapsed retry.
             _ = try await self.dispatch(session: session, messages: [
@@ -1698,9 +1765,9 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.user("Q1-I"),
             ])
             setenv("SIMIGO_IS_ANSWER_REUSE", "1", 1)
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-I-ONE")
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-I-TWO")
-            try self.seedDigest(session: session, turn: 3, text: "DIGEST-I-THREE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-I-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-I-TWO")
+            try await self.seedDigest(session: session, turn: 3, text: "DIGEST-I-THREE")
             // The client shows Q1 once (with the latest answer); add one unsettled new question.
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-I"), self.assistant("RETRY-ANSWER-I"),
@@ -1730,7 +1797,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("TASK-BRIEFING-NEVER-SETTLES"), self.user("Q1-H"),
             ])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-H-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-H-ONE")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("TASK-BRIEFING-NEVER-SETTLES"),
                 self.user("Q1-H"), self.assistant("A1-H"), self.user("Q2-H"),
@@ -1767,8 +1834,8 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.system, self.user("Q1-W"), toolCall, toolResult,
                 self.assistant("A1-W"), self.user("Q2-W"),
             ])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-W-ONE")
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-W-TWO")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-W-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-W-TWO")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-W"), toolCall, toolResult,
                 self.assistant("A1-W"), self.user("Q2-W"), self.assistant("A2-W"),
@@ -1816,7 +1883,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         ]
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-S")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-S-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-S-ONE")
             let history: [[String: Any]] = [
                 self.system, self.user("Q1-S"), toolCall, toolResult,
                 self.assistant("A1-S"), self.user("Q2-S"),
@@ -1857,7 +1924,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             ])
             // t1's digest lands at settle; remove it so a gap exists between t1 and t2.
             try await self.forgetDigest(session: session, turn: 1)
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-NC-TWO")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-NC-TWO")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-NC"), self.assistant("A1-NC"),
                 self.user("Q2-NC"), self.assistant("A2-NC"), self.user("Q3-NC"),
@@ -1878,7 +1945,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-C"), self.assistant("A1-C"), self.user("Q2-C"),
             ])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-C-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-C-ONE")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-C"), self.assistant("A1-C"),
                 self.user("Q2-C"), self.assistant("A2-C"), self.user("Q3-C"),
@@ -1888,8 +1955,11 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             // settled turn. The frontier must ADVANCE (Q4): a byte-identical
             // re-dispatch hits demand-keyed answer reuse and never generates,
             // so the stub would still hold the partial render.
-            try self.seedDigest(session: session, turn: 2, text: "DIGEST-C-TWO")
-            try self.seedDigest(session: session, turn: 3, text: "DIGEST-C-THREE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-C-TWO")
+            // t3 is the turn the previous dispatch just settled, so the product
+            // owns its digest. Wait for that write before overriding it.
+            try await self.waitForProductDigest(session: session, turn: 3)
+            try await self.seedDigest(session: session, turn: 3, text: "DIGEST-C-THREE")
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-C"), self.assistant("A1-C"),
                 self.user("Q2-C"), self.assistant("A2-C"),
@@ -2131,7 +2201,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.user("Q3-K"), self.assistant("A3-K"), self.user("Q4-K"),
             ])
             for t in 1...4 {
-                try self.seedDigest(session: session, turn: t, text: "DIGEST-K-\(t)")
+                try await self.seedDigest(session: session, turn: t, text: "DIGEST-K-\(t)")
             }
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-K"), self.assistant("A1-K"),
@@ -2154,62 +2224,13 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
-    /// ③ arm: below the first checkpoint the rendered array stays the client's
-    /// raw history, so consecutive requests are append-only and the engine's
-    /// message-prefix gate can match. This is the product default since the
-    /// 2026-12-08 reading (a folded leg bought 9 846 characters and cost a
-    /// 25 497-token rebuild); armed here explicitly so the arm stays testable
-    /// against the OFF baseline in setUp.
-    func testHoldPreCheckpointKeepsRawHistory() async throws {
+    /// No gate between a settled digest and the render: below the first
+    /// checkpoint every covered turn folds, on every lane. The 50% leg gate was
+    /// withdrawn (owner 2026-12-08) and the pre-checkpoint HOLD is gone
+    /// (owner 2026-12-11: apply the rule, do not gate it), so the only thing
+    /// that decides a fold is whether the turn has a digest.
+    func testCoveredTurnFoldsOnEveryLaneBelowACheckpoint() async throws {
         setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        setenv("SIMIGO_DIGEST_COMPACTION_KEEP", "2", 1)
-        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS", "8", 1)
-        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS", "0", 1)
-        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "1", 1)
-        let session = "hold-pre-\(UUID().uuidString)"
-        try await withServer {
-            _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-H")])
-            _ = try await self.dispatch(session: session, messages: [
-                self.system, self.user("Q1-H"), self.assistant("A1-H"), self.user("Q2-H"),
-            ])
-            _ = try await self.dispatch(session: session, messages: [
-                self.system, self.user("Q1-H"), self.assistant("A1-H"),
-                self.user("Q2-H"), self.assistant("A2-H"), self.user("Q3-H"),
-            ])
-            _ = try await self.dispatch(session: session, messages: [
-                self.system, self.user("Q1-H"), self.assistant("A1-H"),
-                self.user("Q2-H"), self.assistant("A2-H"),
-                self.user("Q3-H"), self.assistant("A3-H"), self.user("Q4-H"),
-            ])
-            for t in 1...4 {
-                try self.seedDigest(session: session, turn: t, text: "DIGEST-H-\(t)")
-            }
-            _ = try await self.dispatch(session: session, messages: [
-                self.system, self.user("Q1-H"), self.assistant("A1-H"),
-                self.user("Q2-H"), self.assistant("A2-H"),
-                self.user("Q3-H"), self.assistant("A3-H"),
-                self.user("Q4-H"), self.assistant("A4-H"), self.user("Q5-H"),
-            ])
-            let rendered = self.renderedTexts(self.stub.messages)
-            XCTAssertEqual(rendered.first, "DIGEST-SPIKE-TRUNK-SYSTEM")
-            XCTAssertTrue(rendered.last?.hasSuffix("Q5-H") == true)
-            XCTAssertEqual(rendered.count, 10, "the client's array keeps its shape")
-            for answer in ["A1-H", "A2-H", "A3-H", "A4-H"] {
-                XCTAssertTrue(rendered.contains(answer), "settled answers stay raw")
-            }
-            XCTAssertFalse(
-                rendered.contains { $0.contains("[Earlier turn") || $0.contains("上下文说明") },
-                "below a checkpoint nothing is rewritten")
-        }
-    }
-
-    /// The hold is about the TURN chain, not about which engine is loaded: the
-    /// 50% leg gate was withdrawn (owner 2026-12-08), and an element fold is a
-    /// pure function of the array, so every lane folds its legs. What the hold
-    /// still stops below a checkpoint is rewriting a covered turn into a digest.
-    func testHoldIsLaneIndependentAndElementsStillFold() async throws {
-        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
-        setenv("SIMIGO_DIGEST_HOLD_PRE_CHECKPOINT", "1", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_KEEP", "2", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS", "8", 1)
         setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS", "0", 1)
@@ -2231,18 +2252,16 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             try await withServer(kv: kv) {
                 let session = "leg-lane-\(UUID().uuidString)"
                 _ = try await self.dispatch(session: session, messages: legs)
-                // Covered and digested, but below the checkpoint: the hold must
-                // keep the turn raw on every lane.
-                try self.seedDigest(session: session, turn: 1, text: "HOLD-DIGEST-ONE")
+                // Covered and digested, below the checkpoint: the turn folds.
+                try await self.seedDigest(session: session, turn: 1, text: "LANE-DIGEST-ONE")
                 _ = try await self.dispatch(
-                    session: session, messages: legs + [self.assistant("A1-L")])
+                    session: session, messages: legs + [self.user("Q2-L")])
                 let texts = self.renderedTexts(self.stub.messages)
                 XCTAssertLessThan(
                     texts[3].count, 2000,
                     "kv=\(kv): the element fold is a pure function of the array")
-                XCTAssertFalse(
-                    texts.contains { $0.contains("[Earlier turn") },
-                    "kv=\(kv): the hold keeps the covered turn raw below a checkpoint")
+                self.assertFolded(
+                    texts, at: 3, "[Earlier turn t1 digest] LANE-DIGEST-ONE")
             }
         }
     }
@@ -2274,7 +2293,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
                 self.user("Q3-K"), self.assistant("A3-K"), self.user("Q4-K"),
             ])
             for t in 1...4 {
-                try self.seedDigest(session: session, turn: t, text: "DIGEST-K-\(t)")
+                try await self.seedDigest(session: session, turn: t, text: "DIGEST-K-\(t)")
             }
             _ = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-K"), self.assistant("A1-K"),
@@ -2305,7 +2324,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "det-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-DET")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-DET-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-DET-ONE")
             self.stub.completion = .capped
             let history: [[String: Any]] = [
                 self.system, self.user("Q1-DET"), self.assistant("A1-DET"), self.user("Q2-DET"),
@@ -2327,7 +2346,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "truth-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-TRUTH")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-TRUTH-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-TRUTH-ONE")
             let cutoff = try self.queryRows("SELECT COALESCE(MAX(id),0) FROM chat_messages;")[0][0]
             let objectCutoff = try self.queryRows("SELECT COALESCE(MAX(created_order),0) FROM is_objects;")[0][0]
             let messagesBefore = try self.queryRows("""
@@ -2374,7 +2393,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         let session = "conv-\(UUID().uuidString)"
         try await withServer {
             _ = try await self.dispatch(session: session, messages: [self.system, self.user("Q1-CONV")])
-            try self.seedDigest(session: session, turn: 1, text: "DIGEST-CONV-ONE")
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-CONV-ONE")
             let second = try await self.dispatch(session: session, messages: [
                 self.system, self.user("Q1-CONV"), self.assistant("A1-CONV"), self.user("Q2-CONV"),
             ])

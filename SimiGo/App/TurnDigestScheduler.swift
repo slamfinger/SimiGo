@@ -190,16 +190,28 @@ enum TurnDigestScheduler {
     /// the detached drain task to relinquish its worker ownership first.
     /// A zero queue depth alone is insufficient: the worker can still be in its
     /// final durable-ledger refill/exit path.
+    ///
+    /// `drainQueued` closes the opposite hole: a job that was admitted but has
+    /// not started yet leaves `working` false and `activeKey` nil, so "idle"
+    /// read true while durable work was still owed. Callers that are about to
+    /// become the last writer of a row the drain can also write (a test seed)
+    /// must pass true; callers that only need the worker to be off the database
+    /// keep the cheaper check.
     static func waitForDrainIdleForTesting(
-        timeout: TimeInterval = 15
+        timeout: TimeInterval = 15, drainQueued: Bool = false
     ) async -> Bool {
+        func isIdle() -> Bool {
+            state.sync {
+                !working && activeKey == nil
+                    && (!drainQueued || (pending.isEmpty && queued.isEmpty))
+            }
+        }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let idle = state.sync { !working && activeKey == nil }
-            if idle { return true }
+            if isIdle() { return true }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
-        return state.sync { !working && activeKey == nil }
+        return isIdle()
     }
 
     /// Clears the in-memory queue; tests only, and a no-op while the worker is running.

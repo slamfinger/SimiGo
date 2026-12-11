@@ -6,7 +6,7 @@ import SimiGoRuntimeContract
 
 /// A request that carries no assistant/tool element observes nothing about the
 /// conversation; side calls (titles, suggestions) arrive exactly like that. It must
-/// neither replace the session fingerprint nor prune the digest table.
+/// not replace the session fingerprint.
 final class ElementlessRequestTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -23,7 +23,8 @@ final class ElementlessRequestTests: XCTestCase {
         XCTAssertEqual(side.previousKeys, ["a"])
         let real = VolatileElementSessions.note(
             session: "s", firstUserSHA: "问1", liveKeys: ["a", "b"])
-        XCTAssertFalse(real.firstUserChanged, "a real turn with the same first question must not void the table")
+        XCTAssertFalse(real.firstUserChanged,
+                       "a real turn with the same first question must not read as a fork")
     }
 
     /// A leg whose text restates its own tool arguments is the call, not an answer.
@@ -56,6 +57,36 @@ final class RenderedShapeTests: XCTestCase {
         let shape = HTTPServer.renderedShape(previous: nil, current: ["aa"])
         XCTAssertEqual(shape.lcp, 0)
         XCTAssertEqual(shape.action, "first")
+    }
+
+    /// A title/suggestion request carries system + one user line. It shares the
+    /// session key but is not a step of the conversation, so it must not become
+    /// the baseline the next real turn is measured against — every real turn
+    /// would then read `diverged` (qoder 11d2c671, 2026-12-11).
+    func testElementlessRenderDoesNotBecomeTheBaseline() {
+        VolatileElementSessions.reset()
+        let session = "render-shape-side"
+        _ = VolatileElementSessions.note(
+            session: session, firstUserSHA: "问1", liveKeys: ["a"])
+        func message(_ role: String, _ text: String) -> JSONValue {
+            .object(["role": .string(role), "content": .string(text)])
+        }
+        let real: [JSONValue] = [
+            message("system", "sys"),
+            message("user", "问1"),
+            message("assistant", "答1"),
+        ]
+        HTTPServer.traceRenderedShape(sessionID: session, rendered: real, emit: false)
+        let baseline = VolatileElementSessions.renderedSHAs(session: session)
+        XCTAssertEqual(baseline?.count, real.count)
+
+        let side: [JSONValue] = [
+            message("system", "sys"),
+            message("user", "起个标题"),
+        ]
+        HTTPServer.traceRenderedShape(sessionID: session, rendered: side, emit: false)
+        XCTAssertEqual(VolatileElementSessions.renderedSHAs(session: session), baseline)
+        VolatileElementSessions.reset()
     }
 
     func testRewrittenMiddleIsDivergedAndNamesTheIndex() {
@@ -104,12 +135,6 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         }
     }
 
-    private func openDatabase() throws -> ESISDatabase {
-        let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
-        try db.runMigrations()
-        return db
-    }
-
     private func makeServer() -> HTTPServer {
         HTTPServer(
             port: 0,
@@ -141,11 +166,11 @@ final class ElementDigestSubstitutionTests: XCTestCase {
     }
 
     private func fold(
-        _ server: HTTPServer, _ db: ESISDatabase, _ session: String,
+        _ server: HTTPServer, _ session: String,
         _ array: [JSONValue]
-    ) throws -> [JSONValue] {
-        try server.elementFoldedMessages(
-            db: db, sessionID: session, original: array, array: array,
+    ) -> [JSONValue] {
+        server.elementFoldedMessages(
+            sessionID: session, original: array, array: array,
             needIndex: array.count, recordShape: false,
             wire: "chat", windowTokens: nil)
     }
@@ -159,10 +184,8 @@ final class ElementDigestSubstitutionTests: XCTestCase {
 
     /// The fold is a function of the array, not of what arrived before it: an
     /// element folds the round it arrives, not the round after.
-    func testElementFoldsTheRoundItArrives() throws {
+    func testElementFoldsTheRoundItArrives() {
         let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
         let session = "element-first-sight"
         let original: [JSONValue] = [
             message(role: "system", text: "sys"),
@@ -171,7 +194,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             message(role: "user", text: "问2"),
         ]
 
-        let folded = try fold(server, db, session, original)
+        let folded = fold(server, session, original)
 
         XCTAssertEqual(folded.count, original.count, "element count unchanged")
         XCTAssertLessThan(
@@ -181,16 +204,12 @@ final class ElementDigestSubstitutionTests: XCTestCase {
         XCTAssertEqual(folded[0].object?["content"]?.string, "sys")
         XCTAssertEqual(folded[1].object?["content"]?.string, "问1")
         XCTAssertEqual(folded[3].object?["content"]?.string, "问2")
-        XCTAssertEqual(try db.elementDigests(sessionID: session).count, 1,
-                       "one row per folded element")
     }
 
-    /// Deleting the cache changes nothing: a miss recomputes, it does not render
-    /// different bytes. This is what makes the table a cache and not a criterion.
-    func testCacheMissRendersTheSameBytesAsAHit() throws {
+    /// The fold retains nothing: two passes over the same array produce the same
+    /// bytes because the digest is a function of the raw text, not of prior state.
+    func testFoldIsPureAcrossCalls() {
         let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
         let session = "element-cache-pure"
         let array: [JSONValue] = [
             message(role: "user", text: "问1"),
@@ -198,22 +217,15 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             message(role: "assistant", text: longReading("回答")),
         ]
 
-        let first = try fold(server, db, session, array)
-        XCTAssertFalse(try db.elementDigests(sessionID: session).isEmpty)
-
-        _ = try db.clearElementDigests(sessionID: session)
-        XCTAssertTrue(try db.elementDigests(sessionID: session).isEmpty)
-
-        let second = try fold(server, db, session, array)
-        XCTAssertEqual(first, second, "hit and miss must render the same bytes")
+        let first = fold(server, session, array)
+        let second = fold(server, session, array)
+        XCTAssertEqual(first, second, "no retained state may change the bytes")
     }
 
     /// Tool-call arguments are part of the prompt and carry most of its bytes;
     /// they fold like content, and the call keeps id, name and position.
-    func testToolCallArgumentsFoldAndKeepIdentity() throws {
+    func testToolCallArgumentsFoldAndKeepIdentity() {
         let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
         let session = "element-tool-call-args"
         let arguments = longReading("参数")
         let array: [JSONValue] = [
@@ -234,7 +246,7 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             ]),
         ]
 
-        let folded = try fold(server, db, session, array)
+        let folded = fold(server, session, array)
 
         guard case .array(let calls)? = folded[1].object?["tool_calls"],
               let call = calls.first?.object,
@@ -250,10 +262,8 @@ final class ElementDigestSubstitutionTests: XCTestCase {
 
     /// A message that already carries a digest is left alone: folding a summary
     /// again would put two levels of summary in one slot and move every round.
-    func testRenderedDigestIsNotFoldedAgain() throws {
+    func testRenderedDigestIsNotFoldedAgain() {
         let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
         let session = "element-double-fold"
         let digest = "[Earlier turn t3 digest] " + longReading("摘要")
         let array: [JSONValue] = [
@@ -261,28 +271,23 @@ final class ElementDigestSubstitutionTests: XCTestCase {
             message(role: "assistant", text: digest),
         ]
 
-        let folded = try fold(server, db, session, array)
+        let folded = fold(server, session, array)
 
         XCTAssertEqual(folded[1].object?["content"]?.string, digest)
-        XCTAssertTrue(try db.elementDigests(sessionID: session).isEmpty,
-                      "an already-rendered digest writes no cache row")
     }
 
     /// Below the fold floor the digest is the element itself; identity writes
     /// nothing and changes nothing.
-    func testShortElementIsIdentity() throws {
+    func testShortElementIsIdentity() {
         let server = makeServer()
-        let db = try openDatabase()
-        defer { db.close() }
         let session = "element-identity"
         let array: [JSONValue] = [
             message(role: "user", text: "问1"),
             message(role: "assistant", text: "好的"),
         ]
 
-        let folded = try fold(server, db, session, array)
+        let folded = fold(server, session, array)
 
         XCTAssertEqual(folded, array)
-        XCTAssertTrue(try db.elementDigests(sessionID: session).isEmpty)
     }
 }

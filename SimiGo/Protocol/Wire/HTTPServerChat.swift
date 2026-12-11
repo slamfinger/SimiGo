@@ -734,8 +734,8 @@ extension HTTPServer {
                     messages, claim: contract.claim, noteID: contract.noteID)
             }
             guard Self.digestPrefixSubstitutionEnabled else { return (contracted, nil) }
-            let folded = try? elementOnlySubstitutedMessages(
-                db: db, sessionID: infoSession, original: messages, messages: contracted,
+            let folded = elementOnlySubstitutedMessages(
+                sessionID: infoSession, original: messages, messages: contracted,
                 windowTokens: ModelContextWindow.tokens(for: selectedModelID),
                 wire: wire)
             return (folded ?? contracted, nil)
@@ -880,13 +880,16 @@ extension HTTPServer {
                 block: candidate, resolution: candidateResolution,
                 isReplay: false, candidateChanged: false)
         var refreshedFrozen = false
-        if snapshot.candidateChanged || (held != nil && retained == nil) {
-            // The frozen bytes no longer match what the space holds, or their
-            // demand can no longer settle. Render and settle from the fresh
-            // retrieval in ONE snapshot: the reuse gate, the injected context and
-            // the settlement's declared demand stay mutually consistent, and the
-            // next exact repeat is served from the replacement answer instead of
-            // regenerating against a stale freeze.
+        // Owner ruling 2026-12-11: a frozen block is replaced at a question
+        // boundary, never mid-loop. A new question is a new occurrence (new key),
+        // so it freezes from today's retrieval anyway; the same question replays
+        // the bytes it was rendered with even when the space has moved, because
+        // the model already read them and the demand they settle against is the
+        // one they were rendered for. Rewriting there re-prefills every message
+        // after the question — 82 of 93 in a live zcode loop (lcp=10) for a
+        // +362 B edit. The one remaining reason to refresh is a demand that can
+        // no longer settle: those bytes would bind a settlement to a dead demand.
+        if held != nil && retained == nil {
             snapshot = ISContextLedger.shared.refresh(
                 scope: infoSession, userText: turnText, index: contextIndex,
                 block: candidate, resolution: candidateResolution)
@@ -1199,9 +1202,21 @@ extension HTTPServer {
     /// that moved. `head` is self-contained and survives a restart (where the
     /// previous render is unknown): two consecutive lines with the same head and
     /// a growing `cur` are the same reading.
+    ///
+    /// A request with no assistant/tool element is not a step of the
+    /// conversation: titles and suggestions arrive exactly like that. Recording
+    /// one would make the next real turn compare against a three-message prompt
+    /// and read as a rewrite, so the same rule as `VolatileElementSessions.note`
+    /// applies here — observe nothing, record nothing.
     static func traceRenderedShape(
         sessionID: String, rendered: [JSONValue], emit: Bool
     ) {
+        let carriesConversation = rendered.contains { message in
+            guard let role = message.object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { return false }
+            return !(message.object?["content"]?.messageText ?? "").isEmpty
+        }
+        guard carriesConversation else { return }
         let shas = rendered.map {
             String(
                 TurnDigestText.sourceSHA256(
@@ -1435,10 +1450,10 @@ extension HTTPServer {
     /// key and summary unchanged, so replacement is prefix stability, not an exception.
     ///
     /// The question and system are never rewritten: they anchor the stable prefix.
-    /// Legs after it use seen-before replacement: a result first arrives as raw bytes
-    /// so the model can read it and choose the next step; on its second arrival the
-    /// prior round has summarized it, so it is replaced. Each leg is read raw once,
-    /// then summarized; short elements are identity, so element count == summary count.
+    /// Every assistant/tool element folds on the request that carries it: the prompt
+    /// gets the digest, not the raw leg. The raw text is read from this request's
+    /// array and fed to the digest function; nothing is retained between requests.
+    /// Short elements are identity, so element count == summary count.
     static func elementKey(role: String, textSHA256: String) -> String {
         TurnDigestText.sourceSHA256(
             role + "\u{1e}" + textSHA256 + "\u{1e}v\(MechanicalDigest.version)")
@@ -1462,24 +1477,21 @@ extension HTTPServer {
     /// One mechanical digest per assistant/tool element and per tool-call argument,
     /// in the client's order. This is the rendering layer, not a criterion.
     ///
-    /// It is a function of the array: the same element yields the same bytes every
-    /// round, whether the cache holds it or not. `element_digests` is read through
-    /// and never decides whether to fold — a miss is a recomputation, not a
-    /// different rendering. Nothing here looks at positions, lanes, or which
-    /// elements arrived last round: those made the render depend on history, and a
-    /// render that depends on history cannot hold a prefix.
+    /// It is a pure function of the array: the same element yields the same bytes
+    /// every round. Nothing is retained between requests; the raw text is read
+    /// from this request's array and fed to the digest function. Nothing here
+    /// looks at positions, lanes, or which elements arrived last round: those
+    /// made the render depend on history, and a render that depends on history
+    /// cannot hold a prefix.
     ///
     /// An element that already carries a digest (an earlier turn's header, a
     /// compacted brief, a leg summary) is left alone: folding a digest again would
     /// put two levels of summary in one message and change it every round.
     func elementFoldedMessages(
-        db: ESISDatabase, sessionID: String,
+        sessionID: String,
         original: [JSONValue], array: [JSONValue], needIndex: Int,
         recordShape: Bool, wire: String?, windowTokens: Int?
-    ) throws -> [JSONValue] {
-        let known = (try? db.elementDigests(sessionID: sessionID)) ?? [:]
-        var fresh: [(key: String, role: String, textSHA256: String,
-                     digest: String, bytesIn: Int, bytesOut: Int)] = []
+    ) -> [JSONValue] {
         var out = array
         var elements = 0
         var legs = 0
@@ -1487,17 +1499,9 @@ extension HTTPServer {
         var replaced = 0
         var bytesIn = 0
         var bytesOut = 0
-        // Cache miss computes and records; it never changes what this round sends
-        // versus a hit: the function is the same either way.
         func digest(role: String, text: String) -> String? {
-            let sha = TurnDigestText.sourceSHA256(text)
-            let key = Self.elementKey(role: role, textSHA256: sha)
-            if let stored = known[key] { return stored }
             let computed = TurnDigestText.elementDigest(role: role, text: text)
-            // Identity is not a cache entry: a short element costs nothing to
-            // recompute, and storing it would only make the table grow.
             guard !computed.isEmpty, computed != text else { return nil }
-            fresh.append((key, role, sha, computed, text.count, computed.count))
             return computed
         }
         for index in array.indices where index < out.count {
@@ -1542,14 +1546,22 @@ extension HTTPServer {
                 replaced += 1
             }
         }
-        if !fresh.isEmpty {
-            try? db.storeElementDigests(sessionID: sessionID, rows: fresh)
+        // `bytes_in`/`bytes_out` count the elements this pass folded; they are not
+        // the prompt. These two totals are the whole array either side of the
+        // fold, so a reader can see what the request actually costs after the
+        // decision and the element fold have both been applied.
+        let totalIn = array.reduce(0) {
+            $0 + ($1.object?["content"]?.messageText ?? "").count
+        }
+        let totalOut = out.reduce(0) {
+            $0 + ($1.object?["content"]?.messageText ?? "").count
         }
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " elements=\(elements) replaced=\(replaced)"
                 + " legs=\(legs) legs_replaced=\(legsReplaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)"
+                + " total_in=\(totalIn) total_out=\(totalOut)"
                 + " rule=v\(MechanicalDigest.version)")
         if recordShape, needIndex > 0, needIndex <= out.count {
             let kinds = Self.userBlockKinds(in: original)
@@ -1581,13 +1593,13 @@ extension HTTPServer {
     /// Question-less continuation: nothing anchors an interval, so the fold is the
     /// whole job. Nil when nothing changed.
     func elementOnlySubstitutedMessages(
-        db: ESISDatabase, sessionID: String,
+        sessionID: String,
         original: [JSONValue], messages: [JSONValue]? = nil,
         windowTokens: Int? = nil, wire: String? = nil
-    ) throws -> [JSONValue]? {
+    ) -> [JSONValue]? {
         let base = messages ?? original
-        let folded = try elementFoldedMessages(
-            db: db, sessionID: sessionID, original: original, array: base,
+        let folded = elementFoldedMessages(
+            sessionID: sessionID, original: original, array: base,
             needIndex: original.count, recordShape: true,
             wire: wire, windowTokens: windowTokens)
         return folded == base ? nil : folded
@@ -1695,8 +1707,8 @@ extension HTTPServer {
             declaredDefaultKeep: declaredDefaultKeep,
             windowTokens: windowTokens, wire: wire)
         let base = decided ?? messages
-        return try elementFoldedMessages(
-            db: db, sessionID: sessionID,
+        return elementFoldedMessages(
+            sessionID: sessionID,
             original: original, array: base, needIndex: needIndex,
             recordShape: recordShape, wire: wire, windowTokens: windowTokens)
     }
@@ -1716,31 +1728,20 @@ extension HTTPServer {
         let trunkEnd = original.indices.first {
             original[$0].object?["role"]?.string == "user"
         } ?? needIndex
-        // One test decides a volatile record: does the first user question match.
-        // Mismatch = another conversation, table void; match reclaims by presence.
-        // No window ID: the window is ours, the first question is the client's.
+        // One reading decides whether the client started another conversation:
+        // does the first user question match. No window ID: the window is ours,
+        // the first question is what the client sent.
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
         let liveKeys = Self.elementKeys(in: original)
         let promptChars = Self.promptChars(of: original)
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
             liveKeys: liveKeys, promptChars: promptChars)
-        // Cache scope, not a criterion: a different first question means another
-        // conversation under the same session key, so every row is unreachable
-        // and is dropped here. The next render recomputes the same bytes.
-        if observation.firstUserChanged {
-            let dropped = (try? db.clearElementDigests(sessionID: sessionID)) ?? 0
-            RuntimeTraceLogger.shared.trace(
-                "[ELEMENT_CACHE] session=\(RuntimeTraceLogger.short(sessionID))"
-                    + " dropped=\(dropped) reason=new_prompt")
-        }
         // Readings of the decision layer's inputs. They never decide anything:
         // the fold is the same whatever they say.
-        let cachedAtEntry = (try? db.elementDigests(sessionID: sessionID)) ?? [:]
         RuntimeTraceLogger.shared.trace(
             "[PROMPT_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
-                + " messages=\(original.count) live_elements=\(liveKeys.count)"
-                + " cached=\(cachedAtEntry.count)")
+                + " messages=\(original.count) live_elements=\(liveKeys.count)")
         if let windowTokens {
             let chars = original.reduce(0) {
                 $0 + ($1.object?["content"]?.messageText.count ?? 0)
@@ -1937,26 +1938,22 @@ extension HTTPServer {
                 db: db, sessionID: sessionID, messages: messages,
                 needIndex: needIndex, reason: "no_anchorable_client_history")
         }
-        guard matchedRuns == Array(runHeads.prefix(pastGenuine)) else {
-            return gateFail("anchor_mismatch anchored=\(pastGenuine) matched=\(matchedRuns)")
+        // Gaps are NOT a mismatch: only the runs the client still shows have bytes
+        // on screen to fold, so a ledger run with no client row — a round the
+        // client has compacted away, a phantom row from an import — stays raw and
+        // does not block its neighbours. What still has to hold is ORDER: the
+        // anchored runs are a subsequence of the run list, so the anchored prefix
+        // never reorders history. Each fold is keyed by its own question hash, so
+        // an unanchored neighbour neither authorises nor blocks it.
+        var cursor = 0
+        for head in matchedRuns {
+            while cursor < runHeads.count, runHeads[cursor] != head { cursor += 1 }
+            guard cursor < runHeads.count else {
+                return gateFail("anchor_order anchored=\(pastGenuine) matched=\(matchedRuns)")
+            }
+            cursor += 1
         }
-        let lagVisible = (allGenuineStarts.last ?? -1) > genuineStarts[pastGenuine - 1]
-        // Reconcile against the AUTHORITATIVE ledger count, not the run count:
-        // a folded run explains several ledger turns, while a phantom ledger
-        // turn (a row with no paired chat messages, e.g. an external import)
-        // is in no run and must leave a gap that fails closed. Summing the
-        // anchored runs' members keeps both the reuse fold and the phantom
-        // guard honest.
-        let anchoredLedgerCount = runHeads.prefix(pastGenuine)
-            .reduce(0) { $0 + runMembers[$1]!.count }
-        // No-reply rounds were skipped above and so belong to no run: the
-        // anchored count reconciles against the rounds that carry content, and
-        // a phantom (ledger row with no chat rows) still leaves a gap here.
         let contentLedger = ledger.highest - noReplyTurns
-        guard anchoredLedgerCount == contentLedger
-                || (anchoredLedgerCount == contentLedger - 1 && lagVisible) else {
-            return gateFail("anchor_count anchored=\(pastGenuine) ledgerCovered=\(anchoredLedgerCount)")
-        }
         // Render-side memory first (ISContextLedger), self-healing from the
         // durable rows on any gap; the ledger aggregate stays coverage authority.
         // Segment key: consecutive turns under the same mid-filter topic merge into
@@ -1968,8 +1965,8 @@ extension HTTPServer {
         var byIndex = ISContextLedger.shared.digestChain(scope: sessionID)
         func runCovered() -> Int {
             var count = 0
-            while count < runHeads.count,
-                  runMembers[runHeads[count]]!.allSatisfy({ byIndex[$0] != nil }) {
+            while count < matchedRuns.count,
+                  runMembers[matchedRuns[count]]!.allSatisfy({ byIndex[$0] != nil }) {
                 count += 1
             }
             return count
@@ -1993,7 +1990,7 @@ extension HTTPServer {
         var sourceBlocks: [Int: String] = [:]
         var l3Trimmed = false
         for run in 1...covered {
-            let head = runHeads[run - 1]
+            let head = matchedRuns[run - 1]
             let text = InformationLoop.envelopeStripped(
                 original[genuineStarts[run - 1]].object?["content"]?.messageText ?? "")
             do {
@@ -2034,7 +2031,7 @@ extension HTTPServer {
             return allGenuineStarts.first { $0 > lastStart } ?? needIndex
         }
         func digestHeader(_ turn: Int) -> String? {
-            let head = runHeads[turn - 1]
+            let head = matchedRuns[turn - 1]
             guard let text = byIndex[head], !text.isEmpty else { return nil }
             let carrier = sourceBlocks[head].flatMap { text.hasSuffix($0) ? nil : "\n" + $0 } ?? ""
             return "[Earlier turn t\(head) digest] \(text)\(carrier)"
@@ -2046,7 +2043,7 @@ extension HTTPServer {
         // tool bytes stay raw. Folding it would replace a whole agent turn with
         // a pointer that summarises nothing, which is deletion, not compaction.
         func foldTurn(_ turn: Int, header: String?) {
-            let head = runHeads[turn - 1]
+            let head = matchedRuns[turn - 1]
             let start = genuineStarts[turn - 1]
             let end = spanEnd(after: turn)
             guard end > start + 1 else { return }
@@ -2056,7 +2053,7 @@ extension HTTPServer {
         }
         /// Empty digest = nothing to stand in for the turn. Keep it raw.
         func hasDigest(_ turn: Int) -> Bool {
-            guard let text = byIndex[runHeads[turn - 1]] else { return false }
+            guard let text = byIndex[matchedRuns[turn - 1]] else { return false }
             return !text.isEmpty
         }
         RuntimeTraceLogger.shared.trace(
@@ -2083,6 +2080,16 @@ extension HTTPServer {
                 "[DIGEST_COMPACTION] default=keep0 note=no-backend-declaration "
                     + "session=\(RuntimeTraceLogger.short(sessionID))")
         }
+        /// Why the raw tail starts where it does: the first run whose digest is
+        /// not fully present. Without this the trace only says how many runs
+        /// folded, and everything after it reads as policy instead of lag.
+        func partialLine() -> String {
+            guard covered < matchedRuns.count else { return "" }
+            let head = matchedRuns[covered]
+            let missing = (runMembers[head] ?? []).filter { byIndex[$0] == nil }
+            return "partial covered=\(covered)/\(runHeads.count)"
+                + " frontier=t\(head) no_digest=\(missing)"
+        }
         if keep > 0 {
             let eligible = max(0, covered - keep)
             var rawTurnChars: [Int] = []
@@ -2107,21 +2114,23 @@ extension HTTPServer {
                 triggerChars: triggerChars,
                 triggerTurns: triggerTurns,
                 policy: triggerPolicy)
-            // A session shorter than one checkpoint still needs digest replacement.
-            // Below a checkpoint the rendering falls through to the per-turn chain,
-            // which folds in place: same element count, same roles, stable head
-            // prefix.
+            // Checkpoint interval: t1..B fold to pointers plus one brief and
+            // B+1..B+keep keep per-turn headers, so the head changes only when B
+            // advances. Below the first checkpoint (B == 0) there is no interval to
+            // amortise, so the per-turn chain below does the same job turn by turn:
+            // every covered turn folds, the rewrite stays at the fold boundary, and
+            // nothing is withheld waiting for a checkpoint.
             let split = max(0, boundary - keep)
             if split > 0 {
                 // Only rounds that produced something are worth a brief; a
                 // no-reply round contributes an empty line to it otherwise.
                 let old: [(turnIndex: Int, digest: String, group: String?)] =
                     (1...split).compactMap { run in
-                        let head = runHeads[run - 1]
+                        let head = matchedRuns[run - 1]
                         guard let digest = byIndex[head], !digest.isEmpty else { return nil }
                         return (turnIndex: head, digest: digest, group: semanticGroups[head])
                     }
-                let blocks = (1...split).compactMap { sourceBlocks[runHeads[$0 - 1]] }
+                let blocks = (1...split).compactMap { sourceBlocks[matchedRuns[$0 - 1]] }
                 let budget = RuntimeTuning.digestCompactionBudgetChars
                 var brief: String?
                 if !old.isEmpty {
@@ -2153,10 +2162,11 @@ extension HTTPServer {
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                         + "compacted t1..t\(boundary) keep=\(keep) covered=\(covered)")
             }
-            if covered < runHeads.count {
+            let partial = partialLine()
+            if !partial.isEmpty {
                 RuntimeTraceLogger.shared.trace(
                     "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                        + "partial covered=\(covered)/\(runHeads.count)")
+                        + partial)
             }
             // checkpoint renders here; before one exists we fall through to
             // the per-turn chain instead of returning the untouched history.
@@ -2166,22 +2176,17 @@ extension HTTPServer {
                     replacements: replacements,
                     needIndex: needIndex, messages: messages)
             }
-            if RuntimeTuning.digestHoldPreCheckpointEnabled {
-                RuntimeTraceLogger.shared.trace(
-                    "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
-                        + " hold=1 reason=pre_checkpoint covered=\(covered) keep=\(keep)")
-                return messages
-            }
         }
         // keep==0: per-turn full digest chain (B bounded fail-open).
         for turn in 1...covered {
             guard let header = digestHeader(turn) else { continue }
             foldTurn(turn, header: header)
         }
-        if covered < runHeads.count {
+        let partial = partialLine()
+        if !partial.isEmpty {
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                    + "partial covered=\(covered)/\(runHeads.count)")
+                    + partial)
         }
         return renderedInPlace(
             sessionID: sessionID, prefixEnd: genuineStarts[0],
@@ -2255,9 +2260,21 @@ extension HTTPServer {
             out[lo..<hi]
                 .compactMap { $0.object?["content"]?.messageText }
                 .joined(separator: "\u{1e}"))
+        // `prefix_chars`/`out_sha` measure the fold, not the saving. A span line
+        // that cannot be read against the client's own size answers "did the head
+        // stay put" but not "was it worth folding": the two totals below are the
+        // same array before and after the rewrite, so their difference is the
+        // fold's net effect on this request.
+        let inChars = messages.reduce(0) {
+            $0 + ($1.object?["content"]?.messageText ?? "").count
+        }
+        let outChars = out.reduce(0) {
+            $0 + ($1.object?["content"]?.messageText ?? "").count
+        }
         return "[DIGEST_SPAN] session=\(session)"
             + " span=in_place folded=\(folded) kept=\(kept) need=\(needIndex)"
             + " prefix_messages=\(prefix.count) prefix_chars=\(chars)"
+            + " decision_in=\(inChars) decision_out=\(outChars)"
             + " prefix_sha=\(sha.prefix(16)) out_sha=\(outSha.prefix(16))"
     }
 
