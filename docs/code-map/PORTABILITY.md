@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-09 现树。
+**快照**：2026-12-12 现树（main @ #509）。
 **用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -13,26 +13,32 @@
 第二条是硬条件：`Network.framework` 没有 Linux/Windows 实现，`MLX` 只有 Apple 载体，
 `Security` 是 Keychain。三者都不能靠编译开关绕过去，只能换成别的实现。
 
+下文说"Windows / Ubuntu 车道"，指 `SimiGoCore cross-platform tests`（Swift 6.1.3，
+`x86_64-unknown-windows-msvc` / `x86_64-unknown-linux-gnu`）。它按 target 逐个
+`swift test --filter`，只有被选中的 target 才会被编译和执行；根包里没有的东西不在它的覆盖内。
+main @ #507 的 run #2117 与 PR #508 的 run #2118 两条车道均通过。
+
 ## 2. 模块现状
 
 | 模块 | 文件 | 行 | 判定 | 卡在哪 |
 |---|---:|---:|---|---|
-| SimiGoRuntimeContract | 37 | 30,000+ | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
-| ExternalBrain | 2 | 278 | **可移植** | 无 |
-| SimiGoHeadless | 4 | — | **可移植，Windows 待 CI** | 独立 loopback HTTP / OpenAI 兼容网关；raw socket 无第三方依赖 |
-| ProcessRunner | 1 | — | **可移植，Windows 待 CI** | 子进程 `PATH` 分隔符与键名大小写按平台处理；已纳入根包测试 |
-| ProcessTermination | 1 | — | **可移植，Windows 待 CI** | 单进程与进程树终止共用层；已纳入根包测试，桌面 Runtime 已接入 |
-| ProcessInspection | 1 | — | **可移植，Windows 待 CI** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
-| PlatformSockets | 1 | — | **可移植，Windows 待 CI** | loopback socket 共用层；Windows Winsock / POSIX 分支已纳入根包测试 |
-| Model 内容身份 | 1 | 512 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
-| Inference / Policy 工具治理 | 1 | 269 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
+| SimiGoRuntimeContract | 38 | 30,000+ | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
+| ExternalBrain | 2 | 278 | **可移植** | 无；8 例在两条车道原生执行 |
+| SimiGoHeadless | 4 | — | **可移植** | 独立 loopback HTTP / OpenAI 兼容网关；raw socket 无第三方依赖；6 例在两条车道原生执行 |
+| ProcessRunner | 1 | — | **可移植** | 子进程 `PATH` 分隔符与键名大小写按平台处理；已纳入根包测试 |
+| ProcessTermination | 1 | — | **可移植** | 单进程与进程树终止共用层；已纳入根包测试，桌面 Runtime 已接入 |
+| ProcessInspection | 1 | — | **可移植** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
+| PlatformSockets | 1 | — | **可移植** | loopback socket 共用层；Windows Winsock / POSIX 分支在两条车道原生执行 |
+| Protocol / Transport（socket 切片） | 2 | 225 | **可移植** | `WireTransport.swift` + `SocketTransport.swift`，根包 `SimiGoSocketTransport` 目标；3 例在两条车道原生执行。只收 loopback、无 TLS |
+| Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
+| Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
-| LOCALBCore | 6 | 5,469 | 近可移植 | `Security` 2 处已 `canImport` 守卫；Darwin 2 处 |
-| Protocol / Context | 7 | 1,768 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
-| Protocol / Continuation | 6 | 1,592 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
-| Protocol / Transport | 3 | 4,586 | 接缝就位，无第二实现 | Network 只在 `NetworkTransport.swift`；listener / connection 都过 `WireListener` / `WireConnection` |
-| Protocol / Wire | 11 | 16,772 | 部分 | Chat / Responses 仍直接写 connection |
-| Inference / Policy | 9 | 3,158 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
+| LOCALBCore | 6 | 5,486 | 近可移植 | 两处 `Security` 使用已 `canImport` 守卫，但 `LOCALBTransportIdentityStore.swift` 第 3 行的 `import Security` 和 `LOCALBRegistryStore.swift` 第 2 行的 `import Darwin` 没有守卫，非 Apple 平台没有对应模块可导入 |
+| Protocol / Context | 7 | 1,782 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
+| Protocol / Continuation | 6 | 1,594 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
+| Protocol / Transport | 5 | 4,791 | 第二实现已合并，未接入非 Apple 运行时 | Network 仍只在 `NetworkTransport.swift`；`HTTPServer` 只在 App 目标编译，`start()` 仍直接命名 `NetworkTransport.SecurityMode` / `Configuration` / `Failure`（见 §3、§5） |
+| Protocol / Wire | 11 | 16,770 | 部分 | Chat / Responses 仍直接写 connection；同样只在 App 目标编译 |
+| Inference / Policy | 9 | 3,173 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
 
 Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
 
@@ -43,10 +49,10 @@ Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编�
   下一刀是给这几个校准值一个注入面（启动时读一次 config.json），而不是再动哈希。
 - `LifecycleGates.swift`：`AgentExecutionKey` 定义在 `Protocol/Wire/StreamTokenFilter.swift`，跟着它纳入就等于把 wire 拉进核心。
 - `ExecutionLineage.swift`：`Synchronization.Mutex` 要求 macOS 15，而根包声明 `.macOS(.v14)`。
-| Inference / Memory · Engine | 13 | 8,482 | 不可移植 | MLX / llama.cpp 载体 |
-| Inference / Host · Observe | 4 | 1,078 | 部分 | 依赖引擎快照类型 |
-| App | 15 | 7,064 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
-| System | 6 | 3,696 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
+| Inference / Memory · Engine | 13 | 8,533 | 不可移植 | MLX / llama.cpp 载体 |
+| Inference / Host · Observe | 4 | 1,088 | 部分 | 依赖引擎快照类型 |
+| App | 15 | 7,450 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
+| System | 7 | 4,136 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
 ## 3. 三条边界（做完的）
 
@@ -59,9 +65,9 @@ Windows 的 `WindowsFileSystem.swift` 把合成描述符映射到真实 `HANDLE`
 macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
 
 根目录 `Package.swift` 是独立的 Contract 包，同时纳入零依赖的 `ExternalBrain` 网关客户端、
-`ProcessRunner` 子进程环境支持、`PlatformSockets` loopback 层和 `simigo-headless` 可执行文件，
-不依赖 MLX；Windows/Linux CI 直接运行 `swift test --package-path .`，会编译并测试无头服务、
-子进程环境、进程终止、进程检查与 socket。桌面外壳、原有 HTTP 监听器和推理载体不在这个核心包内。
+进程三件套（`SimiGoProcessSupport`）、`PlatformSockets` loopback 层、`SimiGoSocketTransport`、
+`SimiGoInferenceHost`、`SimiGoModelIdentity` 和 `simigo-headless` 可执行文件，不依赖 MLX。
+桌面外壳、`HTTPServer` 与 Wire 层、推理载体不在这个核心包内。
 
 ### 无头网关：`simigo-headless`
 
@@ -76,28 +82,41 @@ macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
 - 保留非流式上游状态码和响应体；流式响应按 chunk 原样转发上游字节。
 
 shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连接池。它不含 TLS 监听、GUI、MCP、
-本地推理或 ES/IS 持久化，不能替代桌面 Transport。macOS 上 6 个网关测试随根包全量测试通过；
-Windows Winsock 分支仍需 CI 原生编译验证。
+本地推理或 ES/IS 持久化，不能替代桌面 Transport。6 个网关测试随根包在 macOS、Windows / Ubuntu 车道执行。
 
 ### socket：`Transport` 与 `PlatformSockets`
 
 桌面 `Protocol/Transport/HTTPServer.swift` 不认识 Network：接受连接、发、收、取消都走
-`WireConnection`，创建/启动/停止监听器走 `WireListener`，工厂入参是平台中立的
-`NetworkTransport.Configuration`（bind host、`UInt16` 端口、plaintext / TLS 身份与 SPKI、
-Bonjour）。`NWListener` / `NWConnection` / `NWProtocolTLS` / `sec_identity_create` 只出现在
-`NetworkTransport.swift`，换平台就是再写一个同协议的文件，`HTTPServer` 不动。
-上层问 transport 的只有两件事：
+`WireConnection`，创建/启动/停止监听器走 `WireListener`。两个协议与 `SocketTransportError`
+定义在 `WireTransport.swift`（#500 从 `NetworkTransport.swift` 拆出，第二实现因此不必 import
+Network）。`NWListener` / `NWConnection` / `NWProtocolTLS` / `sec_identity_create` 只出现在
+`NetworkTransport.swift`。上层问 transport 的只有两件事：
 
 - `ConnectionContext.isLoopbackPeer`：是不是本机对端（loopback / unix socket）。由
   transport 在 accept 时判定一次，MCP 与 management 不再自己解析 endpoint 类型。
 - 写入：`sendRaw(_:context:close:)`。上下文里不出现连接对象。
 
+`SocketTransport.swift` 是第二份实现：`SocketWireListener` / `SocketWireConnection` 只经
+`PlatformSockets` 走 Winsock / POSIX socket。`HTTPServer` 以 `listenerBackend` 二选一，有
+`Network` 模块的平台默认 `.network`（macOS 行为不变），没有的平台默认 `.socket`。
+它的边界没有随默认值放宽：只接受 `127.0.0.1` / `localhost` / `::1`，`secure` 模式下 `start()`
+直接抛 `tlsUnsupported`，不降级成明文，所以这个默认值不会在非 Apple 平台开出 LAN 监听。
+
+这条默认值目前还没有可编译的调用方：`HTTPServer` 与 Wire 层只在 App 目标编译。产品运行时的
+四个构造点（`NativeMLX`、`OversizedRuntime`、`ManagedGGUFRuntime`、`InformationSpaceRuntime`）
+都不设置 `listenerBackend`，显式选用 `.socket` 的只有 `SocketTransportHTTPTests`。
+接缝也还差一步才平台中立：`start()` 仍直接命名 `NetworkTransport.SecurityMode` /
+`Configuration` / `Failure`，三者都定义在 `import Network` + `import Security` 的文件里，
+TLS 分支带 `SecIdentity`。
+
 `SimiGo/System/PlatformSockets.swift` 是根包与 llama.cpp 载体共用的 loopback socket 层，
 只绑定 `127.0.0.1`。Windows 使用 Winsock，且不启用允许重复活跃绑定的 `SO_REUSEADDR`；
 POSIX 沿用 `SO_REUSEADDR`，Linux 发送使用 `MSG_NOSIGNAL`，Darwin 使用 `SO_NOSIGPIPE`。
 `ManagedGGUFRuntime.nextLoopbackPort()` 通过它申请内核临时端口，不再直写 Darwin `sockaddr_in`。
-macOS App 构建通过；`GGUFEngineClientTests` 的 10 个测试（含临时端口分配与 loopback 参数固定）
-全部通过。Windows Winsock 分支仍由 CI 原生验证。
+`PlatformSocketsTests`（1 例）与 `SimiGoSocketTransportTests`（3 例：bind、拒绝非 loopback
+主机、经 URLSession 完成一次请求以覆盖 accept / receive / send）在 Windows / Ubuntu 车道原生执行。
+经 `HTTPServer` 走 socket 后端的 `SocketTransportHTTPTests` 是 App 宿主测试，由 macOS P0/P1
+lane 选中；Windows / Linux 上还没有等价物。
 
 ### UI：`SimiGo/App` 是唯一的壳
 
@@ -123,7 +142,7 @@ shortcut: POSIX `pkill -P` 只覆盖直接子进程；引擎会派生孙进程�
 `ProcessInspection` 在 Windows 上通过 `GetExtendedTcpTable` 查 IPv4 LISTEN 所有者，通过
 `QueryFullProcessImageNameW` 取进程映像路径，并按解析符号链接后的完整路径大小写无关比对；POSIX 保留
 `lsof`/`ps` 与可执行文件基名匹配。命令以参数数组启动，不拼接 shell。端口归属与身份检查的 3 个测试
-随根包执行，Windows WinSDK 分支仍需 CI 原生验证。
+随根包在 Windows / Ubuntu 车道原生执行。
 
 ### 孤儿引擎清扫：`EngineOrphanSweep`
 
@@ -155,8 +174,9 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 
 ## 4. 换平台要补的五件事
 
-1. **HTTP 监听器**：照 `WireListener` / `WireConnection` 再写一份 (Winsock / POSIX socket)，
-   同目录新文件即可；`HTTPServer` 与 Wire 层不动。
+1. **HTTP 监听器与 Wire 层**：loopback 明文的第二份监听器已合并（`SocketTransport.swift`）。
+   还缺三段：`HTTPServer` 与 Wire 层进入 Windows/Linux 构建（卡点见 §5）；socket 模式的 TLS
+   与 LAN 身份；`start()` 不再命名 `NetworkTransport.*`。
 2. **进程启动**：`System/EnvManager.swift` 里的 brew、llama.cpp 构建、`launchctl` 全部是 macOS 路径。
    接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit，
    并可脱离 MLX 与 wire 层单独编译；外壳相关的三件事已改为注入（见 §3）。剩下的 macOS 路径在
@@ -170,8 +190,36 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
 
 - Wire 层已不再命名 Network：keepalive / 终态写走 `ConnectionContext.sendWireChunk(_:isComplete:completion:)`，
   取消走 `cancelWireConnection()`。`Transport` 也过门：`WireConnection` 与 `WireListener` 两个协议
-  定义在 `Transport/NetworkTransport.swift`，`NW*` 与 `Security` 只在该文件；`HTTPServer.swift`
-  已经没有 `import Network`。第二份实现是换平台的唯一新增。
+  定义在 `Transport/WireTransport.swift`，`NW*` 与 `Security` 只在 `NetworkTransport.swift`；
+  `HTTPServer.swift` 没有 `import Network`，也不再 `import Synchronization`（原是死导入）和
+  `import Crypto`（唯一用点改走 `NativeSHA256.hexDigest`，与 #504 对 `RequestBudget` 的处理同一条路）。
+- `HTTPServer.swift` 与 `HTTPServerWireRelay.swift` 要进 Windows/Linux 构建，这两份文件自己按依赖还差
+  （2026-12-12 逐个核对声明位置）：
+  - 传输：`start()` 和 `startPlaintextCompatListener()` 对 `NetworkTransport.SecurityMode` / `Configuration` /
+    `Failure` 的 4 处直接命名，TLS 分支带 `SecIdentity`。两个文件用 `DispatchQueue` / `URLSession` 却只有
+    `import Foundation`，非 Apple 平台还要 `import Dispatch` / `FoundationNetworking`。
+  - 外壳配置：`RuntimeConfig.tuning.*`（`HTTPServer.swift` 4 处、relay 2 处，声明在 `App/Config.swift`）和
+    `RuntimeTuning.requestConcurrencyLevel` 1 处（`Lifecycle/RuntimeTuning.swift`）。
+  - 声明在 App 壳或 MLX 载体里的类型：`InferenceNodeDefaults.isLoopbackBindHost` 在 `Model/InferenceNodeCfg.swift`
+    （import AppKit / SwiftUI / SystemConfiguration；根包收录的是不含它的 `InferenceNodeCore.swift`）；
+    `SessionCacheMetadata` 在 `Inference/Engine/NativeMLX.swift`。
+  - Inference 侧：`RequestAdmissionScheduler`（`Inference/Policy/LifecycleGates.swift`）、
+    `RequestBudgetController` / `RequestBudgetVerdict`（`Inference/Policy/RequestBudget.swift`）、
+    `ISKVBindAuthority`（`Inference/Memory/ISKVBindAuthority.swift`）、`PassthroughRoute`
+    （`Inference/Engine/CloudAPIRuntime.swift`，通向 `Model/CloudAPIProfile.swift` 的 Keychain 与未守卫的
+    `import Security`）。
+  - 观测与目录：`RuntimeLifecycleCoordinator`（`Lifecycle/RuntimeLifecycle.swift`）、
+    `RuntimeStateReporter`（`Observability/RuntimeStateReporter.swift`）、`ModelHubCatalog` / `ModelArbitration`
+    （`Model/ModelHubCatalog.swift`，读 `RuntimeConfig` 与 `AppConfig`）。
+  - Continuation 的 handler 类型大多只依赖 Foundation 与核心包，但 `SettlementEntry.swift` import CoreFoundation，
+    `ContinuationSettlement.swift` 有一个入参为 `ExecutionStateGraphStore` 的 `@MainActor` 入口
+    （`App/ExecutionStateGraph.swift`，import SwiftUI）。
+  - `HTTPServer` 这个类不自包含：`route` 声明在 `HTTPServerManagement.swift`，`resolveExplicitSession` /
+    `resolveThreadId` / `resolveExplicitBranch` / `normalizedSessionTopology` / `closeStream` /
+    `passthroughRequest` 在 `HTTPServerResponses.swift`，`corsHeaders` 在 `HTTPServerCompletions.swift`，
+    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 11 个文件（16,770 行）
+    必须一起进去，它们自己的闭包还没有逐层清点。
+  - `LOCALBCore`（见 §2）。
 - 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
   `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
   只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
@@ -192,6 +240,7 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
   - LOCALB 1：`LOCALBRegistryStore.swift`（`lstat`/`fstat`/`flock`）
   - Experimental 1：`SimiGo2Experimental/PrefixSnapshotStore.swift`（`stat`/`open`/`fstat`/`O_EXCL` 建文件）
   - `SimiGoRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
-- Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 分支已进入 CI，但本机没有
-  Windows 工具链，不能把源码适配等同于原生 Windows 验证通过。下一次接 Windows 工具链时，
-  从根目录的 Contract 与 `simigo-headless` 开始，再补桌面 Transport 与推理载体。
+- Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 分支由 CI 的
+  `SimiGoCore cross-platform tests` 验证（§1）。本机没有 Windows / Linux 工具链，不能把源码适配
+  等同于本机验证通过；两条车道跑的是根包里的东西，不代表 `HTTPServer`、Wire 层或推理载体
+  已在 Windows/Linux 上编译或运行。
