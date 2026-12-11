@@ -484,6 +484,30 @@ extension HTTPServer {
         return collecting && !value.isEmpty ? value : nil
     }
 
+    /// Does this user block carry a conversation instead of asking one question?
+    /// A title/suggestion call hands over the history it wants summarised inside
+    /// a single user message. Two envelopes are in use: `User:`/`Assistant:`
+    /// lines (the shape `embeddedPrimaryQuestion` already reads) and a
+    /// `<conversation>` block with `<user>`/`<assistant>` tags (minimax
+    /// 2026-12-11 17:28:25). This is a shape reading, not a keyword match: the
+    /// tags only count when both ends of the envelope are present, and a lone
+    /// `User:` line is a user speaking ("User: 你好" as a first question), not a
+    /// transcript.
+    nonisolated static func carriesConversationTranscript(_ text: String) -> Bool {
+        if embeddedPrimaryQuestion(text) != nil {
+            let hasAnswerLine = text.components(separatedBy: .newlines).contains {
+                let line = $0.trimmingCharacters(in: .whitespaces)
+                return line == "Assistant:" || line.hasPrefix("Assistant: ")
+            }
+            if hasAnswerLine { return true }
+        }
+        let lowered = text.lowercased()
+        return lowered.contains("<conversation>")
+            && lowered.contains("</conversation>")
+            && lowered.contains("<user>")
+            && lowered.contains("<assistant>")
+    }
+
     static func settlementDeclaration(
         from json: [String: Any], headers: [String: String]
     ) -> (identity: ESISDatabase.DeclaredSourceIdentity, key: String?) {
@@ -719,6 +743,27 @@ extension HTTPServer {
             ?? Self.informationScope(agentId: agentId, messages: messages)
         let infoSession = Self.scopedClientSessionID(
             requestedInfoSession, clientIdentityID: clientIdentityID)
+        // Fingerprint the leading system/developer block against the session's
+        // first-seen one. A client's side call (qoder title/suggestion)
+        // re-sends the question with a different system prompt; the
+        // conversation turn keeps it byte-identical. The reading is also the
+        // side-call classifier below.
+        var sideCallSurface: (matches: Bool, firstSighting: Bool, fingerprint: String)?
+        if !rawQuery.isEmpty, let needIndex {
+            let surface = Self.leadingSurfaceFingerprint(messages, before: needIndex)
+            if surface.roles > 0 {
+                let observed = ISContextLedger.shared.observeSurface(
+                    scope: infoSession, fingerprint: surface.fingerprint)
+                sideCallSurface = (observed.matches, observed.firstSighting, surface.fingerprint)
+                RuntimeTraceLogger.shared.trace(
+                    "[PREFIX_SHAPE] session=\(RuntimeTraceLogger.short(infoSession))"
+                        + " base=" + String(observed.baseline.prefix(8))
+                        + " fp=" + String(surface.fingerprint.prefix(8))
+                        + " match=\(observed.matches ? 1 : 0)"
+                        + " roles=\(surface.roles)"
+                        + " tools=\(tools?.count ?? 0)")
+            }
+        }
         // No question = tool-loop continuation: nothing anchors an interval, but the legs carry the bytes.
         guard !rawQuery.isEmpty else {
             guard let db = try? ESISDatabase(
@@ -751,6 +796,43 @@ extension HTTPServer {
             url: ManagedPaths.databaseURL, createIfNeeded: true)
         try db.runMigrations()
         perfMark("db")
+
+        // A side call is the client asking one question beside the conversation:
+        // no tools, no assistant/tool element, a leading surface that differs
+        // from the conversation's, and the same question the session just
+        // stored. That last reading keeps a real turn from being dropped when a
+        // client changes its system prompt — its question is new. A side call
+        // gets neither the IS block nor a turn: injecting there pays bytes the
+        // conversation never shares, and recording it leaves an empty-answer
+        // digest turn (qoder 2026-12-11 16:53:51 / 16:54:54).
+        if let surface = sideCallSurface {
+            let stored = try? db.latestUserQuestionText(sessionID: infoSession)
+            let repeats = (stored ?? nil) == query
+            if Self.isSideCall(
+                messages: messages, tools: tools, surfaceMatches: surface.matches,
+                firstSighting: surface.firstSighting,
+                carriesTranscript: Self.carriesConversationTranscript(rawQuery),
+                repeatsStoredQuestion: repeats) {
+                RuntimeTraceLogger.shared.trace(
+                    "[SIDE_CALL] session=\(RuntimeTraceLogger.short(infoSession))"
+                        + " fp=" + String(surface.fingerprint.prefix(8))
+                        + " tools=\(tools?.count ?? 0)"
+                        + " action=pass_without_block_or_turn")
+                return (messages, nil)
+            }
+            if !surface.matches {
+                RuntimeTraceLogger.shared.trace(
+                    "[PREFIX_SHAPE] session=\(RuntimeTraceLogger.short(infoSession))"
+                        + " action=keep_turn reason=question_changed")
+                // A kept turn may legitimately move the session's surface (a
+                // model switch, an edited system prompt); the side call may not.
+                // Re-baselining here is what keeps the next comparison honest
+                // instead of reporting the same mismatch for the rest of the
+                // session (gpt-6 audit 2026-12-11).
+                ISContextLedger.shared.adoptSurface(
+                    scope: infoSession, fingerprint: surface.fingerprint)
+            }
+        }
 
         let eligibility = Self.turnEligibility(from: json, headers: headers)
         if MessageSignatureDiagnostics.enabled, let diagnosticRequestID {
@@ -1187,6 +1269,40 @@ extension HTTPServer {
         return refreshed
     }
 
+    /// Does the array carry a conversation element — an assistant or tool message
+    /// with text? A title/suggestion request is system + question only; a real
+    /// turn (including a tool-loop continuation) always carries one.
+    nonisolated static func carriesConversation(_ messages: [JSONValue]) -> Bool {
+        messages.contains { message in
+            guard let role = message.object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { return false }
+            return !(message.object?["content"]?.messageText ?? "").isEmpty
+        }
+    }
+
+    /// A one-shot question asked beside the conversation: the client's title or
+    /// suggestion call. All three readings must agree — a different leading
+    /// surface, no conversation element, and no tool list. The tool list is what
+    /// separates it from a real turn that follows a client-side compaction: the
+    /// compacted prompt also has a different surface and few messages, but an
+    /// agent's conversation turn still carries its tools.
+    ///
+    /// A session's first request has no surface to compare against, so a
+    /// suggestion call that opens its own session matches its own baseline. The
+    /// transcript it carries is the evidence there: a message that hands over
+    /// the history (`User:`/`Assistant:` lines or a `<conversation>` block) is
+    /// not a user question, and it keeps neither the IS block nor a turn
+    /// (minimax 2026-12-11 17:28:25 booked one as turn 1).
+    nonisolated static func isSideCall(
+        messages: [JSONValue], tools: [JSONValue]?, surfaceMatches: Bool,
+        firstSighting: Bool = false, carriesTranscript: Bool = false,
+        repeatsStoredQuestion: Bool
+    ) -> Bool {
+        guard tools?.isEmpty ?? true, !carriesConversation(messages) else { return false }
+        if firstSighting && carriesTranscript { return true }
+        return !surfaceMatches && repeatsStoredQuestion
+    }
+
     /// Did this render keep the previous one's bytes and only append a tail?
     ///
     /// `[ELEMENT_SPAN]` answers a different question. Its prefix segment is the
@@ -1211,12 +1327,7 @@ extension HTTPServer {
     static func traceRenderedShape(
         sessionID: String, rendered: [JSONValue], emit: Bool
     ) {
-        let carriesConversation = rendered.contains { message in
-            guard let role = message.object?["role"]?.string,
-                  role == "assistant" || role == "tool" else { return false }
-            return !(message.object?["content"]?.messageText ?? "").isEmpty
-        }
-        guard carriesConversation else { return }
+        guard carriesConversation(rendered) else { return }
         let shas = rendered.map {
             String(
                 TurnDigestText.sourceSHA256(
@@ -1268,7 +1379,8 @@ extension HTTPServer {
         sessionID: String,
         messages: [JSONValue],
         needIndex: Int,
-        reason: String
+        reason: String,
+        occurrenceText: String
     ) -> [JSONValue] {
         guard messages.indices.contains(needIndex) else { return messages }
 
@@ -1388,9 +1500,18 @@ extension HTTPServer {
             // Do not copy Agent user/assistant/tool history into the machine prompt.
             // The current user input (including its freshly rendered IS context)
             // and any immediately following tool-loop tail remain intact.
-            let indexText = indexMessages
+            let computedIndexText = indexMessages
                 .compactMap { $0.object?["content"]?.string }
                 .joined(separator: "\n\n")
+            // Freeze the index on the occurrence that first rendered it, exactly
+            // like the IS block. The chain grows whenever a round settles — an
+            // agent's own `chats/rounds` write lands mid-tool-loop (qoder,
+            // 2026-12-11 16:45:18) — and re-rendering the index there rewrites
+            // the question message and re-prefills every message after it
+            // (lcp=2, 70 of 72). A new digest belongs to the NEXT question.
+            let indexText = ISContextLedger.shared.stabilizedIndexText(
+                scope: sessionID, userText: occurrenceText,
+                index: needIndex, candidate: computedIndexText)
             // Empty summaries cannot overwrite: a round with no reply has no
             // summary and carries the empty digest on purpose, so a ledger made
             // only of such rounds yields no index text at all. Folding the
@@ -1569,6 +1690,7 @@ extension HTTPServer {
                 $0 != .question && $0 != .turn
             }.count
             let demoted = kinds.kinds.values.filter { $0 == .trailingSummary }.count
+            let reminders = kinds.kinds.values.filter { $0 == .runtimeReminder }.count
             var injectIndex = -1
             var injectBytes = 0
             for index in original.indices where index < out.count {
@@ -1584,6 +1706,7 @@ extension HTTPServer {
                 "[SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
                     + " wire=\(wire ?? "unknown") users=\(kinds.kinds.count)"
                     + " carriers=\(carriers) demoted=\(demoted)"
+                    + " reminders=\(reminders)"
                     + " question=\(needIndex) inject=\(injectIndex)+\(injectBytes)B"
                     + " folded=\(replaced) legs=\(legs)")
         }
@@ -1804,7 +1927,9 @@ extension HTTPServer {
             if rebuiltElement { return messages }
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
-                needIndex: needIndex, reason: "no_anchorable_client_history")
+                needIndex: needIndex, reason: "no_anchorable_client_history",
+                occurrenceText: original.indices.contains(needIndex)
+                    ? original[needIndex].object?["content"]?.messageText ?? "" : "")
         }
         let ledger = try db.turnLedger(sessionID: sessionID)
         func gateFail(_ reason: String) -> [JSONValue]? {
@@ -1936,7 +2061,9 @@ extension HTTPServer {
         guard pastGenuine > 0 else {
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
-                needIndex: needIndex, reason: "no_anchorable_client_history")
+                needIndex: needIndex, reason: "no_anchorable_client_history",
+                occurrenceText: original.indices.contains(needIndex)
+                    ? original[needIndex].object?["content"]?.messageText ?? "" : "")
         }
         // Gaps are NOT a mismatch: only the runs the client still shows have bytes
         // on screen to fold, so a ledger run with no client row — a round the
@@ -3073,6 +3200,10 @@ extension HTTPServer {
         /// its own array and worded the summary with an opener the table does not
         /// know yet.
         case trailingSummary = "trailing_summary"
+        /// A harness-injected runtime reminder for the turn that is already
+        /// running (MiniMax's "[runaway guard]"). It rides as a `user` block but
+        /// asks nothing, so the turn keeps the question it already has.
+        case runtimeReminder = "runtime_reminder"
     }
 
     /// A block this big, appended directly behind the candidate it summarizes, is
@@ -3088,7 +3219,9 @@ extension HTTPServer {
     /// Order is the contract:
     /// 1. a block that is nothing but envelope tags is a carrier, wherever it sits;
     /// 2. a registered opener is a carrier (a client's compaction summary, our block);
-    /// 3. of what is left, the last one is the question — unless it is summary-sized
+    /// 3. a block that declares itself a runtime reminder for the current turn is a
+    ///    carrier, not a demand: the in-flight round keeps its own question;
+    /// 4. of what is left, the last one is the question — unless it is summary-sized
     ///    and has an earlier candidate behind it, in which case it is a summary with
     ///    an unknown opener and is demoted. Demoting settles the turn onto the block
     ///    before it instead of onto the summary, which is the one mis-settle that
@@ -3107,6 +3240,8 @@ extension HTTPServer {
                 kinds[index] = .carrierTag
             } else if carriers.contains(where: { body.hasPrefix($0) }) {
                 kinds[index] = .carrierPrefix
+            } else if AgentShapeTable.shared.isRuntimeReminder(text) {
+                kinds[index] = .runtimeReminder
             } else if isRebuildBlock(text) {
                 kinds[index] = .rebuildBlock
             } else {
@@ -3304,6 +3439,28 @@ extension HTTPServer {
         }
         let digest = SettlementAuthority.payloadDigest(Data(seed.utf8))
         return "info-" + digest.prefix(32)
+    }
+
+    /// The session surface a request belongs to: its leading system/developer
+    /// block, in order, before the question. User envelopes are excluded on
+    /// purpose — codex's `<environment_context>` carries a timestamp and would
+    /// make every turn its own surface. Returns `roles: 0` when the request has
+    /// no leading block, which the caller treats as "nothing to compare".
+    nonisolated static func leadingSurfaceFingerprint(
+        _ messages: [JSONValue], before questionIndex: Int
+    ) -> (roles: Int, fingerprint: String) {
+        var seed = ""
+        var roles = 0
+        for index in 0..<min(questionIndex, messages.count) {
+            guard let object = messages[index].object,
+                let role = object["role"]?.string,
+                role == "system" || role == "developer"
+            else { continue }
+            seed += "\(role):\(object["content"]?.messageText ?? "")\u{1e}"
+            roles += 1
+        }
+        guard roles > 0 else { return (0, "") }
+        return (roles, SettlementAuthority.payloadDigest(Data(seed.utf8)))
     }
 
     // MARK: - Chat Completions / Streaming

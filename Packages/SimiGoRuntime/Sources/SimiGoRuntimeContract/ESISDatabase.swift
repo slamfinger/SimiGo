@@ -9517,6 +9517,28 @@ try apply(stmt)
         return String(cString: c)
     }
 
+    /// The question this session stored last. A title/suggestion call re-sends
+    /// it verbatim beside the conversation, which is what separates that call
+    /// from a real turn whose leading system prompt simply changed. Internal
+    /// rows are this process's own digest prompts, not anything the client
+    /// asked, so they are excluded.
+    public func latestUserQuestionText(sessionID: String) throws -> String? {
+        let stmt = try prepare("""
+        SELECT o.content FROM chat_messages m
+        JOIN is_objects o ON o.object_id = m.content_object_id
+        WHERE m.session_id=? AND m.role='user' AND m.source_kind='local'
+          AND m.turn_state != 'internal'
+        ORDER BY m.id DESC LIMIT 1;
+        """)
+        defer { sqlite3_finalize(stmt) }
+        try bind(stmt, 1, sessionID)
+        guard try stepRowOrDone(stmt) else { return nil }
+        let bytes = sqlite3_column_blob(stmt, 0)
+        let count = Int(sqlite3_column_bytes(stmt, 0))
+        guard let bytes, count > 0 else { return "" }
+        return String(decoding: Data(bytes: bytes, count: count), as: UTF8.self)
+    }
+
     /// The engine an execution state was begun under, or nil when no such state
     /// exists. A settle submitted later can only match it: replacing the engine
     /// mid-execution is a new state, not an identity swap on the same one.

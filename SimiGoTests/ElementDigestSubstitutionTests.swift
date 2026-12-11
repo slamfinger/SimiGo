@@ -39,6 +39,163 @@ final class ElementlessRequestTests: XCTestCase {
     }
 }
 
+/// A title/suggestion call is a one-shot question beside the conversation. All
+/// three readings must agree before the request is passed without the IS block
+/// and without a turn (qoder 2026-12-11 16:53:51 / 16:54:54).
+final class SideCallClassifierTests: XCTestCase {
+    private func message(_ role: String, _ text: String) -> JSONValue {
+        .object(["role": .string(role), "content": .string(text)])
+    }
+
+    private var questionOnly: [JSONValue] {
+        [message("system", "你是一个标题生成器"), message("user", "给这段对话起个标题")]
+    }
+
+    func testOneShotQuestionWithADifferentSurfaceIsASideCall() {
+        XCTAssertTrue(HTTPServer.isSideCall(
+            messages: questionOnly, tools: [], surfaceMatches: false,
+            repeatsStoredQuestion: true))
+        XCTAssertTrue(HTTPServer.isSideCall(
+            messages: questionOnly, tools: nil, surfaceMatches: false,
+            repeatsStoredQuestion: true))
+    }
+
+    func testSameSurfaceIsTheConversation() {
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly, tools: [], surfaceMatches: true,
+            repeatsStoredQuestion: true))
+    }
+
+    /// A real turn after a client-side compaction keeps the conversation's tools
+    /// and often history; the tool list is what separates it from a side call.
+    func testToolsKeepACompactedTurnInTheConversation() {
+        let tools: [JSONValue] = [.object(["type": .string("function")])]
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly, tools: tools, surfaceMatches: false,
+            repeatsStoredQuestion: true))
+    }
+
+    func testConversationElementKeepsTheTurn() {
+        let withHistory = questionOnly + [message("assistant", "上一轮回答")]
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: withHistory, tools: [], surfaceMatches: false,
+            repeatsStoredQuestion: true))
+    }
+
+    /// A client can change its leading system block between turns. The question
+    /// is new, so this is the conversation, not a one-shot title call: dropping
+    /// it would lose the turn from the information space.
+    func testChangedSurfaceWithANewQuestionKeepsTheTurn() {
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly, tools: nil, surfaceMatches: false,
+            repeatsStoredQuestion: false))
+    }
+
+    /// minimax 2026-12-11 17:28:25: the suggestion call opened its own session,
+    /// so it matched its own surface and was booked as turn 1. The transcript in
+    /// the user block is the reading that separates it from a first question.
+    func testFreshSessionTranscriptIsASideCall() {
+        XCTAssertTrue(HTTPServer.isSideCall(
+            messages: questionOnly, tools: nil, surfaceMatches: true,
+            firstSighting: true, carriesTranscript: true,
+            repeatsStoredQuestion: false))
+    }
+
+    /// Without a transcript there is nothing to tell a first question from a
+    /// one-shot question: the first request of a chat client stays a turn.
+    func testFreshSessionQuestionIsTheConversation() {
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly, tools: nil, surfaceMatches: true,
+            firstSighting: true, carriesTranscript: false,
+            repeatsStoredQuestion: false))
+    }
+
+    func testTranscriptWithToolsStaysInTheConversation() {
+        let tools: [JSONValue] = [.object(["type": .string("function")])]
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly, tools: tools, surfaceMatches: true,
+            firstSighting: true, carriesTranscript: true,
+            repeatsStoredQuestion: false))
+    }
+
+    func testBothTranscriptEnvelopesAreRecognised() {
+        let tagged = """
+        <conversation><turn><user>查看进展</user>\
+        <assistant>已装机</assistant></turn></conversation>
+        """
+        XCTAssertTrue(HTTPServer.carriesConversationTranscript(tagged))
+        XCTAssertTrue(HTTPServer.carriesConversationTranscript(
+            "User: 查看进展\nAssistant: 已装机"))
+        XCTAssertFalse(HTTPServer.carriesConversationTranscript(
+            "查看simigo产品最新进展"))
+        XCTAssertFalse(HTTPServer.carriesConversationTranscript(
+            "<conversation><user>只有一半"))
+    }
+
+    /// A user writing "User: 你好" as a first question is not handing over a
+    /// transcript. Only a line with an answer behind it is.
+    func testLoneUserLineIsAQuestionNotATranscript() {
+        let text = "User: 你好\n请解释这句话"
+        XCTAssertFalse(HTTPServer.carriesConversationTranscript(text))
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: [message("system", "你是助手"), message("user", text)],
+            tools: nil, surfaceMatches: true, firstSighting: true,
+            carriesTranscript: HTTPServer.carriesConversationTranscript(text),
+            repeatsStoredQuestion: false),
+            "a first question must keep its turn")
+    }
+
+    /// The conversation's surface is the leading system/developer block. The
+    /// user envelopes are excluded on purpose: codex's `<environment_context>`
+    /// carries a timestamp, so including them would make every turn its own
+    /// surface and every side call a match.
+    func testLeadingSurfaceIgnoresUserEnvelopesAndKeepsOrder() {
+        let plain = [
+            message("system", "system-body"),
+            message("user", "问题")
+        ]
+        let withContext = [
+            message("system", "system-body"),
+            message("user", "<environment_context>t=1</environment_context>"),
+            message("user", "问题")
+        ]
+        let laterContext = [
+            message("system", "system-body"),
+            message("user", "<environment_context>t=2</environment_context>"),
+            message("user", "问题")
+        ]
+        let questionIndex = plain.count - 1
+        let base = HTTPServer.leadingSurfaceFingerprint(plain, before: questionIndex).fingerprint
+        XCTAssertEqual(
+            HTTPServer.leadingSurfaceFingerprint(withContext, before: 2).fingerprint, base)
+        XCTAssertEqual(
+            HTTPServer.leadingSurfaceFingerprint(laterContext, before: 2).fingerprint, base)
+        let roleSwapped = [
+            message("developer", "system-body"),
+            message("user", "问题")
+        ]
+        XCTAssertNotEqual(
+            HTTPServer.leadingSurfaceFingerprint(roleSwapped, before: 1).fingerprint, base,
+            "the role is part of the surface")
+        let twoBlocks = [
+            message("system", "system-body"),
+            message("developer", "second"),
+            message("user", "问题")
+        ]
+        let reversed = [
+            message("system", "second"),
+            message("developer", "system-body"),
+            message("user", "问题")
+        ]
+        XCTAssertNotEqual(
+            HTTPServer.leadingSurfaceFingerprint(twoBlocks, before: 2).fingerprint,
+            HTTPServer.leadingSurfaceFingerprint(reversed, before: 2).fingerprint,
+            "order is part of the surface")
+        let noSurface = [message("user", "问题")]
+        XCTAssertEqual(HTTPServer.leadingSurfaceFingerprint(noSurface, before: 0).roles, 0)
+    }
+}
+
 /// `[ELEMENT_SPAN]`'s prefix segment is empty once the fold interval starts at
 /// message 0, so it cannot say whether a render appended or rewrote. This
 /// reading compares per-message shas instead. 2026-12-06: one turn boundary

@@ -17,10 +17,11 @@ import Foundation
 /// block, every later render of the SAME occurrence replays those exact bytes,
 /// and a turn first rendered without context never gets one afterwards — that
 /// is what the engine already committed. A repeat of the same text at a
-/// different index is a different occurrence and gets its own snapshot; replaying
-/// one occurrence's block into another was the 2026-11-21 prefix break
-/// (`prefixMismatch index=6 stored=86B incoming=3972B`) that forced 35k/62k
-/// prompts to cold-prefill. Retrieval still refreshes on every NEW question.
+/// different index, or different text at the same index (a client's side call
+/// re-sending the question), is a different occurrence and keeps its own
+/// snapshot; replaying one occurrence's block into another was the 2026-11-21
+/// prefix break (`prefixMismatch index=6 stored=86B incoming=3972B`) that forced
+/// 35k/62k prompts to cold-prefill. Retrieval still refreshes on every NEW question.
 /// The frozen resolution travels into settlement too, so a settled turn always
 /// declares the retrieval its prompt was actually built from, never a fresher
 /// one it never saw.
@@ -84,18 +85,26 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
         let text: String
     }
 
-    private struct SlotKey: Equatable {
+    /// One occurrence: the same text at another index is a different turn, and
+    /// different text at the same index is a different occurrence (a client's
+    /// side call — title generation, suggestion — re-sends the question at the
+    /// same index). The text is part of the key so the side call cannot evict
+    /// the turn's frozen block: on real qoder traffic 2026-12-11 the two texts
+    /// shared one slot, each re-freeze read the stale call's candidate, and the
+    /// injected byte count changed mid-loop (`lcp=2`, 9 messages re-prefilled).
+    private struct SlotKey: Hashable {
         let scope: String
         let index: Int
+        let text: String
     }
 
     private let lock = NSLock()
     /// Durable rendering-snapshot backend, injected only in disk-pool research
     /// mode. Guarded by `lock` like the rest of the ledger state.
     private var store: ISRenderingSnapshotStore?
-    /// Insertion order, oldest first, keyed by (scope, message index).
+    /// Insertion order, oldest first, keyed by occurrence.
     private var order: [SlotKey] = []
-    private var frozen: [String: [Int: Frozen]] = [:]
+    private var frozen: [SlotKey: Frozen] = [:]
 
     public init() {}
 
@@ -105,6 +114,85 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         self.store = store
+    }
+
+    // MARK: - Session surface fingerprint (observation)
+
+    /// Bounded like the digest chain: a session that leaves simply re-establishes
+    /// its baseline on the next request.
+    static let surfaceCapacity = 64
+    private var surfaceOrder: [String] = []
+    private var surfaceFingerprints: [String: String] = [:]
+
+    /// Establish this session's first-seen leading system/developer fingerprint,
+    /// or compare the request's against it. `firstSighting` says the baseline
+    /// was created by this call: there was nothing to compare against, so
+    /// `matches` is true by construction and cannot classify anything on its
+    /// own (minimax 2026-12-11 17:28:25: a suggestion call opened its own
+    /// session, matched its own baseline, and was booked as a turn).
+    public func observeSurface(
+        scope: String, fingerprint: String
+    ) -> (baseline: String, matches: Bool, firstSighting: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let baseline = surfaceFingerprints[scope] {
+            return (baseline, baseline == fingerprint, false)
+        }
+        if surfaceOrder.count >= Self.surfaceCapacity, let oldest = surfaceOrder.first {
+            surfaceFingerprints.removeValue(forKey: oldest)
+            surfaceOrder.removeFirst()
+        }
+        surfaceFingerprints[scope] = fingerprint
+        surfaceOrder.append(scope)
+        return (fingerprint, true, true)
+    }
+
+    /// A turn that was kept may move the session's surface: the client switched
+    /// models or edited its system prompt, and the question it asks is new. The
+    /// baseline follows that move, so a later side call is still measured
+    /// against the conversation's current shape rather than its first one.
+    public func adoptSurface(scope: String, fingerprint: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if surfaceFingerprints[scope] != nil {
+            surfaceFingerprints[scope] = fingerprint
+            return
+        }
+        if surfaceOrder.count >= Self.surfaceCapacity, let oldest = surfaceOrder.first {
+            surfaceFingerprints.removeValue(forKey: oldest)
+            surfaceOrder.removeFirst()
+        }
+        surfaceFingerprints[scope] = fingerprint
+        surfaceOrder.append(scope)
+    }
+
+    // MARK: - Digest index frozen on the question occurrence
+
+    /// The rendered `[IS Digest tN …]` index that rides on the question. Its
+    /// chain grows whenever a round settles, including an agent's own
+    /// `chats/rounds` write in the middle of a tool loop; rebuilding it then
+    /// rewrites the question message and re-prefills everything after it
+    /// (qoder 2026-12-11 16:45:18: +203 chars, lcp=2, 70 of 72 messages). Same
+    /// rule as the block: first render wins for the occurrence, the next
+    /// question gets the new digest.
+    static let indexCapacity = 512
+    private var indexOrder: [SlotKey] = []
+    private var indexTexts: [SlotKey: String] = [:]
+
+    public func stabilizedIndexText(
+        scope: String, userText: String, index: Int, candidate: String
+    ) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = SlotKey(scope: scope, index: index, text: userText)
+        if let held = indexTexts[key] { return held }
+        if indexOrder.count >= Self.indexCapacity, let oldest = indexOrder.first {
+            indexTexts.removeValue(forKey: oldest)
+            indexOrder.removeFirst()
+        }
+        indexTexts[key] = candidate
+        indexOrder.append(key)
+        return candidate
     }
 
     /// Freeze this turn's retrieval on first sight, or return what was frozen
@@ -120,7 +208,7 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
     ) -> Snapshot {
         lock.lock()
         defer { lock.unlock() }
-        if let held = frozen[scope]?[index], held.text == userText {
+        if let held = frozen[SlotKey(scope: scope, index: index, text: userText)] {
             return Snapshot(
                 block: held.block, resolution: held.resolution,
                 isReplay: true, candidateChanged: held.block != block)
@@ -195,33 +283,32 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
     /// re-inserted into memory). Same text at another index is a different
     /// occurrence.
     private func held(scope: String, userText: String, index: Int) -> Frozen? {
-        if let held = frozen[scope]?[index], held.text == userText { return held }
+        if let held = frozen[SlotKey(scope: scope, index: index, text: userText)] {
+            return held
+        }
         return warmLoad(scope: scope, userText: userText, index: index)
     }
 
-    /// Test seam: how many (scope, index) snapshots are held.
+    /// Test seam: how many occurrence snapshots are held.
     var count: Int {
         lock.lock()
         defer { lock.unlock() }
-        return frozen.values.reduce(0) { $0 + $1.count }
+        return frozen.count
     }
 
     private func insert(
         _ value: Frozen, scope: String, index: Int
     ) {
-        let key = SlotKey(scope: scope, index: index)
-        if frozen[scope]?[index] != nil {
+        let key = SlotKey(scope: scope, index: index, text: value.text)
+        if frozen[key] != nil {
             // Replacing one occurrence: move it to the newest position without
             // evicting an unrelated slot.
             order.removeAll { $0 == key }
         } else if order.count >= Self.capacity, let oldest = order.first {
-            frozen[oldest.scope]?.removeValue(forKey: oldest.index)
-            if frozen[oldest.scope]?.isEmpty == true {
-                frozen.removeValue(forKey: oldest.scope)
-            }
+            frozen.removeValue(forKey: oldest)
             order.removeFirst()
         }
-        frozen[scope, default: [:]][index] = value
+        frozen[key] = value
         order.append(key)
     }
 

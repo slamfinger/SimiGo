@@ -9,6 +9,11 @@ enum TopicSemanticCoordinator {
     static var generate: @Sendable (String, String?) async throws -> String = { prompt, model in
         try await TurnDigestScheduler.generateTopicSemantic(prompt, model: model)
     }
+    /// What the host knows about the turn's answering route. Injected so a test
+    /// does not need a live `/v1/models`.
+    static var routeAvailability: @Sendable (String?) async -> TurnDigestScheduler.RouteAvailability = {
+        await TurnDigestScheduler.routeAvailability(for: $0)
+    }
 
     @discardableResult
     static func processNext(sessionID: String) async throws -> Bool {
@@ -28,6 +33,32 @@ enum TopicSemanticCoordinator {
             sessionID: turn.sessionID, turnIndex: turn.turnIndex,
             expectedQuestionSHA256: hash.question,
             expectedAnswerSHA256: hash.answer)
+        // The answering route is the only model this turn may name. When the
+        // host serves no such id — codex CLI's review models (gpt-5.6-terra and
+        // friends) never enter `/v1/models`, an external round records no model,
+        // and a local id the operator has replaced is gone — no call can
+        // succeed. Writing the mechanical non-topic verdict once is the honest
+        // end of the gap; retrying the same refused call forever only leaves
+        // noise (34 of 51 warnings on 2026-12-11 were one such turn).
+        let answeredRoute: String?
+        do {
+            answeredRoute = try TurnDigestScheduler.sourceRoute(turnRef: source.turnRef)
+        } catch {
+            // A failed ledger read is not a verdict: leave the turn queued for a
+            // later pass instead of writing a non-topic row it cannot retract.
+            RuntimeTraceLogger.shared.trace(
+                "[TOPIC_SEMANTICS] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "turn=\(turn.turnIndex) status=deferred reason=route_read_failed")
+            return false
+        }
+        if case .unlisted = await routeAvailability(answeredRoute) {
+            try recordMechanicalNonTopic(source: source, context: context, db: db)
+            RuntimeTraceLogger.shared.trace(
+                "[TOPIC_SEMANTICS] session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "turn=\(turn.turnIndex) status=non-topic basis=route_not_served "
+                    + "route=\(answeredRoute ?? "none")")
+            return true
+        }
         let request = try TopicSemanticRequest(
             turnRef: source.turnRef,
             currentText: turn.question.isEmpty ? "（空用户消息）" : turn.question,
@@ -76,6 +107,22 @@ enum TopicSemanticCoordinator {
                 + "turn=\(turn.turnIndex) status=\(route.status.rawValue) "
                 + "topic=\(topicID ?? "-")")
         return true
+    }
+
+    /// A turn whose answering route is not served by this host gets a
+    /// mechanical non-topic row: it stops `turnsNeedingTopicSemantics` from
+    /// re-issuing the turn, and it writes no attribution.
+    private static func recordMechanicalNonTopic(
+        source: TopicSemanticSource,
+        context: [TopicSemanticContext],
+        db: ESISDatabase
+    ) throws {
+        let observation = try TurnSemanticObservation(
+            turnRef: source.turnRef,
+            approximateSemantics: "未做话题语义：该轮的回答模型不在本机 /v1/models 里，无法点名调用",
+            contextRefs: context.map(\.turnRef))
+        let publication = try TopicSemanticPublication(observation: observation)
+        try db.publishTopicSemantics(publication, source: source)
     }
 
     /// One chain per segment: genesisKey is the segment content hash; a hit reuses it.
