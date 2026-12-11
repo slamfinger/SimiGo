@@ -1183,12 +1183,6 @@ extension HTTPServer {
                     "reads": ["index", "section", "query"],
                     "scope": "authenticated_client",
                 ] as [String: Any],
-                "mcp": [
-                    "method": "POST",
-                    "path": "/mcp",
-                    "role": "legacy_compatibility",
-                    "required_for_managed_agent": false,
-                ] as [String: Any],
             ] as [String: Any],
             "memory_kv_cache": ["state": "supported"] as [String: Any],
             // The continuation surface is the same routes everywhere, so the
@@ -1211,7 +1205,7 @@ extension HTTPServer {
             // external result intake, and settle through the normal turn path.
             "external_api_intake": [
                 "state": "compatibility_only",
-                "channels": ["mcp_legacy"],
+                "channels": ["http_settle"],
                 "applies_to": "agent_owned_generation_outside_simigo",
                 "managed_generation": "cloud_api",
             ] as [String: Any],
