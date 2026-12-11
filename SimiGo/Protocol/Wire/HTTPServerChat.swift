@@ -2013,40 +2013,123 @@ extension HTTPServer {
         }
         guard ledger.highest > 0 else { return gateFail("empty_ledger") }
         guard ledger.missing.isEmpty else { return gateFail("ledger_gap") }
-        // Position is the address (R-33, #t139, #t164). The array's last
-        // genuine question is the last settled turn; one position back is one
-        // turn. The question text never selects a turn — it only keeps
-        // client-injected preambles out of the sequence and collapses a
-        // question the client shows once while the ledger holds several
-        // attempts at it. No count gate, no order gate: a slot without a digest
-        // keeps its own bytes and its neighbours still fold.
+        // Anchor table over EFFECTIVE runs. Consecutive ledger turns with an
+        // identical question AND answer are one round seen twice: an ES
+        // zero-call reuse of a retried question (`IS_REUSE model_calls=0`)
+        // commits a second ledger turn while the client may show the question
+        // only once (client retry dedup). Folding provably identical rounds
+        // loses no information and un-wedges the gate; a repeat with a
+        // DIFFERENT answer is a distinct run (handled by the dedup merge below
+        // when the client collapses it). A NON-consecutive repeat keeps its
+        // earliest run so a later repeat cannot masquerade as an earlier one —
+        // the sequence guard below still fails closed on that duplicate.
+        var turnByHash: [String: Int] = [:]   // question hash -> earliest run head
+        var runHeads: [Int] = []              // run head ledger indices, in order
+        var runMembers: [Int: [Int]] = [:]    // run head -> constituent ledger turns
+        var runQuestion: [Int: String] = [:]  // run head -> question hash
+        var prevQuestion: String?
+        var prevAnswer: String?
+        // A round that got no reply is not a run. There is nothing to absorb
+        // into a digest and nothing the client can anchor: it exists only as a
+        // slot that renders as nothing. Counting it as a run would demand an
+        // anchor for a reply that never existed, and wedge the gate shut for
+        // the whole session the moment a generation was cancelled.
         let noReplyAnswer = TurnDigestText.sourceSHA256("")
-        var slots: [(head: Int, question: String, members: [Int])] = []
         var noReplyTurns = 0
         for (turnIndex, hash) in try db.turnSourceHashes(sessionID: sessionID)
             .sorted(by: { $0.key < $1.key }) {
-            if hash.answer == noReplyAnswer { noReplyTurns += 1 }
-            // Consecutive attempts at one question are one displayed turn: a
-            // timeout resend, a cancelled generation retried, a zero-call reuse
-            // of a retried question. A no-reply member adds no digest but must
-            // not add a position either — the client shows the question once.
-            if var last = slots.last, last.question == hash.question {
-                last.members.append(turnIndex)
-                slots[slots.count - 1] = last
+            if hash.answer == noReplyAnswer {
+                noReplyTurns += 1
+                continue
+            }
+            if hash.question == prevQuestion && hash.answer == prevAnswer,
+               let head = runHeads.last {
+                runMembers[head]!.append(turnIndex)
             } else {
-                slots.append((head: turnIndex, question: hash.question,
-                              members: [turnIndex]))
+                runHeads.append(turnIndex)
+                runMembers[turnIndex] = [turnIndex]
+                runQuestion[turnIndex] = hash.question
+                if turnByHash[hash.question] == nil { turnByHash[hash.question] = turnIndex }
+            }
+            prevQuestion = hash.question
+            prevAnswer = hash.answer
+        }
+        // A retried question can share question_sha256 with an earlier run while
+        // carrying a different answer. The client shows that question once, with
+        // the latest answer, but a different-answer retry is a distinct ledger run.
+        // turnByHash keeps the earliest head, so the single display anchors the
+        // earliest run and later retry runs stay unanchored; the sequence guard
+        // then stays shut for the session (gate=0 anchor_mismatch on every request).
+        // When the client shows a question exactly once and the ledger has several
+        // CONSECUTIVE runs for it, collapse those runs into the latest head (the
+        // answer the client displays); earlier runs are superseded. A question
+        // shown TWICE is not deduped and keeps the conservative distinct-run
+        // behavior (earliest anchors, later occurrence stays raw). A non-consecutive
+        // question folds to the latest run when the client shows it once; phantom
+        // turns are in no run (count guard).
+        var clientQCount: [String: Int] = [:]
+        for index in trunkEnd..<needIndex {
+            guard original[index].object?["role"]?.string == "user" else { continue }
+            let text = InformationLoop.envelopeStripped(
+                original[index].object?["content"]?.messageText ?? "")
+            guard !text.isEmpty else { continue }
+            clientQCount[TurnDigestText.sourceSHA256(text), default: 0] += 1
+        }
+        var mergedHeads: [Int] = []
+        // One question can occupy several ledger turns while the client shows one: a
+        // timeout resend yields seven turns for a single client entry. The merge
+        // condition is that the client shows it once, not that turns are adjacent:
+        // resends interleave with other questions (ledger 1/2/4/6 vs 3/5), so
+        // anchoring to [1,3,5] is a permanent anchor_mismatch. Merge into the turn the
+        // client displays, the latest; a question shown twice keeps separate turns.
+        var runsByQuestion: [String: [Int]] = [:]
+        var questionOrder: [String] = []
+        for head in runHeads {
+            let question = runQuestion[head]!
+            if runsByQuestion[question] == nil { questionOrder.append(question) }
+            runsByQuestion[question, default: []].append(head)
+        }
+        for question in questionOrder {
+            let heads = runsByQuestion[question]!
+            if heads.count > 1, clientQCount[question] == 1 {
+                let latest = heads[heads.count - 1]
+                var members: [Int] = []
+                for head in heads {
+                    members += runMembers[head]!
+                    runMembers.removeValue(forKey: head)
+                }
+                runMembers[latest] = members
+                turnByHash[question] = latest
+                mergedHeads.append(latest)
+            } else {
+                mergedHeads.append(contentsOf: heads)
             }
         }
+        runHeads = mergedHeads
+        // genuineStarts: anchored runs only (run r starts at genuineStarts[r-1]).
+        // allGenuineStarts: every genuine-looking user message, anchored or not —
+        // the raw-tail boundary must keep unanchored genuine turns (settle lag,
+        // edited question, a deduped repeat) verbatim, never delete them with a
+        // substituted segment. Each run anchors at most once (consumed set), so a
+        // second array occurrence of a folded question rides inside its run.
+        var genuineStarts: [Int] = []
+        var matchedRuns: [Int] = []
         var allGenuineStarts: [Int] = []
+        var consumed: Set<Int> = []
         for index in trunkEnd..<needIndex {
             guard original[index].object?["role"]?.string == "user" else { continue }
             let text = InformationLoop.envelopeStripped(
                 original[index].object?["content"]?.messageText ?? "")
             guard !text.isEmpty else { continue }
             allGenuineStarts.append(index)
+            if let head = turnByHash[TurnDigestText.sourceSHA256(text)],
+               !consumed.contains(head) {
+                consumed.insert(head)
+                genuineStarts.append(index)
+                matchedRuns.append(head)
+            }
         }
-        let pastGenuine = allGenuineStarts.count
+        let pastGenuine = genuineStarts.count
         guard pastGenuine > 0 else {
             return digestISOnlyBaseline(
                 db: db, sessionID: sessionID, messages: messages,
@@ -2054,53 +2137,41 @@ extension HTTPServer {
                 occurrenceText: original.indices.contains(needIndex)
                     ? original[needIndex].object?["content"]?.messageText ?? "" : "")
         }
-        // A compacted client array is not an address space: its summary stands
-        // for turns it no longer carries, so no element holds a settled
-        // question. Folding that summary into the newest slot would drop every
-        // turn before it; the ledger supplies that history instead.
-        let settledQuestions = Set(slots.map { $0.question })
-        let carriesSettledHistory = allGenuineStarts.contains { index in
-            settledQuestions.contains(TurnDigestText.sourceSHA256(
-                InformationLoop.envelopeStripped(
-                    original[index].object?["content"]?.messageText ?? "")))
+        // Gaps are NOT a mismatch: only the runs the client still shows have bytes
+        // on screen to fold, so a ledger run with no client row — a round the
+        // client has compacted away, a phantom row from an import — stays raw and
+        // does not block its neighbours. What still has to hold is ORDER: the
+        // anchored runs are a subsequence of the run list, so the anchored prefix
+        // never reorders history. Each fold is keyed by its own question hash, so
+        // an unanchored neighbour neither authorises nor blocks it.
+        var cursor = 0
+        for head in matchedRuns {
+            while cursor < runHeads.count, runHeads[cursor] != head { cursor += 1 }
+            guard cursor < runHeads.count else {
+                return gateFail("anchor_order anchored=\(pastGenuine) matched=\(matchedRuns)")
+            }
+            cursor += 1
         }
-        guard carriesSettledHistory else {
-            return digestISOnlyBaseline(
-                db: db, sessionID: sessionID, messages: messages,
-                needIndex: needIndex, reason: "client_history_not_addressable",
-                occurrenceText: original.indices.contains(needIndex)
-                    ? original[needIndex].object?["content"]?.messageText ?? "" : "")
-        }
-        // Tail alignment: the newest array question is the newest slot. A
-        // compacted or truncated head leaves its questions unfolded (the ledger
-        // may still hold them); a client that shows more questions than the
-        // ledger holds leaves the oldest ones verbatim — never the newest,
-        // which is the increment's neighbour.
-        let aligned = min(pastGenuine, slots.count)
-        let genuineStarts = Array(allGenuineStarts.suffix(aligned))
-        let matchedSlots = Array(slots.suffix(aligned))
-        let matchedRuns = matchedSlots.map { $0.head }
-        let matchedMembers = matchedSlots.map { $0.members }
+        let contentLedger = ledger.highest - noReplyTurns
         // Render-side memory first (ISContextLedger), self-healing from the
         // durable rows on any gap; the ledger aggregate stays coverage authority.
         // Segment key: consecutive turns under the same mid-filter topic merge into
         // one brief sub-item; empty table = one item per turn, prefix not recomputed.
         let semanticGroups = (try? db.turnSemanticGroups(sessionID: sessionID)) ?? [:]
-        // A slot is covered when any of its attempts has a digest: an answered
-        // retry supersedes the cancellations before it. The contiguous prefix is
-        // only a rendering bound — a missing digest stops the chain there and
-        // leaves the rest verbatim; it never fails the whole request.
+        // A run is covered only when EVERY constituent ledger turn has a digest,
+        // so a folded reuse turn still needs its own digest row. Longest
+        // CONTIGUOUS covered run prefix bounds the fail-open cost (see above).
         var byIndex = ISContextLedger.shared.digestChain(scope: sessionID)
-        func digestTurn(_ slot: Int) -> Int? {
-            matchedMembers[slot].last { byIndex[$0] != nil }
-        }
-        func scanCovered() -> Int {
+        func runCovered() -> Int {
             var count = 0
-            while count < matchedSlots.count, digestTurn(count) != nil { count += 1 }
+            while count < matchedRuns.count,
+                  runMembers[matchedRuns[count]]!.allSatisfy({ byIndex[$0] != nil }) {
+                count += 1
+            }
             return count
         }
-        var covered = scanCovered()
-        if covered < matchedSlots.count {
+        var covered = runCovered()
+        if covered < runHeads.count {
             let rows = try db.recentTurnDigests(
                 sessionID: sessionID, limit: ledger.highest)
             for row in rows {
@@ -2108,8 +2179,12 @@ extension HTTPServer {
                 ISContextLedger.shared.rememberDigest(
                     scope: sessionID, turnIndex: row.turnIndex, digest: row.digest)
             }
-            covered = scanCovered()
+            covered = runCovered()
         }
+        // A digest row alone never authorizes substitution: the chain is capped
+        // at the anchored count, so a run whose ledger anchor is absent stays
+        // raw even when its digest exists.
+        covered = min(covered, pastGenuine)
         guard covered > 0 else { return gateFail("no_coverage") }
         var sourceBlocks: [Int: String] = [:]
         var l3Trimmed = false
@@ -2156,8 +2231,7 @@ extension HTTPServer {
         }
         func digestHeader(_ turn: Int) -> String? {
             let head = matchedRuns[turn - 1]
-            guard let carrierTurn = digestTurn(turn - 1),
-                  let text = byIndex[carrierTurn], !text.isEmpty else { return nil }
+            guard let text = byIndex[head], !text.isEmpty else { return nil }
             let carrier = sourceBlocks[head].flatMap { text.hasSuffix($0) ? nil : "\n" + $0 } ?? ""
             return "[Earlier turn t\(head) digest] \(text)\(carrier)"
         }
@@ -2178,16 +2252,14 @@ extension HTTPServer {
         }
         /// Empty digest = nothing to stand in for the turn. Keep it raw.
         func hasDigest(_ turn: Int) -> Bool {
-            guard let carrierTurn = digestTurn(turn - 1),
-                  let text = byIndex[carrierTurn] else { return false }
+            guard let text = byIndex[matchedRuns[turn - 1]] else { return false }
             return !text.isEmpty
         }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
                 + "gate=1 anchored=\(pastGenuine) covered=\(covered) ledger=\(ledger.highest)"
-                + " slots=\(slots.count) aligned=\(aligned)"
-                + " first=t\(matchedRuns.first ?? 0) last=t\(matchedRuns.last ?? 0)"
                 + (noReplyTurns > 0 ? " no_reply=\(noReplyTurns)" : "")
+                + (runHeads.count != contentLedger ? " runs=\(runHeads.count)" : "")
                 + (l3Trimmed ? " l3_raw_tail=1" : ""))
         // Form ② TRIGGERED compaction (model-agnostic, rendering-only, zero engine
         // change): the brief is the cold-rebuild point, so compact at turn/char
@@ -2211,10 +2283,10 @@ extension HTTPServer {
         /// not fully present. Without this the trace only says how many runs
         /// folded, and everything after it reads as policy instead of lag.
         func partialLine() -> String {
-            guard covered < matchedSlots.count else { return "" }
+            guard covered < matchedRuns.count else { return "" }
             let head = matchedRuns[covered]
-            let missing = matchedMembers[covered].filter { byIndex[$0] == nil }
-            return "partial covered=\(covered)/\(matchedSlots.count)"
+            let missing = (runMembers[head] ?? []).filter { byIndex[$0] == nil }
+            return "partial covered=\(covered)/\(runHeads.count)"
                 + " frontier=t\(head) no_digest=\(missing)"
         }
         if keep > 0 {
