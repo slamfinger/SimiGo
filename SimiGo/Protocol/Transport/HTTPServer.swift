@@ -1001,7 +1001,17 @@ public final class HTTPServer: @unchecked Sendable {
     )
 
     private var listener: (any WireListener)?
-    var listenerBackend: ListenerBackend = .network
+    /// Network.framework wherever the module exists; the socket listener is
+    /// what a Windows or Linux build gets. That listener is loopback-only and
+    /// refuses TLS, so the default alone never exposes a LAN listener.
+    var listenerBackend: ListenerBackend = defaultListenerBackend
+    private static let defaultListenerBackend: ListenerBackend = {
+        #if canImport(Network)
+        return .network
+        #else
+        return .socket
+        #endif
+    }()
 
     private var connections: [ObjectIdentifier: ConnectionContext] = [:]
     private let connectionLock = NSLock()
