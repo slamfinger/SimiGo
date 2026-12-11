@@ -37,7 +37,10 @@
 Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
 
 - `ExecutionPolicy.swift`：`RuntimeTuning`（外壳配置入口）不在核心包里，屏蔽它就等于改掉这个配置入口。
-- `RequestBudget.swift`：`import Crypto`（swift-crypto），根包没有这个依赖；要么把哈希换成 `NativeSHA256`，要么给包加依赖。
+- `RequestBudget.swift`：2026-12-11 实测。`import Crypto` 已去掉，摘要改走
+  `NativeSHA256.Hasher`（与 `GGUFModelIdentity` 同一条路，输出逐字节一致）；
+  但文件仍编不进根包——真正的卡点是 8 处 `RuntimeConfig.tuning.*`（外壳配置单例）。
+  下一刀是给这几个校准值一个注入面（启动时读一次 config.json），而不是再动哈希。
 - `LifecycleGates.swift`：`AgentExecutionKey` 定义在 `Protocol/Wire/StreamTokenFilter.swift`，跟着它纳入就等于把 wire 拉进核心。
 - `ExecutionLineage.swift`：`Synchronization.Mutex` 要求 macOS 15，而根包声明 `.macOS(.v14)`。
 | Inference / Memory · Engine | 13 | 8,482 | 不可移植 | MLX / llama.cpp 载体 |

@@ -1,5 +1,4 @@
 import Foundation
-import Crypto
 import SimiGoRuntimeContract
 
 /// Request budget fails fast; an over-budget turn returns 503.
@@ -752,16 +751,19 @@ nonisolated public enum RequestBudgetDigest {
     /// SHA256 of the rendered token sequence. Token ids already imply tokenizer and
     /// template, so same digest + same model identity = the same engine input.
     public static func of(tokens: [Int32], model: String) -> String {
-        var hasher = SHA256()
-        hasher.update(data: Data(model.utf8))
+        // Portable digest: CryptoKit on Apple, the package's own SHA-256 elsewhere.
+        // The wire lane must compile on Windows and Linux, where swift-crypto is
+        // not a dependency of the core package.
+        var hasher = NativeSHA256.Hasher()
+        hasher.update(Data(model.utf8))
         let little = tokens.map { $0.littleEndian }
         little.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress, buffer.count > 0 else { return }
             hasher.update(
-                data: Data(
+                Data(
                     bytes: base,
                     count: buffer.count * MemoryLayout<Int32>.size))
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return hasher.finalize()
     }
 }
