@@ -17,7 +17,7 @@ import SimiGoRuntimeContract
 ///   signed HTTPS POST /v1/chat/completions (stream: true)
 ///     -> HTTPServer.route -> handleChatCompletionsStreaming
 ///     -> prepareInformationTurn (real ES demand + IS resolve)
-///     -> reusableAnswer gate (current demand + settlement validity; identity is provenance)
+///     -> reusableAnswer gate (same question + live settlement/dependency; identity is provenance)
 ///     -> serveReusedAnswerStream (one content chunk + stop + [DONE])
 ///
 /// The only substituted component is generation (a counter, never a model).
@@ -178,6 +178,35 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         }
     }
 
+    /// One integer from one statement, read over its own connection.
+    ///
+    /// Counts scoped to a session must not ride the whole-table `db.count`:
+    /// another test's handler can land a delayed no-reply row after its own
+    /// case finished, and a global count would then read that row as this
+    /// case's extra one (CI 37-vs-38, 2026-12-11). Reading one session keeps
+    /// the assertion about this round only.
+    private func scalar(_ sql: String) throws -> Int {
+        var handle: OpaquePointer?
+        let openRC = sqlite3_open_v2(
+            ManagedPaths.databaseURL.path, &handle, SQLITE_OPEN_READONLY, nil)
+        guard openRC == SQLITE_OK, let handle else {
+            throw NSError(domain: "ChatAnswerReuseHTTPTests", code: Int(openRC))
+        }
+        sqlite3_busy_timeout(handle, 5000)
+        defer { sqlite3_close_v2(handle) }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK,
+              let stmt else {
+            throw NSError(
+                domain: "ChatAnswerReuseHTTPTests", code: Int(sqlite3_errcode(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else {
+            throw NSError(domain: "ChatAnswerReuseHTTPTests", code: 0)
+        }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
+
     @MainActor
     private func dispatch(
         session: String, input: String, stream: Bool = true,
@@ -287,7 +316,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let messagesBefore = try db.count("chat_messages")
             let statesBefore = try db.count("execution_states")
             let settlementsBefore = try db.count("settlements")
             let trigger = "fail_is_settlement_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
@@ -307,7 +335,10 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
                            "读不出 IS 不该拒绝这一轮：降级转发，不是 503")
             XCTAssertEqual(outcome.generate, 1,
                            "降级后仍然生成——只是这一轮没有可注入的块")
-            XCTAssertEqual(try db.count("chat_messages"), messagesBefore,
+            XCTAssertEqual(
+                try scalar(
+                    "SELECT COUNT(*) FROM chat_messages WHERE session_id='\(session)';"),
+                0,
                            "prepare 失败时用户消息没有落库，这一轮在 IS 里就是缺一轮")
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore,
@@ -357,7 +388,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let messagesBefore = try db.count("chat_messages")
             let statesBefore = try db.count("execution_states")
             let settlementsBefore = try db.count("settlements")
             let advancementsBefore = try db.count("information_advancements")
@@ -382,8 +412,11 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             // the empty assistant row pairs the question and the ledger advances
             // (owner 2026-12-01: no-reply turn still recorded; digest is empty). What must not
             // be there is the generated answer — nothing settled it.
-            XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 2,
-                           "the user row plus the empty no-reply row, and nothing else")
+            XCTAssertEqual(
+                try scalar(
+                    "SELECT COUNT(*) FROM chat_messages WHERE session_id='\(session)';"),
+                2,
+                "the user row plus the empty no-reply row, and nothing else")
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore + 1,
                            "only the IS retrieval settlement may remain")
@@ -402,7 +435,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let messagesBefore = try db.count("chat_messages")
             let statesBefore = try db.count("execution_states")
             let settlementsBefore = try db.count("settlements")
             let advancementsBefore = try db.count("information_advancements")
@@ -428,7 +460,10 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertEqual(outcome.generate, 1)
             // Same rule as the chat twin above: the round is recorded with an
             // empty answer, and the generated text is not persisted.
-            XCTAssertEqual(try db.count("chat_messages"), messagesBefore + 2)
+            XCTAssertEqual(
+                try scalar(
+                    "SELECT COUNT(*) FROM chat_messages WHERE session_id='\(session)';"),
+                2)
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore + 1)
             XCTAssertEqual(try db.count("information_advancements"), advancementsBefore)
@@ -742,10 +777,12 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
     /// Exact wording is not enough: reuse is bound to the demand resolved for
     /// THIS turn. An answer's own question and answer rows are excluded from
     /// that basis, so only information the turn did not itself publish moves it.
-    /// Committing a turn in another session does, and the settled answer must
-    /// then not be served for the same words.
+    /// Committing a turn in another session moves today's demand. The settled
+    /// answer is still served for the same words: reuse reads the answer's own
+    /// settlement and dependency closure, not the demand id. The demand count
+    /// proves the basis did move, so this is not a "nothing changed" pass.
     @MainActor
-    func testChangedCurrentDemandIsNotServedByReuse() async throws {
+    func testChangedCurrentDemandStillServesTheSettledAnswer() async throws {
         let session = "chat-demand-change-\(UUID().uuidString)"
         let previous = ProcessInfo.processInfo.environment["SIMIGO_IS_CONTEXT_FREEZE"]
         setenv("SIMIGO_IS_CONTEXT_FREEZE", "0", 1)
@@ -785,12 +822,12 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             let second = try await dispatch(session: session, input: "where is the vault")
             XCTAssertEqual(second.status, 200, second.sse)
             XCTAssertEqual(
-                second.generate, 2,
-                "the same words are a different demand once the scope moved")
-            XCTAssertNil(second.reuse, "a changed current demand must not inherit the old answer")
+                second.generate, 1,
+                "the settled answer is served with no model call")
+            XCTAssertNotNil(second.reuse, "the settled answer stands while its chain is valid")
             XCTAssertEqual(
                 try db.count("information_demands"), demandsAfterFirst + 1,
-                "the second turn resolved a NEW demand, so the old answer was out of scope")
+                "the second turn did resolve a NEW demand — the basis moved, the answer still serves")
         }
     }
     

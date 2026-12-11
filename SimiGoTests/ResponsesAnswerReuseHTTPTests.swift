@@ -17,7 +17,7 @@ import SimiGoRuntimeContract
 ///   signed HTTPS POST /v1/responses
 ///     -> HTTPServer.route -> handleResponses(Non)Streaming
 ///     -> prepareInformationTurn (real ES demand + IS resolve)
-///     -> reusableAnswer gate (current demand + settlement validity; identity is provenance)
+///     -> reusableAnswer gate (same question + live settlement/dependency; identity is provenance)
 ///     -> completed response carrying `simigo.model_calls = 0`
 ///
 /// The only substituted component is generation (a counter, never a model).
@@ -520,11 +520,12 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
         }
     }
 
-    /// A newly committed fact in the shared information space must force this
-    /// response through the current demand path instead of serving an older
-    /// answer merely because its historical settlement remains valid.
+    /// A newly committed fact in the shared information space moves today's
+    /// retrieval demand. It is not a source of the settled answer, so the answer
+    /// stays servable: the gate reads the answer's own settlement and dependency
+    /// closure, not the demand id. The model is not called.
     @MainActor
-    func testNewCommittedInformationDoesNotReuseOlderAnswer() async throws {
+    func testSharedChatGrowthDoesNotRevokeSettledAnswer() async throws {
         let session = "responses-reuse-freshness-\(UUID().uuidString)"
 
         try await withServer {
@@ -548,19 +549,19 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
             let second = try await dispatch(
                 requestBody(session: session, input: "where is the vault"))
             XCTAssertEqual(second.status, 200, String(decoding: second.raw, as: UTF8.self))
-            XCTAssertEqual(second.generate, 2,
-                           "a changed information scope must reach generation")
-            XCTAssertNil(second.simigo,
-                         "the previous answer cannot stand in for the changed demand")
-            XCTAssertEqual(second.outputText, "FRESH-RESPONSES-ANSWER-AFTER-IS-CHANGE")
+            XCTAssertEqual(second.generate, 1,
+                           "the settled answer is still the answer: no model call")
+            XCTAssertEqual(second.simigo?["answer_reuse"] as? Bool, true)
+            XCTAssertEqual(second.outputText, "SETTLED-ANSWER-7F3",
+                           "unrelated chat growth cannot swap in a fresh generation")
 
             let third = try await dispatch(
                 requestBody(session: session, input: "where is the vault"))
             XCTAssertEqual(third.status, 200, String(decoding: third.raw, as: UTF8.self))
-            XCTAssertEqual(third.generate, 2,
-                           "the replacement answer is reusable on the next exact repeat")
+            XCTAssertEqual(third.generate, 1,
+                           "an exact repeat stays served from the settlement")
             XCTAssertEqual(third.simigo?["answer_reuse"] as? Bool, true)
-            XCTAssertEqual(third.outputText, "FRESH-RESPONSES-ANSWER-AFTER-IS-CHANGE")
+            XCTAssertEqual(third.outputText, "SETTLED-ANSWER-7F3")
         }
     }
 

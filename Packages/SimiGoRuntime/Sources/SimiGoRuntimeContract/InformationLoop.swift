@@ -1181,8 +1181,8 @@ public struct InformationLoop {
     /// demand's own retrieval, every leg's candidate would drift, the frozen
     /// block would refresh and the KV prefix would cold-prefill — one frozen
     /// refresh per leg, a sub-kilobyte common prefix, and seconds of TTFT.
-    /// Excluding the self-reference keeps the candidate byte-stable across legs
-    /// while the reuse gate still reads the current demand (#7 freshness).
+    /// Excluding the self-reference keeps the candidate byte-stable across legs,
+    /// so the frozen block does not refresh mid-loop.
     public func answerReuseExclusions(sessionID: String, query: String) throws -> Set<String> {
         let answered = try database.answeredDemands(sessionID: sessionID, query: query)
         var excluded = Set(answered.map { "settlement:\($0.answerSettlementID)" })
@@ -1233,28 +1233,38 @@ public struct InformationLoop {
     /// 2. the answering settlement is still `valid`;
     /// 3. the retrieval settlement behind that demand is still `valid` — the
     ///    answer row carries no file edges of its own, so this dependency check
-    ///    is what catches a source that moved since the answer was settled;
+    ///    is what catches a source that moved since the answer was settled.
     ///
-    /// Producer identity is deliberately NOT one of them. A settled answer is a
-    /// semantic result, and the standing ruling (P2 §5.32) puts identity outside
-    /// the universal admission condition: `producer.*` bindings are provenance,
-    /// recorded for audit, and compared only when a task explicitly declares
-    /// identity as a semantic dependency. Serving settled text to a different —
-    /// or unnamed — engine is therefore allowed; the consuming model is recorded
-    /// on the reuse row itself. `identity` stays in the signature because callers
-    /// still carry it, not because this path consults it.
+    /// The retrieval demand id is deliberately NOT a condition. That id hashes
+    /// the whole evaluation basis, including this session's own chat watermark
+    /// and turn digests, so every turn of a live conversation computes a new one;
+    /// requiring the settled answer to carry it was the KV-cache-era rule (it
+    /// proved a result could leave the engine that produced it) and made reuse
+    /// miss on every exact repeat of a settled question. At the IS level the
+    /// answer is a semantic result: same question, same scope, live dependency
+    /// closure. Freshness is carried by that closure — a changed source
+    /// invalidates the settlement, and this gate then fails closed.
+    ///
+    /// Producer identity is likewise NOT a condition. `producer.*` bindings are
+    /// provenance, recorded for audit, and compared only when a task explicitly
+    /// declares identity as a semantic dependency (P2 §5.32); the consuming
+    /// model is recorded on the reuse row itself. `identity` stays in the
+    /// signature because callers still carry it, not because this path reads it.
     public func reusableAnswer(
         sessionID: String,
         query: String,
-        expectedDemandID: String? = nil,
+        rootIDs: [String] = [],
         identity: SettlementIdentityBinding.Identity
     ) throws -> ReusableAnswer? {
-        // A historical answer is reusable only for the exact demand resolved
-        // for this turn. Callers without a current resolution fail closed.
-        guard let expectedDemandID, !expectedDemandID.isEmpty,
-              let answered = try database.answeredDemand(
-                sessionID: sessionID, query: query),
-              answered.demandID == expectedDemandID
+        guard let answered = try database.answeredDemand(
+            sessionID: sessionID, query: query)
+        else { return nil }
+        // Root scope is part of the question, not part of the evaluation basis:
+        // the same words resolved against a different root set are a different
+        // question and must not borrow this answer.
+        guard let answeredDemand = try database.informationDemand(
+            demandID: answered.demandID),
+            Set(answeredDemand.rootIDs ?? []) == Set(rootIDs)
         else { return nil }
         // Persistence failures are not cache misses. Surface them to the
         // transport so it can refuse the request rather than silently generate.
@@ -1289,9 +1299,9 @@ public struct InformationLoop {
     /// re-bind the advancement to it: the answer's information basis is
     /// unchanged, only the demand row moved. Every divergence — candidate
     /// absent, also superseded, or a different result basis — fails closed to
-    /// the rendered demand, preserving the historical reject. This mirrors the
-    /// reuse gate's rule that freshness reads the current candidate, not the
-    /// frozen snapshot (see `reusableAnswer`).
+    /// the rendered demand, preserving the historical reject. This is separate
+    /// from answer reuse: reuse reads the latest published answer for the
+    /// question, and its freshness is the settlement chain, not this candidate.
     /// `sameRenderedBytes` says today's retrieval renders the same block the
     /// model was given, which a replay freeze reports as "candidate unchanged".
     /// That matters because the retrieval *result* digest also carries how many

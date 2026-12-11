@@ -144,6 +144,13 @@ extension HTTPServer {
         let requestID: String?
         let auxDeclared: Bool
         let transcriptAuxiliary: Bool
+        /// Root scope this turn resolved against. Reuse serves an answer only
+        /// within the scope it was settled under.
+        let rootIDs: [String]
+        /// This request continues a tool exchange: the tail after the last user
+        /// message carries a tool result. Such a turn must generate; it is never
+        /// served from the settled answer of the question that led into it.
+        let toolContinuation: Bool
         /// Fix 1: pre-substitution snapshot for the post-admission coverage
         /// refresh. nil when substitution is OFF or there is no genuine need.
         var presubstitution: PresubstitutionRender?
@@ -1090,7 +1097,9 @@ extension HTTPServer {
             operationKey: declaration.key,
             requestID: liveRequestID,
             auxDeclared: auxDeclared,
-            transcriptAuxiliary: embeddedQuestion != nil)
+            transcriptAuxiliary: embeddedQuestion != nil,
+            rootIDs: rootIDs,
+            toolContinuation: toolContinuation)
         turn.consumptionContractV0Requested = Self.consumptionContractV0Enabled
             && toolChoice?.mode == ToolChoiceMode.none
             && (tools?.isEmpty ?? true)
@@ -3294,19 +3303,20 @@ extension HTTPServer {
 
     /// The gate lives in the loop so every entry point shares one fail-closed
     /// rule set and the rejection cases are testable without HTTP; this adds
-    /// only the diagnostic off-switch and the handler's own shape.
+    /// only the diagnostic off-switch, the tool-continuation guard, and the
+    /// handler's own shape.
     ///
-    /// The freshness verdict reads the current candidate resolve, not the
-    /// frozen rendered snapshot: the freeze keeps the rendered prefix stable,
-    /// and its trace already exposes `candidate_demand=` divergence. Comparing
-    /// frozen demand lets a stale answer stand after new information changes the
-    /// scope. A failed resolve passes nil, and the loop gate fails closed on it.
+    /// A tool-continuation turn is the same user question followed by a tool
+    /// result; it must reach the model, never be answered from the settled text
+    /// of the question that led into it (D-1). That is a property of this
+    /// request's shape, not of the retrieval demand, so it is checked here.
+    /// Everything else the gate needs is in the loop: the answer's own
+    /// settlement and its retrieval dependency staying valid.
     func reusableAnswer(for turn: InformationTurn) throws -> ReusableAnswer? {
-        guard Self.isAnswerReuseEnabled else { return nil }
+        guard Self.isAnswerReuseEnabled, !turn.toolContinuation else { return nil }
         guard let reuse = try turn.loop.reusableAnswer(
             sessionID: turn.sessionID, query: turn.query,
-            expectedDemandID: turn.candidateResolution?.demandID,
-            identity: turn.identity)
+            rootIDs: turn.rootIDs, identity: turn.identity)
         else { return nil }
         return ReusableAnswer(
             text: reuse.text, settlementID: reuse.settlementID,
