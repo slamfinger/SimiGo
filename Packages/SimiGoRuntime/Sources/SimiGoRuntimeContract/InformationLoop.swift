@@ -1250,39 +1250,64 @@ public struct InformationLoop {
     /// declares identity as a semantic dependency (P2 §5.32); the consuming
     /// model is recorded on the reuse row itself. `identity` stays in the
     /// signature because callers still carry it, not because this path reads it.
+    ///
+    /// `onMiss` is diagnostics only: it names the guard that returned nil so a
+    /// live miss can be told apart from "nothing was ever answered". It never
+    /// changes the verdict.
     public func reusableAnswer(
         sessionID: String,
         query: String,
         rootIDs: [String] = [],
-        identity: SettlementIdentityBinding.Identity
+        identity: SettlementIdentityBinding.Identity,
+        onMiss: ((String) -> Void)? = nil
     ) throws -> ReusableAnswer? {
         guard let answered = try database.answeredDemand(
             sessionID: sessionID, query: query)
-        else { return nil }
+        else {
+            onMiss?("no_answered_demand")
+            return nil
+        }
         // Root scope is part of the question, not part of the evaluation basis:
         // the same words resolved against a different root set are a different
         // question and must not borrow this answer.
         guard let answeredDemand = try database.informationDemand(
-            demandID: answered.demandID),
-            Set(answeredDemand.rootIDs ?? []) == Set(rootIDs)
-        else { return nil }
+            demandID: answered.demandID)
+        else {
+            onMiss?("demand_row_missing")
+            return nil
+        }
+        guard Set(answeredDemand.rootIDs ?? []) == Set(rootIDs) else {
+            onMiss?("root_scope_mismatch")
+            return nil
+        }
         // Persistence failures are not cache misses. Surface them to the
         // transport so it can refuse the request rather than silently generate.
         guard let receipt = try database.settlementReceipt(answered.answerSettlementID),
-              receipt.validity == "valid" else { return nil }
+              receipt.validity == "valid"
+        else {
+            onMiss?("answer_settlement_missing_or_invalid")
+            return nil
+        }
         guard receipt.stateID == answered.stateID else {
             throw ESISDatabase.DatabaseError.sql(
                 "reusableAnswer: demand \(answered.demandID) and settlement are bound to different states")
         }
         if let retrievalID = answered.retrievalSettlementID, !retrievalID.isEmpty {
             guard let retrieval = try database.settlementReceipt(retrievalID),
-                  retrieval.validity == "valid" else { return nil }
+                  retrieval.validity == "valid"
+            else {
+                onMiss?("retrieval_settlement_missing_or_invalid")
+                return nil
+            }
         }
         guard let object = try? JSONSerialization.jsonObject(with: receipt.payload)
                 as? [String: Any],
               let content = object["content"] as? String,
               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { return nil }
+        else {
+            onMiss?("empty_content")
+            return nil
+        }
         return ReusableAnswer(
             text: content, settlementID: answered.answerSettlementID,
             demandID: answered.demandID, sourceStateID: answered.stateID,

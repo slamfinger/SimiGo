@@ -203,7 +203,10 @@ enum GGUFRestFixture {
             userInfo: [NSLocalizedDescriptionKey: "could not reserve a local port"])
     }
 
-    static func waitUntilListening(port: Int, timeout: TimeInterval = 5) throws {
+    // A loaded CI runner can take longer than 5 s to bring the listener up
+    // (observed once in 20 local iterations, #506). The bound stays finite:
+    // a listener that never accepts still fails the case.
+    static func waitUntilListening(port: Int, timeout: TimeInterval = 15) throws {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if probeOnce(port: port) { return }

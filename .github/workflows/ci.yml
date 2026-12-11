@@ -429,6 +429,21 @@ jobs:
             -only-testing:SimiGoTests/LOCALBTransportWiringTests \
             -only-testing:SimiGoTests/MCPReviewChannelTests \
             2>&1 | tee "$RUNNER_TEMP/p0-p1-core.log"
+      # A reuse miss is silent by design (it means "generate"), so a failed
+      # answer-reuse case is indistinguishable from a flake unless the gate's
+      # own verdict is in the log. Print the decision lines only on failure;
+      # #506 is exactly a case where the run had no such line.
+      - name: Dump IS reuse and settlement traces on failure
+        if: failure()
+        run: |
+          trace="$RUNNER_TEMP/p0-p1-isolation/home/logs/native_mlx_trace.log"
+          for f in "$trace" "$trace".*; do
+            [ -f "$f" ] || continue
+            echo "TRACE|$f"
+            grep -E '\[IS_REUSE(_MISS|_NONE|_SKIP|_REJECT|_FALLBACK)?\]|\[SETTLE_[A-Z]+\]|\[IS_DEGRADED\]' "$f" \
+              | tail -400 || true
+          done
+          [ -f "$trace" ] || echo "TRACE|missing $trace"
       - name: Generate isolated secure LOCALB App test xctestrun
         run: |
           set -euo pipefail
