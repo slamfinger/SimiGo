@@ -352,7 +352,6 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         try await withServer {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let messagesBefore = try db.count("chat_messages")
             let statesBefore = try db.count("execution_states")
             let settlementsBefore = try db.count("settlements")
             let trigger = "fail_responses_is_settlement_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
@@ -373,7 +372,13 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertTrue(body.contains("response.created"),
                           "这一轮照常进入生成阶段")
             XCTAssertEqual(outcome.generate, 1)
-            XCTAssertEqual(try db.count("chat_messages"), messagesBefore)
+            // Scoped to this session: a stale handler from an earlier case can
+            // land its no-reply row after that case ended, and a global count
+            // would read it as this case's extra one (#506, 37-vs-38).
+            XCTAssertEqual(
+                try scalar(
+                    "SELECT COUNT(*) FROM chat_messages WHERE session_id='\(session)';"),
+                0)
             XCTAssertEqual(try db.count("execution_states"), statesBefore)
             XCTAssertEqual(try db.count("settlements"), settlementsBefore)
         }
@@ -828,6 +833,75 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             XCTAssertEqual(
                 try db.count("information_demands"), demandsAfterFirst + 1,
                 "the second turn did resolve a NEW demand — the basis moved, the answer still serves")
+        }
+    }
+
+    /// A failed resolve must not turn an exact repeat into a model call. The
+    /// answered demand is a semantic result with its own settlement chain; it
+    /// does not need today's retrieval to be readable. #506: the gate was
+    /// skipped entirely because prepare degraded to `turn == nil`.
+    @MainActor
+    func testResolveFailureStillServesTheSettledAnswer() async throws {
+        let session = "chat-reuse-resolve-failure-\(UUID().uuidString)"
+        // Unique to this case: the trigger below matches on it, so no other
+        // session's retrieval can be failed by this test.
+        let query = "where is the reserve vault"
+        let previous = ProcessInfo.processInfo.environment["SIMIGO_IS_CONTEXT_FREEZE"]
+        setenv("SIMIGO_IS_CONTEXT_FREEZE", "0", 1)
+        defer {
+            if let previous {
+                setenv("SIMIGO_IS_CONTEXT_FREEZE", previous, 1)
+            } else {
+                unsetenv("SIMIGO_IS_CONTEXT_FREEZE")
+            }
+        }
+
+        try await withServer {
+            let first = try await dispatch(session: session, input: query)
+            XCTAssertEqual(first.status, 200, first.sse)
+            XCTAssertEqual(first.generate, 1, "the first turn generates")
+            XCTAssertNil(first.reuse)
+
+            let store = ExecutionStateGraphStore()
+            let db = try XCTUnwrap(store.esis)
+            XCTAssertNotNil(
+                try db.answeredDemand(sessionID: session, query: query),
+                "the first answer must be published before the repeat")
+
+            // Move the retrieval basis so the repeat resolves a new demand and
+            // actually writes a retrieval settlement, not a cached one.
+            let external = "chat-reuse-resolve-external-\(UUID().uuidString)"
+            let externalUser = try db.appendChatMessage(
+                sessionID: external, role: "user",
+                content: "the vault moved to the north shelf",
+                model: nil, createdAt: Date())
+            try db.commitChatTurn(
+                sessionID: external, userMessageID: externalUser,
+                assistantText: "CHAT-EXTERNAL-RESOLVE-SOURCE-52F",
+                model: nil, createdAt: Date())
+
+            let trigger = "fail_retrieval_settlement_"
+                + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            try executeDatabaseSQL("""
+            CREATE TRIGGER \(trigger)
+            BEFORE INSERT ON retrieval_settlements
+            WHEN NEW.query = '\(query)'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected retrieval settlement failure');
+            END;
+            """)
+            defer { try? executeDatabaseSQL("DROP TRIGGER IF EXISTS \(trigger)") }
+
+            let second = try await dispatch(session: session, input: query)
+            XCTAssertEqual(second.status, 200, second.sse)
+            XCTAssertEqual(
+                second.generate, 1,
+                "a failed resolve must not turn the exact repeat into a model call")
+            let block = try XCTUnwrap(
+                second.reuse, "the settled answer is served without today's retrieval")
+            XCTAssertEqual(block["answer_reuse"] as? Bool, true)
+            XCTAssertEqual(block["model_calls"] as? Int, 0)
+            XCTAssertTrue(second.sse.contains("CHAT-SETTLED-ANSWER-91C"))
         }
     }
     

@@ -680,6 +680,31 @@ extension HTTPServer {
         }
     }
 
+    /// An empty resolution for a turn that can only be served from an answered
+    /// demand. The fallback is taken only when the reuse gate would accept this
+    /// exact question; every guard stays in `InformationLoop.reusableAnswer`.
+    private static func reuseOnlyResolution(
+        loop: InformationLoop,
+        after error: Error,
+        sessionID: String,
+        query: String,
+        rootIDs: [String],
+        identity: SettlementIdentityBinding.Identity
+    ) throws -> InformationLoop.Resolution {
+        guard (try? loop.reusableAnswer(
+            sessionID: sessionID, query: query, rootIDs: rootIDs,
+            identity: identity)) != nil
+        else { throw error }
+        RuntimeTraceLogger.shared.trace(
+            "[IS_REUSE_FALLBACK] reason=resolve_failed"
+                + " session=\(RuntimeTraceLogger.short(sessionID))"
+                + " detail=\(String(describing: error))")
+        return InformationLoop.Resolution(
+            demandID: "", stateID: nil, reused: false, hits: [],
+            inputDigest: "", resultSHA256: "", retrievalSettlementID: "",
+            itemIDs: [])
+    }
+
     func prepareInformationTurn(
         json: [String: Any],
         headers: [String: String],
@@ -880,15 +905,6 @@ extension HTTPServer {
             phaseMarks.items.append("\(phase)=\(ms)ms")
         }
         let producer = selectedModelID == modelId ? informationTurnProducer?() : nil
-        // Exclude this demand's own footprint from the freshness snapshot: its
-        // answered settlement summaries plus its own question rows and the
-        // assistant output under them, answered or not (a tool loop's narration
-        // is its own output, not new knowledge). New information in any other
-        // session, file, or settlement remains part of the demand, so the reuse
-        // gate still sees a genuinely changed scope. See answerReuseExclusions.
-        let reuseExclusions = try loop.answerReuseExclusions(
-            sessionID: infoSession, query: query)
-        perfMark("excl")
         let rootIDs: [String]
         if let rawRootIDs = json["root_ids"] {
             guard clientIdentityID == ESISDatabase.ownerNamespace,
@@ -942,14 +958,43 @@ extension HTTPServer {
             else { return nil }
             return frozen.resolution.demandID
         }
-        let candidateResolution = try loop.resolve(.init(
-            sessionID: infoSession, clientIdentityID: clientIdentityID,
-            query: query, rootIDs: rootIDs,
-            includeRoots: clientIdentityID == ESISDatabase.ownerNamespace,
-            includeChat: true,
-            chatSessionIDs: [], excludeItemIDs: reuseExclusions,
-            excludedChatSessionIDs: [infoSession], limit: 30,
-            retainingDemandID: retained))
+        // A settled answer is served from the IS, not from this retrieval. If
+        // the resolve fails while the exact question already has a valid
+        // answered demand, keep the turn so the reuse gate can still serve it.
+        // Degrading to turn=nil here used to skip the gate and regenerate on a
+        // loaded runner (#506); the fallback reads only the answer's own
+        // settlement chain and never relaxes a reuse guard.
+        var reuseOnlyFallback = false
+        let candidateResolution: InformationLoop.Resolution
+        do {
+            // Exclude this demand's own footprint from the freshness snapshot:
+            // its answered settlement summaries plus its own question rows and
+            // the assistant output under them, answered or not (a tool loop's
+            // narration is its own output, not new knowledge). New information
+            // in any other session, file, or settlement remains part of the
+            // demand, so the reuse gate still sees a genuinely changed scope.
+            let reuseExclusions = try loop.answerReuseExclusions(
+                sessionID: infoSession, query: query)
+            perfMark("excl")
+            candidateResolution = try loop.resolve(.init(
+                sessionID: infoSession, clientIdentityID: clientIdentityID,
+                query: query, rootIDs: rootIDs,
+                includeRoots: clientIdentityID == ESISDatabase.ownerNamespace,
+                includeChat: true,
+                chatSessionIDs: [], excludeItemIDs: reuseExclusions,
+                excludedChatSessionIDs: [infoSession], limit: 30,
+                retainingDemandID: retained))
+        } catch let error as ESISDatabase.DatabaseError {
+            candidateResolution = try Self.reuseOnlyResolution(
+                loop: loop, after: error, sessionID: infoSession, query: query,
+                rootIDs: rootIDs, identity: producer?.identity ?? .absent)
+            reuseOnlyFallback = true
+        } catch let error as ESISDatabase.InformationDemandError {
+            candidateResolution = try Self.reuseOnlyResolution(
+                loop: loop, after: error, sessionID: infoSession, query: query,
+                rootIDs: rootIDs, identity: producer?.identity ?? .absent)
+            reuseOnlyFallback = true
+        }
         perfMark("resolve")
         RuntimeTraceLogger.shared.trace(
             "[IS_PHASE] scope=\(RuntimeTraceLogger.short(infoSession)) "
@@ -962,13 +1007,17 @@ extension HTTPServer {
         // is IS content the model cannot use without asking anyway, and it shifts
         // the prefix whenever the brief is re-recorded.
         perfMark("render")
-        var snapshot = Self.contextFreezingEnabled
-            ? ISContextLedger.shared.stabilize(
-                scope: infoSession, userText: turnText, index: contextIndex,
-                block: candidate, resolution: candidateResolution)
-            : ISContextLedger.Snapshot(
-                block: candidate, resolution: candidateResolution,
+        var snapshot = reuseOnlyFallback
+            ? ISContextLedger.Snapshot(
+                block: "", resolution: candidateResolution,
                 isReplay: false, candidateChanged: false)
+            : (Self.contextFreezingEnabled
+                ? ISContextLedger.shared.stabilize(
+                    scope: infoSession, userText: turnText, index: contextIndex,
+                    block: candidate, resolution: candidateResolution)
+                : ISContextLedger.Snapshot(
+                    block: candidate, resolution: candidateResolution,
+                    isReplay: false, candidateChanged: false))
         var refreshedFrozen = false
         // Owner ruling 2026-12-11: a frozen block is replaced at a question
         // boundary, never mid-loop. A new question is a new occurrence (new key),
@@ -979,7 +1028,7 @@ extension HTTPServer {
         // after the question — 82 of 93 in a live zcode loop (lcp=10) for a
         // +362 B edit. The one remaining reason to refresh is a demand that can
         // no longer settle: those bytes would bind a settlement to a dead demand.
-        if held != nil && retained == nil {
+        if !reuseOnlyFallback, held != nil, retained == nil {
             snapshot = ISContextLedger.shared.refresh(
                 scope: infoSession, userText: turnText, index: contextIndex,
                 block: candidate, resolution: candidateResolution)
@@ -3313,10 +3362,28 @@ extension HTTPServer {
     /// Everything else the gate needs is in the loop: the answer's own
     /// settlement and its retrieval dependency staying valid.
     func reusableAnswer(for turn: InformationTurn) throws -> ReusableAnswer? {
-        guard Self.isAnswerReuseEnabled, !turn.toolContinuation else { return nil }
+        guard Self.isAnswerReuseEnabled else {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_REUSE_SKIP] reason=disabled session=\(RuntimeTraceLogger.short(turn.sessionID))")
+            return nil
+        }
+        guard !turn.toolContinuation else {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_REUSE_SKIP] reason=tool_continuation session=\(RuntimeTraceLogger.short(turn.sessionID))")
+            return nil
+        }
         guard let reuse = try turn.loop.reusableAnswer(
             sessionID: turn.sessionID, query: turn.query,
-            rootIDs: turn.rootIDs, identity: turn.identity)
+            rootIDs: turn.rootIDs, identity: turn.identity,
+            onMiss: { reason in
+                // A fresh question legitimately has no answered demand; only
+                // a refused guard is a miss. Keep the two readable apart.
+                let tag = reason == "no_answered_demand"
+                    ? "IS_REUSE_NONE" : "IS_REUSE_MISS"
+                RuntimeTraceLogger.shared.trace(
+                    "[\(tag)] reason=\(reason) roots=\(turn.rootIDs.count) "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID))")
+            })
         else { return nil }
         return ReusableAnswer(
             text: reuse.text, settlementID: reuse.settlementID,
@@ -4279,6 +4346,14 @@ extension HTTPServer {
             terminalizePendingInfoTurn(
                 information.turn, terminal: chatTurnTerminal, context: context)
         }
+        // A failed round is on the ledger before the client can read its
+        // terminal event, on this wire too: the defer runs after the response
+        // bytes, so a retry on the error would otherwise find the ledger one
+        // round behind. Idempotent — the defer finds nothing left.
+        func closePendingTurn() {
+            terminalizePendingInfoTurn(
+                information.turn, terminal: chatTurnTerminal, context: context)
+        }
         var turnMessages = information.messages
 
         if let forkFrom =
@@ -4642,6 +4717,7 @@ extension HTTPServer {
                 evidence: [:])
             guard !context.closed else { return }
 
+            closePendingTurn()
             sendNonStreamingError(
                 "Generation cancelled",
                 status: 503,
@@ -4663,6 +4739,7 @@ extension HTTPServer {
                 evidence: ["demand_tokens": String(demand), "budget_tokens": String(budget)])
             guard !context.closed else { return }
 
+            closePendingTurn()
             sendNonStreamingError(
                 "context_length_exceeded: prompt content \(demand) tokens exceeds context budget \(budget); compact the conversation and retry",
                 status: 400,
@@ -4682,6 +4759,7 @@ extension HTTPServer {
                 settlementsWritten: 0,
                 evidence: [:])
             guard !context.closed else { return }
+            closePendingTurn()
             sendNonStreamingError(
                 error.localizedDescription,
                 status: error.toolChoiceFailureStatus ?? 422,
@@ -4703,6 +4781,7 @@ extension HTTPServer {
                 return
             }
 
+            closePendingTurn()
             let failure = Self.clientFacingFailure(error)
             sendNonStreamingError(
                 failure.message,
