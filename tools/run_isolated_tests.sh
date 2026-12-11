@@ -244,9 +244,10 @@ XCODE_CMD+=(
 "${XCODE_CMD[@]}" 2>&1 | tee "$EVIDENCE/isolated_tests_$TAG.log"
 RC=${PIPESTATUS[0]}
 
-# An installed SimiGo is a login item: macOS restarts it after it exits, so it can
-# come alive mid-run even when the start guard passed. Its own state writes then
-# look exactly like the test host writing the real roots.
+# An instance can also come alive mid-run even when the start guard passed: killing
+# the App ends whatever session was being served through it, so it gets started
+# again. Its own state writes then look exactly like the test host writing the
+# real roots.
 CONCURRENT=0
 if pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then CONCURRENT=1; fi
 
