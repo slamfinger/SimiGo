@@ -1,4 +1,7 @@
 import Foundation
+// The boolean check in `JSONValue.any` is CoreFoundation's; the import is
+// explicit so it does not depend on Foundation re-exporting it.
+import CoreFoundation
 
 /// Minimal JSON value type: models arbitrary JSON without Foundation bridging.
 nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringConvertible {

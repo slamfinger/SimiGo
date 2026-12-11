@@ -91,6 +91,10 @@ let package = Package(
                 "Inference/Policy/RuntimeHost.swift",
                 "Model/InferenceNodeCore.swift",
                 "Model/ModelTypes.swift",
+                // The request's value types (`JSONValue`, `ParsedToolCall`).
+                // Off Apple their JSON bridge is unproven: `JSONValue.any`
+                // tells a boolean from 0 / 1 by a CoreFoundation type id.
+                "Model/TypesBridge.swift",
                 "Observability/TraceLogger.swift",
                 "System/BackendConfig.swift",
             ],

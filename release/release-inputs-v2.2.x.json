@@ -289,6 +289,10 @@
       "output": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift"
     },
     {
+      "path": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/JSONValueTests.swift",
+      "output": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/JSONValueTests.swift"
+    },
+    {
       "path": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift",
       "output": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift"
     },
