@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-12 现树（main @ #509）。
+**快照**：2026-12-12 现树（main @ #512）。
 **用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -31,13 +31,14 @@ main @ #507 的 run #2117 与 PR #508 的 run #2118 两条车道均通过。
 | PlatformSockets | 1 | — | **可移植** | loopback socket 共用层；Windows Winsock / POSIX 分支在两条车道原生执行 |
 | Protocol / Transport（socket 切片） | 2 | 225 | **可移植** | `WireTransport.swift` + `SocketTransport.swift`，根包 `SimiGoSocketTransport` 目标；3 例在两条车道原生执行。只收 loopback、无 TLS |
 | Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
+| Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,486 | 近可移植 | 两处 `Security` 使用已 `canImport` 守卫，但 `LOCALBTransportIdentityStore.swift` 第 3 行的 `import Security` 和 `LOCALBRegistryStore.swift` 第 2 行的 `import Darwin` 没有守卫，非 Apple 平台没有对应模块可导入 |
 | Protocol / Context | 7 | 1,782 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
-| Protocol / Continuation | 6 | 1,594 | 近可移植 | `SettlementEntry` 用 CoreFoundation（corelibs 有） |
+| Protocol / Continuation | 6 | 1,594 | 近可移植 | `SettlementEntry` 的 `import CoreFoundation` 在 Windows 上没有对应模块 |
 | Protocol / Transport | 5 | 4,791 | 第二实现已合并，未接入非 Apple 运行时 | Network 仍只在 `NetworkTransport.swift`；`HTTPServer` 只在 App 目标编译，`start()` 仍直接命名 `NetworkTransport.SecurityMode` / `Configuration` / `Failure`（见 §3、§5） |
-| Protocol / Wire | 11 | 16,770 | 部分 | Chat / Responses 仍直接写 connection；同样只在 App 目标编译 |
+| Protocol / Wire | 11 | 16,768 | 部分 | Chat / Responses 仍直接写 connection；同样只在 App 目标编译 |
 | Inference / Policy | 9 | 3,173 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
 
 Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
@@ -217,9 +218,20 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
   - `HTTPServer` 这个类不自包含：`route` 声明在 `HTTPServerManagement.swift`，`resolveExplicitSession` /
     `resolveThreadId` / `resolveExplicitBranch` / `normalizedSessionTopology` / `closeStream` /
     `passthroughRequest` 在 `HTTPServerResponses.swift`，`corsHeaders` 在 `HTTPServerCompletions.swift`，
-    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 11 个文件（16,770 行）
+    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 11 个文件（16,768 行）
     必须一起进去，它们自己的闭包还没有逐层清点。
   - `LOCALBCore`（见 §2）。
+- Wire 层读请求靠一个此前只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
+  类型 ID 的 `NSNumber`。`JSONValue.any` 有 15 处调用靠它区分 `true` / `false` 与 `0` / `1`，另有 12 处
+  直接写 `CFGetTypeID` 判断。`TypesBridge.swift` 因此进根包（`SimiGoInferenceHost`），`JSONValueTests`
+  把 `JSONSerialization` 与 `JSONDecoder` 两条读入路径钉在两条车道上。
+- `CoreFoundation` 在 macOS / Linux 是独立模块；在 Windows 既没有这个模块（CI 实测 `no such module`），
+  `Foundation` 也不提供 `CFGetTypeID` 这类函数（实测 `cannot find … in scope`）。所以 `JSONValue.any` 的
+  布尔判别收成了 `isBoolean`：有 `CoreFoundation` 的平台照旧比类型 ID，Windows 上把数字交回
+  `JSONSerialization` 写出来，看是 `true` / `false` 还是数字。`JSONDecoder` → `JSONValue` 那条路径不依赖
+  CF。产品里另外 12 处 `CFGetTypeID` 判断，以及 4 个只在 App 目标编译、写着不加守卫的
+  `import CoreFoundation` 的文件（`HTTPServerResponses`、`HTTPServerMCP`、`SettlementEntry`、
+  `ManagedGGUF+Slot`），进 Windows 车道时都要按这两种方式之一处理。
 - 加密已换到 swift-crypto 的 `Crypto`：18 个源文件（App 16、SimiGoCollection 2）不再
   `import CryptoKit`，App 目标显式链接 `Crypto`（4.5.2，经 `Package.resolved` 钉住）。
   只剩 macOS 专用测试包 `SimiGoTests` 仍用 CryptoKit。
