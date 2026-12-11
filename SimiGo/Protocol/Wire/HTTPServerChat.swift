@@ -2054,6 +2054,23 @@ extension HTTPServer {
                 occurrenceText: original.indices.contains(needIndex)
                     ? original[needIndex].object?["content"]?.messageText ?? "" : "")
         }
+        // A compacted client array is not an address space: its summary stands
+        // for turns it no longer carries, so no element holds a settled
+        // question. Folding that summary into the newest slot would drop every
+        // turn before it; the ledger supplies that history instead.
+        let settledQuestions = Set(slots.map { $0.question })
+        let carriesSettledHistory = allGenuineStarts.contains { index in
+            settledQuestions.contains(TurnDigestText.sourceSHA256(
+                InformationLoop.envelopeStripped(
+                    original[index].object?["content"]?.messageText ?? "")))
+        }
+        guard carriesSettledHistory else {
+            return digestISOnlyBaseline(
+                db: db, sessionID: sessionID, messages: messages,
+                needIndex: needIndex, reason: "client_history_not_addressable",
+                occurrenceText: original.indices.contains(needIndex)
+                    ? original[needIndex].object?["content"]?.messageText ?? "" : "")
+        }
         // Tail alignment: the newest array question is the newest slot. A
         // compacted or truncated head leaves its questions unfolded (the ledger
         // may still hold them); a client that shows more questions than the
