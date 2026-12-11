@@ -124,6 +124,17 @@ if [ -n "$CONTINUATION_MODEL" ]; then
   fi
 fi
 
+# A running SimiGo writes its own state (sqlite, runtime.json, trace log) into
+# the real roots while the run is in flight. That is indistinguishable from the
+# test host writing them, so the run reports a noninterference violation for
+# files it never touched; a second instance can also take over the test host
+# launch, which reads as "test runner hung before establishing connection".
+if pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then
+  echo "RUN_ISOLATED: a SimiGo instance is running; quit it first —" >&2
+  echo "  its own writes to the real roots fail the noninterference check" >&2
+  exit 3
+fi
+
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 [ -n "$EVIDENCE" ] || EVIDENCE="$ROOT/build/test-isolation/$stamp"
 [ -n "$TAG" ] || TAG="run-$stamp"
@@ -233,6 +244,12 @@ XCODE_CMD+=(
 "${XCODE_CMD[@]}" 2>&1 | tee "$EVIDENCE/isolated_tests_$TAG.log"
 RC=${PIPESTATUS[0]}
 
+# An installed SimiGo is a login item: macOS restarts it after it exits, so it can
+# come alive mid-run even when the start guard passed. Its own state writes then
+# look exactly like the test host writing the real roots.
+CONCURRENT=0
+if pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then CONCURRENT=1; fi
+
 # --- post snapshot + diff ---------------------------------------------------
 "${SNAP[@]}" --phase "post-$TAG" --out "$EVIDENCE/snapshot_post.json" || exit 5
 python3 "$ROOT/tools/rc_noninterference_diff.py" \
@@ -240,11 +257,12 @@ python3 "$ROOT/tools/rc_noninterference_diff.py" \
   "$EVIDENCE/snapshot_diff.json" --allow-prefix "$EVIDENCE" || exit 5
 
 END=$(date +%s)
-python3 - "$EVIDENCE" "$TAG" "$RC" "$START" "$END" "$CACHE_WRITE_NOT_REQUIRED" "$EXPECTED_CASES" <<'PY'
+python3 - "$EVIDENCE" "$TAG" "$RC" "$START" "$END" "$CACHE_WRITE_NOT_REQUIRED" "$EXPECTED_CASES" "$CONCURRENT" <<'PY'
 import json, os, re, sys
 ev, tag, rc, start, end = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 cache_write_not_required = sys.argv[6] == "1"
 expected_cases = int(sys.argv[7]) if sys.argv[7] else None
+concurrent_simigo_instance = sys.argv[8] == "1"
 log = open(os.path.join(ev, "isolated_tests_%s.log" % tag), errors="replace").read()
 # Xcode <26 emitted "Executed N tests, with S skipped and F failures"; newer
 # toolchains emit "Executed N tests, with F failures (U unexpected)". Accept
@@ -294,6 +312,7 @@ rec = {
     "xctestrun_isolated_sha256": xr["isolated_sha256"],
     "fresh_isolation_root": True,
     "cache_write_not_required": cache_write_not_required,
+    "concurrent_simigo_instance": concurrent_simigo_instance,
     "isolation_content_bytes": content,
     "noninterference": {
         "real_user_state_write_count": diff["real_user_state_write_count"],
@@ -311,6 +330,10 @@ with open(os.path.join(ev, "isolation_run_%s.json" % tag), "w") as f:
     json.dump(rec, f, indent=1)
     f.write("\n")
 print(json.dumps(rec, indent=1))
+if concurrent_simigo_instance:
+    sys.stderr.write(
+        "RUN_ISOLATED: a SimiGo instance was alive during the window; writes under "
+        "the real roots cannot be attributed to the test host\n")
 if not rec["passed"]:
     failed = [k for k, v in checks.items() if not v]
     sys.stderr.write("RUN_ISOLATED: FAILED checks: %s\n" % ", ".join(failed))

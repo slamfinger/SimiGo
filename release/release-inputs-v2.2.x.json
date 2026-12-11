@@ -869,6 +869,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnSpaceAttributionTests.swift"
     },
     {
+      "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift",
+      "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
+    },
+    {
       "path": "README.md",
       "output": "README.md"
     },
@@ -1199,6 +1203,14 @@
     {
       "path": "SimiGo/Protocol/Transport/NetworkTransport.swift",
       "output": "SimiGo/Protocol/Transport/NetworkTransport.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/Transport/SocketTransport.swift",
+      "output": "SimiGo/Protocol/Transport/SocketTransport.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/Transport/WireTransport.swift",
+      "output": "SimiGo/Protocol/Transport/WireTransport.swift"
     },
     {
       "path": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift",
@@ -1695,6 +1707,10 @@
     {
       "path": "SimiGoTests/SlotProgressMonitorTests.swift",
       "output": "SimiGoTests/SlotProgressMonitorTests.swift"
+    },
+    {
+      "path": "SimiGoTests/SocketTransportHTTPTests.swift",
+      "output": "SimiGoTests/SocketTransportHTTPTests.swift"
     },
     {
       "path": "SimiGoTests/StaleAdmissionCacheEvictionTests.swift",

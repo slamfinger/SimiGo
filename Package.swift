@@ -43,6 +43,23 @@ let package = Package(
                 .linkedLibrary("ws2_32", .when(platforms: [.windows]))
             ]
         ),
+        .target(
+            // The second transport: no Network, no AppKit. The app target only
+            // reaches it on Apple platforms, so this slice is what makes the
+            // Windows and Linux lanes compile it.
+            name: "SimiGoSocketTransport",
+            dependencies: ["SimiGoPlatformSockets"],
+            path: "SimiGo",
+            sources: [
+                "Protocol/Transport/WireTransport.swift",
+                "Protocol/Transport/SocketTransport.swift",
+            ]
+        ),
+        .testTarget(
+            name: "SimiGoSocketTransportTests",
+            dependencies: ["SimiGoSocketTransport"],
+            path: "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests"
+        ),
         .testTarget(
             name: "SimiGoPlatformSocketsTests",
             dependencies: ["SimiGoPlatformSockets"],

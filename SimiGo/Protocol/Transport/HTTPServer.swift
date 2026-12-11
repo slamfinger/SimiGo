@@ -4,6 +4,11 @@ import LOCALBCore
 import SimiGoRuntimeContract
 import Synchronization
 
+enum ListenerBackend {
+    case network
+    case socket
+}
+
 /// SimiGo local / LAN-shared OpenAI-compatible HTTP server
 ///
 /// Design boundaries:
@@ -996,6 +1001,7 @@ public final class HTTPServer: @unchecked Sendable {
     )
 
     private var listener: (any WireListener)?
+    var listenerBackend: ListenerBackend = .network
 
     private var connections: [ObjectIdentifier: ConnectionContext] = [:]
     private let connectionLock = NSLock()
@@ -1251,16 +1257,22 @@ public final class HTTPServer: @unchecked Sendable {
         on port: UInt16
     ) throws {
         guard plaintextCompatListener == nil else { return }
-        let compatListener = try NetworkTransport.makeListener(
-            .init(
-                bindHost: "127.0.0.1",
-                port: port,
-                securityMode: .plaintext,
-                bonjourServiceName: nil,
-                bonjourServiceType: nil,
-                bonjourEnabled: false
+        let compatListener: any WireListener
+        switch listenerBackend {
+        case .network:
+            compatListener = try NetworkTransport.makeListener(
+                .init(
+                    bindHost: "127.0.0.1",
+                    port: port,
+                    securityMode: .plaintext,
+                    bonjourServiceName: nil,
+                    bonjourServiceType: nil,
+                    bonjourEnabled: false
+                )
             )
-        )
+        case .socket:
+            compatListener = try SocketWireListener(bindHost: "127.0.0.1", port: port)
+        }
         compatListener.setNewConnectionHandler { [weak self] connection in
             self?.accept(connection, transportSecurity: .plaintextCompatibility())
         }
@@ -1413,6 +1425,9 @@ public final class HTTPServer: @unchecked Sendable {
         guard let endpointPort = Self.endpointPort(for: port) else {
             throw ListenerConfigurationError.invalidPort(port)
         }
+        if case .socket = listenerBackend, case .secure = localbSecurityMode {
+            throw SocketTransportError.tlsUnsupported
+        }
 
         let isLoopback = InferenceNodeDefaults.isLoopbackBindHost(bindHost)
 
@@ -1476,16 +1491,21 @@ public final class HTTPServer: @unchecked Sendable {
 
         let newListener: any WireListener
         do {
-            newListener = try NetworkTransport.makeListener(
-                .init(
-                    bindHost: bindHost,
-                    port: endpointPort,
-                    securityMode: securityMode,
-                    bonjourServiceName: "SimiGo",
-                    bonjourServiceType: bonjourServiceType,
-                    bonjourEnabled: bonjourEnabled
+            switch listenerBackend {
+            case .network:
+                newListener = try NetworkTransport.makeListener(
+                    .init(
+                        bindHost: bindHost,
+                        port: endpointPort,
+                        securityMode: securityMode,
+                        bonjourServiceName: "SimiGo",
+                        bonjourServiceType: bonjourServiceType,
+                        bonjourEnabled: bonjourEnabled
+                    )
                 )
-            )
+            case .socket:
+                newListener = try SocketWireListener(bindHost: bindHost, port: endpointPort)
+            }
         } catch NetworkTransport.Failure.identityUnusable {
             if plaintextCompatListener != nil {
                 print(
