@@ -1384,13 +1384,7 @@ extension HTTPServer {
     /// settlement stays the only authoritative record of that text, so a reuse
     /// writes no settlement of its own.
     func answerReuseBlock(_ reuse: ReusableAnswer) -> [String: Any] {
-        [
-            "answer_reuse": true,
-            "model_calls": 0,
-            "settlement_id": reuse.settlementID,
-            "demand_id": reuse.demandID,
-            "source_state_id": reuse.sourceStateID,
-        ]
+        reuseSimigoBlock(reuse)
     }
 
     /// A reused answer is protocol history for this conversation, so it is
