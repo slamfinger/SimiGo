@@ -1233,10 +1233,6 @@
       "output": "SimiGo/Protocol/Wire/HTTPServerCompletions.swift"
     },
     {
-      "path": "SimiGo/Protocol/Wire/HTTPServerMCP.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerMCP.swift"
-    },
-    {
       "path": "SimiGo/Protocol/Wire/HTTPServerManagement.swift",
       "output": "SimiGo/Protocol/Wire/HTTPServerManagement.swift"
     },
@@ -1245,8 +1241,8 @@
       "output": "SimiGo/Protocol/Wire/HTTPServerResponses.swift"
     },
     {
-      "path": "SimiGo/Protocol/Wire/MCPReview.swift",
-      "output": "SimiGo/Protocol/Wire/MCPReview.swift"
+      "path": "SimiGo/Protocol/Wire/HTTPServerTools.swift",
+      "output": "SimiGo/Protocol/Wire/HTTPServerTools.swift"
     },
     {
       "path": "SimiGo/Protocol/Wire/ResponsesPassthrough.swift",
@@ -1553,14 +1549,6 @@
       "output": "SimiGoTests/LiveSessionCeilingEvictionRealModelTests.swift"
     },
     {
-      "path": "SimiGoTests/MCPInformationSpaceTests.swift",
-      "output": "SimiGoTests/MCPInformationSpaceTests.swift"
-    },
-    {
-      "path": "SimiGoTests/MCPReviewChannelTests.swift",
-      "output": "SimiGoTests/MCPReviewChannelTests.swift"
-    },
-    {
       "path": "SimiGoTests/MLXErrorBoundaryTests.swift",
       "output": "SimiGoTests/MLXErrorBoundaryTests.swift"
     },
@@ -1695,10 +1683,6 @@
     {
       "path": "SimiGoTests/SessionCachePersistenceTests.swift",
       "output": "SimiGoTests/SessionCachePersistenceTests.swift"
-    },
-    {
-      "path": "SimiGoTests/SettlementConsumptionRiskAcceptanceMCPTests.swift",
-      "output": "SimiGoTests/SettlementConsumptionRiskAcceptanceMCPTests.swift"
     },
     {
       "path": "SimiGoTests/SlotActivityTests.swift",
