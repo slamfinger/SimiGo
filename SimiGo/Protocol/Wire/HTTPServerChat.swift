@@ -210,19 +210,17 @@ extension HTTPServer {
         return rendered
     }
 
-    /// The IS consumption contract replaces the text of the first block.
+    /// The IS consumption contract rewrites the text of the first block:
+    /// `contract + "\n\n" + original`. The element keeps its role and index and
+    /// no message is added; an inserted message would move every following byte
+    /// and force a cold prefill. Contract first, client text behind it, so the
+    /// block still reads as a system instruction and its bytes are stable.
     ///
-    /// A model with no IS tool must be told about the space before it asks what
-    /// is in it, so the block it reads first carries the contract. The rewrite is
-    /// whole-block: the element keeps its role and its position, its text becomes
-    /// contract + original, and no message is added — an inserted message would
-    /// move every following byte and force a cold prefill.
-    ///
-    /// Where the block comes from differs by client and is not guessed: a client
-    /// that sends `instructions` gets a `system` block at index 0 from the
-    /// adapter, while qoder, zcode and the desktop codex client send none and
-    /// open with their own `user` block (environment, AGENTS.md, first question).
-    /// Both are resent byte-identically, so the rewrite is the same every turn.
+    /// Mount target: `system`/`developer` when the client sends one. qoder, zcode
+    /// and the desktop codex client send none and open with their own `user`
+    /// block (environment, AGENTS.md, first question), so the contract rides that
+    /// first block — a compatibility path, not a second ruling: the first block
+    /// is what these clients resend byte-identically every turn.
     ///
     /// The text is read from `contract@owner`, never hardcoded here; re-recording
     /// the contract is the intended way to change what agents are told.
