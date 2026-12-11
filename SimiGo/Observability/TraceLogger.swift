@@ -7,8 +7,8 @@ import SimiGoRuntimeContract
 ///
 /// The logger deliberately does not own log formatting, KV diagnostics, or protocol state.
 /// External process output keeps a tiny compatibility path for the legacy llama.cpp pipe.
-nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
-    static let shared = RuntimeTraceLogger()
+nonisolated public final class RuntimeTraceLogger: @unchecked Sendable {
+    public static let shared = RuntimeTraceLogger()
 
     private let logFileURL: URL
     private let queue = DispatchQueue(label: "com.simigo.runtime.tracelogger", qos: .utility)
@@ -53,7 +53,7 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
         }
     }
 
-    func trace(_ message: String) {
+    public func trace(_ message: String) {
         guard Self.diagnosticsEnabled || Self.keepsInProduction(message) else { return }
         write(message)
     }
@@ -136,7 +136,7 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
     }
 
     /// Diagnostic trace: the whole line is dropped unless verbose is enabled.
-    func traceVerbose(_ message: String) {
+    public func traceVerbose(_ message: String) {
         guard Self.verboseEnabled else { return }
         write(message)
     }
@@ -152,7 +152,7 @@ nonisolated final class RuntimeTraceLogger: @unchecked Sendable {
     static let shortIDLength = 12
 
     /// Display truncation only; never used in any decision and not round-trippable.
-    static func short(_ id: String) -> String {
+    public static func short(_ id: String) -> String {
         var value = id
         for prefix in ["req-", "info-"] where value.hasPrefix(prefix) {
             value = String(value.dropFirst(prefix.count))

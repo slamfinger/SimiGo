@@ -30,10 +30,10 @@ enum GGUFModelIdentityError: LocalizedError, Equatable {
 /// One instance is resolved at runtime start and shared by the information-turn
 /// producer, continuation admission and continuation settlement, so all three
 /// derive the same value from the same file.
-nonisolated struct GGUFModelIdentity: Equatable, Sendable {
+nonisolated public struct GGUFModelIdentity: Equatable, Sendable {
     /// Non-hex prefix for the per-file fallback marker produced by
     /// `unreadableMarker(forPath:)`. It can never be mistaken for a content digest.
-    static let unreadableMarker = "unreadable"
+    public static let unreadableMarker = "unreadable"
     /// The digest ledger is a disposable cache, never a reason to allocate
     /// unbounded memory or trust a symlinked/non-owned file.
     static let maximumBlobLedgerBytes = 8 * 1024 * 1024
@@ -50,8 +50,8 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
         case fileContents
     }
 
-    let contentSHA256: String
-    let byteCount: Int64
+    public let contentSHA256: String
+    public let byteCount: Int64
     let contentSource: ContentSource
     let resolvedPath: String
     let repository: String?
@@ -59,8 +59,8 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
     let rootID: String?
 
     /// Durable identity for execution states and producer bindings.
-    let modelIdentity: String
-    let producer: SettlementIdentityBinding.Identity
+    public let modelIdentity: String
+    public let producer: SettlementIdentityBinding.Identity
 
     /// Hash results keyed by the file's identity-bearing attributes. `identity()`
     /// runs on every admission, settlement and consumption, and a checkpoint is
@@ -92,7 +92,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
 
     private static let resolvedCache = ResolvedCache()
 
-    static func resolve(path: String, hubs: [URL]? = nil) throws -> GGUFModelIdentity {
+    public static func resolve(path: String, hubs: [URL]? = nil) throws -> GGUFModelIdentity {
         let original = URL(fileURLWithPath: path).standardizedFileURL
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: original.path, isDirectory: &isDirectory),
@@ -214,7 +214,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
     /// same constant marker to every file with the same byte count. A file that
     /// cannot even be stat'ed gets a one-call nonce and therefore fails closed
     /// on the next identity derivation.
-    static func unreadableMarker(forPath path: String) -> String {
+    public static func unreadableMarker(forPath path: String) -> String {
         let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
         let stamp = identityParts(of: resolved)?.stamp ?? UUID().uuidString
         return "\(unreadableMarker):\(resolved.path):\(stamp)"
@@ -222,7 +222,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
 
     /// Content digest only. Byte count is included so a hash collision across
     /// differently sized files is still a distinct identity.
-    static func contentFingerprint(sha256: String, byteCount: Int64) -> String {
+    public static func contentFingerprint(sha256: String, byteCount: Int64) -> String {
         SettlementAuthority.canonicalFingerprint([
             "model_format": "gguf",
             "content_sha256": sha256,
@@ -230,7 +230,7 @@ nonisolated struct GGUFModelIdentity: Equatable, Sendable {
         ])
     }
 
-    static func tokenizerFingerprint(modelContentSHA256: String) -> String {
+    public static func tokenizerFingerprint(modelContentSHA256: String) -> String {
         SettlementAuthority.canonicalFingerprint([
             "tokenizer_scope": "embedded_in_model_file",
             "derivation": "model_file_bound",

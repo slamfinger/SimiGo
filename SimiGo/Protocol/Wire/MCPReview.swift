@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 /// The review channel: three MCP tools a cloud session can use to look at
 /// local work — search, read, and one delegated Codex task.

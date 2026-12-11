@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 // Values the fork-branch handler carries across the wire boundary:
 // `HTTPServer.ForkBranchHandler` returns `SessionCacheMetadata`, so the two

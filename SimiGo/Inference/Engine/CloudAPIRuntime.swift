@@ -1,6 +1,12 @@
 import Foundation
 import Synchronization
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// One entry in the provider's `/models` list: `id` is the provider's own name,
 /// and every other fact is only what the provider itself reports.

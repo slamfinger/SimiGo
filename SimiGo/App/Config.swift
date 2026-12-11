@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 public enum AppKey: String, CaseIterable, Sendable {
     case modelPath = "SelectedModelPath"

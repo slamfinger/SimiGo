@@ -1,6 +1,9 @@
 import Foundation
 import LOCALBCore
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Production lifecycle adapter between the LOCALB first-run ceremony and
 /// every default HTTPServer construction site (NativeMLX, OversizedRuntime,

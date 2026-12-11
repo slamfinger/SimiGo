@@ -4,11 +4,15 @@ import PackageDescription
 
 let package = Package(
     name: "SimiGoCore",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("15.0")],
     products: [
         .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
+        .library(name: "SimiGoHTTPServer", targets: ["SimiGoHTTPServer"]),
         .executable(name: "simigo-headless", targets: ["SimiGoHeadlessEntry"])
+    ],
+    dependencies: [
+        .package(path: "Packages/LOCALBCore")
     ],
     targets: [
         .target(
@@ -122,6 +126,82 @@ let package = Package(
             name: "SimiGoModelIdentityTests",
             dependencies: ["SimiGoModelIdentity", "SimiGoRuntimeContract"],
             path: "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests"
+        ),
+        // The HTTP/Wire server layer itself: the 13 wire seeds plus the portable
+        // closure they name. It depends on the sibling root targets instead of
+        // re-listing their files, so the symbols it reaches across modules are
+        // `public`. Every Apple-only door inside these files is guarded; off
+        // Apple the settlement authority, the Keychain and the TLS listener are
+        // absent and their entry points fail closed.
+        .target(
+            name: "SimiGoHTTPServer",
+            dependencies: [
+                "SimiGoRuntimeContract",
+                "ExternalBrain",
+                "SimiGoInferenceHost",
+                "SimiGoModelIdentity",
+                "SimiGoSocketTransport",
+                "SimiGoPlatformSockets",
+                "SimiGoProcessSupport",
+                .product(name: "LOCALBCore", package: "LOCALBCore"),
+            ],
+            path: "SimiGo",
+            sources: [
+                "App/BackendSelection.swift",
+                "App/Config.swift",
+                "App/TopicSemanticCoordinator.swift",
+                "App/TurnDigestScheduler.swift",
+                "Inference/Engine/CloudAPIRuntime.swift",
+                "Inference/Memory/ISKVBindAuthority.swift",
+                "Inference/Memory/SessionCacheMetadata.swift",
+                "Inference/Policy/LOCALBHostRuntime.swift",
+                "Inference/Policy/LOCALBTransportPolicy.swift",
+                "Inference/Policy/LifecycleGates.swift",
+                "Inference/Policy/RequestBudget.swift",
+                "Lifecycle/RuntimeLifecycle.swift",
+                "Lifecycle/RuntimeTuning.swift",
+                "Model/CloudAPIKeychainStore.swift",
+                "Model/CloudAPIProfile.swift",
+                "Model/ModelContextWindow.swift",
+                "Model/ModelHubCatalog.swift",
+                "Model/ProducerIdentity.swift",
+                "Observability/RuntimeLog.swift",
+                "Observability/RuntimeStateReporter.swift",
+                "Protocol/Context/AgentShapeProfile.swift",
+                "Protocol/Context/DigestPrefixCompaction.swift",
+                "Protocol/Context/IRAdapters.swift",
+                "Protocol/Context/IRCanonical.swift",
+                "Protocol/Context/IRNormalization.swift",
+                "Protocol/Context/TurnLifecycle.swift",
+                "Protocol/Context/VolatileElementSessions.swift",
+                "Protocol/Continuation/BranchLifecycle.swift",
+                "Protocol/Continuation/ContinuationAdmission.swift",
+                "Protocol/Continuation/ContinuationSettlement.swift",
+                "Protocol/Continuation/ContinuationSettlementAdapter.swift",
+                "Protocol/Continuation/InformationTurnProducer.swift",
+                "Protocol/Continuation/ManagedContinuationAdapter.swift",
+                "Protocol/Continuation/ManagedContinuationEntry.swift",
+                "Protocol/Continuation/SettlementEntry.swift",
+                "Protocol/Continuation/SettlementEntryAdapter.swift",
+                "Protocol/Transport/HTTPServer.swift",
+                "Protocol/Transport/HTTPServerWireRelay.swift",
+                "Protocol/Transport/NetworkTransport.swift",
+                "Protocol/Wire/AnthropicMessagesStream.swift",
+                "Protocol/Wire/ExternalResearch.swift",
+                "Protocol/Wire/HTTPServerAnthropic.swift",
+                "Protocol/Wire/HTTPServerChat.swift",
+                "Protocol/Wire/HTTPServerCompletions.swift",
+                "Protocol/Wire/HTTPServerMCP.swift",
+                "Protocol/Wire/HTTPServerManagement.swift",
+                "Protocol/Wire/HTTPServerResponses.swift",
+                "Protocol/Wire/MCPReview.swift",
+                "Protocol/Wire/ResponsesPassthrough.swift",
+                "Protocol/Wire/StreamTokenFilter.swift",
+                "System/EngineIdentityLedger.swift",
+                "System/EnvPathHelpers.swift",
+                "System/FileSHA256.swift",
+            ],
+            swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",

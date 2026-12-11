@@ -1,6 +1,11 @@
 import Foundation
 import SimiGoRuntimeContract
-import Crypto
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 extension HTTPServer {
     /// The client-facing shape of a turn failure. Internal error text (module,

@@ -5,9 +5,9 @@ import Combine
 import Synchronization
 import SystemConfiguration
 
-/// macOS half of the node defaults: Bonjour host naming and LAN address
-/// predicates. `apiPort`, `defaultBindHost` and `lanBindHost` live in the
-/// portable `InferenceNodeCore.swift`.
+/// macOS half of the node defaults: the Bonjour LocalHostName read from the
+/// dynamic store and the LAN predicate. The constants, the naming rule and the
+/// loopback classification live in the portable `InferenceNodeCore.swift`.
 public extension InferenceNodeDefaults {
     /// Bonjour SRV points to macOS LocalHostName, not the service label or
     /// the potentially DNS-overridden gethostname value.
@@ -27,65 +27,9 @@ public extension InferenceNodeDefaults {
         )
     }
 
-    nonisolated public static func advertisedMDNSHost(
-        systemLocalHostName: String?,
-        fallbackHostName: String
-    ) -> String {
-        let systemName = systemLocalHostName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return mdnsHost(
-            from: (systemName?.isEmpty == false ? systemName : nil)
-                ?? fallbackHostName
-        )
-    }
-
-    nonisolated public static func mdnsHost(from hostName: String) -> String {
-        let value = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard !value.isEmpty else { return "localhost" }
-        return value.contains(".") ? value : "\(value).local"
-    }
-
-    /// Classify literal loopback endpoints once for configuration and transport policy.
-    /// Unknown and non-loopback values take the secure LAN path.
-    nonisolated public static func isLoopbackBindHost(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let hostname = normalized.hasSuffix(".") ? String(normalized.dropLast()) : normalized
-        if hostname == "localhost" || hostname.hasSuffix(".localhost") {
-            return true
-        }
-        let unbracketed = normalized.hasPrefix("[") && normalized.hasSuffix("]")
-            ? String(normalized.dropFirst().dropLast()) : normalized
-        let addressOnly = unbracketed
-            .split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false)
-            .first.map(String.init) ?? unbracketed
-        var ipv4 = in_addr()
-        if addressOnly.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 {
-            return UInt32(bigEndian: ipv4.s_addr) >> 24 == 127
-        }
-        var ipv6 = in6_addr()
-        guard addressOnly.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 else {
-            return false
-        }
-        let bytes = withUnsafeBytes(of: ipv6) { Array($0) }
-        guard bytes.count == 16 else { return false }
-        let nativeLoopback = bytes.dropLast().allSatisfy { $0 == 0 } && bytes[15] == 1
-        let mappedIPv4Loopback =
-            bytes[0..<10].allSatisfy { $0 == 0 }
-            && bytes[10] == 0xff && bytes[11] == 0xff && bytes[12] == 127
-        return nativeLoopback || mappedIPv4Loopback
-    }
-
     nonisolated public static func isLANBindHost(_ host: String) -> Bool {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines)
         return !normalized.isEmpty && !isLoopbackBindHost(normalized)
-    }
-
-    /// Listener and configured ports are identical in every bind mode; the
-    /// guard stays fail-closed for out-of-range values instead of clamping.
-    nonisolated public static func listenerPort(forConfiguredPort port: Int) -> Int {
-        guard (1...65535).contains(port) else { return 0 }
-        return port
     }
 }
 

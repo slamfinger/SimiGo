@@ -1,6 +1,9 @@
-import Crypto
 import Foundation
+import SimiGoRuntimeContract
 import Synchronization
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Minimal runtime limits that delegate memory governance to MLX.
 nonisolated enum RuntimeTuning {
@@ -503,9 +506,7 @@ nonisolated enum MessageSignatureDiagnostics {
 
     static func fingerprint(_ value: String?) -> String? {
         guard let value, !value.isEmpty else { return nil }
-        return SHA256.hash(data: Data(value.utf8)).prefix(6).map {
-            String(format: "%02x", $0)
-        }.joined()
+        return String(NativeSHA256.hexDigest(Data(value.utf8)).prefix(12))
     }
 
     static func record(
@@ -770,7 +771,7 @@ nonisolated enum MessageSignatureDiagnostics {
     }
 
     private static func sha256(_ value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        NativeSHA256.hexDigest(Data(value.utf8))
     }
 
     private static func sequenceSHA(_ values: [String]) -> String {

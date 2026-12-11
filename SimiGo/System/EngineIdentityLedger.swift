@@ -1,6 +1,8 @@
-import Crypto
 import Foundation
 import SimiGoRuntimeContract
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 /// Append-only engine identity ledger.
 ///
@@ -240,8 +242,7 @@ nonisolated enum EngineIdentityLedger {
     }
 
     static func argsDigest(_ args: [String]) -> String {
-        SHA256.hash(data: Data(args.joined(separator: "\u{0}").utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        NativeSHA256.hexDigest(Data(args.joined(separator: "\u{0}").utf8))
     }
 
     // MARK: - Append

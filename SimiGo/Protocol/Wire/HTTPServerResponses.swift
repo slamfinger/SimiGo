@@ -1,7 +1,12 @@
 import Foundation
 import CoreFoundation
-import Crypto
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// SimiGo local / LAN-shared OpenAI-compatible HTTP server
 ///

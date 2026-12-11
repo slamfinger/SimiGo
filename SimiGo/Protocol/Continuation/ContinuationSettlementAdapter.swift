@@ -1,6 +1,13 @@
 import Foundation
 import SimiGoRuntimeContract
 
+// ponytail: these builders bind the settlement contract to the authoritative
+// Execution State store and the native prefix pool, neither of which this stage
+// ports. The portable server target has no caller for them — it leaves the
+// settlement handler slot empty, which fails closed — so the file is Apple-side
+// only until stage 4 supplies a portable store.
+#if !SIMIGO_CORE_PACKAGE
+
 // The production builders of the continuation-settlement authority. They bind
 // the contract in `ContinuationSettlement.swift` to the authoritative
 // Execution State store and to the native prefix pool, so they live apart from
@@ -108,3 +115,5 @@ func settleForNativeMLXContinuation(
         riskNotices: commit.riskNotices
     )
 }
+
+#endif

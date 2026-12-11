@@ -1,7 +1,9 @@
 import Foundation
-import Crypto
 import LOCALBCore
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// SimiGo local management endpoints (database interface), moved verbatim
 /// from HTTPServer.swift to keep the transport file navigable. Pure file

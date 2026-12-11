@@ -1,15 +1,23 @@
 import Foundation
+#if canImport(Network)
 import Network
 import Security
 import LOCALBCore
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+import SimiGoSocketTransport
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 extension NWConnection: WireConnection {
-    var isLoopbackPeer: Bool {
+    public var isLoopbackPeer: Bool {
         NetworkTransport.isLoopback(endpoint)
     }
 
-    func setWireStateUpdateHandler(
+    public func setWireStateUpdateHandler(
         _ handler: (@Sendable (WireConnectionState) -> Void)?
     ) {
         stateUpdateHandler = handler.map { handler in
@@ -34,7 +42,7 @@ extension NWConnection: WireConnection {
         }
     }
 
-    func send(
+    public func send(
         _ data: Data,
         isComplete: Bool,
         completion: @escaping @Sendable (Error?) -> Void
@@ -47,7 +55,7 @@ extension NWConnection: WireConnection {
         )
     }
 
-    func receive(
+    public func receive(
         minimum: Int,
         maximum: Int,
         completion: @escaping @Sendable (Data?, Bool, Error?) -> Void
@@ -198,3 +206,5 @@ private final class NetworkWireListener: WireListener, @unchecked Sendable {
         listener.cancel()
     }
 }
+
+#endif

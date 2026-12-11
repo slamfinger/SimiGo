@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoModelIdentity
+#endif
 
 /// Canonical producer/consumer identity for ES/IS settlement bindings.
 ///
@@ -285,6 +288,8 @@ nonisolated enum ProducerIdentity {
         return (attributes?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
+#if !SIMIGO_CORE_PACKAGE
+
     /// Drive the authoritative store's IS admission for a live continuation:
     /// recover the verified settled value for `stateID` under the consumer
     /// identity of the model resolved at `modelPath`, or throw a typed,
@@ -411,4 +416,19 @@ nonisolated enum ProducerIdentity {
         }
         return .refused(code: code, detail: String(describing: refusal))
     }
+
+#else
+
+    /// ponytail: the authoritative Execution State store is not ported in this
+    /// stage, so the consumption transaction has nothing to drive and fails
+    /// closed as unavailable — no settled value is ever produced off Apple.
+    /// Stage 4 supplies the portable store.
+    @MainActor
+    static func consumeSettlement(
+        entry: SettlementConsumptionEntry
+    ) throws -> SettlementConsumptionOutcome {
+        throw SettlementConsumptionFailure.unavailable
+    }
+
+#endif
 }

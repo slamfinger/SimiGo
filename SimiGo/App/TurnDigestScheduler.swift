@@ -1,5 +1,14 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Each turn in a receipt needs a `sessionID#turnIndex`. The contract-package type does
 /// not know receipts exist, and only the scheduler builds the key, so it lives here.

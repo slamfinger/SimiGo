@@ -1,9 +1,13 @@
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 
 // The credential store behind `CloudAPIProfile.credentialID`. It is the only
 // part of the profile that touches the macOS Keychain, so it lives apart from
 // `CloudAPIProfile.swift`, which a portable server target takes as is.
+
+#if canImport(Security)
 
 /// Provider API keys are independent of LOCALB signing and transport identities.
 /// Secrets never enter UserDefaults, profile JSON, request logs, or trace data.
@@ -92,3 +96,36 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
         }
     }
 }
+
+#else
+
+/// ponytail: off Apple there is no Keychain, so a provider API key cannot be
+/// stored or read and every operation fails closed — a non-Apple host has no
+/// cloud credential to send, and no secret is ever written anywhere else.
+/// Stage 4 gives this a real secret store (DPAPI on Windows, libsecret on
+/// Linux).
+nonisolated final class CloudAPIKeychainStore: Sendable {
+    static let shared = CloudAPIKeychainStore()
+
+    enum StoreError: LocalizedError, Sendable {
+        case keychainUnavailable
+
+        var errorDescription: String? {
+            "当前平台没有可用的凭据存储（Stage 4 提供）"
+        }
+    }
+
+    func save(_ apiKey: String, credentialID: String) throws {
+        throw StoreError.keychainUnavailable
+    }
+
+    func read(credentialID: String) throws -> String? {
+        throw StoreError.keychainUnavailable
+    }
+
+    func delete(credentialID: String) throws {
+        throw StoreError.keychainUnavailable
+    }
+}
+
+#endif

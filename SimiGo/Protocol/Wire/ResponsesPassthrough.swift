@@ -1,4 +1,10 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Forwards a client request to an upstream that speaks the same wire and writes the
 /// upstream's bytes back unchanged. It re-encodes nothing: the only things it reads

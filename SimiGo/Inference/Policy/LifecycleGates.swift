@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 enum NativeMLXValidationError: Error, LocalizedError, Sendable {
     case invalidExecutionKey(String)

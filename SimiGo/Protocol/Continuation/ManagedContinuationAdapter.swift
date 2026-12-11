@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 // The production wiring of the managed-continuation contract: the source
 // capture, the model call and the producer identity that

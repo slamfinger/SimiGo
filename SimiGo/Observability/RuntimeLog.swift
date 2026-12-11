@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 // The runtime log line itself. `Service.log` is the AppKit shell's door to it;
 // the wire layer logs through here, so a portable server target never has to

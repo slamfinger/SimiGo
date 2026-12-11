@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Writes one local answer back in the Anthropic Messages SSE vocabulary.
 ///

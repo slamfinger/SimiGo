@@ -1,7 +1,15 @@
 import Foundation
 import CoreFoundation
+#if canImport(Security)
 import Security
+#endif
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 extension Notification.Name {
     /// Posted after an MCP round records a turn index, so the menu can show the
@@ -47,6 +55,7 @@ extension HTTPServer {
     /// Issue a Client credential through the local management plane.
     /// Only the digest is persisted; the token is returned exactly once.
     static func issueClientCredential(databaseURL: URL = ManagedPaths.databaseURL) throws -> ClientCredential {
+        #if canImport(Security)
         var random = Data(count: 32)
         let status = random.withUnsafeMutableBytes { bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
@@ -54,6 +63,13 @@ extension HTTPServer {
         guard status == errSecSuccess else {
             throw MCPToolError.invalidArguments("could not generate a secure Client credential")
         }
+        #else
+        // ponytail: off Apple there is no Keychain CSPRNG entry point. The
+        // standard library's default generator is the platform CSPRNG
+        // (getrandom / BCryptGenRandom), so the token keeps its 32 bytes of
+        // entropy and the Apple path is untouched.
+        let random = Data((0..<32).map { _ in UInt8.random(in: UInt8.min...UInt8.max) })
+        #endif
         let token = random.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")

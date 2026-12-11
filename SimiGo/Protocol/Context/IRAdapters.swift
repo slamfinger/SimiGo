@@ -1,5 +1,8 @@
-import Crypto
 import Foundation
+import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Explicit rejection of ingress shapes outside the canonical IR minimal set.
 /// Fail-closed: every branch is fixture-reproducible, with no silent degradation.
@@ -706,8 +709,7 @@ nonisolated public enum IRTrace {
         case .success(let conversation):
             let bytes = (try? conversation.canonicalBytes()) ?? Data()
             payload["ok"] = true
-            payload["ir_sha256_16"] = SHA256.hash(data: bytes).prefix(8)
-                .map { String(format: "%02x", $0) }.joined()
+            payload["ir_sha256_16"] = String(NativeSHA256.hexDigest(bytes).prefix(16))
             payload["messages"] = conversation.messages.count
             payload["tools"] = conversation.tools.count
         case .failure(let error):
