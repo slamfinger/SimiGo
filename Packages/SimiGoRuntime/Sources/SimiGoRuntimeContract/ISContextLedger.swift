@@ -124,27 +124,16 @@ nonisolated public final class ISContextLedger: @unchecked Sendable {
     private var surfaceOrder: [String] = []
     private var surfaceFingerprints: [String: String] = [:]
 
-    /// Establish this session's first-seen leading system/developer fingerprint,
-    /// or compare the request's against it. `firstSighting` says the baseline
-    /// was created by this call: there was nothing to compare against, so
-    /// `matches` is true by construction and cannot classify anything on its
-    /// own (minimax 2026-12-11 17:28:25: a suggestion call opened its own
-    /// session, matched its own baseline, and was booked as a turn).
-    public func observeSurface(
-        scope: String, fingerprint: String
-    ) -> (baseline: String, matches: Bool, firstSighting: Bool) {
+    /// The session's first-seen leading system/developer fingerprint, if one was
+    /// established. Read-only on purpose: the caller reads a request against it
+    /// and only a kept turn writes one back, so a side call never creates the
+    /// occurrence it is measured against (minimax 2026-12-11 17:28:25: a
+    /// suggestion call opened its own session, matched its own baseline, and
+    /// was booked as a turn).
+    public func surfaceBaseline(scope: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        if let baseline = surfaceFingerprints[scope] {
-            return (baseline, baseline == fingerprint, false)
-        }
-        if surfaceOrder.count >= Self.surfaceCapacity, let oldest = surfaceOrder.first {
-            surfaceFingerprints.removeValue(forKey: oldest)
-            surfaceOrder.removeFirst()
-        }
-        surfaceFingerprints[scope] = fingerprint
-        surfaceOrder.append(scope)
-        return (fingerprint, true, true)
+        return surfaceFingerprints[scope]
     }
 
     /// A turn that was kept may move the session's surface: the client switched
