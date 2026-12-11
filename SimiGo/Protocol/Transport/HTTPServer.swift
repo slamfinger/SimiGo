@@ -1,8 +1,6 @@
 import Foundation
-import Crypto
 import LOCALBCore
 import SimiGoRuntimeContract
-import Synchronization
 
 enum ListenerBackend {
     case network
@@ -2643,15 +2641,9 @@ public final class HTTPServer: @unchecked Sendable {
         let prefix =
             String(trimmed.prefix(64))
 
-        let digest = SHA256.hash(data: Data(trimmed.utf8))
-            .map {
-                String(
-                    format: "%02x",
-                    $0
-                )
-            }
-            .joined()
-            .prefix(16)
+        // Same bytes as the `Crypto` digest this used to format byte by byte,
+        // without an import the core package cannot supply off Apple.
+        let digest = NativeSHA256.hexDigest(Data(trimmed.utf8)).prefix(16)
 
         return "\(prefix)_\(digest)"
     }
