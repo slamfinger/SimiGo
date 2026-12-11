@@ -733,6 +733,34 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         return (status, json)
     }
 
+    /// The replay is served only when the first turn's settlement is already
+    /// durable. The two requests go back to back, and on a loaded runner the
+    /// second request's read can land before that commit is visible (CI runs
+    /// 48572826044 / 48704315508: `answer_reuse` nil and the engine answered
+    /// again). Poll the rows the reuse gate reads instead of trusting wall
+    /// clock ordering. A healthy local run sees them on the first probe.
+    private func waitUntilAnswerIsReusable(
+        session: String, query: String, timeout: TimeInterval = 5
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let db = try ESISDatabase(
+                url: ManagedPaths.databaseURL, createIfNeeded: false)
+            defer { db.close() }
+            if let answered = try db.answeredDemand(sessionID: session, query: query),
+               let receipt = try db.settlementReceipt(answered.answerSettlementID),
+               receipt.validity == "valid",
+               let object = try? JSONSerialization.jsonObject(with: receipt.payload)
+                   as? [String: Any],
+               let content = object["content"] as? String,
+               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTFail("\(session): the first answer never became reusable")
+    }
+
     private func assistantMessage(_ body: [String: Any]) -> [String: Any]? {
         (body["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]
     }
@@ -1050,6 +1078,7 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
                 assistantMessage(first.body)?["reasoning_content"] as? String,
                 "这是一次性的推理。")
 
+            try await self.waitUntilAnswerIsReusable(session: session, query: query)
             let second = try await sendChat(to: port, session: session, query: query)
             XCTAssertEqual(second.status, 200)
             XCTAssertEqual(assistantContent(second.body), "不带。")

@@ -4,12 +4,12 @@ import Synchronization
 
 /// Volatile-element session memory: prior first-user fingerprint plus element keys.
 ///
-/// One criterion: a mismatched first user question means another conversation, so
-/// retained volatile records do not match the current prompt and are all deletable. Do not
-/// invent a window ID: the window is ours, but the first question is what the client sent.
+/// One criterion: a mismatched first user question means another conversation.
+/// Do not invent a window ID: the window is ours, but the first question is what
+/// the client sent.
 ///
-/// Stores state only; it does not decide retention. The render path deletes based on this
-/// observation; the probe reads it too, so readings and mechanism see the same fact.
+/// Stores session shape only. Tool-leg text and digests are not retained: the
+/// render reads this request's array and computes the digest directly.
 enum VolatileElementSessions {
     struct State {
         let firstUserSHA: String
@@ -26,15 +26,13 @@ enum VolatileElementSessions {
     }
 
     struct Observation {
-        /// First user question changed or first seen: drop the whole volatile table.
+        /// First user question changed: another conversation under this key.
         let firstUserChanged: Bool
         /// Previous request's element keys; nil on first sight, nothing to compare.
         let previousKeys: Set<String>?
         let previousFirstUserSHA: String?
         /// Previous request's prompt size in characters; nil on first sight.
         let previousPromptChars: Int?
-        /// Previous request's rendered shas; nil on first sight.
-        let previousRenderedSHAs: [String]?
     }
 
     /// FIFO cap: this is memory, not a database; evict the oldest entry when exceeded.
@@ -49,8 +47,8 @@ enum VolatileElementSessions {
         // A request with no assistant/tool element observes nothing about the
         // conversation, and side calls (titles, suggestions) arrive exactly like
         // that. Recording one would overwrite the conversation's fingerprint and
-        // keys with an empty pair, so the next real turn reads "first user
-        // changed" and drops the whole digest table. Skip the write.
+        // keys with an empty pair, so the next real turn would read "first user
+        // changed" and take a fork that never happened. Skip the write.
         let observed = !liveKeys.isEmpty
         return lock.withLock { state -> Observation in
             let previous = state[session]
@@ -59,8 +57,7 @@ enum VolatileElementSessions {
                     firstUserChanged: false,
                     previousKeys: previous?.liveKeys,
                     previousFirstUserSHA: previous?.firstUserSHA,
-                    previousPromptChars: previous?.promptChars,
-                    previousRenderedSHAs: previous?.renderedSHAs)
+                    previousPromptChars: previous?.promptChars)
             }
             state[session] = State(
                 firstUserSHA: firstUserSHA, liveKeys: liveKeys,
@@ -78,8 +75,7 @@ enum VolatileElementSessions {
                 firstUserChanged: previous.map { $0.firstUserSHA != firstUserSHA } ?? false,
                 previousKeys: previous?.liveKeys,
                 previousFirstUserSHA: previous?.firstUserSHA,
-                previousPromptChars: previous?.promptChars,
-                previousRenderedSHAs: previous?.renderedSHAs)
+                previousPromptChars: previous?.promptChars)
         }
     }
 

@@ -101,6 +101,11 @@ while [ $# -gt 0 ]; do
       }
       CONTINUATION_MODEL="$2"; shift 2 ;;
     --prefix-pool) PREFIX_POOL=1; shift ;;
+    # The App under test is the one the operator is using: killing it ends a live
+    # session. This flag runs the suite anyway and accepts that the real roots are
+    # being written by that instance, so `no_real_user_state_write` cannot be read
+    # as a verdict about the test host.
+    --allow-running-instance) ALLOW_RUNNING=1; shift ;;
     --extra-root) EXTRA+=("$2"); shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "RUN_ISOLATED: unknown argument $1" >&2; usage >&2; exit 2 ;;
@@ -129,7 +134,7 @@ fi
 # test host writing them, so the run reports a noninterference violation for
 # files it never touched; a second instance can also take over the test host
 # launch, which reads as "test runner hung before establishing connection".
-if pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then
+if [ "${ALLOW_RUNNING:-0}" = "0" ] && pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then
   echo "RUN_ISOLATED: a SimiGo instance is running; quit it first —" >&2
   echo "  its own writes to the real roots fail the noninterference check" >&2
   exit 3
