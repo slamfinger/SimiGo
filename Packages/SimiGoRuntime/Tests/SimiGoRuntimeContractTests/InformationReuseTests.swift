@@ -4,8 +4,8 @@ import XCTest
 @testable import SimiGoRuntimeContract
 
 /// The gate that decides whether a turn may be served from an already-settled
-/// answer instead of a model call. These are the rejection cases: every one of
-/// them must fall through to generation, never to a best-effort answer.
+/// answer instead of a model call. Integrity failures reject (generate); a
+/// stale freshness/lineage still serves the produced answer, with risk notices.
 final class InformationReuseTests: XCTestCase {
 
     private var url: URL!
@@ -400,11 +400,11 @@ final class InformationReuseTests: XCTestCase {
             identity: identity))
     }
 
-    /// Rule 2 (and the dependency rule with it): once the settled chain is
-    /// invalidated, the question falls back to generation. Invalidation cascades
-    /// along the recorded dependency edge, so this asserts the closed outcome
-    /// rather than isolating one of the two settlements.
-    func testInvalidatedSettlementChainIsNotServable() throws {
+    /// Rule 2, revised 2026-12-12: invalidation cascades along the recorded
+    /// dependency edge, but a stale chain is a risk, not a deletion. The answer
+    /// that was produced still exists and is still served; the notices name the
+    /// invalidated upstream so the caller can say the basis moved.
+    func testInvalidatedSettlementChainIsStillServedWithRisk() throws {
         let resolution = try settleAnsweredTurn()
         let answer = try XCTUnwrap(
             try db.answeredDemand(sessionID: "info-a", query: query))
@@ -412,7 +412,33 @@ final class InformationReuseTests: XCTestCase {
         XCTAssertEqual(
             try db.settlementValidity(answer.answerSettlementID), "invalid")
 
-        XCTAssertNil(try loop.reusableAnswer(
+        let reuse = try XCTUnwrap(try loop.reusableAnswer(
+            sessionID: "info-a", query: query,
+            identity: identity))
+        XCTAssertEqual(reuse.text, "the exit is north")
+        XCTAssertFalse(
+            reuse.riskNotices.isEmpty,
+            "a stale chain must be reported, not silently served as fresh")
+        XCTAssertTrue(
+            reuse.riskNotices.contains {
+                $0.settlementID == resolution.retrievalSettlementID
+            },
+            "the notice must name the invalidated upstream")
+    }
+
+    /// The other half of the boundary: freshness is accepted, integrity is not.
+    /// A settlement whose payload no longer matches its digest cannot be served
+    /// as a result, however stale or fresh the chain claims to be.
+    func testTamperedAnswerPayloadIsNotReusable() throws {
+        _ = try settleAnsweredTurn()
+        let answer = try XCTUnwrap(
+            try db.answeredDemand(sessionID: "info-a", query: query))
+        let zeros = String(repeating: "0", count: 64)
+        try execSQL(
+            "UPDATE settlements SET payload_digest='\(zeros)' "
+                + "WHERE settlement_id='\(answer.answerSettlementID)';")
+
+        XCTAssertThrowsError(try loop.reusableAnswer(
             sessionID: "info-a", query: query,
             identity: identity))
     }
@@ -625,7 +651,10 @@ final class InformationReuseTests: XCTestCase {
         XCTAssertNil(try db.informationReuseEvent(demandID: resolution.demandID))
     }
 
-    func testIdempotentReuseRetryRechecksSourceValidity() throws {
+    /// An invalidated source no longer blocks the reuse record: the answer was
+    /// produced and the retry is the same event. Integrity (row exists, state
+    /// matches) is still re-checked; freshness is reported, not enforced.
+    func testIdempotentReuseRetrySurvivesSourceInvalidation() throws {
         let resolution = try settleAnsweredTurn()
         let answer = try XCTUnwrap(try db.answeredDemand(sessionID: "info-a", query: query))
         let first = try db.recordInformationReuse(
@@ -636,16 +665,13 @@ final class InformationReuseTests: XCTestCase {
             query: query)
 
         _ = try db.invalidateSettlement(answer.answerSettlementID)
-        XCTAssertThrowsError(try db.recordInformationReuse(
+        let retried = try db.recordInformationReuse(
             sourceSettlementID: answer.answerSettlementID,
             sourceStateID: "S-1",
             demandID: resolution.demandID,
             sessionID: "info-a",
-            query: query)) { error in
-                XCTAssertEqual(
-                    error as? ESISDatabase.InformationReuseError,
-                    .sourceNotValid(answer.answerSettlementID))
-            }
+            query: query)
+        XCTAssertEqual(retried, first)
         XCTAssertEqual(try db.informationReuseEvent(demandID: resolution.demandID), first)
     }
 

@@ -580,6 +580,46 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         }
     }
 
+    /// Invalidation flips a status; it never unsays the result. The repeat is
+    /// still served from the preserved answer with no model call, and the
+    /// `simigo` block names the stale upstream so the client can see the basis
+    /// moved instead of receiving a silently regenerated or hidden answer.
+    @MainActor
+    func testInvalidatedUpstreamIsStillServedWithRiskNotice() async throws {
+        let session = "chat-reuse-stale-\(UUID().uuidString)"
+        let question = "where is the vault"
+        try await withServer {
+            let first = try await dispatch(session: session, input: question)
+            XCTAssertEqual(first.status, 200, first.sse)
+            XCTAssertEqual(first.generate, 1, "the first turn generates")
+
+            let store = ExecutionStateGraphStore()
+            let db = try XCTUnwrap(store.esis)
+            let answered = try XCTUnwrap(
+                db.answeredDemand(sessionID: session, query: question))
+            let retrievalID = try XCTUnwrap(answered.retrievalSettlementID)
+            XCTAssertFalse(retrievalID.isEmpty)
+            _ = try db.invalidateSettlement(retrievalID)
+
+            let second = try await dispatch(session: session, input: question)
+            XCTAssertEqual(second.status, 200, second.sse)
+            XCTAssertEqual(second.generate, 1, "a stale chain is served, not regenerated")
+            XCTAssertTrue(second.sse.contains("CHAT-SETTLED-ANSWER-91C"),
+                          "the preserved answer reaches the client")
+
+            let block = try XCTUnwrap(second.reuse, "reuse is reported on the stream")
+            XCTAssertEqual(block["answer_reuse"] as? Bool, true)
+            let notices = try XCTUnwrap(
+                block["risk_notices"] as? [[String: Any]],
+                "a stale chain must carry its freshness findings")
+            XCTAssertTrue(
+                notices.contains {
+                    ($0["settlement_id"] as? String) == retrievalID
+                },
+                "the notice must name the invalidated upstream")
+        }
+    }
+
     /// Disconnect after generation start may detach only when an orphan slot
     /// is granted; manual cancellation and Runtime shutdown still win. Once a
     /// completed turn claims finalization, later disconnects cannot orphan-yield it.
