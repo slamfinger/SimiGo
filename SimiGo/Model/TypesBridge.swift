@@ -125,12 +125,7 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         case let s as String:
             return .string(s)
         case let n as NSNumber:
-            // JSON booleans are identified strictly by CFBoolean type ID. Do not use
-            // `as? Bool`: that conditional cast also succeeds for numeric
-            // NSNumber(0/1) and would fold client JSON numbers into booleans.
-            // JSONSerialization represents booleans as CFBoolean and numbers as
-            // CFNumber, so the type-ID check is exact for both sources.
-            if CFGetTypeID(n) == CFBooleanGetTypeID() {
+            if isBoolean(n) {
                 return .bool(n.boolValue)
             }
             return .number(n.doubleValue)
@@ -145,6 +140,30 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
         default:
             return .null
         }
+    }
+
+    /// Whether an `NSNumber` that came out of `JSONSerialization` was `true` / `false`.
+    ///
+    /// Do not use `as? Bool`: that conditional cast also succeeds for numeric
+    /// `NSNumber(0/1)` and would fold client JSON numbers into booleans.
+    /// `JSONSerialization` represents booleans as CFBoolean and numbers as CFNumber,
+    /// so the CoreFoundation type-ID check is exact for both sources. Windows has no
+    /// `CoreFoundation` module and `Foundation` does not hand these functions over,
+    /// so there the number is written back out instead: `JSONSerialization` emits a
+    /// boolean as `true` / `false` and a number as digits.
+    ///
+    /// ponytail: one small serialization per number on Windows. An identity check
+    /// against `NSNumber(value: true)` is the O(1) form once a Windows lane has shown
+    /// that JSON booleans and it share one object.
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        #if canImport(CoreFoundation)
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+        #else
+        guard let data = try? JSONSerialization.data(withJSONObject: [number]),
+              let text = String(data: data, encoding: .utf8)
+        else { return false }
+        return text == "[true]" || text == "[false]"
+        #endif
     }
 
     public func toAny() -> Any {
