@@ -365,11 +365,13 @@ public enum TurnDigestText {
     /// A digest is never recomputed for an element already stored: the ledger
     /// returns the bytes it already sent, so changing this rule only affects
     /// elements seen from now on and never rewrites a prefix mid-conversation.
-    public static func elementDigest(role: String, text: String) -> String {
+    public static func elementDigest(
+        role: String, text: String, op: MechanicalDigest.Operation = .unknown
+    ) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         if role == "tool" {
-            let digest = MechanicalDigest.toolDigest(trimmed)
+            let digest = MechanicalDigest.toolDigest(trimmed, op: op)
             return digest.count < trimmed.count ? digest : trimmed
         }
         // Idempotent: a digest already in the array is never folded twice.

@@ -11166,7 +11166,6 @@ try apply(stmt)
         var contractVersion: String?
         var settledAt: String?
         var validationStatus: String?
-        var recordedPayloadDigest = ""
         var validity = "valid"
         var invalidatedAt: String?
         var found = false
@@ -11198,7 +11197,6 @@ try apply(stmt)
             validity = text(6) ?? "valid"
             invalidatedAt = text(7)
             payloadObjectID = text(8)
-            recordedPayloadDigest = text(9) ?? ""
         }
         try reset(stmt)
         guard found else { return nil }

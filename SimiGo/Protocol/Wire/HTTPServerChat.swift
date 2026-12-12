@@ -1697,8 +1697,22 @@ extension HTTPServer {
         var replaced = 0
         var bytesIn = 0
         var bytesOut = 0
-        func digest(role: String, text: String) -> String? {
-            let computed = TurnDigestText.elementDigest(role: role, text: text)
+        // A tool result carries only its call id; the operation it belongs to is
+        // named on the assistant element that issued it. One pass, no lookup cost.
+        var callNames: [String: String] = [:]
+        for message in array {
+            guard case .array(let calls)? = message.object?["tool_calls"] else { continue }
+            for call in calls {
+                guard let id = call.object?["id"]?.string,
+                      let name = call.object?["function"]?.object?["name"]?.string
+                else { continue }
+                callNames[id] = name
+            }
+        }
+        func digest(
+            role: String, text: String, op: MechanicalDigest.Operation
+        ) -> String? {
+            let computed = TurnDigestText.elementDigest(role: role, text: text, op: op)
             guard !computed.isEmpty, computed != text else { return nil }
             return computed
         }
@@ -1708,7 +1722,11 @@ extension HTTPServer {
             let text = array[index].object?["content"]?.messageText ?? ""
             if !text.isEmpty, !Self.carriesDigest(text) {
                 elements += 1
-                if let computed = digest(role: role, text: text),
+                let op = role == "tool"
+                    ? MechanicalDigest.Operation.named(
+                        callNames[array[index].object?["tool_call_id"]?.string ?? ""])
+                    : .unknown
+                if let computed = digest(role: role, text: text, op: op),
                    computed != text,
                    let rewritten = Self.substitutingElementText(out[index], with: computed) {
                     out[index] = rewritten
@@ -1729,8 +1747,11 @@ extension HTTPServer {
                     continue
                 }
                 legs += 1
-                let computed = digest(role: "assistant", text: arguments)
-                if let computed, computed != arguments {
+                // Arguments are a command line, not prose: the assistant rule
+                // would cut it mid-flag at 800 characters and lose the target.
+                let command = MechanicalDigest.commandDigest(arguments)
+                let computed: String? = command == arguments ? nil : command
+                if let computed {
                     changed = true
                     legsReplaced += 1
                     bytesIn += arguments.count
