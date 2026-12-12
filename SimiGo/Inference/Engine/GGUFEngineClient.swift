@@ -1,5 +1,11 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// The managed llama.cpp engine speaks an OpenAI-compatible SSE wire. This
 /// client is the single translation point between that wire and the contract
