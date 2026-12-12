@@ -413,8 +413,28 @@ public final class EnvManager: ObservableObject {
                 appendCommandLog("⚡ 检测到已有构建缓存，执行增量构建…")
             }
 
+            // The embedded Web UI is a network build input that the pin does not
+            // cover: its version is a moving bucket alias (`b1`), so a pinned
+            // commit can stop building months later when the alias moves to a
+            // layout the pinned script cannot validate. SimiGo only speaks to
+            // llama-server's HTTP API, so the UI is not built at all. Any assets
+            // an earlier run left in the build tree are removed first — a stale
+            // `dist/index.html` fails validation even with fetching disabled.
+            // A dist built by hand in the source tree is untouched: this only
+            // clears the build directory's cache.
+            for stale in ["dist", ".ui-stamp"] {
+                let path = "\(build)/tools/ui/\(stale)"
+                if fm.fileExists(atPath: path) {
+                    try? fm.removeItem(atPath: path)
+                }
+            }
+
             appendCommandLog("🛠️ 配置 Metal 构建...")
-            try await runCommand(cmake, args: ["-B", build, "-S", source, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_METAL=ON"])
+            try await runCommand(cmake, args: [
+                "-B", build, "-S", source,
+                "-DCMAKE_BUILD_TYPE=Release", "-DGGML_METAL=ON",
+                "-DLLAMA_USE_PREBUILT_UI=OFF",
+            ])
 
             appendCommandLog("🔨 编译 llama-server...")
             try await runCommand(cmake, args: ["--build", build, "--config", "Release", "--target", "llama-server", "-j"])
