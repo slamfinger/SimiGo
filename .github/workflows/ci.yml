@@ -957,7 +957,7 @@ jobs:
           echo "contract classes: $(printf '%s\n' "$classes" | wc -l)"
           for c in $classes; do
             echo "== $c"
-            swift test --package-path . --filter "$c"
+            swift test --package-path . --filter "$c" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
           done
 
   # Blocking execution-evidence lane on the GA Xcode 27 toolchain. The gate
