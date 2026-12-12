@@ -54,7 +54,7 @@ ES/IS 核心文件公共前缀：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeCo
 |---|---|---|
 | App 启动 | `SimiGo/App/MenuApp.swift`（366） | `StatusBarCoordinator.swift`（367）→ `SimiGo/System/Service.swift`（1,623） |
 | 服务宿主 | `SimiGo/System/Service.swift`（1,623） | `SimiGo/Inference/InformationSpaceRuntime.swift`（210，无模型）或 `NativeMLX.swift`（4,569）/ `ManagedGGUFRuntime.swift`（329） |
-| HTTP / MCP | `SimiGo/Protocol/HTTPServer.swift`（4,052） | `HTTPServerMCP.swift`（3,114）/ `HTTPServerChat.swift`（4,904）/ `HTTPServerCompletions.swift`（794）/ `HTTPServerResponses.swift`（4,338）/ `HTTPServerManagement.swift`（1,780） |
+| HTTP | `SimiGo/Protocol/HTTPServer.swift`（4,052） | `HTTPServerTools.swift`（2,323）/ `HTTPServerChat.swift`（4,904）/ `HTTPServerCompletions.swift`（794）/ `HTTPServerResponses.swift`（4,338）/ `HTTPServerManagement.swift`（1,844） |
 | ES/IS 启动 | `Bootstrap.swift`（205） | `ESISDatabase.swift`（12,691）＋ `ESISInfoSpace.swift`（3,863）＋ `ESISIndexSearch.swift`（2,154） |
 | 结算 / 消费 | `SettlementConsumption.swift`（560） | `DeclarativeResult.swift`（714）/ `SnapshotContract.swift`（920）/ `ManagedContinuation.swift`（576）/ `ISAdmission.swift`（306） |
 | 检索 | `InformationLoop.swift`（1,788） | `ESISIndexSearch.swift`（2,154） |
@@ -66,7 +66,7 @@ ES/IS 核心文件公共前缀：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeCo
 
 ## 4. 按任务阅读路径
 
-- **协议 / API**：`MenuApp` → `Service` → `InformationSpaceRuntime` 或模型宿主 → `HTTPServer` → `HTTPServerMCP` / Chat / Responses → continuation / settlement 入口 → 核心。
+- **协议 / API**：`MenuApp` → `Service` → `InformationSpaceRuntime` 或模型宿主 → `HTTPServer` → `HTTPServerTools` / Chat / Responses → continuation / settlement 入口 → 核心。
 - **结算 / IS**：`Bootstrap` → `ESISDatabase` → `SettlementConsumption` → `NativeDeclarativeResultContract` / `SnapshotContract` / `ManagedContinuation`。
 - **采集**：`CollectionRunner` → `TranscriptSourceAdapter` → 各 adapter → `TranscriptTailer` / `TurnAccumulator` → `CandidateInbox`。
 - **推理 / KV**：`NativeMLX` → `NativeMLXPrefixPool` / `PrefixMemoryPool` → `NativeMLXSessionOperations`；GGUF 走 `ManagedGGUFRuntime` → `GGUFEngineClient`。

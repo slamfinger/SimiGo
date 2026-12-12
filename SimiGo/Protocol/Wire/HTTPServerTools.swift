@@ -4,23 +4,20 @@ import Security
 import SimiGoRuntimeContract
 
 extension Notification.Name {
-    /// Posted after an MCP round records a turn index, so the menu can show the
-    /// ledger without polling the database.
-    static let simigoMCPTurnRecorded = Notification.Name("SimiGoMCPTurnRecorded")
+    /// Posted after a round records a turn index, so the menu can show the ledger
+    /// without polling the database.
+    static let simigoTurnRecorded = Notification.Name("SimiGoTurnRecorded")
 }
 
-/// MCP (JSON-RPC 2.0 over HTTP) facade over the SAME native ES/IS operations
-/// the HTTP routes already use. There is no second database, retrieval path or
-/// settlement authority here: every tool calls `ESISDatabase` /
-/// `InformationLoop`, so an external agent sees exactly the information
-/// space the local model executes against.
-///
-/// Transport: stateless Streamable-HTTP subset. POST /mcp carries one request,
-/// a batch, or notifications; GET /mcp is refused (this server opens no
-/// server-initiated stream), which the spec allows.
+/// The IS/ES tool layer the HTTP routes call: search, status, roots, settlement,
+/// reuse, chat rounds, notes and brief paging. It holds no transport of its own —
+/// `/v1/simigo/*` is the only way in since the MCP door closed (2026-12-12) —
+/// and no second database, retrieval path or settlement authority: every tool
+/// calls `ESISDatabase` / `InformationLoop`, so an agent sees exactly the
+/// information space the local model executes against.
 extension HTTPServer {
 
-    enum MCPToolError: Error, CustomStringConvertible {
+    enum InformationToolError: Error, CustomStringConvertible {
         case invalidArguments(String)
         case unknownTool(String)
 
@@ -32,10 +29,6 @@ extension HTTPServer {
                 return "unknown tool: \(name)"
             }
         }
-    }
-
-    var mcpVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
     }
 
     struct ClientCredential {
@@ -52,7 +45,7 @@ extension HTTPServer {
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
         }
         guard status == errSecSuccess else {
-            throw MCPToolError.invalidArguments("could not generate a secure Client credential")
+            throw InformationToolError.invalidArguments("could not generate a secure Client credential")
         }
         let token = random.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
@@ -152,798 +145,6 @@ extension HTTPServer {
 
     // MARK: - Transport
 
-    func handleMCPRequest(
-        _ request: HTTPRequest,
-        context: ConnectionContext
-    ) async {
-        let localPeer = context.isLoopbackPeer
-        guard Self.isMCPPeerAllowed(
-            isLoopbackPeer: localPeer,
-            isTLS: context.transportSecurity.isTLS
-        ) else {
-            sendMCPPayload(
-                Self.mcpError(
-                    id: NSNull(), code: -32003,
-                    message: "remote MCP requires a TLS connection"),
-                status: 403,
-                context: context)
-            return
-        }
-        guard let authenticatedClientID = context.clientIdentityID,
-              (localPeer || authenticatedClientID != ESISDatabase.ownerNamespace)
-        else {
-            sendMCPPayload(
-                Self.mcpError(id: NSNull(), code: -32001,
-                              message: "MCP request has no authenticated Client identity"),
-                status: 401, context: context)
-            return
-        }
-        let clientIdentityID = localPeer ? ESISDatabase.ownerNamespace : authenticatedClientID
-        guard request.method == "POST" else {
-            _ = sendResponse(
-                status: 405,
-                headers: corsHeaders(extra: [
-                    "Allow": "POST",
-                    "Content-Length": "0",
-                ]),
-                body: Data(),
-                on: context.connection,
-                context: context,
-                close: true)
-            return
-        }
-        guard !request.body.isEmpty,
-            let parsed = try? JSONSerialization.jsonObject(with: request.body)
-        else {
-            sendMCPPayload(
-                Self.mcpError(id: NSNull(), code: -32700, message: "Parse error"),
-                status: 200, context: context)
-            return
-        }
-        if let batch = parsed as? [Any] {
-            guard !batch.isEmpty else {
-                sendMCPPayload(
-                    Self.mcpError(id: NSNull(), code: -32600, message: "Invalid Request"),
-                    status: 200, context: context)
-                return
-            }
-            let responses = batch.compactMap {
-                mcpResponse(for: $0, clientIdentityID: clientIdentityID)
-            }
-            if responses.isEmpty {
-                sendMCPAccepted(context: context)
-            } else {
-                sendMCPPayload(responses, status: 200, context: context)
-            }
-            return
-        }
-        if let response = mcpResponse(for: parsed, clientIdentityID: clientIdentityID) {
-            sendMCPPayload(response, status: 200, context: context)
-        } else {
-            sendMCPAccepted(context: context)
-        }
-    }
-
-    /// Loopback MCP calls share the first-party owner namespace. Other peers
-    /// use the Client identity bound by the shared HTTP Authorization ingress.
-    /// The peer class comes from `ConnectionContext`: the transport decides it
-    /// once, and no wire file names an endpoint type.
-    static func isMCPPeerAllowed(isLoopbackPeer: Bool, isTLS: Bool) -> Bool {
-        isLoopbackPeer || isTLS
-    }
-
-    private static let ownerOnlyMCPToolNames: Set<String> = Set([
-        "simigo_is_status",
-        "simigo_roots_list",
-        "simigo_root_register",
-        "simigo_is_reconcile",
-    ]).union(reviewChannelToolNames)
-
-    private static func isOwnerOnlyMCPTool(_ name: String) -> Bool {
-        ownerOnlyMCPToolNames.contains(name)
-    }
-
-    /// `nil` means the message was a notification and carries no response.
-    func mcpResponse(
-        for raw: Any,
-        databaseURL: URL = ManagedPaths.databaseURL,
-        clientIdentityID: String = ESISDatabase.ownerNamespace
-    ) -> [String: Any]? {
-        guard let message = raw as? [String: Any] else {
-            return Self.mcpError(id: NSNull(), code: -32600, message: "Invalid Request")
-        }
-
-        let id = message["id"] ?? NSNull()
-        if let rawID = message["id"], !Self.isValidMCPRequestID(rawID) {
-            return Self.mcpError(id: NSNull(), code: -32600, message: "Invalid Request")
-        }
-        guard message["jsonrpc"] as? String == "2.0",
-              let method = message["method"] as? String,
-              !method.isEmpty else {
-            return Self.mcpError(id: id, code: -32600, message: "Invalid Request")
-        }
-
-        // A notification has no id and must not produce a response. The MCP
-        // methods implemented below are request methods; protocol notifications
-        // (for example notifications/initialized) are intentionally response-free.
-        guard message.keys.contains("id") else { return nil }
-
-        let params: [String: Any]
-        if let rawParams = message["params"] {
-            guard let object = rawParams as? [String: Any] else {
-                return Self.mcpError(
-                    id: id, code: -32602,
-                    message: "Invalid params: this endpoint requires named parameters")
-            }
-            params = object
-        } else {
-            params = [:]
-        }
-
-        switch method {
-        case "initialize":
-            var result: [String: Any] = [
-                "protocolVersion": "2025-06-18",
-                "capabilities": ["tools": [:] as [String: Any]],
-                "serverInfo": ["name": "simigo", "version": mcpVersion],
-            ]
-            // initialize only negotiates the MCP protocol. Identity is
-            // authenticated by HTTP Authorization and is never emitted in _meta.
-            result["instructions"] = Self.sessionInstructions(
-                client: clientIdentityID, databaseURL: databaseURL)
-            return Self.mcpResult(id: id, result: result)
-        case "ping":
-            return Self.mcpResult(id: id, result: [:])
-        case "tools/list":
-            let tools = clientIdentityID == ESISDatabase.ownerNamespace
-                ? Self.mcpToolDefinitions
-                : Self.mcpToolDefinitions.filter {
-                    guard let name = $0["name"] as? String else { return false }
-                    return !Self.isOwnerOnlyMCPTool(name)
-                }
-            return Self.mcpResult(id: id, result: ["tools": tools])
-        case "tools/call":
-            return mcpToolCall(
-                id: id, params: params, databaseURL: databaseURL,
-                clientIdentityID: clientIdentityID)
-        default:
-            return Self.mcpError(
-                id: id, code: -32601, message: "Method not found: \(method)")
-        }
-    }
-
-    private func mcpToolCall(
-        id: Any, params: [String: Any], databaseURL: URL,
-        clientIdentityID: String
-    ) -> [String: Any] {
-        guard let name = params["name"] as? String, !name.isEmpty else {
-            return Self.mcpError(
-                id: id, code: -32602, message: "Missing tool name")
-        }
-        if clientIdentityID != ESISDatabase.ownerNamespace,
-           Self.isOwnerOnlyMCPTool(name) {
-            return Self.mcpResult(id: id, result: [
-                "content": [[
-                    "type": "text",
-                    "text": "this MCP tool requires the first-party owner identity",
-                ]],
-                "isError": true,
-            ])
-        }
-        let arguments: [String: Any]
-        if let rawArguments = params["arguments"] {
-            guard let object = rawArguments as? [String: Any] else {
-                return Self.mcpError(
-                    id: id, code: -32602,
-                    message: "Invalid params: tool arguments must be a JSON object")
-            }
-            arguments = object
-        } else {
-            arguments = [:]
-        }
-        // Observes MCP-side IR convergence: one tools/call is a (name, arguments) tool
-        // interaction fragment; fail-open only records, never alters dispatch.
-        IRTrace.emit("mcp", Result {
-            IRConversation(messages: [try MCPIRAdapter().adaptCall(
-                name: name,
-                arguments: JSONValue.any(arguments),
-                callID: String(describing: id))], tools: [])
-        })
-        do {
-            // params._meta, clientInfo, and session_id never select identity.
-            var scopedArguments = arguments
-            if scopedArguments["provider"] == nil,
-               let sessionID = try Self.strictOptionalString(scopedArguments, "session_id"),
-               let hint = Self.providerHint(forSessionID: sessionID) {
-                scopedArguments["provider"] = hint
-            }
-            if clientIdentityID != ESISDatabase.ownerNamespace {
-                if let sessionID = try Self.strictOptionalString(scopedArguments, "session_id") {
-                    scopedArguments["session_id"] = Self.scopedClientSessionID(
-                        sessionID, clientIdentityID: clientIdentityID)
-                }
-                if let sessionIDs = try Self.strictOptionalStringArray(scopedArguments, "session_ids") {
-                    scopedArguments["session_ids"] = sessionIDs.map {
-                        Self.scopedClientSessionID($0, clientIdentityID: clientIdentityID)
-                    }
-                }
-            }
-            let result = try Self.runMCPTool(
-                name: name, arguments: scopedArguments,
-                databaseURL: databaseURL,
-                clientIdentityID: clientIdentityID)
-            let text = (try? JSONSerialization.data(
-                withJSONObject: result, options: [.sortedKeys, .withoutEscapingSlashes]))
-                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            // MCP (call → result) fragments converge into the three-surface IR; content
-            // renders from the last entry; malformed shapes fall back to raw text.
-            let fragment = IRNormalization.mcp(
-                name: name, arguments: JSONValue.any(arguments),
-                callID: "mcp:\(name)", resultText: text)
-            return Self.mcpResult(id: id, result: [
-                "content": [["type": "text", "text": fragment?.renderedText ?? text]],
-                "isError": false,
-            ])
-        } catch {
-            return Self.mcpResult(id: id, result: [
-                "content": [["type": "text", "text": String(describing: error)]],
-                "isError": true,
-            ])
-        }
-    }
-
-    private func sendMCPPayload(
-        _ payload: Any, status: Int, context: ConnectionContext
-    ) {
-        guard let data = try? JSONSerialization.data(withJSONObject: payload) else {
-            return
-        }
-        var headers = corsHeaders()
-        headers["Content-Type"] = "application/json; charset=utf-8"
-        headers["Content-Length"] = "\(data.count)"
-        _ = sendResponse(
-            status: status, headers: headers, body: data,
-            on: context.connection, context: context, close: true)
-    }
-
-    private func sendMCPAccepted(context: ConnectionContext) {
-        _ = sendResponse(
-            status: 202,
-            headers: corsHeaders(extra: ["Content-Length": "0"]),
-            body: Data(),
-            on: context.connection,
-            context: context,
-            close: true)
-    }
-
-    /// JSON-RPC ids are strings, numbers, or null. JSONSerialization bridges
-    /// booleans through NSNumber too, so exclude CFBoolean explicitly.
-    private static func isValidMCPRequestID(_ value: Any) -> Bool {
-        if value is NSNull { return true }
-        if value is String { return true }
-        guard let number = value as? NSNumber else { return false }
-        return CFGetTypeID(number) != CFBooleanGetTypeID()
-    }
-
-    static func mcpResult(id: Any, result: [String: Any]) -> [String: Any] {
-        ["jsonrpc": "2.0", "id": id, "result": result]
-    }
-
-    static func mcpError(id: Any, code: Int, message: String) -> [String: Any] {
-        ["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message]]
-    }
-
-    // MARK: - Tools
-
-    /// The reuse-terms schema block shared by `simigo_is_declare_reuse` and
-    /// `simigo_es_settle`'s inline `reuse_contract`. One source: when the terms
-    /// gain a field, both tools change together instead of drifting. The two
-    /// required sets differ by design — only the declare door names a
-    /// settlement; the settle door already has one.
-    private static let reuseContractTermsProperties: [String: Any] = [
-        "contract_id": ["type": "string"],
-        "demand_class": ["type": "string"],
-        "contract_version": ["type": "string"],
-        "query": ["type": "string"],
-        "root_ids": ["type": "array", "items": ["type": "string"]],
-        "extract_field": ["type": "string"],
-    ]
-
-    static var mcpToolDefinitions: [[String: Any]] {
-        mcpToolDefinitionsBase + reviewChannelToolDefinitions
-            + (ExternalResearch.isConfigured ? [ExternalResearch.toolDefinition] : [])
-    }
-
-    private static var mcpToolDefinitionsBase: [[String: Any]] {
-        [
-            [
-                "name": "simigo_is_search",
-                "description":
-                    "Resolve an information demand against everything indexed — settled "
-                    + "objects, notes and digests, and raw stored chat turns (kind says "
-                    + "which). Retrieval is not gated: unsettled turns are searchable and "
-                    + "citable. Returns digest-verified citable fragments; only the "
-                    + "zero-call reuse of an answer requires a settled result. A repeated "
-                    + "identical demand reuses its settled retrieval. "
-                    + "Loopback API and MCP clients share owner; LAN API and MCP use the same "
-                    + "HTTP Authorization: Bearer Client credential. MCP initialize/_meta never issues identity. "
-                    + "`session_id` is "
-                    + "only transport/audit provenance. `session_ids`, when supplied, "
-                    + "selects a subset of this client's own stored sessions; omitted or empty "
-                    + "means all sessions owned by this client. `request_id` is this "
-                    + "call's request identity: a retry with the same request_id reuses "
-                    + "the same demand, while a call without one owns a fresh demand "
-                    + "lifecycle — knowledge is shared across requests, request state "
-                    + "is not. The answer also carries the current project brief in a "
-                    + "`brief` field outside `items`: it is not a candidate and is not "
-                    + "ranked, so a similar paragraph cannot push it out. Pass "
-                    + "`include_brief: false` to leave it out.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "query": ["type": "string"],
-                        "session_id": ["type": "string"],
-                        "request_id": ["type": "string"],
-                        "root_ids": ["type": "array", "items": ["type": "string"]],
-                        "include_chat": ["type": "boolean"],
-                        "session_ids": ["type": "array", "items": ["type": "string"]],
-                        "limit": ["type": "integer"],
-                        "include_brief": ["type": "boolean"],
-                    ],
-                    "required": ["query"],
-                ],
-            ],
-            [
-                "name": "simigo_is_status",
-                "description":
-                    "Information Space carrier status: schema version, stored objects, "
-                    + "index/dependency entries and integrity counters. Shallow checks "
-                    + "are the default; pass deep=true to hash every stored object.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": ["deep": ["type": "boolean"]],
-                ],
-            ],
-            [
-                "name": "simigo_roots_list",
-                "description": "List registered external work roots.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": ["category": ["type": "string"]],
-                ],
-            ],
-            [
-                "name": "simigo_root_register",
-                "description":
-                    "Register an absolute directory as a work root and index it. "
-                    + "Only locator + digest + size are stored; file bytes are never copied.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": ["path": ["type": "string"]],
-                    "required": ["path"],
-                ],
-            ],
-            [
-                "name": "simigo_is_reconcile",
-                "description":
-                    "Re-derive validity for registered roots: changed files force a new "
-                    + "settlement, missing roots are marked without clearing the index.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": ["category": ["type": "string"]],
-                ],
-            ],
-            [
-                "name": "simigo_is_settlement",
-                "description":
-                    "Read one settled result back with its digest-verified payload and "
-                    + "dependency revisions.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": ["settlement_id": ["type": "string"]],
-                    "required": ["settlement_id"],
-                ],
-            ],
-            [
-                "name": "simigo_is_declare_reuse",
-                "description":
-                    "Declare the reuse terms under which ONE settled result may be "
-                    + "consumed verbatim. Reusability is a declared property of the "
-                    + "settled result, never inferred from text similarity: without "
-                    + "this declaration a settlement is not consumable however "
-                    + "identical its text, and consumption refuses "
-                    + "`contract_undeclared`. The terms name the canonical input "
-                    + "basis (the query plus the roots the demand named), so a "
-                    + "consumer whose basis differs is refused rather than served. "
-                    + "Re-declaring the same terms is idempotent; changing them is "
-                    + "refused, because terms a consumer may already have relied on "
-                    + "are never silently rewritten. This is the product-side door "
-                    + "for a declaration the settle path can also carry inline "
-                    + "(`simigo_es_settle` `reuse_contract`); both doors run the "
-                    + "same library call, and neither makes the product declare on "
-                    + "its own.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": Self.reuseContractTermsProperties.merging(
-                        ["settlement_id": ["type": "string"]]) { _, settlementID in settlementID },
-                    "required": [
-                        "settlement_id", "contract_id", "demand_class",
-                        "contract_version", "query",
-                    ],
-                ],
-            ],
-            [
-                "name": "simigo_es_list",
-                "description":
-                    "List execution states in this authenticated Client identity namespace across Agent sessions. Loopback clients use owner; LAN clients use the HTTP Authorization bearer shared by API and MCP. "
-                    + "Use a returned state_id as parent_state_id in simigo_es_begin to continue that history "
-                    + "in a new Agent session. Results never cross MCP client identities.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "limit": ["type": "integer"],
-                        "include_discarded": ["type": "boolean"],
-                    ],
-                ],
-            ],
-            [
-                "name": "simigo_es_begin",
-                "description":
-                    "Start (or resume an unsettled) execution for an agent whose model "
-                    + "runs outside SimiGo. Creates an ES but records NO result: an "
-                    + "external call that never settles leaves a begun, unsettled state. "
-                    + "begin never returns a historical answer and never consumes one. "
-                    + "SimiGo binds loopback ES to owner and LAN ES to the HTTP-authenticated Client identity; "
-                    + "the same identity spans all Agent sessions. A child ES must name a "
-                    + "parent_state_id owned by this client. Use simigo_es_list to discover "
-                    + "prior states, and simigo_es_consume explicitly to try zero-call consumption; "
-                    + "a miss means begin/generate/settle normally, while a named-source "
-                    + "refusal must not be treated as a generation fallback. "
-                    + "model/tokenizer are provenance only and may always be omitted; "
-                    + "they are not part of the begin or reuse decision. A new "
-                    + "state_id must be a UUID.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "model": ["type": "string"],
-                        "tokenizer": ["type": "string"],
-                        "state_id": ["type": "string"],
-                        "parent_state_id": ["type": "string"],
-                        "position": ["type": "integer"],
-                        "session_id": ["type": "string"],
-                        "query": ["type": "string"],
-                        "request_id": ["type": "string"],
-                        "root_ids": ["type": "array", "items": ["type": "string"]],
-                        "include_chat": ["type": "boolean"],
-                        "session_ids": ["type": "array", "items": ["type": "string"]],
-                        "limit": ["type": "integer"],
-                    ],
-                    "required": [],
-                ],
-            ],
-            [
-                "name": "simigo_es_consume",
-                "description":
-                    "Explicitly consume the current IS demand for this exact query. "
-                    + "current_demand_id must come from simigo_is_search in this request; "
-                    + "it is re-validated inside the consumption write transaction. "
-                    + "the local owner or HTTP-authenticated LAN Client ID scopes it across Agent sessions. "
-                    + "A miss writes nothing and lets the Agent call simigo_es_begin, "
-                    + "generate, and simigo_es_settle. A found answer is consumed only "
-                    + "through the native transactional SettlementConsumption admission: "
-                    + "the source must have an explicit reuse contract and match the current "
-                    + "query/root basis and dependencies. Freshness/lineage risk is refused "
-                    + "by default; callers may set accept_invalidated_dependency=true to "
-                    + "accept the preserved value with risk notices. That flag never bypasses "
-                    + "payload-integrity failures. A refusal is "
-                    + "terminal for this attempt and must not silently fall back to "
-                    + "generation. Success returns the verified value, derived consumer "
-                    + "ES/settlement IDs, and model_calls=0. request_id makes retries "
-                    + "idempotent within this continuity. No engine is named: a settled "
-                    + "IS value is reusable across models, so model/tokenizer are not "
-                    + "parameters of this door.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "session_id": ["type": "string"],
-                        "request_id": ["type": "string"],
-                        "current_demand_id": ["type": "string"],
-                        "query": ["type": "string"],
-                        "root_ids": ["type": "array", "items": ["type": "string"]],
-                        "parent_state_id": ["type": "string"],
-                        "position": ["type": "integer"],
-                        "source_settlement_id": ["type": "string"],
-                        "accept_invalidated_dependency": ["type": "boolean"],
-                    ],
-                    "required": ["request_id", "current_demand_id", "query"],
-                ],
-            ],
-            [
-                "name": "simigo_es_settle",
-                "description":
-                    "Submit an externally generated result as an authoritative "
-                    + "settlement. The output passes the same result contract the local "
-                    + "chat path uses and is sealed by payload digest. model/tokenizer "
-                    + "are optional provenance and never gate a settlement; state_id is "
-                    + "optional too — omit it and one is minted from the submission. Supplying demand_id + "
-                    + "retrieval_settlement_id declares the sources this result drew on; "
-                    + "`dependencies` declares further sources and commits with the "
-                    + "settlement — each content_address must be an object id already "
-                    + "sealed in the carrier (for example a prior settlement's "
-                    + "payload_sha256), and an unsealed address refuses the whole settle. "
-                    + "Declaring all five source_* fields (or idempotency_key) makes the "
-                    + "call idempotent: the same source at the same revision with the "
-                    + "same content returns the existing settlement with reused=true; "
-                    + "the same revision with different content is refused; a new, "
-                    + "explicitly declared revision creates a linked new version and is "
-                    + "never inferred. Carrying `reuse_contract` declares, in the same "
-                    + "call, the reuse terms under which this result may later be "
-                    + "consumed verbatim; without it the settlement stays "
-                    + "non-consumable until declared through "
-                    + "`simigo_is_declare_reuse`. A refused declaration is reported "
-                    + "in `reuse_contract_error` next to the settlement that did "
-                    + "commit, never as a failed settle.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "state_id": ["type": "string"],
-                        "model": ["type": "string"],
-                        "tokenizer": ["type": "string"],
-                        "output": ["type": "string"],
-                        "session_id": ["type": "string"],
-                        "query": ["type": "string"],
-                        "demand_id": ["type": "string"],
-                        "retrieval_settlement_id": ["type": "string"],
-                        "parent_state_id": ["type": "string"],
-                        "actions": ["type": "array", "items": ["type": "string"]],
-                        "source_type": ["type": "string"],
-                        "source_session_id": ["type": "string"],
-                        "source_turn_id": ["type": "string"],
-                        "source_message_id": ["type": "string"],
-                        "source_revision": ["type": "integer", "minimum": 1],
-                        "idempotency_key": ["type": "string"],
-                        "dependencies": [
-                            "type": "array",
-                            "items": [
-                                "type": "object",
-                                "properties": [
-                                    "dependency_id": ["type": "string"],
-                                    "content_address": ["type": "string"],
-                                    "reason": ["type": "string"],
-                                ],
-                                "required": ["dependency_id"],
-                            ],
-                        ],
-                        "reuse_contract": [
-                            "type": "object",
-                            "properties": Self.reuseContractTermsProperties,
-                            "required": [
-                                "contract_id", "demand_class", "contract_version",
-                            ],
-                        ],
-                    ],
-                    // state_id is optional: a settlement is a ledger entry, and
-                    // the execution row is minted from the submission when the
-                    // caller does not name one.
-                    "required": ["output"],
-                ],
-            ],
-            [
-                "name": "simigo_es_fail",
-                "description":
-                    "Record the terminal failure of an execution attempt in the "
-                    + "append-only audit. A failure never creates a settlement: the "
-                    + "execution stays visible as begun-but-unsettled.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "state_id": ["type": "string"],
-                        "detail": ["type": "string"],
-                        "execution_id": ["type": "string"],
-                        "attempt": ["type": "integer"],
-                        "phase": ["type": "string"],
-                        "evidence": ["type": "object"],
-                        "model_calls": ["type": "integer"],
-                        "settlements_written": ["type": "integer"],
-                    ],
-                    "required": ["state_id", "detail"],
-                ],
-            ],
-            [
-                "name": "simigo_es_discard",
-                "description":
-                    "Retire a begun-but-unsettled execution. It drops out of the default "
-                    + "simigo_es_list (pass include_discarded=true to audit it) and "
-                    + "can no longer be resumed, settled, or named as a parent. Only "
-                    + "an active, unsettled state owned by this client identity can "
-                    + "be discarded; a settled execution is immutable history and is "
-                    + "refused. The reason is written to the append-only failure "
-                    + "audit before the state retires.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "state_id": ["type": "string"],
-                        "detail": ["type": "string"],
-                    ],
-                    "required": ["state_id"],
-                ],
-            ],
-            [
-                "name": "simigo_chat_round",
-                "description":
-                    "Append one complete conversation round (question + reply) "
-                    + "produced outside SimiGo, e.g. by a coding agent's own model. "
-                    + "`assistant` is the reply as it was given to the user, not a "
-                    + "condensed version of it: what is not written here is lost, "
-                    + "because the space keeps the text and nothing else. Carry the "
-                    + "boundary of the round in `boundary` (what must not be read as "
-                    + "fact: unrun arms, single-path coverage, figures that move). "
-                    + "The reply reports `boundary_stated`, so a round written "
-                    + "without one is visible in the result rather than assumed. "
-                    + "Both lines carry external provenance and are promoted to "
-                    + "committed in the same call, so the round enters the personal "
-                    + "information space and is retrievable by later searches. "
-                    + "`session_id` is optional: it names a scope, it is not a "
-                    + "credential and not a precondition — omit it and the round is "
-                    + "recorded under the name derived from your identity, which the "
-                    + "reply reports. "
-                    + "Idempotent: the same (session_id, request_id) returns the rows "
-                    + "already written instead of appending duplicates — but only when "
-                    + "the text is the same. A retry that carries different text is "
-                    + "refused as a content conflict: the stored line is not overwritten "
-                    + "and the later text is not reported as recorded. Amend a wrong "
-                    + "line with `simigo_chat_correct`, which keeps the original. "
-                    + "Turn indexes are allocated by the server: the reply carries "
-                    + "`turn_ledger` and a disposition for folded auxiliary requests.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "session_id": ["type": "string"],
-                        "request_id": ["type": "string"],
-                        "user": ["type": "string"],
-                        "assistant": ["type": "string"],
-                        "model": ["type": "string"],
-                        "provider": ["type": "string"],
-                        "boundary": ["type": "string"],
-                    ],
-                    "required": ["request_id", "user", "assistant"],
-                ],
-            ],
-            [
-                "name": "simigo_chat_correct",
-                "description":
-                    "Amend one already-recorded line of a round (default role "
-                    + "assistant). Use this only when the stored text is wrong — a "
-                    + "placeholder written by mistake, a truncated body, a line that "
-                    + "never was what the user saw. It is not a way to overwrite "
-                    + "history: the original line stays, its bytes stay in the object "
-                    + "store, and the correction is recorded with the previous digest, "
-                    + "the new digest, a required reason and a required actor. Reads "
-                    + "and searches then see the corrected text. Retrying the same "
-                    + "correction (same message, same text, same reason) is idempotent; "
-                    + "different text or a different reason is a separate correction.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "session_id": ["type": "string"],
-                        "request_id": ["type": "string"],
-                        "role": ["type": "string", "enum": ["user", "assistant"]],
-                        "text": ["type": "string"],
-                        "reason": ["type": "string"],
-                        "actor": ["type": "string"],
-                    ],
-                    "required": ["request_id", "text", "reason", "actor"],
-                ],
-            ],
-            [
-                "name": "simigo_project_brief",
-                "description":
-                    "Read the current project brief: what this project is, how far "
-                    + "it has got, and what is still open. A brief is a judgement, "
-                    + "not a document — it is written by `simigo_project_note` and "
-                    + "each new brief supersedes the previous one without erasing "
-                    + "it. Read this before answering questions about the project's "
-                    + "state: search over the corpus returns what was written when, "
-                    + "not what is true now. `kind` defaults to brief; other readable "
-                    + "kinds are digest (rolling context) and contract (consumer protocol). "
-                    + "A brief also carries `newer_notes`: notes of ANY kind "
-                    + "recorded after it (auto-rolled digests excepted), i.e. "
-                    + "material the judgement has not accounted for yet — plus "
-                    + "`stale` and `newer_counts`, so an out-of-date judgement "
-                    + "reports itself instead of reading as current. The list is "
-                    + "handed over, never merged — deciding what it changes is the "
-                    + "reader's job, not the server's; loopback calls use brief@owner and digest@owner. "
-                    + "Remote TLS calls are scoped to the Client identity authenticated by HTTP Authorization "
-                    + "shared by API and MCP; a remote client cannot select another scope. "
-                    + "The MCP handshake injects only the brief's section TOC (L55 index mode); "
-                    + "`section` (a 节号 like \"96\"/\"九十六\", a closed range like \"94-96\", or \"-1\" "
-                    + "for the un-numbered preamble) and `query` (keyword) return the matching "
-                    + "sections' full text plus note_id and recorded time; each section's text is "
-                    + "verbatim from the brief and the sections concatenated equal the claim exactly.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "kind": [
-                            "type": "string", "enum": ["brief", "contract", "digest"],
-                        ],
-                        "section": ["type": "string"],
-                        "query": ["type": "string"],
-                    ],
-                ],
-            ],
-            [
-                "name": "simigo_topic",
-                "description":
-                    "Manage append-only topic chains whose stable identity is a natural-language "
-                    + "defining paragraph. Actions: begin, alias, leave, return, delta, assign, read. "
-                    + "Leaving records a fork point; returning opens a linked segment without rewriting history. "
-                    + "Deltas and assignments are idempotent by key and conflicts fail closed. "
-                    + "Approximate semantics are routing metadata, never topic truth. "
-                    + "Writes are scoped to the HTTP-authenticated client identity.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "action": ["type": "string", "enum": ["begin", "alias", "leave", "return", "delta", "assign", "read"]],
-                        "topic_id": ["type": "string"],
-                        "genesis_key": ["type": "string"],
-                        "title": ["type": "string"],
-                        "defining_paragraph": ["type": "string"],
-                        "initial_question": ["type": "string"],
-                        "reconstructed": ["type": "boolean"],
-                        "alias_key": ["type": "string"],
-                        "alias": ["type": "string"],
-                        "event_key": ["type": "string"],
-                        "opening_event_key": ["type": "string"],
-                        "segment_id": ["type": "string"],
-                        "delta_key": ["type": "string"],
-                        "kind": ["type": "string"],
-                        "payload": ["type": "object"],
-                        "approximate_semantics": ["type": "string"],
-                        "source_references": ["type": "array", "items": ["type": "object"]],
-                        "assignment_key": ["type": "string"],
-                        "session_id": ["type": "string"],
-                        "request_id": ["type": "string"],
-                        "state_id": ["type": "string"],
-                        "settlement_id": ["type": "string"],
-                        "window_id": ["type": "string"],
-                        "assignment": ["type": "string", "enum": ["assigned", "non-topic", "unassigned", "ambiguous"]],
-                        "method": ["type": "string"],
-                    ],
-                    "required": ["action"],
-                ],
-            ],
-            [
-                "name": "simigo_project_note",
-                "description":
-                    "Record a judgement about the project and supersede the current "
-                    + "one of the same kind. Kinds in use: brief (what the project "
-                    + "is and where it stands), digest (rolling context), status, "
-                    + "decision, open-question. "
-                    + "Append-only: the previous note stays readable, the new one "
-                    + "becomes current by being the note nothing supersedes. "
-                    + "Recording an identical claim again is a no-op. "
-                    + "Pass append=true to record ONLY the increment on top of the "
-                    + "current note: the reader then composes base + increments in "
-                    + "order, so a judgement grows by deltas instead of being "
-                    + "restated in full each time. The result reports mode, "
-                    + "increment_share and verdict=increment|rewrite. MCP writes are "
-                    + "scoped to owner for loopback calls or to the HTTP-authenticated LAN Client ID; the "
-                    + "Agent does not provide or choose an identity string.",
-                "inputSchema": [
-                    "type": "object",
-                    "properties": [
-                        "kind": ["type": "string"],
-                        "claim": ["type": "string"],
-                        "append": ["type": "boolean"],
-                    ],
-                    "required": ["kind", "claim"],
-                ],
-            ],
-        ]
-    }
-
-    /// Parse the HTTP search surface into the same argument vocabulary as MCP.
-    /// Body values win; repeated query parameters support array-valued scopes.
     static func informationSearchArguments(
         body: Data, requestTarget: String
     ) throws -> [String: Any] {
@@ -953,10 +154,10 @@ extension HTTPServer {
             do {
                 decoded = try JSONSerialization.jsonObject(with: body)
             } catch {
-                throw MCPToolError.invalidArguments("request body must be valid JSON")
+                throw InformationToolError.invalidArguments("request body must be valid JSON")
             }
             guard let object = decoded as? [String: Any] else {
-                throw MCPToolError.invalidArguments("request body must be a JSON object")
+                throw InformationToolError.invalidArguments("request body must be a JSON object")
             }
             arguments = object
         }
@@ -971,11 +172,11 @@ extension HTTPServer {
         func scalarQueryValue(_ name: String) throws -> String? {
             let matches = queryItems.filter { $0.name == name }
             guard matches.count <= 1 else {
-                throw MCPToolError.invalidArguments("\(name) may appear only once")
+                throw InformationToolError.invalidArguments("\(name) may appear only once")
             }
             guard let item = matches.first else { return nil }
             guard let value = item.value, !value.isEmpty else {
-                throw MCPToolError.invalidArguments("\(name) must have a value")
+                throw InformationToolError.invalidArguments("\(name) must have a value")
             }
             return value
         }
@@ -989,14 +190,14 @@ extension HTTPServer {
             switch value.lowercased() {
             case "1", "true", "yes", "on": return true
             case "0", "false", "no", "off": return false
-            default: throw MCPToolError.invalidArguments("\(key) must be a boolean")
+            default: throw InformationToolError.invalidArguments("\(key) must be a boolean")
             }
         }
 
         if arguments["query"] == nil {
             if arguments.keys.contains("q") {
                 guard let bodyQuery = arguments["q"] as? String else {
-                    throw MCPToolError.invalidArguments("q must be a string")
+                    throw InformationToolError.invalidArguments("q must be a string")
                 }
                 arguments["query"] = bodyQuery
             } else if let query = try queryValue(["q", "query"]) {
@@ -1011,7 +212,7 @@ extension HTTPServer {
             if !matches.isEmpty {
                 let values = try matches.map { item -> String in
                     guard let value = item.value, !value.isEmpty else {
-                        throw MCPToolError.invalidArguments("root_ids values must be non-empty")
+                        throw InformationToolError.invalidArguments("root_ids values must be non-empty")
                     }
                     return value
                 }
@@ -1023,7 +224,7 @@ extension HTTPServer {
             if !matches.isEmpty {
                 let values = try matches.map { item -> String in
                     guard let value = item.value, !value.isEmpty else {
-                        throw MCPToolError.invalidArguments("session_ids values must be non-empty")
+                        throw InformationToolError.invalidArguments("session_ids values must be non-empty")
                     }
                     return value
                 }
@@ -1037,7 +238,7 @@ extension HTTPServer {
         }
         if arguments["limit"] == nil, let raw = try queryValue(["limit"]) {
             guard let limit = Int(raw) else {
-                throw MCPToolError.invalidArguments("limit must be an integer")
+                throw InformationToolError.invalidArguments("limit must be an integer")
             }
             arguments["limit"] = limit
         }
@@ -1050,17 +251,17 @@ extension HTTPServer {
             .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
         let matches = queryItems.filter { $0.name == "deep" }
         guard matches.count <= 1 else {
-            throw MCPToolError.invalidArguments("deep may appear only once")
+            throw InformationToolError.invalidArguments("deep may appear only once")
         }
         guard let item = matches.first else { return [:] }
         guard let value = item.value, !value.isEmpty else {
-            throw MCPToolError.invalidArguments("deep must have a value")
+            throw InformationToolError.invalidArguments("deep must have a value")
         }
         let deep: Bool
         switch value.lowercased() {
         case "1", "true", "yes", "on": deep = true
         case "0", "false", "no", "off": deep = false
-        default: throw MCPToolError.invalidArguments("deep must be a boolean")
+        default: throw InformationToolError.invalidArguments("deep must be a boolean")
         }
         return ["deep": deep]
     }
@@ -1073,7 +274,7 @@ extension HTTPServer {
     ) throws -> [String: Any] {
         guard let query = arguments["query"] as? String,
               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw MCPToolError.invalidArguments("query is required")
+            throw InformationToolError.invalidArguments("query is required")
         }
         let sessionID = try strictOptionalString(arguments, "session_id")
         let continuityID = clientIdentityID == nil
@@ -1082,7 +283,7 @@ extension HTTPServer {
         if let clientIdentityID,
            clientIdentityID != ESISDatabase.ownerNamespace,
            (arguments.keys.contains("root_ids") || arguments.keys.contains("root_id")) {
-            throw MCPToolError.invalidArguments(
+            throw InformationToolError.invalidArguments(
                 "registered host-file roots are owner-only; Client search is limited to its own chat and settlements")
         }
         let rootIDs: [String]
@@ -1264,15 +465,11 @@ extension HTTPServer {
 
     /// In-process/built-in MCP calls are first-party owner operations by default.
     /// Local loopback calls use owner; remote network calls supply the authenticated bearer digest.
-    static func runMCPTool(
+    static func runInformationTool(
         name: String, arguments: [String: Any],
         databaseURL: URL = ManagedPaths.databaseURL,
         clientIdentityID: String? = ESISDatabase.ownerNamespace
     ) throws -> [String: Any] {
-        if reviewChannelToolNames.contains(name) {
-            return try runReviewChannelTool(
-                name: name, arguments: arguments, databaseURL: databaseURL)
-        }
         switch name {
         case "simigo_is_search":
             return try Self.runInformationSearch(
@@ -1286,11 +483,11 @@ extension HTTPServer {
 
         case "simigo_es_list":
             guard let clientIdentityID else {
-                throw MCPToolError.invalidArguments("simigo_es_list requires an MCP client identity")
+                throw InformationToolError.invalidArguments("simigo_es_list requires an MCP client identity")
             }
             let limit = try strictOptionalInteger(arguments, "limit") ?? 100
             guard limit > 0 else {
-                throw MCPToolError.invalidArguments("limit must be positive")
+                throw InformationToolError.invalidArguments("limit must be positive")
             }
             let includeDiscarded = try strictOptionalBoolean(
                 arguments, "include_discarded") ?? false
@@ -1337,14 +534,14 @@ extension HTTPServer {
             guard let rawPath = arguments["path"] as? String,
                 rawPath.hasPrefix("/"), !rawPath.isEmpty
             else {
-                throw MCPToolError.invalidArguments("path must be an absolute directory")
+                throw InformationToolError.invalidArguments("path must be an absolute directory")
             }
             let standardized = (rawPath as NSString).standardizingPath
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(
                 atPath: standardized, isDirectory: &isDir), isDir.boolValue
             else {
-                throw MCPToolError.invalidArguments("not a directory: \(standardized)")
+                throw InformationToolError.invalidArguments("not a directory: \(standardized)")
             }
             let db = try openESISDatabase(databaseURL)
             let rootID = "work-" + EnvManager.stableRootID(forPath: standardized)
@@ -1397,7 +594,7 @@ extension HTTPServer {
             guard let settlementID = arguments["settlement_id"] as? String,
                 !settlementID.isEmpty
             else {
-                throw MCPToolError.invalidArguments("settlement_id is required")
+                throw InformationToolError.invalidArguments("settlement_id is required")
             }
             let db = try openESISDatabase(databaseURL)
             guard Self.settlementIsVisible(
@@ -1405,11 +602,11 @@ extension HTTPServer {
                 storedClientIdentityID: try db.settlementClientIdentityID(settlementID),
                 settlementExists: try db.settlementRecordExists(settlementID)
             ) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "settlement is not owned by this MCP client identity")
             }
             guard let receipt = try db.settlementReceipt(settlementID) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "no such settlement: \(settlementID)")
             }
             return [
@@ -1453,7 +650,7 @@ extension HTTPServer {
                 storedClientIdentityID: try db.settlementClientIdentityID(settlementID),
                 settlementExists: try db.settlementRecordExists(settlementID)
             ) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "settlement is not owned by this MCP client identity")
             }
             return Self.reuseContractReply(
@@ -1470,7 +667,7 @@ extension HTTPServer {
                 continuityID = nil
             }
             guard let identityScope = clientIdentityID ?? continuityID else {
-                throw MCPToolError.invalidArguments("MCP client identity is required")
+                throw InformationToolError.invalidArguments("MCP client identity is required")
             }
             let requestID = try requiredString(arguments, "request_id")
             let currentDemandID = try requiredString(arguments, "current_demand_id")
@@ -1482,7 +679,7 @@ extension HTTPServer {
             let requestedParentID = try strictOptionalString(arguments, "parent_state_id")
             let explicitPosition = try strictOptionalInteger(arguments, "position")
             if let explicitPosition, explicitPosition < 0 {
-                throw MCPToolError.invalidArguments("position must be a non-negative integer")
+                throw InformationToolError.invalidArguments("position must be a non-negative integer")
             }
             let db = try openESISDatabase(databaseURL)
 
@@ -1498,7 +695,7 @@ extension HTTPServer {
                       ? currentDemand.clientIdentityID == clientIdentityID
                       : currentDemand.continuityID == continuityID)
             else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "current_demand_id \(currentDemandID) is missing, superseded, "
                         + "or does not belong to this identity scope")
             }
@@ -1513,13 +710,13 @@ extension HTTPServer {
             let sourceStateID: String
             if let existing = existingConsumptions.first {
                 guard existingConsumptions.count == 1 else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "request_id has multiple consumption records; refusing ambiguous retry")
                 }
                 sourceSettlementID = existing.sourceSettlementID
                 guard let receipt = try db.settlementReceipt(sourceSettlementID),
                       let recordedStateID = receipt.stateID else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "previously consumed source settlement is unavailable")
                 }
                 sourceStateID = recordedStateID
@@ -1549,15 +746,15 @@ extension HTTPServer {
                 sourceStateID = answer.stateID
             }
             guard requestedSourceID == nil || requestedSourceID == sourceSettlementID else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "source_settlement_id does not match the source pinned by this client/request")
             }
             if let requestedParentID, requestedParentID != sourceStateID {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "parent_state_id must be the ES that produced the answer being consumed")
             }
             guard let parentPosition = try db.executionStatePosition(sourceStateID) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "answer source execution state \(sourceStateID) is missing")
             }
             let consumerPosition = explicitPosition ?? (parentPosition + 1)
@@ -1578,7 +775,7 @@ extension HTTPServer {
                         ? nil : "position",
                 ].compactMap { $0 }
                 guard mismatches.isEmpty else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "request_id was already used with different consumer ES parameters: "
                             + mismatches.joined(separator: ", "))
                 }
@@ -1602,7 +799,7 @@ extension HTTPServer {
                         rootIDs: rootIDs,
                         acceptInvalidatedDependency: acceptInvalidatedDependency))
             } catch let refusal as SettlementConsumption.Refusal {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "settlement consumption refused: \(refusal)")
             }
             switch outcome {
@@ -1656,7 +853,7 @@ extension HTTPServer {
             if arguments.keys.contains("state_id") {
                 guard let supplied = try strictOptionalString(arguments, "state_id"),
                       !supplied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw MCPToolError.invalidArguments("state_id must be a non-empty string")
+                    throw InformationToolError.invalidArguments("state_id must be a non-empty string")
                 }
                 stateID = supplied
             } else {
@@ -1665,22 +862,22 @@ extension HTTPServer {
             let parentStateID = try strictOptionalString(arguments, "parent_state_id")
             let explicitPosition = try strictOptionalInteger(arguments, "position")
             if let explicitPosition, explicitPosition < 0 {
-                throw MCPToolError.invalidArguments("position must be a non-negative integer")
+                throw InformationToolError.invalidArguments("position must be a non-negative integer")
             }
             let db = try openESISDatabase(databaseURL)
             let existingPosition = try db.executionStatePosition(stateID)
             if existingPosition == nil, UUID(uuidString: stateID) == nil {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "state_id must be a UUID for a new execution; omit it to have one generated")
             }
             if let parentStateID,
                try db.executionStatePosition(parentStateID) == nil {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "parent execution \(parentStateID) was never begun")
             }
             if let parentStateID,
                try db.executionStateLifecycle(parentStateID) == "discarded" {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "parent execution \(parentStateID) was discarded; begin a new lineage")
             }
             // A continuation names its parent (or resumes its own state); both
@@ -1712,23 +909,23 @@ extension HTTPServer {
             if let existing = existingPosition {
                 if let clientIdentityID,
                    try db.executionStateClientIdentityID(stateID) != clientIdentityID {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "execution is not owned by this MCP client identity")
                 }
                 if let lifecycle = try db.executionStateLifecycle(stateID),
                    lifecycle == "discarded" {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "execution \(stateID) was discarded; begin a new state")
                 }
                 if let settled = try db.latestSettlementID(forStateID: stateID) {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "execution \(stateID) already settled as \(settled); begin a new state")
                 }
                 // Engine identity is provenance: a resume may name a different
                 // model or tokenizer, or none at all.
                 if let clientIdentityID {
                     guard try db.executionStateClientIdentityID(stateID) == clientIdentityID else {
-                        throw MCPToolError.invalidArguments(
+                        throw InformationToolError.invalidArguments(
                             "execution \(stateID) is not owned by this MCP client identity")
                     }
                     continuityID = nil
@@ -1736,7 +933,7 @@ extension HTTPServer {
                     let recordedContinuity = try db.executionStateContinuityID(stateID)
                     if let requestedContinuityID, let recordedContinuity,
                        requestedContinuityID != recordedContinuity {
-                        throw MCPToolError.invalidArguments(
+                        throw InformationToolError.invalidArguments(
                             "execution \(stateID) belongs to continuity \(recordedContinuity), not \(requestedContinuityID)")
                     }
                     let legacyContinuity = requestedContinuityID ?? recordedContinuity
@@ -1758,7 +955,7 @@ extension HTTPServer {
                 }
                 if let parentStateID, let clientIdentityID {
                     guard try db.executionStateClientIdentityID(parentStateID) == clientIdentityID else {
-                        throw MCPToolError.invalidArguments(
+                        throw InformationToolError.invalidArguments(
                             "parent execution is not owned by this MCP client identity")
                     }
                 }
@@ -1776,7 +973,7 @@ extension HTTPServer {
                     continuityID = legacyContinuity
                     if let parentStateID {
                         if let parentContinuityID, parentContinuityID != legacyContinuity {
-                            throw MCPToolError.invalidArguments(
+                            throw InformationToolError.invalidArguments(
                                 "parent execution belongs to continuity \(parentContinuityID), not \(legacyContinuity)")
                         }
                         if parentContinuityID == nil {
@@ -1868,7 +1065,7 @@ extension HTTPServer {
                           owner != clientIdentityID {
                     // The id is derived from this scope, so a row under it that
                     // belongs to someone else is a collision, not a retry.
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "state \(stateID) is not owned by this client identity")
                 }
                 // Idempotency without a caller-declared key: the same submission
@@ -1880,7 +1077,7 @@ extension HTTPServer {
                 continuityID = nil
             } else if let clientIdentityID {
                 guard try db.executionStateClientIdentityID(stateID) == clientIdentityID else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "execution \(stateID) is not owned by this MCP client identity")
                 }
                 continuityID = nil
@@ -1888,7 +1085,7 @@ extension HTTPServer {
                 let begunContinuityID = try db.executionStateContinuityID(stateID)
                 if let requestedContinuityID, let begunContinuityID,
                    requestedContinuityID != begunContinuityID {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "execution \(stateID) belongs to continuity \(begunContinuityID), not \(requestedContinuityID)")
                 }
                 if let requestedContinuityID, begunContinuityID == nil {
@@ -1899,11 +1096,11 @@ extension HTTPServer {
 
             if let lifecycle = try db.executionStateLifecycle(stateID),
                lifecycle == "discarded" {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) was discarded and cannot settle")
             }
             guard let position = try db.executionStatePosition(stateID) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) was never begun; call simigo_es_begin first")
             }
             // A settlement is bound to the result contract and its declared
@@ -1916,26 +1113,26 @@ extension HTTPServer {
             // state settles once.
             let hasDeclaration = !declaredIdentity.isAbsent || operationKey != nil
             if !hasDeclaration, let settled = try db.latestSettlementID(forStateID: stateID) {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) already settled as \(settled); a state settles once")
             }
 
             guard demandID.isEmpty == retrievalID.isEmpty else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "demand_id and retrieval_settlement_id must be supplied together")
             }
             if !retrievalID.isEmpty {
                 if let clientIdentityID,
                    try db.settlementClientIdentityID(retrievalID) != clientIdentityID {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "retrieval settlement is not owned by this MCP client identity")
                 }
                 guard let receipt = try db.settlementReceipt(retrievalID) else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "no such retrieval settlement: \(retrievalID)")
                 }
                 guard receipt.validity == "valid" else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "retrieval settlement \(retrievalID) is \(receipt.validity); a new result cannot cite it")
                 }
             }
@@ -1957,16 +1154,16 @@ extension HTTPServer {
                 guard let dependencyID = entry["dependency_id"] as? String,
                     !dependencyID.isEmpty
                 else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "every dependency needs a non-empty dependency_id")
                 }
                 let address = (entry["content_address"] as? String) ?? ""
                 guard !address.isEmpty else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "dependency \(dependencyID) has no content_address; cite the sealed object it relies on")
                 }
                 guard try db.objectRow(address) != nil else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "dependency \(dependencyID) cites \(address), which is not a sealed object; cite an existing object id such as a prior settlement's payload_sha256")
                 }
                 declaredDependencies.append(.init(
@@ -1983,7 +1180,7 @@ extension HTTPServer {
             if let effectiveParentStateID, let clientIdentityID {
                 let parentOwner = try db.executionStateClientIdentityID(effectiveParentStateID)
                 guard parentOwner == clientIdentityID else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "parent execution is not owned by this MCP client identity")
                 }
             }
@@ -2084,7 +1281,7 @@ extension HTTPServer {
             let phase: ManagedRefusal.Phase
             if let phaseText {
                 guard let parsed = ManagedRefusal.Phase(rawValue: phaseText) else {
-                    throw MCPToolError.invalidArguments("phase is not a known refusal phase")
+                    throw InformationToolError.invalidArguments("phase is not a known refusal phase")
                 }
                 phase = parsed
             } else {
@@ -2094,14 +1291,14 @@ extension HTTPServer {
             let modelCalls = try strictOptionalInteger(arguments, "model_calls") ?? 0
             let settlementsWritten = try strictOptionalInteger(arguments, "settlements_written") ?? 0
             guard attempt >= 1, modelCalls >= 0, settlementsWritten >= 0 else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "attempt must be positive and model_calls/settlements_written non-negative")
             }
             let rawEvidence = try strictOptionalJSONObject(arguments, "evidence") ?? [:]
             var evidence: [String: String] = [:]
             for (key, value) in rawEvidence {
                 guard let text = value as? String else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "evidence values must be strings: \(key)")
                 }
                 evidence[key] = text
@@ -2110,7 +1307,7 @@ extension HTTPServer {
             let auditClientIdentityID =
                 clientIdentityID ?? ESISDatabase.ownerNamespace
             guard try db.executionStateClientIdentityID(stateID) == auditClientIdentityID else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution is not owned by this client identity")
             }
             let audit = db.recordFailureAudit(.init(
@@ -2139,19 +1336,19 @@ extension HTTPServer {
             let db = try openESISDatabase(databaseURL)
             let owner = clientIdentityID ?? ESISDatabase.ownerNamespace
             guard try db.executionStateClientIdentityID(stateID) == owner else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution is not owned by this client identity")
             }
             guard let lifecycle = try db.executionStateLifecycle(stateID) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) was never begun")
             }
             guard lifecycle == "active" else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) is \(lifecycle), not active; only a begun-but-unsettled execution can be discarded")
             }
             guard try db.latestSettlementID(forStateID: stateID) == nil else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) has a settlement; settled history cannot be discarded")
             }
             let audit = db.recordFailureAudit(.init(
@@ -2166,7 +1363,7 @@ extension HTTPServer {
                 settlementsWritten: 0,
                 detail: detail))
             guard try db.discardExecutionState(stateID) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "execution \(stateID) could not be discarded; it may have changed concurrently")
             }
             return [
@@ -2182,7 +1379,7 @@ extension HTTPServer {
             // (status, window, open-question); the session entry must not expose all.
             let kind = try strictOptionalString(arguments, "kind") ?? "brief"
             guard Self.readableProjectKinds.contains(kind) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "kind must be one of "
                         + Self.readableProjectKinds.sorted().joined(separator: ", "))
             }
@@ -2194,11 +1391,11 @@ extension HTTPServer {
             let queryParam = try strictOptionalString(arguments, "query")
             if sectionParam != nil || queryParam != nil {
                 guard kind == "brief" else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "section/query apply only to kind=brief")
                 }
                 guard sectionParam == nil || queryParam == nil else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "pass either section or query, not both")
                 }
             }
@@ -2208,13 +1405,13 @@ extension HTTPServer {
                 // The consumer protocol is one owner-managed rule shared by every Agent.
                 // It must not silently resolve to contract@<remote-client-digest>.
                 guard requestedScope == nil || requestedScope == ESISDatabase.ownerNamespace else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "MCP IS consumption contract scope is fixed to owner")
                 }
                 scope = ESISDatabase.ownerNamespace
             } else if let clientIdentityID {
                 if let requestedScope, requestedScope != clientIdentityID {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "MCP project-note scope is fixed to the authenticated client identity")
                 }
                 scope = clientIdentityID
@@ -2247,7 +1444,7 @@ extension HTTPServer {
                 } ?? Self.briefSections(
                     matching: queryParam ?? "", in: note.claim, sections: sections)
                 guard !selected.isEmpty else {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "query matched no section; narrow the keyword")
                 }
                 let pagedSections: [[String: Any]] = selected.map { section in
@@ -2335,11 +1532,11 @@ extension HTTPServer {
 
             func visibleTopic(_ topicID: String) throws -> TopicChainSnapshot {
                 guard let snapshot = try db.topicSnapshot(topicID: topicID) else {
-                    throw MCPToolError.invalidArguments("unknown topic \(topicID)")
+                    throw InformationToolError.invalidArguments("unknown topic \(topicID)")
                 }
                 guard snapshot.genesis.clientIdentityID == identity,
                       snapshot.genesis.scope == identity else {
-                    throw MCPToolError.invalidArguments("unknown topic \(topicID)")
+                    throw InformationToolError.invalidArguments("unknown topic \(topicID)")
                 }
                 return snapshot
             }
@@ -2385,7 +1582,7 @@ extension HTTPServer {
                 var stringPayload: [String: String] = [:]
                 for (key, value) in payload {
                     guard let text = value as? String else {
-                        throw MCPToolError.invalidArguments("payload.\(key) must be a string")
+                        throw InformationToolError.invalidArguments("payload.\(key) must be a string")
                     }
                     stringPayload[key] = text
                 }
@@ -2401,7 +1598,7 @@ extension HTTPServer {
             case "assign":
                 let assignmentValue = try requiredString(arguments, "assignment")
                 guard let assignment = TopicAssignmentKind(rawValue: assignmentValue) else {
-                    throw MCPToolError.invalidArguments("unknown assignment \(assignmentValue)")
+                    throw InformationToolError.invalidArguments("unknown assignment \(assignmentValue)")
                 }
                 let topicID = try strictOptionalString(arguments, "topic_id")
                 if let topicID { _ = try visibleTopic(topicID) }
@@ -2431,7 +1628,7 @@ extension HTTPServer {
                 response["brief"] = try db.renderTopicBrief(topicID: snapshot.genesis.topicID)
                 return response
             default:
-                throw MCPToolError.invalidArguments("unknown topic action \(action)")
+                throw InformationToolError.invalidArguments("unknown topic action \(action)")
             }
 
         case "simigo_project_note":
@@ -2441,7 +1638,7 @@ extension HTTPServer {
             let scope: String?
             if let clientIdentityID {
                 if let requestedScope, requestedScope != clientIdentityID {
-                    throw MCPToolError.invalidArguments(
+                    throw InformationToolError.invalidArguments(
                         "MCP project-note scope is fixed to the authenticated client identity")
                 }
                 scope = clientIdentityID
@@ -2450,7 +1647,7 @@ extension HTTPServer {
             }
             let requestedKind = try requiredString(arguments, "kind")
             guard requestedKind != "contract" || clientIdentityID == ESISDatabase.ownerNamespace else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "kind=contract is the owner-managed global Agent consumption rule; remote Agents may read it but cannot replace it")
             }
             let kind = ESISDatabase.scopedKind(requestedKind, scope: scope)
@@ -2508,7 +1705,7 @@ extension HTTPServer {
             let model = try strictOptionalString(arguments, "model")
             let declaredProvider = try strictOptionalString(arguments, "provider")
             if arguments["turn_index"] != nil {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "turn_index is server-owned and must not be supplied by the client")
             }
             // A boundary is not a courtesy note: a round that states no limit
@@ -2564,7 +1761,7 @@ extension HTTPServer {
             ]
             if decision.schedulesDigest, let turnIndex = decision.turnIndex {
                 NotificationCenter.default.post(
-                    name: .simigoMCPTurnRecorded, object: nil)
+                    name: .simigoTurnRecorded, object: nil)
                 TurnDigestScheduler.schedule(
                     sessionID: sessionID, turnIndex: turnIndex,
                     question: question, answer: storedText)
@@ -2600,7 +1797,7 @@ extension HTTPServer {
             let requestID = try requiredString(arguments, "request_id")
             let role = try strictOptionalString(arguments, "role") ?? "assistant"
             guard role == "user" || role == "assistant" else {
-                throw MCPToolError.invalidArguments("role must be user or assistant")
+                throw InformationToolError.invalidArguments("role must be user or assistant")
             }
             let text = try requiredString(arguments, "text")
             let reason = try requiredString(arguments, "reason")
@@ -2655,7 +1852,7 @@ extension HTTPServer {
             return response
 
         default:
-            throw MCPToolError.unknownTool(name)
+            throw InformationToolError.unknownTool(name)
         }
     }
 
@@ -2680,11 +1877,11 @@ extension HTTPServer {
         let declaredSettlementID = try strictOptionalString(terms, "settlement_id")
         let target = settlementID ?? declaredSettlementID ?? ""
         guard !target.isEmpty else {
-            throw MCPToolError.invalidArguments("settlement_id is required")
+            throw InformationToolError.invalidArguments("settlement_id is required")
         }
         let query = (try strictOptionalString(terms, "query")) ?? defaultQuery ?? ""
         guard !query.isEmpty else {
-            throw MCPToolError.invalidArguments(
+            throw InformationToolError.invalidArguments(
                 "query is required: the canonical input basis is part of the declaration")
         }
         return try db.declareSettlementReuseContract(
@@ -2721,7 +1918,7 @@ extension HTTPServer {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let data = try encoder.encode(value)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw MCPToolError.invalidArguments("topic response is not a JSON object")
+            throw InformationToolError.invalidArguments("topic response is not a JSON object")
         }
         return object
     }
@@ -2731,18 +1928,18 @@ extension HTTPServer {
     ) throws -> [TopicSourceReference] {
         guard let raw = arguments["source_references"] else { return [] }
         guard let values = raw as? [Any] else {
-            throw MCPToolError.invalidArguments("source_references must be an array of objects")
+            throw InformationToolError.invalidArguments("source_references must be an array of objects")
         }
         return try values.enumerated().map { index, value in
             guard let object = value as? [String: Any],
                   let kind = object["kind"] as? String, !kind.isEmpty,
                   let identifier = object["identifier"] as? String, !identifier.isEmpty else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "source_references[\(index)] requires kind and identifier")
             }
             let sha256 = object["sha256"] as? String
             if object["sha256"] != nil && sha256 == nil {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "source_references[\(index)].sha256 must be a string")
             }
             return TopicSourceReference(kind: kind, identifier: identifier, sha256: sha256)
@@ -2755,7 +1952,7 @@ extension HTTPServer {
         guard let value = arguments[key] as? String,
             !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            throw MCPToolError.invalidArguments("\(key) is required")
+            throw InformationToolError.invalidArguments("\(key) is required")
         }
         return value
     }
@@ -2765,7 +1962,7 @@ extension HTTPServer {
     ) throws -> String? {
         guard let raw = arguments[key] else { return nil }
         guard let value = raw as? String else {
-            throw MCPToolError.invalidArguments("\(key) must be a string")
+            throw InformationToolError.invalidArguments("\(key) must be a string")
         }
         return value.isEmpty ? nil : value
     }
@@ -2775,13 +1972,13 @@ extension HTTPServer {
     ) throws -> [String]? {
         guard let raw = arguments[key] else { return nil }
         guard let values = raw as? [Any] else {
-            throw MCPToolError.invalidArguments("\(key) must be an array of strings")
+            throw InformationToolError.invalidArguments("\(key) must be an array of strings")
         }
         var result: [String] = []
         result.reserveCapacity(values.count)
         for (index, value) in values.enumerated() {
             guard let text = value as? String else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "\(key)[\(index)] must be a string")
             }
             result.append(text)
@@ -2795,7 +1992,7 @@ extension HTTPServer {
         guard let raw = arguments[key] else { return nil }
         guard let number = raw as? NSNumber,
               CFGetTypeID(number) == CFBooleanGetTypeID() else {
-            throw MCPToolError.invalidArguments("\(key) must be a boolean")
+            throw InformationToolError.invalidArguments("\(key) must be a boolean")
         }
         return number.boolValue
     }
@@ -2806,7 +2003,7 @@ extension HTTPServer {
         guard let raw = arguments[key] else { return nil }
         guard let number = raw as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID() else {
-            throw MCPToolError.invalidArguments("\(key) must be an integer")
+            throw InformationToolError.invalidArguments("\(key) must be an integer")
         }
         if let exactInteger = Int(number.stringValue) {
             return exactInteger
@@ -2816,7 +2013,7 @@ extension HTTPServer {
         NSDecimalRound(&integral, &decimal, 0, .plain)
         guard integral == decimal,
               let value = Int(NSDecimalNumber(decimal: integral).stringValue) else {
-            throw MCPToolError.invalidArguments("\(key) must be an integer")
+            throw InformationToolError.invalidArguments("\(key) must be an integer")
         }
         return value
     }
@@ -2826,7 +2023,7 @@ extension HTTPServer {
     ) throws -> [String: Any]? {
         guard let raw = arguments[key] else { return nil }
         guard let object = raw as? [String: Any] else {
-            throw MCPToolError.invalidArguments("\(key) must be an object")
+            throw InformationToolError.invalidArguments("\(key) must be an object")
         }
         return object
     }
@@ -2836,13 +2033,13 @@ extension HTTPServer {
     ) throws -> [[String: Any]]? {
         guard let raw = arguments[key] else { return nil }
         guard let values = raw as? [Any] else {
-            throw MCPToolError.invalidArguments("\(key) must be an array of objects")
+            throw InformationToolError.invalidArguments("\(key) must be an array of objects")
         }
         var result: [[String: Any]] = []
         result.reserveCapacity(values.count)
         for (index, value) in values.enumerated() {
             guard let object = value as? [String: Any] else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "\(key)[\(index)] must be an object")
             }
             result.append(object)
@@ -2857,7 +2054,7 @@ extension HTTPServer {
             if let raw = arguments[key] {
                 guard let value = raw as? String,
                       !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw MCPToolError.invalidArguments("\(key) must be a non-empty string")
+                    throw InformationToolError.invalidArguments("\(key) must be a non-empty string")
                 }
             }
         }
@@ -2867,7 +2064,7 @@ extension HTTPServer {
         let sourceMessageID = try strictOptionalString(arguments, "source_message_id")
         let revision = try strictOptionalInteger(arguments, "source_revision")
         if let revision, revision < 1 {
-            throw MCPToolError.invalidArguments("source_revision must be a positive integer")
+            throw InformationToolError.invalidArguments("source_revision must be a positive integer")
         }
         return .init(
             sourceType: sourceType,
@@ -2933,28 +2130,6 @@ extension HTTPServer {
         ]
     }
 
-    /// Client-reported name (MCP handshake `clientInfo.name`) → session prefix.
-    /// MCP ownership itself is stored in client_identity_id, not inferred from provider names.
-    ///
-    /// Identity only. The brief, the newer-note list, the rolling digest and the
-    /// consumption contract used to ride this handshake as well; all four are
-    /// either IS content (brief/digest — retrieved by keyword, never prepaid into
-    /// every request) or agent policy that the wire now delivers in the agent's
-    /// own instruction block. Two delivery points meant two texts, two prefix
-    /// shifts and a client-dependent answer to "did the model ever read it".
-    static func sessionInstructions(
-        client: String, databaseURL _: URL = ManagedPaths.databaseURL
-    ) -> String {
-        let namespace = client.isEmpty ? ESISDatabase.ownerNamespace : client
-        var out = "本 SimiGo ES/IS 命名空间：\(namespace)。LAN 客户端身份由 HTTP 接入层的 "
-            + "Authorization: Bearer 凭证决定；API 与 MCP 共用同一凭证和 client_id。"
-            + "不要把凭证写入 initialize、tools/call、_meta 或工具参数；loopback 本机客户端固定使用 owner。\n"
-        out += "本握手只交付身份与命名空间：简报、摘要与消费契约不在这里重复。"
-            + "契约随每轮请求的指令块送达；简报与摘要用 simigo_is_search 检索。\n"
-        return out
-    }
-
-    // MARK: - Index-mode handshake (brief section directory + paged reads)
 
     /// A section is a `════════ ordinal, title ════════` header plus its body.
     /// textRange covers the header through the next header (or EOF); concatenating all
@@ -3095,14 +2270,14 @@ extension HTTPServer {
             let span = min(low, high)...max(low, high)
             let hits = sections.filter { span.contains($0.ordinal) }
             guard !hits.isEmpty else {
-                throw MCPToolError.invalidArguments("no section in \(token)")
+                throw InformationToolError.invalidArguments("no section in \(token)")
             }
             return hits
         }
         if let target = ordinal(token) {
             let hits = sections.filter { $0.ordinal == target }
             guard !hits.isEmpty else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "no section \(token); use the 节号 from the handshake 章节目录")
             }
             return hits
@@ -3111,7 +2286,7 @@ extension HTTPServer {
             $0.label.contains(token) || $0.title.contains(token)
         }
         guard !hits.isEmpty else {
-            throw MCPToolError.invalidArguments(
+            throw InformationToolError.invalidArguments(
                 "no section matches \(token); use the 节号 from the handshake 章节目录")
         }
         return hits

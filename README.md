@@ -92,7 +92,7 @@ Digest 改变的是送入模型的上下文呈现；IS 决定信息是否仍可�
 | 能力 | 当前实现 |
 |---|---|
 | 受管推理入口 | 单端口提供 `/v1/chat/completions`、`/v1/completions`、`/v1/responses`、`/v1/messages` |
-| Agent 接入 | 提供 `/mcp`，外部 Agent 可显式使用信息空间与执行生命周期工具 |
+| Agent 接入 | 提供 `/v1/simigo/*` HTTP 路由与信息空间消费协议；MCP 门已关闭，Codex、Qoder、ZCode 等 Agent 一律走同一套 HTTP 路由 |
 | 本地模型 | 内置 MLX；支持 llama.cpp / GGUF 的受管路径，也可采用 Ollama、LM Studio、SGLang 等外部服务端 |
 | 云端模型 | 可配置云端上游路由；受管请求进入 SimiGo 的信息检索、上下文与结算路径。云端 API 不获得本地 KV 或 ES 快照续接权限 |
 | 信息空间 | SQLite 持久化内容寻址对象、结算记录、来源与依赖关系、有效性和检索数据 |
@@ -102,7 +102,7 @@ Digest 改变的是送入模型的上下文呈现；IS 决定信息是否仍可�
 | 局域网访问 | 可启用局域网监听；非回环连接要求 TLS 与客户端凭证 |
 | 参数管理 | `~/.simigo/config.json` 统一管理 `settings`、`models`、`tuning`；密钥保存在 macOS Keychain |
 
-SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具规划与执行。客户端是否进入受管路径，取决于它实际使用的 SimiGo API / MCP 接入方式，而不是仅仅因为它使用某个模型。
+SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具规划与执行。客户端是否进入受管路径，取决于它实际使用的 SimiGo HTTP 接入方式，而不是仅仅因为它使用某个模型。
 
 ## 实现与证据边界
 
@@ -120,7 +120,7 @@ SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具
 
 - **下载**：前往 [GitHub Releases](https://github.com/slamfinger/SimiGo/releases) 查看已发布的安装包。请以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小和 SHA-256；主分支版本号不等于正式发布。
 - **首次启动**：SimiGo 在 `~/.simigo` 下初始化信息空间、配置和运行目录。已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
-- **接入 Agent**：本机使用 OpenAI-compatible API 或 MCP；局域网客户端使用注册的客户端凭证。具体端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
+- **接入 Agent**：本机使用 OpenAI-compatible API 与 `/v1/simigo/*` 路由；局域网客户端使用注册的客户端凭证。具体端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
 - **配置**：`~/.simigo/config.json` 分为 `settings`、`models`、`tuning`。缺失字段采用代码默认值；云端密钥不写入该文件。
 
 ## 从源码构建
@@ -145,7 +145,7 @@ xcodebuild build \
 
 ## 文档
 
-- [Agent API / MCP 接入合同](docs/AGENT-ACCESS.md)
+- [Agent API 接入合同](docs/AGENT-ACCESS.md)
 - [架构决策索引](docs/decisions/README.md)
 - [代码地图](docs/code-map/README.md)
 - [当前未关闭问题](docs/knowledge/open-problems/README.md)

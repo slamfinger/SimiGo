@@ -1,5 +1,10 @@
 # Agent 接入说明（首版支持范围）
 
+> **MCP 已于 2026-12-12 关闭（owner 裁定）**：`POST /mcp` 与 `GET /mcp` 现在固定返回
+> `410 mcp_retired`，Codex、Qoder、ZCode 等 Agent 一律走 `/v1/simigo/*` HTTP 路由 +
+> 信息空间消费协议。本文中所有 MCP 段落保留为历史记录，不再是可用接入方式；
+> 现行端点以 `contract@owner`（IS 消费协议）为准。
+>
 > **状态快照（2026-11-05）**：本文按当时主线源码树描述 Agent 接入合同。它不是任何
 > 具体安装产物的说明，也不因发行物推进而改写历史结论；发行与下载状态只看根目录
 > [README.md](../README.md)。
