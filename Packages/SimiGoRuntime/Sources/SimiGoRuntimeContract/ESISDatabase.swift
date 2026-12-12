@@ -12301,6 +12301,9 @@ try apply(stmt)
         public let schemaVersion: String
         public let payload: Data
         public let payloadDigest: String
+        /// False when the stored bytes no longer match the recorded digest.
+        /// The row is still returned (R-42); callers log the drift.
+        public let payloadDigestMatches: Bool
         public let settledAt: Date
     }
 
@@ -12342,7 +12345,9 @@ try apply(stmt)
             }
             out.append(SettlementReceiptRow(
                 id: uuid, stateID: t(1), schemaVersion: t(2), payload: payload,
-                payloadDigest: t(4), settledAt: settledAt))
+                payloadDigest: t(4),
+                payloadDigestMatches: NativeSHA256.hexDigest(payload) == t(4),
+                settledAt: settledAt))
         }
         return out
     }

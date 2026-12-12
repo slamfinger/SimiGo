@@ -274,6 +274,20 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(receipt.riskNotices.first?.settlementID, sid)
     }
 
+    func testReadSettlementReceiptsFlagsDriftWithoutDroppingTheRow() throws {
+        let (url, db) = try open("receipt-drift")
+        defer { db.close(); cleanup(url) }
+        let sid = try mkSettlement(db, stateID: "S-receipt-drift", value: "hello")
+        let zeros = String(repeating: "0", count: 64)
+        try executeSQL(
+            url,
+            "UPDATE settlements SET payload_digest='\(zeros)' WHERE settlement_id='\(sid)';")
+
+        let row = try XCTUnwrap(db.readSettlementReceipts().first)
+        XCTAssertFalse(row.payloadDigestMatches)
+        XCTAssertEqual(String(data: row.payload, encoding: .utf8)?.contains("hello"), true)
+    }
+
     func testSettlementReceiptRefusesMigratedLegacyPayload() throws {
         let (url, db) = try open("receipt-legacy")
         defer { db.close(); cleanup(url) }

@@ -826,6 +826,12 @@ final class ExecutionStateGraphStore: ObservableObject {
                 nextInput: $0.nextInput, anchor: $0.anchor, prefix: $0.prefix,
                 createdAt: $0.createdAt, checksum: $0.checksum)
         }
+        for receipt in receipts where !receipt.payloadDigestMatches {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_RISK] code=payload_digest_mismatch "
+                    + "settlement=\(RuntimeTraceLogger.short(receipt.id.uuidString)) "
+                    + "source=readSettlementReceipts")
+        }
         doc.settlements = receipts.map {
             SettlementReceipt(
                 id: $0.id, stateID: $0.stateID, schemaVersion: $0.schemaVersion,
