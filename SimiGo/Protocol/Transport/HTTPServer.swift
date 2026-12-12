@@ -3062,7 +3062,7 @@ public final class HTTPServer: @unchecked Sendable {
         else { return false }
         let fields = [
             "fork_from_branch", "previous_es_state_id",
-            "accept_invalidated_dependency", "continuation_settle",
+            "continuation_settle",
             "settlement_consumption", "recompute_policy",
             "consumer_es_state_id", "idempotency_key",
         ]

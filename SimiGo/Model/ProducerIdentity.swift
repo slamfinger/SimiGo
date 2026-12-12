@@ -302,15 +302,13 @@ nonisolated enum ProducerIdentity {
     @MainActor
     static func recoverForContinuation(
         stateID: String,
-        modelPath: String,
-        acceptInvalidatedDependency: Bool = true
+        modelPath: String
     ) throws -> ISAdmission.Admitted {
         let store = ExecutionStateGraphStore()
         let consumer = identity(fromPath: modelPath)
         do {
             return try store.admitContinuation(
-                stateID: stateID, consumer: consumer,
-                acceptInvalidatedDependency: acceptInvalidatedDependency)
+                stateID: stateID, consumer: consumer)
         } catch let refusal as ISAdmission.Refusal {
             // Known, typed IS semantic refusal -> business input refusal (422).
             throw ContinuationAdmissionFailure.refused(String(describing: refusal))
@@ -348,7 +346,6 @@ nonisolated enum ProducerIdentity {
             query: entry.query,
             rootIDs: entry.rootIDs,
             allowRecompute: entry.allowRecompute,
-            acceptInvalidatedDependency: entry.acceptInvalidatedDependency,
             resultContractJSON: InformationLoop.chatResultContractJSON,
             consumedAt: Date())
         do {
@@ -368,7 +365,6 @@ nonisolated enum ProducerIdentity {
                     demandClass: entry.demandClass,
                     contractVersion: entry.contractVersion,
                     extractField: entry.extractField,
-                    acceptInvalidatedDependency: entry.acceptInvalidatedDependency,
                     riskNotices: consumed.riskNotices))
             case .recompute(let reason):
                 return .recompute(reason: reason)
@@ -391,9 +387,8 @@ nonisolated enum ProducerIdentity {
         }
     }
 
-    /// Stable HTTP reason codes for native admission denials. Each case names
-    /// WHICH precondition failed, so a consumer can distinguish a tampered
-    /// source from an invalidated one or a broken dependency.
+    /// Stable HTTP reason codes for native admission denials. Only a missing
+    /// record or an empty value can still deny admission (R-42).
     private static func consumptionRefusal(
         _ refusal: ISAdmission.Refusal
     ) -> SettlementConsumptionFailure {
@@ -401,14 +396,6 @@ nonisolated enum ProducerIdentity {
         switch refusal {
         case .noSettlement, .unknownSettlement:
             code = "unknown_source"
-        case .digestMismatch:
-            code = "source_tampered"
-        case .invalidated:
-            code = "source_not_valid"
-        case .dependencyMissing:
-            code = "dependency_missing"
-        case .dependencyInvalid:
-            code = "dependency_invalid"
         case .producerBinding(let verdict):
             code = verdict.code ?? "identity_binding_refused"
         case .emptyValue:

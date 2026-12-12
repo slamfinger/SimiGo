@@ -316,8 +316,7 @@ final class RefusalSideEffectTests: XCTestCase {
             contractVersion: contractVersion,
             query: query,
             rootIDs: roots,
-            allowRecompute: false,
-            acceptInvalidatedDependency: false)
+            allowRecompute: false)
     }
 
     private func rawExec(_ url: URL, _ sql: String) throws {
@@ -335,56 +334,23 @@ final class RefusalSideEffectTests: XCTestCase {
         }
     }
 
-    func testConsumptionRefusalsLeaveExecutionTablesUntouched() throws {
+    func testConsumptionUnknownSourceAndContractRefusalsLeaveExecutionTablesUntouched() throws {
         let fixture = try makeFixture("consume-refusals")
         defer { cleanup(fixture) }
 
         // Sources are created first; the snapshots start after the last
         // creation, so the refusals below are the only candidate writers.
-        let tampered = try makeSource(fixture, stateID: "src-tampered")
-        let invalidated = try makeSource(fixture, stateID: "src-invalidated")
-        let upstream = try makeSource(fixture, stateID: "src-upstream")
-        let downstream = try makeSource(fixture, stateID: "src-downstream")
-        try fixture.db.addDependency(
-            fromSettlement: downstream, toSettlement: upstream, kind: "depends")
-        let orphan = try makeSource(fixture, stateID: "src-orphan")
         let missing = UUID().uuidString
-        try fixture.db.addDependency(
-            fromSettlement: orphan, toSettlement: missing, kind: "depends")
         let declared = try makeSource(fixture, stateID: "src-declared")
 
         let before = try rowCounts(fixture.db)
         let objectsBefore = try fixture.db.count("is_objects")
 
-        // 1. Tampered recorded digest: the admission seal check refuses before
-        //    anything is written.
-        try rawExec(fixture.dbURL,
-            "UPDATE settlements SET payload_digest='deadbeef' WHERE settlement_id='\(tampered)';")
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: consumptionRequest(source: tampered, consumer: "c-tampered")))
-
-        // 2. Invalidated source.
-        _ = try fixture.db.invalidateSettlement(invalidated)
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: consumptionRequest(source: invalidated, consumer: "c-invalidated")))
-
-        // 3. The closure catches a locally-valid source over an invalidated
-        //    upstream.
-        try rawExec(fixture.dbURL,
-            "INSERT INTO settlement_validity_events(settlement_id, validity, cause, recorded_at) VALUES('\(upstream)','invalid','test',datetime('now'));")
-        XCTAssertEqual(try fixture.db.settlementValidity(downstream), "valid")
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: consumptionRequest(source: downstream, consumer: "c-downstream")))
-
-        // 4. A dependency edge to a settlement that does not exist.
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: consumptionRequest(source: orphan, consumer: "c-orphan")))
-
-        // 5. No declaration at all.
+        // 1. Unknown source.
         XCTAssertThrowsError(try SettlementConsumption.consume(
             db: fixture.db, request: consumptionRequest(source: missing, consumer: "c-undeclared")))
 
-        // 6. Unsupported contract version.
+        // 2. Unsupported contract version.
         XCTAssertThrowsError(try SettlementConsumption.consume(
             db: fixture.db,
             request: consumptionRequest(source: declared, consumer: "c-version",

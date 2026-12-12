@@ -4,13 +4,14 @@ import Foundation
 /// without running the model.
 ///
 /// This is not a KV recovery path. It moves no representation and creates no
-/// prefix pool entry: it recovers the already-settled semantic value, re-verifies
+/// prefix pool entry: it recovers the already-settled semantic value, re-checks
 /// the named source and its dependency closure inside the SAME write transaction,
 /// and commits a consumer ES plus a `DERIVED_CONSUMPTION` settlement that records
-/// what was consumed, why reuse was allowed, and who consumed it.
+/// what was consumed, why reuse was allowed, and who consumed it. Payload drift
+/// and freshness are recorded as risk notices (R-42), not refused.
 ///
 /// Fail-closed order (all inside one `BEGIN IMMEDIATE`):
-///   1. named source re-admission (exists, digest, valid, closure)
+///   1. named source re-admission (exists; drift/validity/closure → notices)
 ///   2. reuse contract terms (id, class, version, extraction)
 ///   3. canonical input digest over the CURRENT settled file contents
 ///   4. idempotency lookup on (source, consumer, demand)
@@ -55,12 +56,6 @@ public enum SettlementConsumption {
         /// Only an explicit request may turn an uncovered/changed demand into a
         /// recompute outcome; without it the operation refuses.
         public let allowRecompute: Bool
-        /// Freshness/lineage risk acceptance (R-37): an invalidated source or a
-        /// missing/invalidated upstream dependency is admitted with a recorded
-        /// risk notice. Integrity refusals (unknown/tampered/empty) are never
-        /// bypassable. Default true; an explicit false asks for the strict
-        /// recheck that refuses on any freshness finding.
-        public let acceptInvalidatedDependency: Bool
         public let resultContractJSON: Data
         public let consumedAt: Date
 
@@ -81,7 +76,6 @@ public enum SettlementConsumption {
             query: String,
             rootIDs: [String] = [],
             allowRecompute: Bool = false,
-            acceptInvalidatedDependency: Bool = true,
             resultContractJSON: Data = InformationLoop.chatResultContractJSON,
             consumedAt: Date = Date()
         ) {
@@ -101,7 +95,6 @@ public enum SettlementConsumption {
             self.query = query
             self.rootIDs = rootIDs
             self.allowRecompute = allowRecompute
-            self.acceptInvalidatedDependency = acceptInvalidatedDependency
             self.resultContractJSON = resultContractJSON
             self.consumedAt = consumedAt
         }
@@ -161,8 +154,6 @@ public enum SettlementConsumption {
     public enum Refusal: Error, Equatable, CustomStringConvertible {
         case missingField(String)
         case unknownSource(String)
-        case sourceNotValid(String)
-        case sourceTampered(String)
         case contractUndeclared(settlementID: String)
         case contractMismatch(field: String, expected: String, actual: String)
         case contractNotCovered(demandClass: String, allowed: String)
@@ -181,10 +172,6 @@ public enum SettlementConsumption {
                 return "settlement consumption: missing required field \(f)"
             case .unknownSource(let s):
                 return "settlement consumption: unknown source settlement \(s)"
-            case .sourceNotValid(let s):
-                return "settlement consumption: source settlement \(s) is not valid"
-            case .sourceTampered(let s):
-                return "settlement consumption: source settlement \(s) failed digest verification"
             case .contractUndeclared(let s):
                 return "settlement \(s) declared no reuse contract; it is not consumable"
             case .contractMismatch(let f, let e, let a):
@@ -256,13 +243,12 @@ public enum SettlementConsumption {
             }
 
             // 1. Re-admit the NAMED source inside the write transaction. A
-            // refusal here (missing/tampered/invalid/dependency) is final. No
-            // engine is named and none is compared: a settled IS value is
-            // reusable across models by design.
+            // missing record refuses; payload drift, invalidity and closure
+            // findings are risk notices (R-42). No engine is named and none is
+            // compared: a settled IS value is reusable across models by design.
             let admitted = try ISAdmission.admit(
                 db: db, settlementID: request.sourceSettlementID,
-                valueField: declaration.extractField,
-                acceptInvalidated: request.acceptInvalidatedDependency)
+                valueField: declaration.extractField)
             try afterAdmission?()
 
             // 2. Contract terms.
@@ -374,8 +360,7 @@ public enum SettlementConsumption {
                 // settlement and return only the value that verifies.
                 let repeatAdmitted = try ISAdmission.admit(
                     db: db, settlementID: existing.consumerSettlementID,
-                    valueField: declaration.extractField,
-                    acceptInvalidated: request.acceptInvalidatedDependency)
+                    valueField: declaration.extractField)
                 // An explicit retry may accept freshness/lineage risk discovered
                 // after the original consumption. Keep the original consumption
                 // basis immutable, but append this new acceptance to the same
@@ -474,7 +459,6 @@ public enum SettlementConsumption {
             "validity_basis": "rechecked-in-write-transaction",
             "dependency_closure_checked": true,
             "source_validity": riskNotices.isEmpty ? "valid" : "accepted-with-risk",
-            "accept_invalidated_dependency": request.acceptInvalidatedDependency,
             "current_demand_id": request.currentDemandID ?? "",
             "client_identity_id": request.clientIdentityID ?? "",
             "continuity_id": request.continuityID ?? "",

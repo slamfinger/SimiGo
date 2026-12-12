@@ -56,7 +56,6 @@ struct ContinuationRequestBinding: Sendable {
     let parentSettlementID: String
     let childESStateID: String
     let verifiedBindings: [String: NativeContractValue]
-    let acceptInvalidatedDependency: Bool
     let riskNotices: [SettlementRiskNotice]
 }
 
@@ -77,5 +76,5 @@ public enum ContinuationAdmissionFailure: Error, Sendable {
 /// carries `previous_es_state_id`; absence of the field leaves the dispatch path
 /// byte-for-byte unchanged.
 public typealias ContinuationAdmissionHandler =
-    @Sendable (_ esStateID: String, _ acceptInvalidatedDependency: Bool) async throws
+    @Sendable (_ esStateID: String) async throws
         -> ContinuationAdmissionOutcome

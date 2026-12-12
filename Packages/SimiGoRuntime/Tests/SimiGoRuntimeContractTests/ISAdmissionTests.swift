@@ -124,7 +124,7 @@ final class ISAdmissionTests: XCTestCase {
         )
     }
 
-    func testAdmitRefusesTamperedDigest() throws {
+    func testAdmitServesTamperedDigestWithNotice() throws {
         let (url, db) = try open("tamper")
         defer { db.close(); cleanup(url) }
         try db.recordExecutionState(id: "S-t", parentID: nil, modelIdentity: "m",
@@ -144,13 +144,15 @@ final class ISAdmissionTests: XCTestCase {
         let sid = try db.recordNativeSettlement(tampered, stateID: "S-t")
         try db.recordIdentityBindings(settlementID: sid, identity: producer)
 
-        expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-t", consumer: producer) },
-            { if case .digestMismatch(let s) = $0 { return s == sid }; return false }
-        )
+        let admitted = try ISAdmission.admit(
+            db: db, stateID: "S-t", consumer: producer)
+        XCTAssertEqual(admitted.recoveredValue, "hello")
+        XCTAssertEqual(
+            admitted.riskNotices.first?.code, SettlementRiskNotice.payloadDigestMismatch)
+        XCTAssertEqual(admitted.riskNotices.first?.settlementID, sid)
     }
 
-    func testAdmitRefusesInvalidatedSettlement() throws {
+    func testAdmitServesInvalidatedSettlementWithNotice() throws {
         let (url, db) = try open("invalidated")
         defer { db.close(); cleanup(url) }
         let sid = try mkSettlement(db, stateID: "S-inv", value: "hello")
@@ -164,29 +166,29 @@ final class ISAdmissionTests: XCTestCase {
         _ = try db.invalidateSourceFile(rootID: "work", relativePath: "src.md")
         XCTAssertEqual(try db.settlementValidity(sid), "invalid")
 
-        expectRefusal(
-            { try ISAdmission.admit(
-                db: db, stateID: "S-inv", consumer: producer,
-                acceptInvalidated: false) },
-            { if case .invalidated(let s) = $0 { return s == sid }; return false }
-        )
+        let admitted = try ISAdmission.admit(
+            db: db, stateID: "S-inv", consumer: producer)
+        XCTAssertEqual(admitted.recoveredValue, "hello")
+        XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.invalidated)
+        XCTAssertEqual(admitted.riskNotices.first?.settlementID, sid)
     }
 
     // Full-closure check: a settlement whose dependency is absent from the IS is
     // refused even though the settlement itself is valid, digest-matched and bound.
-    func testAdmitRefusesMissingDependencyClosure() throws {
+    func testAdmitServesMissingDependencyClosureWithNotice() throws {
         let (url, db) = try open("depmissing")
         defer { db.close(); cleanup(url) }
         let sid = try mkSettlement(db, stateID: "S-child", value: "hello")
         // Point the dependency edge at a settlement that is not present in the IS.
         try db.addDependency(fromSettlement: sid, toSettlement: "GHOST")
 
-        expectRefusal(
-            { try ISAdmission.admit(
-                db: db, stateID: "S-child", consumer: producer,
-                acceptInvalidated: false) },
-            { if case .dependencyMissing(let s, let d) = $0 { return s == sid && d == "GHOST" }; return false }
-        )
+        let admitted = try ISAdmission.admit(
+            db: db, stateID: "S-child", consumer: producer)
+        XCTAssertEqual(admitted.recoveredValue, "hello")
+        XCTAssertTrue(
+            admitted.riskNotices.contains {
+                $0.code == SettlementRiskNotice.upstreamMissing && $0.settlementID == "GHOST"
+            })
     }
 
     func testAdmitAllowsCrossModelAndTokenizerConsumer() throws {
@@ -291,11 +293,13 @@ final class ISAdmissionTests: XCTestCase {
         _ = try db.invalidateSourceFile(rootID: "work", relativePath: "source.md")
         XCTAssertEqual(try db.settlementValidity(parentSettlement), "invalid")
         XCTAssertEqual(try db.settlementValidity(done.settlementID), "invalid")
-        expectRefusal(
-            { try ISAdmission.admit(
-                db: db, stateID: "C-source", consumer: producer,
-                acceptInvalidated: false) },
-            { if case .invalidated(let id) = $0 { return id == done.settlementID }; return false })
+        let admitted = try ISAdmission.admit(
+            db: db, stateID: "C-source", consumer: producer)
+        XCTAssertTrue(
+            admitted.riskNotices.contains {
+                $0.settlementID == done.settlementID
+                    && $0.code == SettlementRiskNotice.invalidated
+            })
     }
 
     // Only the recovered IS value drives the child result: a child result that

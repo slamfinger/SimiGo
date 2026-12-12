@@ -192,12 +192,11 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     // is nil. That is why a continuation can be resumed here by
                     // injecting the recovered value, and why it cannot inherit
                     // KV state produced by another engine.
-                    continuationAdmission: { esStateID, acceptInvalidatedDependency in
+                    continuationAdmission: { esStateID in
                         let modelPath = info.path
                         let admitted = try await MainActor.run {
                             try ProducerIdentity.recoverForContinuation(
-                                stateID: esStateID, modelPath: modelPath,
-                                acceptInvalidatedDependency: acceptInvalidatedDependency)
+                                stateID: esStateID, modelPath: modelPath)
                         }
                         return ContinuationAdmissionOutcome(
                             esStateID: esStateID,

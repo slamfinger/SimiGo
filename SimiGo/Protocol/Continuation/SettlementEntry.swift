@@ -20,7 +20,6 @@ import SimiGoInferenceHost
 //     "query": "...",                    // the demand this unit answers
 //     "root_ids": ["work"],              // optional; absent = all indexed roots
 //     "allow_recompute": false,          // explicit permission to recompute
-//     "accept_invalidated_dependency": true,  // default; false = strict recheck
 //   }
 //
 // Absence of the field leaves the ordinary Responses path byte-identical. A
@@ -50,9 +49,6 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
     public let query: String
     public let rootIDs: [String]
     public let allowRecompute: Bool
-    /// Freshness/lineage risk acceptance (R-37). Integrity failures remain
-    /// non-bypassable. Default true; explicit false asks for the strict recheck.
-    public let acceptInvalidatedDependency: Bool
 
     public init(
         sourceSettlementID: String,
@@ -62,8 +58,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
         extractField: String,
         query: String,
         rootIDs: [String] = [],
-        allowRecompute: Bool = false,
-        acceptInvalidatedDependency: Bool = true
+        allowRecompute: Bool = false
     ) {
         self.sourceSettlementID = sourceSettlementID
         self.contractID = contractID
@@ -73,7 +68,6 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
         self.query = query
         self.rootIDs = rootIDs
         self.allowRecompute = allowRecompute
-        self.acceptInvalidatedDependency = acceptInvalidatedDependency
     }
 
     public enum ParseError: Error, Equatable, CustomStringConvertible {
@@ -136,16 +130,6 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
             allowRecompute = number.boolValue
         }
 
-        var acceptInvalidatedDependency = true
-        if let rawFlag = object["accept_invalidated_dependency"] {
-            guard let number = rawFlag as? NSNumber,
-                  JSONValue.isBoolean(number) else {
-                throw ParseError.invalidField(
-                    "accept_invalidated_dependency (must be a boolean)")
-            }
-            acceptInvalidatedDependency = number.boolValue
-        }
-
         return SettlementConsumptionEntry(
             sourceSettlementID: source,
             contractID: contractID,
@@ -154,8 +138,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
             extractField: extract,
             query: query,
             rootIDs: roots,
-            allowRecompute: allowRecompute,
-            acceptInvalidatedDependency: acceptInvalidatedDependency)
+            allowRecompute: allowRecompute)
     }
 
     private static func requiredString(
@@ -187,7 +170,6 @@ public struct SettlementConsumptionReceipt: Sendable, Equatable {
     public let demandClass: String
     public let contractVersion: String
     public let extractField: String
-    public let acceptInvalidatedDependency: Bool
     public let riskNotices: [SettlementRiskNotice]
 
     public init(
@@ -204,7 +186,6 @@ public struct SettlementConsumptionReceipt: Sendable, Equatable {
         demandClass: String,
         contractVersion: String,
         extractField: String,
-        acceptInvalidatedDependency: Bool = false,
         riskNotices: [SettlementRiskNotice] = []
     ) {
         self.consumptionID = consumptionID
@@ -220,7 +201,6 @@ public struct SettlementConsumptionReceipt: Sendable, Equatable {
         self.demandClass = demandClass
         self.contractVersion = contractVersion
         self.extractField = extractField
-        self.acceptInvalidatedDependency = acceptInvalidatedDependency
         self.riskNotices = riskNotices
     }
 }
@@ -291,18 +271,15 @@ extension ContinuationTerminal {
 /// Stable machine-readable codes for the native consumption refusals.
 ///
 /// The IS admission gate (`ISAdmission.Refusal`) contributes its own
-/// codes through the same 422 terminal, so a refusal after invalidation is
+/// codes through the same 422 terminal, so a missing or empty source is
 /// reported as a business refusal rather than an engine fault:
-/// `unknown_source`, `source_tampered`, `source_not_valid`,
-/// `dependency_missing`, `dependency_invalid`, `empty_value`, and the
-/// producer-binding verdict code (`SETTLEMENT_BINDING_MODEL_MISMATCH` et al).
+/// `unknown_source`, `empty_value`, and the producer-binding verdict code
+/// (`SETTLEMENT_BINDING_MODEL_MISMATCH` et al).
 extension SettlementConsumption.Refusal {
     var reasonCode: String {
         switch self {
         case .missingField: return "missing_field"
         case .unknownSource: return "unknown_source"
-        case .sourceNotValid: return "source_not_valid"
-        case .sourceTampered: return "source_tampered"
         case .contractUndeclared: return "contract_undeclared"
         case .contractMismatch: return "contract_mismatch"
         case .contractNotCovered: return "contract_not_covered"

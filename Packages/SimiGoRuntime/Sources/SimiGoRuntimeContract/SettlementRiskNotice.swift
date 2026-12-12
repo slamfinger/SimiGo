@@ -1,14 +1,15 @@
 import Foundation
 
-/// A risk notice annotating a preserved settlement whose freshness or upstream
-/// lineage is compromised. Notices never delete or rewrite a result; they let a
-/// human judge and accept the risk (owner ruling A7195E7A).
+/// A risk notice annotating a preserved settlement whose freshness, payload or
+/// upstream lineage is compromised. Notices never delete or rewrite a result;
+/// they let a human judge the risk (owner ruling A7195E7A, R-42).
 ///
-/// The integrity of the settlement's OWN sealed object — row present, payload
-/// digest matching, value non-empty — is never a notice; it stays a hard refusal.
-/// Only validity and the upstream dependency closure (invalid OR missing members)
-/// are risk notices: the default path proceeds past them, strict mode refuses.
+/// Only two findings are hard refusals: the record does not exist and the
+/// recoverable value is empty. Everything else is a notice — a changed payload
+/// digest is normal data revision, an invalid or missing upstream does not
+/// unsay a result, and all of them are served with the notice attached.
 public struct SettlementRiskNotice: Sendable, Equatable {
+    public static let payloadDigestMismatch = "payload_digest_mismatch"
     public static let invalidated = "invalidated"
     public static let upstreamInvalidated = "upstream_invalidated"
     public static let upstreamMissing = "upstream_missing"
@@ -48,19 +49,12 @@ public struct SettlementRiskReport: Sendable, Equatable {
     }
 }
 
-/// One refusal-shaped finding of the ruling-④ gate. `unknownSettlement` and
-/// `payloadDigestMismatch` are integrity findings — no acceptance may bypass
-/// them. `invalidated`, `upstreamMissing` and `upstreamInvalidated` are
-/// freshness findings: the gate either appends the matching
-/// `SettlementRiskNotice` (default acceptance) or returns the finding for the
-/// caller to refuse in its own vocabulary (explicit strict mode).
+/// The one refusal of the ruling-④ gate: the settlement record is absent.
+/// Payload drift, own validity and upstream findings do not appear here — the
+/// gate appends their `SettlementRiskNotice` and the result is served.
 public struct SettlementFreshnessFinding: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         case unknownSettlement
-        case payloadDigestMismatch
-        case invalidated
-        case upstreamMissing
-        case upstreamInvalidated
     }
 
     public let kind: Kind

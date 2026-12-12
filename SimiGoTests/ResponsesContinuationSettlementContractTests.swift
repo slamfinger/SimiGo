@@ -24,7 +24,6 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
     private final class Box: @unchecked Sendable {
         private let lock = NSLock()
         private var _admissions: [String] = []
-        private var _riskAcceptanceChoices: [Bool] = []
         private var _settlements: [ContinuationSettlementRequest] = []
         var admissionBehavior: (String) throws -> ContinuationAdmissionOutcome = {
             ContinuationAdmissionOutcome(
@@ -37,18 +36,13 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
             ContinuationSettlementOutcome(
                 settlementID: "settle-1",
                 identityBindingPublished: true,
-                childESStateID: request.childESStateID,
-                acceptInvalidatedDependency: request.acceptInvalidatedDependency)
+                childESStateID: request.childESStateID)
         }
-        func recordAdmission(_ anchor: String, acceptInvalidatedDependency: Bool) {
-            lock.withLock {
-                _admissions.append(anchor)
-                _riskAcceptanceChoices.append(acceptInvalidatedDependency)
-            }
+        func recordAdmission(_ anchor: String) {
+            lock.withLock { _admissions.append(anchor) }
         }
         func recordSettlement(_ request: ContinuationSettlementRequest) { lock.withLock { _settlements.append(request) } }
         var admissionCalls: Int { lock.withLock { _admissions.count } }
-        var riskAcceptanceChoices: [Bool] { lock.withLock { _riskAcceptanceChoices } }
         var settlementCalls: Int { lock.withLock { _settlements.count } }
         var lastSettlement: ContinuationSettlementRequest? { lock.withLock { _settlements.last } }
     }
@@ -81,9 +75,8 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
             },
             listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
             checkHealthHandler: { true },
-            continuationAdmission: { anchor, acceptInvalidatedDependency in
-                box.recordAdmission(
-                    anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+            continuationAdmission: { anchor in
+                box.recordAdmission(anchor)
                 return try box.admissionBehavior(anchor)
             },
             continuationSettlement: settlement
@@ -255,21 +248,17 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
                 settlementID: "settle-child-1",
                 identityBindingPublished: true,
                 childESStateID: request.childESStateID,
-                acceptInvalidatedDependency: request.acceptInvalidatedDependency,
                 riskNotices: [notice])
         }
         let server = makeServer(box: box, settlementWired: true)
         let parsed = try parse(server, baseJSON([
             "previous_es_state_id": "S-risk-parent",
             "continuation_settle": true,
-            "accept_invalidated_dependency": true,
         ]))
         let context = makeContext()
 
         let gate = await server.continuationGate(parsed: parsed, context: context)
         XCTAssertNotNil(gate)
-        XCTAssertEqual(box.riskAcceptanceChoices, [true])
-        XCTAssertEqual(context.continuationBinding?.acceptInvalidatedDependency, true)
 
         var admissionResponse: [String: Any] = [:]
         server.addContAdmitMetadata(to: &admissionResponse, context: context)
@@ -285,10 +274,8 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
         guard case .settled(let outcome) = step else {
             return XCTFail("expected settled, got \(step)")
         }
-        XCTAssertEqual(box.lastSettlement?.acceptInvalidatedDependency, true)
-        XCTAssertEqual(outcome.acceptInvalidatedDependency, true)
+        XCTAssertEqual(box.lastSettlement?.childESStateID, outcome.childESStateID)
         let settlementPayload = server.settlementPayload(outcome)
-        XCTAssertEqual(settlementPayload["accept_invalidated_dependency"] as? Bool, true)
         XCTAssertEqual(
             (settlementPayload["risk_notices"] as? [[String: Any]])?.first?["detail"] as? String,
             "source changed")

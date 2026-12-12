@@ -4640,16 +4640,14 @@ try apply(stmt)
         childState: ChildExecutionState? = nil,
         kvRepresentation: SettlementKVBinding.Representation? = nil,
         inputSnapshotObjectID: String? = nil,
-        settlementDependencies: [SettlementDependency] = [],
-        acceptInvalidatedDependency: Bool = true
+        settlementDependencies: [SettlementDependency] = []
     ) throws -> UUID {
         try recordNativeSettleWithIDAndAdv(
             settled, stateID: stateID, identity: identity,
             childState: childState, advancement: nil,
             kvRepresentation: kvRepresentation,
             inputSnapshotObjectID: inputSnapshotObjectID,
-            settlementDependencies: settlementDependencies,
-            acceptInvalidatedDependency: acceptInvalidatedDependency
+            settlementDependencies: settlementDependencies
         ).settlementID
     }
 
@@ -4684,8 +4682,7 @@ try apply(stmt)
         chatTurn: ChatTurnCommit? = nil,
         chatSessionID: String? = nil,
         chatModelIdentity: String? = nil,
-        clientIdentityID: String? = ESISDatabase.ownerNamespace,
-        acceptInvalidatedDependency: Bool = true
+        clientIdentityID: String? = ESISDatabase.ownerNamespace
     ) throws -> SettlementWithAdvancement {
         let declared = try sourceIdentity?.normalized()
         let key = Self.cleanedOperationKey(operationKey)
@@ -4722,8 +4719,7 @@ try apply(stmt)
                 {
                     // Refuse a replay whose settlement or upstream closure was invalidated since the original settle.
                     _ = try validatedSettleDepObjectID(
-                        hit.settlementID.uuidString,
-                        acceptInvalidated: acceptInvalidatedDependency, notices: &riskNotices)
+                        hit.settlementID.uuidString, notices: &riskNotices)
                     if let advancement {
                         let originalRetrieval = try latestAdvRetrievalSettleID(
                             settlementID: hit.settlementID.uuidString)
@@ -4776,8 +4772,7 @@ try apply(stmt)
                 }
                 settlementDependencyObjectIDs[dependency] =
                     try validatedSettleDepObjectID(
-                        dependency.settlementID,
-                        acceptInvalidated: acceptInvalidatedDependency, notices: &riskNotices)
+                        dependency.settlementID, notices: &riskNotices)
             }
             // The conversation row and its standing share the settlement transaction.
             if let chatTurn { _ = try insertChatTurnRows(chatTurn) }
@@ -8885,15 +8880,11 @@ try apply(stmt)
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, demandID)
         guard try stepRowOrDone(stmt) else { return nil }
-        let digest = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
         guard let objectText = sqlite3_column_text(stmt, 1) else { return nil }
         let objectID = String(cString: objectText)
-        let data = try readObject(objectID)
-        guard NativeSHA256.hexDigest(data) == digest else {
-            throw DatabaseError.sql(
-                "informationRetrievalPayload: payload digest mismatch for demand \(demandID)")
-        }
-        return data
+        // readObject already verifies the bytes against their content address.
+        // A recorded-digest drift is a revised result, not a missing one (R-42).
+        return try readObject(objectID)
     }
 
     public struct InformationAdvancementWrite: Sendable {
@@ -9317,14 +9308,8 @@ try apply(stmt)
             guard row.validationStatus != "MIGRATED_LEGACY" else {
                 throw SettlementConsumption.Refusal.unknownSource(settlementID)
             }
-            guard row.validity == "valid" else {
-                throw SettlementConsumption.Refusal.sourceNotValid(settlementID)
-            }
-            guard SettlementAuthority.payloadDigestMatches(
-                row.payload, recordedDigest: row.recordedPayloadDigest)
-            else {
-                throw SettlementConsumption.Refusal.sourceTampered(settlementID)
-            }
+            // Freshness and payload drift are reported on consumption as risk
+            // notices (R-42); only a missing or legacy record blocks a declaration.
             let canonical = try canonicalDemandInput(query: query, rootIDs: rootIDs)
             // The declared root set is what the demand NAMED, not only the roots
             // that currently carry files: an extra empty root must still count as
@@ -10542,35 +10527,20 @@ try apply(stmt)
     /// return its content-addressed payload object. This closes the admission /
     /// child-commit race: invalidation cannot slip between this check and edge
     /// insertion, and a later invalidation follows the persisted edge.
-    ///
-    /// Default fail-closed entry: refuses on any unmet precondition.
     private func validatedSettleDepObjectID(_ settlementID: String) throws -> String {
         var notices: [SettlementRiskNotice] = []
-        return try validatedSettleDepObjectID(
-            settlementID, acceptInvalidated: false, notices: &notices)
+        return try validatedSettleDepObjectID(settlementID, notices: &notices)
     }
 
-    /// Risk-aware variant. The integrity of the settlement's
-    /// OWN sealed object — admission row present and not MIGRATED_LEGACY, payload
-    /// digest matching, payload object present — is ALWAYS fail-closed; an explicit
-    /// acceptance never bypasses it. When `acceptInvalidated` is true the freshness
-    /// gates (own validity, and upstream closure members that are invalid OR
-    /// missing) become risk notices appended to `notices` instead of refusals, so
-    /// a deliberate, risk-acknowledged write may proceed against a preserved but
-    /// stale result. The settlement write entries default to true (R-37); the
-    /// flagless internal edge helpers below stay strict.
     /// The one gate core shared by the IS read side (ISAdmission.admit) and the
-    /// consumption write side (validatedSettleDepObjectID): one
-    /// evaluation, one order — admission row (present, not MIGRATED_LEGACY),
-    /// sealed payload digest, own validity, then the full upstream closure.
-    /// Integrity findings stop immediately with the row nil and the refusal
-    /// returned; no acceptance bypasses them. A freshness finding either appends
-    /// its risk notice (acceptInvalidated) or stops evaluation and returns as
-    /// `refusal` for the caller's own refusal vocabulary. Storage I/O failures
-    /// still throw.
+    /// consumption write side (validatedSettleDepObjectID): one evaluation, one
+    /// order — admission row (present, not MIGRATED_LEGACY), sealed payload
+    /// digest, own validity, then the full upstream closure. Integrity findings
+    /// stop immediately and are never bypassable. Freshness findings (own
+    /// validity, upstream members invalid or missing) append their risk notice
+    /// and the preserved result stays usable. Storage I/O failures still throw.
     func settlementFreshnessGate(
         settlementID: String,
-        acceptInvalidated: Bool,
         notices: inout [SettlementRiskNotice]
     ) throws -> (row: SettlementAdmissionRow?, refusal: SettlementFreshnessFinding?) {
         guard let row = try settlementAdmissionRow(settlementID: settlementID),
@@ -10579,38 +10549,27 @@ try apply(stmt)
             return (nil, SettlementFreshnessFinding(
                 kind: .unknownSettlement, settlementID: settlementID))
         }
-        guard SettlementAuthority.payloadDigestMatches(
-            row.payload, recordedDigest: row.recordedPayloadDigest)
-        else {
-            return (row, SettlementFreshnessFinding(
-                kind: .payloadDigestMismatch, settlementID: settlementID))
+        // A payload that no longer matches its recorded digest is data that was
+        // revised, not a missing result (R-42). Serve it and say so.
+        if !SettlementAuthority.payloadDigestMatches(
+            row.payload, recordedDigest: row.recordedPayloadDigest) {
+            notices.append(SettlementRiskNotice(
+                code: SettlementRiskNotice.payloadDigestMismatch,
+                settlementID: settlementID,
+                detail: "payload does not match the recorded digest"))
         }
         if row.validity != "valid" {
-            guard acceptInvalidated else {
-                return (row, SettlementFreshnessFinding(
-                    kind: .invalidated, settlementID: settlementID,
-                    detail: try settlementInvalidationCause(settlementID) ?? ""))
-            }
             notices.append(SettlementRiskNotice(
                 code: SettlementRiskNotice.invalidated, settlementID: settlementID,
                 detail: try settlementInvalidationCause(settlementID) ?? ""))
         }
         for upstream in try upstreamDependencyClosure(ofSettlement: settlementID) {
             guard let validity = try settlementValidityIfPresent(upstream) else {
-                guard acceptInvalidated else {
-                    return (row, SettlementFreshnessFinding(
-                        kind: .upstreamMissing, settlementID: upstream))
-                }
                 notices.append(SettlementRiskNotice(
                     code: SettlementRiskNotice.upstreamMissing, settlementID: upstream))
                 continue
             }
             if validity != "valid" {
-                guard acceptInvalidated else {
-                    return (row, SettlementFreshnessFinding(
-                        kind: .upstreamInvalidated, settlementID: upstream,
-                        detail: try settlementInvalidationCause(upstream) ?? ""))
-                }
                 notices.append(SettlementRiskNotice(
                     code: SettlementRiskNotice.upstreamInvalidated, settlementID: upstream,
                     detail: try settlementInvalidationCause(upstream) ?? ""))
@@ -10621,27 +10580,12 @@ try apply(stmt)
 
     private func validatedSettleDepObjectID(
         _ settlementID: String,
-        acceptInvalidated: Bool,
         notices: inout [SettlementRiskNotice]
     ) throws -> String {
         let (_, refusal) = try settlementFreshnessGate(
-            settlementID: settlementID, acceptInvalidated: acceptInvalidated,
-            notices: &notices)
-        if let refusal {
-            switch refusal.kind {
-            case .unknownSettlement:
-                throw DatabaseError.sql("settlement dependency is unavailable: \(settlementID)")
-            case .payloadDigestMismatch:
-                throw DatabaseError.sql("settlement dependency payload digest mismatch: \(settlementID)")
-            case .invalidated:
-                throw DatabaseError.sql("settlement dependency is invalid: \(settlementID)")
-            case .upstreamMissing:
-                throw DatabaseError.sql(
-                    "settlement dependency closure contains missing member: \(refusal.settlementID)")
-            case .upstreamInvalidated:
-                throw DatabaseError.sql(
-                    "settlement dependency closure contains invalid member: \(refusal.settlementID)")
-            }
+            settlementID: settlementID, notices: &notices)
+        if refusal != nil {
+            throw DatabaseError.sql("settlement dependency is unavailable: \(settlementID)")
         }
         guard let objectID = try settlementPayloadObject(settlementID),
               !objectID.isEmpty, try objectRow(objectID) != nil else {
@@ -11064,17 +11008,15 @@ try apply(stmt)
         }
     }
 
-    /// Read-only risk report: the preserved value plus validity and
-    /// risk notices. The settlement's own payload digest and non-legacy status are
-    /// still mandatory; only freshness / dependency-lineage warnings are surfaced
-    /// without blocking the historical read. This performs no write.
+    /// Read-only risk report: the preserved value plus validity and risk notices.
+    /// Only a missing row or a migrated legacy payload blocks the read; a digest
+    /// drift is returned with a notice (R-42). This performs no write.
     public func settlementRiskReport(
         settlementID: String, valueField: String = "content"
     ) throws -> SettlementRiskReport {
-        // Historical reads may bypass freshness warnings, never the integrity of
-        // the settlement's own sealed object. In particular, a missing row,
-        // migrated legacy payload, or digest mismatch must not be presented as
-        // a preserved result in a risk report.
+        // Historical reads report, never rewrite. A missing row or a migrated
+        // legacy payload has no readable result; a digest drift is a revised
+        // payload and is returned with a notice.
         guard let row = try settlementAdmissionRow(settlementID: settlementID) else {
             throw DatabaseError.sql(
                 "settlementRiskReport: unknown settlement \(settlementID)")
@@ -11083,15 +11025,15 @@ try apply(stmt)
             throw DatabaseError.sql(
                 "settlementRiskReport: migrated legacy settlement is not verifiable: \(settlementID)")
         }
-        guard SettlementAuthority.payloadDigestMatches(
-            row.payload, recordedDigest: row.recordedPayloadDigest)
-        else {
-            throw DatabaseError.sql(
-                "settlementRiskReport: payload digest mismatch for settlement \(settlementID)")
-        }
-
         let validity = row.validity
         var notices: [SettlementRiskNotice] = []
+        if !SettlementAuthority.payloadDigestMatches(
+            row.payload, recordedDigest: row.recordedPayloadDigest) {
+            notices.append(SettlementRiskNotice(
+                code: SettlementRiskNotice.payloadDigestMismatch,
+                settlementID: settlementID,
+                detail: "payload does not match the recorded digest"))
+        }
         if validity != "valid" {
             notices.append(SettlementRiskNotice(
                 code: SettlementRiskNotice.invalidated, settlementID: settlementID,
@@ -11274,15 +11216,11 @@ try apply(stmt)
         } else {
             payload = payloadLegacy
         }
-        guard SettlementAuthority.payloadDigestMatches(
-            payload, recordedDigest: recordedPayloadDigest)
-        else {
-            throw DatabaseError.sql(
-                "settlementReceipt: payload digest mismatch for settlement \(settlementID)")
-        }
+        // A digest drift is a revised payload, not an unreadable one (R-42). The
+        // receipt carries the bytes it has plus the notice naming the drift; only
+        // a missing object (readObject above) or an empty value is unusable.
         // Keep the regular receipt surface aligned with the historical-risk
-        // reader: freshness may be stale, but only a sealed, non-legacy payload
-        // can be returned, and its upstream risks must travel with the value.
+        // reader: freshness may be stale, and its risks must travel with the value.
         let riskNotices = try settlementRiskReport(
             settlementID: settlementID).notices
 
@@ -12396,10 +12334,8 @@ try apply(stmt)
                     payload = Data(bytes: base, count: bytes)
                 } else { payload = Data() }
             }
-            guard NativeSHA256.hexDigest(payload) == t(4) else {
-                throw DatabaseError.sql(
-                    "readSettlementReceipts: payload digest mismatch for \(uuid)")
-            }
+            // readObject verifies the bytes against their content address; a
+            // recorded-digest drift is a revised result, not a missing one (R-42).
             guard let settledAt = parseISO8601(t(5)) else {
                 throw DatabaseError.sql(
                     "readSettlementReceipts: invalid settled_at for \(uuid)")

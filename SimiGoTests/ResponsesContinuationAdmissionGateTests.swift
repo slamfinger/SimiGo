@@ -30,22 +30,17 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
         private let lock = NSLock()
         private var _calls = 0
         private var _anchors: [String] = []
-        private var _riskAcceptanceChoices: [Bool] = []
         var behavior: (String) throws -> ContinuationAdmissionOutcome = { _ in
             throw ContinuationAdmissionFailure.unavailable
         }
-        func record(_ anchor: String, acceptInvalidatedDependency: Bool? = nil) {
+        func record(_ anchor: String) {
             lock.withLock {
                 _calls += 1
                 _anchors.append(anchor)
-                if let acceptInvalidatedDependency {
-                    _riskAcceptanceChoices.append(acceptInvalidatedDependency)
-                }
             }
         }
         var calls: Int { lock.withLock { _calls } }
         var anchors: [String] { lock.withLock { _anchors } }
-        var riskAcceptanceChoices: [Bool] { lock.withLock { _riskAcceptanceChoices } }
     }
 
     private func makeServer(admission: ContinuationAdmissionHandler?) -> HTTPServer {
@@ -95,8 +90,8 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     @MainActor
     func testAbsentAnchorPreservesOriginalDispatchAndSkipsAdmission() async throws {
         let box = Box()
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+        let server = makeServer(admission: { anchor in
+            box.record(anchor)
             return try box.behavior(anchor)
         })
         let parsed = try parse(server, ["model": "admission-gate-test", "input": "just chat"])
@@ -119,15 +114,14 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
                 recoveredValue: "RECOVERED-\(anchor)",
                 verifiedBindings: ["next_input": .string("RECOVERED-\(anchor)")])
         }
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+        let server = makeServer(admission: { anchor in
+            box.record(anchor)
             return try box.behavior(anchor)
         })
         let parsed = try parse(server, [
             "model": "admission-gate-test",
             "input": "continue",
             "previous_es_state_id": "S-42",
-            "accept_invalidated_dependency": true,
         ])
         XCTAssertTrue(parsed.esStateIDPresent)
 
@@ -136,63 +130,25 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
 
         XCTAssertEqual(box.calls, 1)
         XCTAssertEqual(box.anchors, ["S-42"])
-        XCTAssertEqual(box.riskAcceptanceChoices, [true])
         XCTAssertEqual(out.count, parsed.canonicalMessages.count + 1)
         XCTAssertEqual(lastContent(out), "RECOVERED-S-42")
     }
 
-    @MainActor
-    func testRiskAcceptanceDefaultsToAcceptedForContinuation() async throws {
-        let box = Box()
-        box.behavior = { anchor in
-            ContinuationAdmissionOutcome(
-                esStateID: anchor,
-                settlementID: "settlement-\(anchor)",
-                recoveredValue: "RECOVERED-\(anchor)",
-                verifiedBindings: ["next_input": .string("RECOVERED-\(anchor)")])
-        }
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
-            return try box.behavior(anchor)
-        })
-        let parsed = try parse(server, [
-            "model": "admission-gate-test",
-            "input": "continue",
-            "previous_es_state_id": "S-default-risk",
-        ])
-
-        _ = await server.continuationGate(parsed: parsed, context: makeContext())
-
-        XCTAssertEqual(box.riskAcceptanceChoices, [true],
-                       "omission accepts freshness risk by default (R-37)")
-    }
-
-    @MainActor
-    func testRiskAcceptanceFlagMustBeAJSONBoolean() throws {
+    /// The retired per-request switch is an unknown field now: traced and
+    /// ignored, never a shape error.
+    func testRetiredRiskAcceptanceFieldIsIgnored() throws {
         let server = makeServer(admission: nil)
-        let valid = try parse(server, [
+        let legacy = try parse(server, [
             "model": "admission-gate-test",
             "input": "continue",
             "previous_es_state_id": "S-valid-risk",
             "accept_invalidated_dependency": true,
         ])
-        XCTAssertTrue(valid.acceptInvalidatedDependency)
-        XCTAssertNil(valid.requestShapeError)
-
-        let numeric = try parse(server, [
-            "model": "admission-gate-test",
-            "input": "continue",
-            "previous_es_state_id": "S-invalid-risk",
-            "accept_invalidated_dependency": NSNumber(value: 1),
-        ])
-        XCTAssertEqual(numeric.requestShapeError, .invalidRiskAcceptance)
-
-        let misplaced = try parse(server, [
-            "model": "admission-gate-test",
-            "input": "continue",
-            "accept_invalidated_dependency": true,
-        ])
-        XCTAssertEqual(misplaced.requestShapeError, .riskAcceptanceWithoutAnchor)
+        XCTAssertNil(legacy.requestShapeError)
+        XCTAssertTrue(
+            HTTPServer.unsupportedResponsesFields(
+                in: ["accept_invalidated_dependency": true]
+            ).contains("accept_invalidated_dependency"))
     }
 
     // 3) Field PRESENT + native refusal -> gate returns nil (generate not reached).
@@ -203,8 +159,8 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
             box.record(anchor)
             throw ContinuationAdmissionFailure.refused("identity mismatch")
         }
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+        let server = makeServer(admission: { anchor in
+            box.record(anchor)
             return try box.behavior(anchor)
         })
         let parsed = try parse(server, [
@@ -223,8 +179,8 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     @MainActor
     func testRefusalInvokesAuthorityExactlyOnce() async throws {
         let box = Box()
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+        let server = makeServer(admission: { anchor in
+            box.record(anchor)
             throw ContinuationAdmissionFailure.refused("no valid settlement")
         })
         let parsed = try parse(server, [
@@ -243,8 +199,8 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     @MainActor
     func testEmptyAnchorFailsClosedWithoutInvokingAuthority() async throws {
         let box = Box()
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+        let server = makeServer(admission: { anchor in
+            box.record(anchor)
             return try box.behavior(anchor)
         })
         let parsed = try parse(server, [
@@ -263,7 +219,7 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     // 5) Field PRESENT but MALFORMED (non-string) -> fail closed, authority untouched.
     @MainActor
     func testMalformedAnchorFailsClosed() async throws {
-        let server = makeServer(admission: { _, _ in
+        let server = makeServer(admission: { _ in
             XCTFail("authority must not run for a malformed anchor")
             return ContinuationAdmissionOutcome(
                 esStateID: "", settlementID: "", recoveredValue: "", verifiedBindings: [:])
@@ -284,7 +240,7 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     @MainActor
     func testCancelledTaskSkipsAdmissionBeforeGateEntry() async throws {
         let box = Box()
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
+        let server = makeServer(admission: { anchor in
             box.record(anchor)
             return try box.behavior(anchor)
         })
@@ -309,7 +265,7 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     @MainActor
     func testClosedRequestSkipsAdmissionBeforeGateEntry() async throws {
         let box = Box()
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
+        let server = makeServer(admission: { anchor in
             box.record(anchor)
             return try box.behavior(anchor)
         })
@@ -340,8 +296,8 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
                 recoveredValue: "RECOVERED-\(anchor)",
                 verifiedBindings: ["next_input": .string("RECOVERED-\(anchor)")])
         }
-        let server = makeServer(admission: { anchor, acceptInvalidatedDependency in
-            box.record(anchor, acceptInvalidatedDependency: acceptInvalidatedDependency)
+        let server = makeServer(admission: { anchor in
+            box.record(anchor)
             await Task.yield()
             withUnsafeCurrentTask { task in task?.cancel() }
             return try box.behavior(anchor)
@@ -376,7 +332,7 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
         XCTAssertNil(out, "an unwired continuation must fail closed, not fall back to generation")
     }
 
-    func testSettlementConsumptionRiskAcceptanceDefaultsAcceptedAndCanBeStrict() throws {
+    func testSettlementConsumptionParsesWithoutRetiredRiskSwitch() throws {
         let base: [String: Any] = [
             "source_settlement_id": "settlement-1",
             "query": "exact repeat",
@@ -388,30 +344,13 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
             ],
         ]
 
-        XCTAssertTrue(try SettlementConsumptionEntry.parse(base)
-            .acceptInvalidatedDependency,
-            "omission accepts freshness risk by default (R-37)")
+        let entry = try SettlementConsumptionEntry.parse(base)
+        XCTAssertEqual(entry.sourceSettlementID, "settlement-1")
 
-        var strict = base
-        strict["accept_invalidated_dependency"] = false
-        XCTAssertFalse(try SettlementConsumptionEntry.parse(strict)
-            .acceptInvalidatedDependency,
-            "an explicit false asks for the strict recheck")
-
-        var accepted = base
-        accepted["accept_invalidated_dependency"] = true
-        XCTAssertTrue(try SettlementConsumptionEntry.parse(accepted)
-            .acceptInvalidatedDependency)
-
-        var numeric = base
-        numeric["accept_invalidated_dependency"] = NSNumber(value: 1)
-        XCTAssertThrowsError(try SettlementConsumptionEntry.parse(numeric),
-                             "numeric 1 is not a JSON boolean")
-
-        var text = base
-        text["accept_invalidated_dependency"] = "true"
-        XCTAssertThrowsError(try SettlementConsumptionEntry.parse(text),
-                             "string booleans must be refused")
+        var legacy = base
+        legacy["accept_invalidated_dependency"] = false
+        let parsedLegacy = try SettlementConsumptionEntry.parse(legacy)
+        XCTAssertEqual(parsedLegacy.sourceSettlementID, "settlement-1")
     }
 
 }

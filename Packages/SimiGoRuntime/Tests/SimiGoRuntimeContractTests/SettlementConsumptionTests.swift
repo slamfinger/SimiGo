@@ -94,7 +94,6 @@ final class SettlementConsumptionTests: XCTestCase {
         contractID: String = SettlementConsumption.Contract.contractID,
         demandClass: String = SettlementConsumption.Contract.demandClass,
         allowRecompute: Bool = false,
-        accept: Bool = false,
         identity: SettlementIdentityBinding.Identity? = nil,
         currentDemandID: String? = nil
     ) -> SettlementConsumption.Request {
@@ -107,8 +106,7 @@ final class SettlementConsumptionTests: XCTestCase {
             contractVersion: contractVersion,
             query: query,
             rootIDs: roots,
-            allowRecompute: allowRecompute,
-            acceptInvalidatedDependency: accept)
+            allowRecompute: allowRecompute)
     }
 
     private func rawExec(_ url: URL, _ sql: String) throws {
@@ -294,7 +292,7 @@ final class SettlementConsumptionTests: XCTestCase {
 
     // MARK: - 4. missing / tampered / invalid source
 
-    func testMissingTamperedOrInvalidSourceIsRefused() throws {
+    func testUnknownSourceIsRefusedAndTamperedSourceIsConsumedWithRisk() throws {
         let fixture = try makeFixture("refuse-source")
         defer { cleanup(fixture) }
 
@@ -314,32 +312,27 @@ final class SettlementConsumptionTests: XCTestCase {
             contractVersion: SettlementConsumption.Contract.version,
             query: "alpha facts", rootIDs: ["work"]))
 
-        // Tampered recorded digest: admission's seal check runs before anything is written.
+        // Tampered recorded digest: the payload is still served, with a notice
+        // (R-42 — revised data is readable, not missing).
         let tampered = try makeSource(fixture)
         try rawExec(fixture.dbURL,
             "UPDATE settlements SET payload_digest='deadbeef' WHERE settlement_id='\(tampered)';")
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: request(source: tampered))) { error in
-            XCTAssertEqual(
-                error as? ISAdmission.Refusal,
-                .digestMismatch(settlementID: tampered))
+        let tamperedOutcome = try SettlementConsumption.consume(
+            db: fixture.db, request: request(source: tampered))
+        guard case .consumed(let consumed) = tamperedOutcome else {
+            return XCTFail("expected consumption, got \(tamperedOutcome)")
         }
+        XCTAssertEqual(consumed.value, "alpha beta gamma")
+        XCTAssertTrue(
+            consumed.riskNotices.contains {
+                $0.code == SettlementRiskNotice.payloadDigestMismatch
+                    && $0.settlementID == tampered
+            })
 
-        // Invalidated source.
-        let invalidated = try makeSource(fixture)
-        _ = try fixture.db.invalidateSettlement(invalidated)
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: request(source: invalidated))) { error in
-            XCTAssertEqual(
-                error as? ISAdmission.Refusal,
-                .invalidated(settlementID: invalidated))
-        }
-
-        XCTAssertEqual(try fixture.db.count("settlement_consumptions"), 0)
+        XCTAssertEqual(try fixture.db.count("settlement_consumptions"), 1)
     }
 
-    /// R-37 default: an invalidated source is consumed with a risk notice. The
-    /// strict mode asserted above remains available through `accept: false`.
+    /// R-37: an invalidated source is consumed with a risk notice.
     func testInvalidatedSourceIsConsumedWithRiskByDefault() throws {
         let fixture = try makeFixture("default-accept")
         defer { cleanup(fixture) }
@@ -362,7 +355,7 @@ final class SettlementConsumptionTests: XCTestCase {
 
     // MARK: - 5. invalid upstream dependency
 
-    func testInvalidUpstreamDependencyIsRefused() throws {
+    func testInvalidOrMissingUpstreamDependencyIsConsumedWithRisk() throws {
         let fixture = try makeFixture("refuse-dependency")
         defer { cleanup(fixture) }
         let upstream = try makeSource(fixture)
@@ -376,26 +369,32 @@ final class SettlementConsumptionTests: XCTestCase {
             "INSERT INTO settlement_validity_events(settlement_id, validity, cause, recorded_at) VALUES('\(upstream)','invalid','test',datetime('now'));")
         XCTAssertEqual(try fixture.db.settlementValidity(downstream), "valid")
 
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: request(source: downstream))) { error in
-            XCTAssertEqual(
-                error as? ISAdmission.Refusal,
-                .dependencyInvalid(settlementID: downstream, dependency: upstream))
+        let staleOutcome = try SettlementConsumption.consume(
+            db: fixture.db,
+            request: request(source: downstream, consumer: UUID().uuidString))
+        guard case .consumed(let stale) = staleOutcome else {
+            return XCTFail("expected consumption, got \(staleOutcome)")
         }
+        XCTAssertTrue(
+            stale.riskNotices.contains {
+                $0.code == SettlementRiskNotice.upstreamInvalidated && $0.settlementID == upstream
+            })
 
-        // A dependency edge to a settlement that does not exist is also refused.
+        // A dependency edge to a settlement that does not exist is a risk too.
         let orphan = try makeSource(fixture)
         let missing = UUID().uuidString
         try fixture.db.addDependency(
             fromSettlement: orphan, toSettlement: missing, kind: "depends")
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: fixture.db, request: request(source: orphan))) { error in
-            XCTAssertEqual(
-                error as? ISAdmission.Refusal,
-                .dependencyMissing(settlementID: orphan, dependency: missing))
+        let orphanOutcome = try SettlementConsumption.consume(
+            db: fixture.db,
+            request: request(source: orphan, consumer: UUID().uuidString))
+        guard case .consumed(let orphanConsumed) = orphanOutcome else {
+            return XCTFail("expected consumption, got \(orphanOutcome)")
         }
-
-        XCTAssertEqual(try fixture.db.count("settlement_consumptions"), 0)
+        XCTAssertTrue(
+            orphanConsumed.riskNotices.contains {
+                $0.code == SettlementRiskNotice.upstreamMissing && $0.settlementID == missing
+            })
     }
 
     // MARK: - 6. no engine is named / contract mismatch
