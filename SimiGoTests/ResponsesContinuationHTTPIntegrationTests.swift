@@ -50,16 +50,19 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
     private var allocatedPorts = Set<Int>()
 
     /// This target runs alongside other HTTP suites and may be sharded by
-    /// XCTest. A fixed port is not a test-isolation boundary. Allocate a fresh
-    /// high port per dispatch and avoid reuse within this test case.
+    /// XCTest. A fixed port is not a test-isolation boundary, and neither is a
+    /// random one chosen in-process: the gap between picking a port and
+    /// listening on it can be filled by another process (NWListener "Address
+    /// already in use"). Ask the kernel for a bindable port — the same fixture
+    /// the GGUF suites use — and still avoid reuse within this test case.
     @MainActor
-    private func nextListenerPort() -> Int {
+    private func nextListenerPort() throws -> Int {
         for _ in 0..<128 {
-            let candidate = Int.random(in: 49_152...65_535)
+            let candidate = Int(try GGUFRestFixture.freePort())
             if allocatedPorts.insert(candidate).inserted { return candidate }
         }
         XCTFail("could not allocate a unique loopback test port")
-        return Int.random(in: 49_152...65_535)
+        return Int(try GGUFRestFixture.freePort())
     }
 
     // MARK: - Generation stand-in + authority-call counters
@@ -471,19 +474,36 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
     ) async throws -> Outcome {
         let stub = Stub()
         stub.text = text
-        let port = nextListenerPort()
-        let server = makeServer(
-            port: port,
-            stub: stub,
-            wireAdmission: wireAdmission,
-            wireSettlement: wireSettlement,
-            faultAdmissionRawError: faultAdmissionRawError,
-            forkFails: forkFails)
-        server.configureLOCALBTransport(identity: host.identity)
-        server.configureLOCALBRequestAuth(
-            coordinator: host.coordinator,
-            trustedCheckpoint: host.checkpointProvider)
-        try await server.startAndWaitUntilReady(timeout: .seconds(10))
+
+        // A port proven free is only free until another process takes it; retry
+        // the whole listener setup on a fresh port (same pattern as the GGUF
+        // restart test) instead of failing the test on a lost race.
+        var started: (HTTPServer, Int)?
+        var lastFailure = "never attempted"
+        for _ in 0..<3 {
+            let candidate = try nextListenerPort()
+            let server = makeServer(
+                port: candidate,
+                stub: stub,
+                wireAdmission: wireAdmission,
+                wireSettlement: wireSettlement,
+                faultAdmissionRawError: faultAdmissionRawError,
+                forkFails: forkFails)
+            server.configureLOCALBTransport(identity: host.identity)
+            server.configureLOCALBRequestAuth(
+                coordinator: host.coordinator,
+                trustedCheckpoint: host.checkpointProvider)
+            do {
+                try await server.startAndWaitUntilReady(timeout: .seconds(10))
+                started = (server, candidate)
+                break
+            } catch {
+                lastFailure = "\(error)"
+                server.stop()
+            }
+        }
+        let (server, port) = try XCTUnwrap(
+            started, "listener never started after 3 ports: \(lastFailure)")
         defer { server.stop() }
 
         let payload = try JSONSerialization.data(withJSONObject: body)
