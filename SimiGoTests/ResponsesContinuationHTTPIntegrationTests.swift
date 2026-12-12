@@ -484,43 +484,19 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
         server.configureLOCALBRequestAuth(
             coordinator: host.coordinator,
             trustedCheckpoint: host.checkpointProvider)
-        try server.start()
-        try? await Task.sleep(nanoseconds: 200_000_000)  // let the listener reach ready
+        try await server.startAndWaitUntilReady(timeout: .seconds(10))
         defer { server.stop() }
 
         let payload = try JSONSerialization.data(withJSONObject: body)
-        var lastError: Error?
-        var responseData: Data?
-        var httpResponse: HTTPURLResponse?
-        // Retry until the deadline after failure, instead of only 3 attempts.
-        //
-        // Before: fixed 200 ms warmup + 3 ×250 ms retries = under 1 s budget. On CI
-        // that budget gets eaten: run 1790's testContinuationSurvivesUnforkableChildBranch
-        // got ECONNREFUSED (error code 61) all three times, reporting "authorized request never
-        // reached the server". How long the listener takes to be ready is a runtime reading, not
-        // a constant to fix in advance. Raise the cap to 10 s: the normal path connects
-        // on the first try (0.68 s measured here, same order as 0.71 s before),
-        //
-        // Keep the 200 ms warmup: removing it is worse — measured first connect hangs about
-        // 10 s before the listener accepts (same case 0.71 s → 10.1 s), trading a race for another.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while httpResponse == nil {
-            do {
-                let result = try await LOCALBAuthorizedE2E.send(
-                    host: host, port: port, method: "POST",
-                    path: "/v1/responses",
-                    contentType: "application/json", body: payload)
-                responseData = result.0
-                httpResponse = result.1
-            } catch let error as URLError
-            where error.code == .cannotConnectToHost || error.code == .networkConnectionLost {
-                lastError = error
-                guard ContinuousClock.now < deadline else { break }
-                try? await Task.sleep(nanoseconds: 100_000_000)
-            }
-        }
-        let sent = try XCTUnwrap(httpResponse, "authorized request never reached the server: \(String(describing: lastError))")
-        let data = responseData ?? Data()
+        // The listener is ready before this returns; a fixed warmup plus a retry
+        // loop still lost the race on a loaded runner (run 48932994071: 10 s
+        // deadline exhausted, ECONNREFUSED every attempt).
+        let result = try await LOCALBAuthorizedE2E.send(
+            host: host, port: port, method: "POST",
+            path: "/v1/responses",
+            contentType: "application/json", body: payload)
+        let sent = try XCTUnwrap(result.1, "authorized request never reached the server")
+        let data = result.0
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         return Outcome(
             status: sent.statusCode,
