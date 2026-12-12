@@ -11,7 +11,7 @@ import SystemConfiguration
 public extension InferenceNodeDefaults {
     /// Bonjour SRV points to macOS LocalHostName, not the service label or
     /// the potentially DNS-overridden gethostname value.
-    nonisolated public static var localAdvertisedHost: String {
+    nonisolated static var localAdvertisedHost: String {
         let store = SCDynamicStoreCreate(
             nil,
             "com.slamfinger.SimiGo" as CFString,
@@ -27,7 +27,7 @@ public extension InferenceNodeDefaults {
         )
     }
 
-    nonisolated public static func isLANBindHost(_ host: String) -> Bool {
+    nonisolated static func isLANBindHost(_ host: String) -> Bool {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines)
         return !normalized.isEmpty && !isLoopbackBindHost(normalized)
     }
