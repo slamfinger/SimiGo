@@ -86,7 +86,7 @@ public extension Runtime {
 /// `Mutex` is macOS 15; the app's deployment target is far above that, and the
 /// portable target is only compile-checked there.
 @available(macOS 15, *)
-final class ProcessRuntime: Runtime, @unchecked Sendable {
+public final class ProcessRuntime: Runtime, @unchecked Sendable {
     private struct State: @unchecked Sendable {
         var process: Process?
         var isRunning = false
@@ -106,14 +106,14 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
     private let log: @Sendable (String, HostLogLevel) -> Void
     private let recordLaunch: @Sendable (_ executablePath: String, _ resolver: String, _ launchArgs: [String]) -> Void
 
-    var isInProcess: Bool { false }
-    var isRunning: Bool { state.withLock { $0.isRunning } }
-    var isGenerating: Bool { false }
+    public var isInProcess: Bool { false }
+    public var isRunning: Bool { state.withLock { $0.isRunning } }
+    public var isGenerating: Bool { false }
 
     /// `log` and `recordLaunch` are the two shell-owned side effects: the UI log
     /// panel and the engine identity ledger (CryptoKit). Defaults keep a
     /// headless host silent instead of failing to compile.
-    init(
+    public init(
         config: BackendConfig,
         launchArgs: [String],
         log: @escaping @Sendable (String, HostLogLevel) -> Void = { _, _ in },
@@ -206,7 +206,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
     // MARK: Start
 
-    func start(_ info: ModelInfo, port: Int) async throws {
+    public func start(_ info: ModelInfo, port: Int) async throws {
         await lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
         state.withLock {
@@ -312,7 +312,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
     // MARK: Stop
 
-    func stop() async {
+    public func stop() async {
         await lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
         let (process, port) = state.withLock { currentState -> (Process?, Int) in
@@ -398,7 +398,7 @@ final class ProcessRuntime: Runtime, @unchecked Sendable {
 
     // MARK: Health
 
-    func checkHealth() async -> Bool {
+    public func checkHealth() async -> Bool {
         let healthURLString = state.withLock { $0.healthURLString }
 
         guard !healthURLString.isEmpty, let url = URL(string: healthURLString) else {

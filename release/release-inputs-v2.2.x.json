@@ -1005,6 +1005,10 @@
       "output": "SimiGo/Headless/PortableHost.swift"
     },
     {
+      "path": "SimiGo/Headless/PortableLocalEngine.swift",
+      "output": "SimiGo/Headless/PortableLocalEngine.swift"
+    },
+    {
       "path": "SimiGo/Inference/Engine/CloudAPIRuntime.swift",
       "output": "SimiGo/Inference/Engine/CloudAPIRuntime.swift"
     },

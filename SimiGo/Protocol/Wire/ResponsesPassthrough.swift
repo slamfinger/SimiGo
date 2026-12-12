@@ -433,7 +433,7 @@ extension URLSession {
 
 /// Flattens the delegate's chunk stream into bytes without an async hop per
 /// byte: the relay's line scanner is written against `S.Element == UInt8`.
-private struct ByteChunks: AsyncSequence {
+struct ByteChunks: AsyncSequence {
     typealias Element = UInt8
     let chunks: AsyncThrowingStream<Data, Error>
 
