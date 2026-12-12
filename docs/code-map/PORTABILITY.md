@@ -97,7 +97,8 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，
   `SIMIGO_ENGINE_NGL` 默认 99。子进程用 `--alias local` 起在随机 loopback 端口，`/v1/models`
   只公布 `local`。Darwin / Linux 上 `SIGINT` / `SIGTERM` 先停子进程再退出；Windows 依赖控制台把
-  Ctrl-C 送给子进程，宿主自己不接管。
+  Ctrl-C 送给子进程，宿主自己不接管。启动子进程前先跑 `EngineOrphanSweep`：被 `-9` 打死的上一个
+  宿主留下的 `llama-server` 会占着权重，不清掉新引擎就会和它并存。
 - 上游表：`SIMIGO_UPSTREAMS` 是 JSON 数组或 `@path`。每项
   `{base_url, model, api_key, wire}`，`wire` 取 `chat` / `responses` / `anthropic`，缺省 `chat`；
   写错直接拒绝启动。每个 `model` 出现在 `/v1/models` 并按自己的上游转发。
@@ -168,12 +169,14 @@ shortcut: POSIX `pkill -P` 只覆盖直接子进程；引擎会派生孙进程�
 
 ### 孤儿引擎清扫：`EngineOrphanSweep`
 
-根包从 `SimiGo/System/EngineOrphanSweep.swift` 编译该文件，`Service` 在每次本地加载前调用。它只读
+根包从 `SimiGo/System/EngineOrphanSweep.swift` 编译该文件：`Service` 在每次本地加载前调用，
+`simigo-server` 在启动自己的引擎前调用一次。它只读
 `ProcessInspection.processTable()`，因此两端共用同一张进程表：POSIX 走 `ps -axo pid=,ppid=,command=`，
 Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变——不是自己的子进程、父进程不是活着的
-SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `SIGKILL`，Windows 直接
-`TerminateProcess`，随后用 `isRunning` 复核。3 个测试（孤儿被终止、自己的子进程不动、选择规则）
-随根包执行；Windows 分支由 CI 原生编译并运行同一组测试。
+宿主（`SimiGo` 或 `simigo-server`，避免第二个实例把第一个实例的引擎当孤儿杀掉）。终止走
+`ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `SIGKILL`，Windows 直接
+`TerminateProcess`，随后用 `isRunning` 复核。4 个测试（孤儿被终止、自己的子进程不动、选择规则、
+`simigo-server` 也是活宿主）随根包执行；Windows 分支由 CI 原生编译并运行同一组测试。
 
 ### 推理宿主：`RuntimeHost`
 

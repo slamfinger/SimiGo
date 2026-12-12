@@ -8,11 +8,11 @@ import Foundation
 /// taken — the next load runs beside the orphan and two models fight for memory.
 /// Nothing in this process can see that but the process table, so it is read
 /// before every local load.
-enum EngineOrphanSweep {
-    struct Orphan {
-        let pid: Int32
-        let parent: Int32
-        let command: String
+public enum EngineOrphanSweep {
+    public struct Orphan {
+        public let pid: Int32
+        public let parent: Int32
+        public let command: String
     }
 
     /// Terminates engine processes whose app is gone. Our own children are left
@@ -21,7 +21,7 @@ enum EngineOrphanSweep {
     /// Async on purpose: the caller is the main actor and an engine takes up to two
     /// seconds to release memory, which is not something the UI may wait for.
     @discardableResult
-    static func sweep(
+    public static func sweep(
         executables: [String],
         trace: @Sendable (String) -> Void = { _ in }
     ) async -> [Orphan] {
@@ -90,10 +90,15 @@ enum EngineOrphanSweep {
     private static func isRunningApp(_ process: ProcessSnapshot?) -> Bool {
         guard let process else { return false }
         #if os(Windows)
-        return process.executableName.caseInsensitiveCompare("SimiGo.exe") == .orderedSame
+        // The portable host (`simigo-server`) owns an engine child the same way
+        // the app does; a second live host is not an orphan source either.
+        return ["SimiGo.exe", "simigo-server.exe"].contains {
+            process.executableName.caseInsensitiveCompare($0) == .orderedSame
+        }
         #else
         if process.command.contains("SimiGo.app/Contents/MacOS/SimiGo") { return true }
         return process.executableName == "SimiGo"
+            || process.executableName == "simigo-server"
         #endif
     }
 

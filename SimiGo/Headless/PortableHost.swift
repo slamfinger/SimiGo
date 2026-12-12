@@ -5,6 +5,7 @@ import Dispatch
 #endif
 import SimiGoRuntimeContract
 import SimiGoInferenceHost
+import SimiGoProcessSupport
 
 /// The off-Apple host: the wire layer on the socket listener, plaintext on
 /// loopback, one optional llama.cpp child and the cloud models the operator
@@ -17,6 +18,14 @@ public enum PortableHost {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) async throws {
         let (server, engine, summary) = try make(environment: environment)
+        // A host killed without the chance to stop its child leaves
+        // llama-server holding the weights; the next start would run beside it.
+        // Clear those before this host's own engine exists.
+        if let engine {
+            await EngineOrphanSweep.sweep(
+                executables: [engine.binary],
+                trace: RuntimeTraceLogger.shared.trace)
+        }
         // The local lane is a child process, not a lazy connect: a host that
         // never starts it answers `local` with a refused socket. Start it
         // first, and stop it if the listener cannot come up.
