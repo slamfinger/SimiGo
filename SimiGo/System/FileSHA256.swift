@@ -17,9 +17,14 @@ func sha256HexOfFile(at url: URL, chunkBytes: Int = 4 << 20) throws -> String {
         let chunk = try handle.read(upToCount: chunkBytes)
         guard let chunk, !chunk.isEmpty else { break }
         let data = chunk
+        #if canImport(ObjectiveC)
         autoreleasepool {
             hasher.update(data)
         }
+        #else
+        // No autorelease pool off Apple; the chunk is already scoped to this pass.
+        hasher.update(data)
+        #endif
     }
     return hasher.finalize()
 }

@@ -10,6 +10,38 @@ import SimiGoInferenceHost
 // `ManagedContinuationEntry.swift` keeps only the handler and the values the
 // HTTP layer parses and reports.
 
+/// What `lstat` would say about a path without following it. Windows has no
+/// `lstat`, and every caller here needs the answer, not the `stat` struct.
+private enum ManagedEntryKind {
+    case symlink, directory, regularFile, other
+}
+
+private func managedEntryKind(atPath path: String) -> ManagedEntryKind? {
+    #if os(Windows)
+    // Foundation reports a reparse point without following it, which is the
+    // question a `lstat` caller asks.
+    guard let values = try? URL(fileURLWithPath: path).resourceValues(
+        forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey]) else { return nil }
+    if values.isSymbolicLink == true { return .symlink }
+    if values.isDirectory == true { return .directory }
+    if values.isRegularFile == true { return .regularFile }
+    return .other
+    #else
+    var info = stat()
+    #if canImport(Darwin)
+    guard path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return nil }
+    #else
+    guard path.withCString({ Glibc.lstat($0, &info) }) == 0 else { return nil }
+    #endif
+    switch info.st_mode & S_IFMT {
+    case S_IFLNK: return .symlink
+    case S_IFDIR: return .directory
+    case S_IFREG: return .regularFile
+    default: return .other
+    }
+    #endif
+}
+
 // MARK: - Production adapter (NativeMLX wiring)
 
 /// The one model call the managed pipeline needs. It receives the messages AFTER
@@ -117,12 +149,7 @@ enum ManagedSourceCapture {
             } catch {
                 throw ManagedSourceCaptureError.unreadableRoot(rootID)
             }
-            var registeredInfo = stat()
-            let registeredPathResult = registeredPath.withCString {
-                Darwin.lstat($0, &registeredInfo)
-            }
-            guard registeredPathResult == 0,
-                  (registeredInfo.st_mode & S_IFMT) == S_IFDIR else {
+            guard managedEntryKind(atPath: registeredPath) == .directory else {
                 throw ManagedSourceCaptureError.unsafeEntry(registeredPath)
             }
 
@@ -157,18 +184,18 @@ enum ManagedSourceCapture {
                     throw ManagedSourceCaptureError.resourceLimit("visited entry limit exceeded")
                 }
 
-                var info = stat()
-                let result = url.path.withCString { Darwin.lstat($0, &info) }
-                guard result == 0 else {
+                guard let kind = managedEntryKind(atPath: url.path) else {
                     throw ManagedSourceCaptureError.enumerationFailed(url.path)
                 }
-                let kind = info.st_mode & S_IFMT
-                if kind == S_IFLNK {
+                switch kind {
+                case .symlink:
                     enumerator.skipDescendants()
                     throw ManagedSourceCaptureError.unsafeEntry(url.path)
-                }
-                if kind == S_IFDIR { continue }
-                guard kind == S_IFREG else {
+                case .directory:
+                    continue
+                case .regularFile:
+                    break
+                case .other:
                     throw ManagedSourceCaptureError.unsafeEntry(url.path)
                 }
 
