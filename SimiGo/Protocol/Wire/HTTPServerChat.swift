@@ -2145,18 +2145,36 @@ extension HTTPServer {
         // Gaps are NOT a mismatch: only the runs the client still shows have bytes
         // on screen to fold, so a ledger run with no client row — a round the
         // client has compacted away, a phantom row from an import — stays raw and
-        // does not block its neighbours. What still has to hold is ORDER: the
-        // anchored runs are a subsequence of the run list, so the anchored prefix
-        // never reorders history. Each fold is keyed by its own question hash, so
-        // an unanchored neighbour neither authorises nor blocks it.
-        var cursor = 0
-        for head in matchedRuns {
-            while cursor < runHeads.count, runHeads[cursor] != head { cursor += 1 }
-            guard cursor < runHeads.count else {
-                return gateFail("anchor_order anchored=\(pastGenuine) matched=\(matchedRuns)")
-            }
-            cursor += 1
+        // does not block its neighbours.
+        //
+        // Order is a duplicate-question rule, not a session gate. `turn_index` is
+        // assigned when a round SETTLES, so a round that settles late (a retry or
+        // a requeued settle) carries a high number while the client still shows it
+        // where it was asked. Comparing numbers across the whole session read that
+        // as reordered history and failed every request of the session shut
+        // (owner 2026-12-12: session 01a247b3 turn 254 was asked 12-09 and
+        // numbered 12-11, wedging 1360+ requests).
+        //
+        // A question with one client occurrence is placed by its text alone: the
+        // hash is the proof and the fold rewrites that element in place, so its
+        // number cannot matter. Only a question the client shows more than once is
+        // ambiguous; there a head that steps back belongs to another occurrence,
+        // so that element stays raw instead of failing the whole chain.
+        var keptStarts: [Int] = []
+        var keptRuns: [Int] = []
+        var lastRepeatedHead = 0
+        for (offset, head) in matchedRuns.enumerated() {
+            let question = runQuestion[head]
+            let repeated = question.map { (clientQCount[$0] ?? 0) > 1 } ?? true
+            if repeated, head <= lastRepeatedHead { continue }
+            if repeated { lastRepeatedHead = head }
+            keptStarts.append(genuineStarts[offset])
+            keptRuns.append(head)
         }
+        genuineStarts = keptStarts
+        matchedRuns = keptRuns
+        let anchoredCount = genuineStarts.count
+        guard anchoredCount > 0 else { return gateFail("anchor_order") }
         let contentLedger = ledger.highest - noReplyTurns
         // Render-side memory first (ISContextLedger), self-healing from the
         // durable rows on any gap; the ledger aggregate stays coverage authority.
@@ -2189,7 +2207,7 @@ extension HTTPServer {
         // A digest row alone never authorizes substitution: the chain is capped
         // at the anchored count, so a run whose ledger anchor is absent stays
         // raw even when its digest exists.
-        covered = min(covered, pastGenuine)
+        covered = min(covered, anchoredCount)
         guard covered > 0 else { return gateFail("no_coverage") }
         var sourceBlocks: [Int: String] = [:]
         var l3Trimmed = false
@@ -2264,7 +2282,7 @@ extension HTTPServer {
         }
         RuntimeTraceLogger.shared.trace(
             "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(sessionID)) "
-                + "gate=1 anchored=\(pastGenuine) covered=\(covered) ledger=\(ledger.highest)"
+                + "gate=1 anchored=\(anchoredCount) covered=\(covered) ledger=\(ledger.highest)"
                 + (noReplyTurns > 0 ? " no_reply=\(noReplyTurns)" : "")
                 + (runHeads.count != contentLedger ? " runs=\(runHeads.count)" : "")
                 + (l3Trimmed ? " l3_raw_tail=1" : ""))

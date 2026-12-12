@@ -1538,6 +1538,45 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
+    /// `turn_index` is assigned when a round settles, so a round that settles
+    /// late carries a high number while the client still shows it where it was
+    /// asked. A question the client shows once is placed by its text; its number
+    /// must not fail the whole chain (owner 2026-12-12: session 01a247b3 turn
+    /// 254 was asked 12-09 and numbered 12-11, wedging every request shut).
+    func testLateNumberedUniqueQuestionStillSubstitutes() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        let session = "late-\(UUID().uuidString)"
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"), self.assistant("A1-L"),
+                self.user("Q2-L"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"), self.assistant("A1-L"),
+                self.user("Q2-L"), self.assistant("A2-L"), self.user("Q3-L"),
+            ])
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-L-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-L-TWO")
+            try await self.seedDigest(session: session, turn: 3, text: "DIGEST-L-THREE")
+            // The client still shows t3 where it was asked: between t1 and t2,
+            // while its ledger number (3) is higher than t2's (2).
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"), self.assistant("A1-L"),
+                self.user("Q3-L"), self.assistant("A3-L"),
+                self.user("Q2-L"), self.assistant("A2-L"), self.user("Q4-L"),
+            ])
+            let rendered = self.renderedTexts(self.stub.messages)
+            XCTAssertEqual(rendered.count, 8)
+            self.assertFolded(rendered, at: 2, "[Earlier turn t1 digest] DIGEST-L-ONE")
+            self.assertFolded(rendered, at: 4, "[Earlier turn t3 digest] DIGEST-L-THREE")
+            self.assertFolded(rendered, at: 6, "[Earlier turn t2 digest] DIGEST-L-TWO")
+            XCTAssertTrue(rendered[7].hasSuffix("Q4-L"), "frontier intact")
+        }
+    }
+
     /// A retried question is served by ES zero-call reuse (`IS_REUSE model_calls=0`).
     /// L63 folds that duplicate into the original ledger turn while the client's
     /// deduped history shows the question only once. Substitution must still use
