@@ -15,11 +15,33 @@ import Foundation
 /// 3. Citations reconcile — every line coordinate falls inside the source's line
 ///    range and the body is a fragment of that source line.
 ///
-/// An unrecognised shape falls back to head 900 / tail 240; that is the safety
-/// net, not the default.
+/// An unrecognised payload falls back to head 900 / tail 240, and says
+/// `未识别` in its header: that is the safety net, not the default.
 public enum MechanicalDigest {
-    public static let version = 2
+    public static let version = 3
     static let totalBudget = 1200
+
+    /// What a leg actually did. The tool name is the one piece of evidence that
+    /// cannot be wrong about the operation, while `Shape` only measures features
+    /// of the output — a three-hit grep looks like no search at all, and a build
+    /// log full of `file:line` looks like a source file.
+    ///
+    /// Only the two classes where the name beats the measurement get an entry:
+    /// listing, edit, read and fetch are already routed correctly by `shape()`,
+    /// and a class that changes nothing is a place to get it wrong later.
+    public enum Operation: String {
+        case search, exec, unknown
+
+        public static func named(_ name: String?) -> Operation {
+            guard let name, !name.isEmpty else { return .unknown }
+            let lower = name.lowercased()
+            let searchKeys = ["grep", "search", "rg", "find", "query"]
+            if searchKeys.contains(where: lower.contains) { return .search }
+            let execKeys = ["bash", "shell", "exec", "command", "run", "terminal"]
+            if execKeys.contains(where: lower.contains) { return .exec }
+            return .unknown
+        }
+    }
     static let lineCap = 160
     static let minLines = 12
     static let headChars = 900
@@ -45,7 +67,9 @@ public enum MechanicalDigest {
 
     // MARK: - Entry
 
-    public static func toolDigest(_ text: String) -> String {
+    public static func toolDigest(
+        _ text: String, op: Operation = .unknown
+    ) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         // Idempotent: an existing digest is returned as is, never folded twice.
@@ -58,13 +82,33 @@ public enum MechanicalDigest {
             return trimmed.count > fallback.count ? fallback : trimmed
         }
 
-        switch shape(lines) {
+        // The operation decides when the name knows it; the line shape decides
+        // only for names this table does not know. Empty extraction from the
+        // named class still falls through to head/tail below, so a
+        // misclassification costs nothing.
+        let form: Shape
+        switch op {
+        case .search:
+            form = .search
+        case .exec:
+            // `git diff` run through a shell is still a diff; everything else a
+            // shell leg emits is a log, even when its lines carry numbers.
+            form = shape(lines) == .diff ? .diff : .log
+        case .unknown:
+            form = shape(lines)
+        }
+
+        switch form {
         case .diff:
             return shorter(diffDigest(lines, bytes: trimmed.utf8.count),
                            than: trimmed, fallback: fallback)
         case .search:
-            return shorter(searchDigest(lines, bytes: trimmed.utf8.count),
-                           than: trimmed, fallback: fallback)
+            // A named search with no `path:line` hit is not a search result;
+            // an empty extraction falls through to head/tail instead of
+            // claiming "0 hits" about a payload it did not parse.
+            let digest = searchDigest(lines, bytes: trimmed.utf8.count)
+            return digest.isEmpty ? fallback
+                : shorter(digest, than: trimmed, fallback: fallback)
         case .markdown:
             let digest = markdownDigest(lines, bytes: trimmed.utf8.count)
             return digest.isEmpty ? fallback
@@ -334,6 +378,7 @@ public enum MechanicalDigest {
             if counts[hit.path] == nil { order.append(hit.path) }
             counts[hit.path, default: 0] += 1
         }
+        guard !hits.isEmpty else { return "" }
         var out = header(lineCount: lines.count, bytes: bytes)
         out += "\n[规模] \(hits.count) 处命中，\(order.count) 个文件"
         var perFile: [String: Int] = [:]
@@ -468,10 +513,25 @@ public enum MechanicalDigest {
         return String(head) + "…"
     }
 
+    /// Not an extraction: what is left when no extractor recognises the payload.
+    /// The header says so, so a cut is never mistaken for a selection.
     static func headTailDigest(_ text: String) -> String {
         guard text.count > headChars + tailChars + 120 else { return text }
-        return "[leg 原文 \(text.count) 字，头 \(headChars) 尾 \(tailChars)]\n"
+        return "[leg 未识别 原文 \(text.count) 字，头 \(headChars) 尾 \(tailChars)]\n"
             + String(text.prefix(headChars)) + "\n…\n" + String(text.suffix(tailChars))
+    }
+
+    /// A tool call's arguments are a command or a query, not prose: sentence
+    /// selection would cut it mid-flag and lose the target. Whole when it fits;
+    /// both ends when it does not — the head names what runs, the tail carries
+    /// the last flags.
+    public static func commandDigest(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("[leg ") else { return trimmed }
+        guard trimmed.count > headChars + tailChars + 120 else { return trimmed }
+        return "[leg 命令 \(trimmed.count) 字，头 \(headChars) 尾 \(tailChars)]\n"
+            + String(trimmed.prefix(headChars)) + "\n…\n"
+            + String(trimmed.suffix(tailChars))
     }
 
     // MARK: - Classification

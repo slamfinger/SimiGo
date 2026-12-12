@@ -144,8 +144,36 @@ final class MechanicalDigestTests: XCTestCase {
         }
         let doc = lines.joined(separator: "\n")
         let digest = MechanicalDigest.toolDigest(doc)
-        XCTAssertTrue(digest.hasPrefix("[leg 原文"), digest)
+        XCTAssertTrue(digest.hasPrefix("[leg 未识别"), digest)
         XCTAssertFalse(digest.contains("[结论"))
+    }
+
+    /// A named search keeps its coordinates even when the hit count is too low
+    /// for the shape heuristic: the name is evidence, the ratio is only a guess.
+    func testNamedSearchKeepsFewHits() {
+        var lines = ["Scanning 200 files..."]
+        lines.append(contentsOf: (1...40).map { "  note \($0) unrelated padding line" })
+        lines.append("/repo/a.swift:12: needle")
+        lines.append("/repo/b.swift:7: needle")
+        lines.append("/repo/b.swift:9: needle")
+        let text = lines.joined(separator: "\n")
+        let digest = MechanicalDigest.toolDigest(text, op: .search)
+        XCTAssertTrue(digest.contains("3 处命中"), digest)
+        XCTAssertTrue(digest.contains("a.swift:12"), digest)
+        XCTAssertNotEqual(digest, MechanicalDigest.toolDigest(text),
+                          "shape alone must not pick a search here")
+    }
+
+    /// Arguments are a command, not prose: both ends survive, the middle does not.
+    func testCommandKeepsBothEnds() {
+        let command = "curl -s https://api.example.com/v1/x \\\n"
+            + String(repeating: "  -d 'k=v' \\\n", count: 200)
+            + "  | jq .status"
+        let digest = MechanicalDigest.commandDigest(command)
+        XCTAssertTrue(digest.hasPrefix("[leg 命令"), digest)
+        XCTAssertTrue(digest.contains("curl -s"), digest)
+        XCTAssertTrue(digest.hasSuffix("| jq .status"), digest)
+        XCTAssertLessThan(digest.count, command.count)
     }
 
     func testBoundedAndProfitable() {
