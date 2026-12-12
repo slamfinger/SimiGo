@@ -33,11 +33,11 @@ final class GGUFEngineClient: @unchecked Sendable {
         }
     }
 
-    private struct ToolDraft {
-        var id = ""
-        var name = ""
-        var arguments = ""
-    }
+    /// A fragmented tool call: id and name arrive once, arguments arrive in
+    /// pieces. A tuple rather than a nested struct: Swift 6.1 on Windows and
+    /// Linux asserts while walking a nested struct's implicit initializer in
+    /// this async body.
+    private typealias ToolDraft = (id: String, name: String, arguments: String)
 
     private let endpoint: Endpoint
     private let session: URLSession
@@ -123,7 +123,14 @@ final class GGUFEngineClient: @unchecked Sendable {
             model: endpoint.model, messages: messages, tools: tools, config: config)
 
         let startedAt = Date()
+        #if canImport(Darwin)
         let (bytes, response) = try await session.bytes(for: request)
+        #else
+        // `URLSession.bytes(for:)` is Apple-only; the chunks arrive through a
+        // delegate and flatten to the same byte sequence the relay reads.
+        let (chunks, response) = try await session.passthroughChunks(for: request)
+        let bytes = ByteChunks(chunks: chunks)
+        #endif
         guard let http = response as? HTTPURLResponse else {
             throw Failure.nonHTTPResponse
         }
@@ -191,7 +198,7 @@ final class GGUFEngineClient: @unchecked Sendable {
                 if let calls = delta["tool_calls"] as? [[String: Any]] {
                     for call in calls {
                         let index = (call["index"] as? NSNumber)?.intValue ?? 0
-                        var draft = drafts[index] ?? ToolDraft()
+                        var draft = drafts[index] ?? ("", "", "")
                         if let id = call["id"] as? String, !id.isEmpty {
                             draft.id = id
                         }

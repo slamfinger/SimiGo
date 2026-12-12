@@ -1,5 +1,8 @@
 #if SIMIGO_CORE_PACKAGE
 import Foundation
+#if canImport(Darwin) || os(Linux)
+import Dispatch
+#endif
 import SimiGoRuntimeContract
 import SimiGoInferenceHost
 
@@ -14,14 +17,50 @@ public enum PortableHost {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) async throws {
         let (server, engine, summary) = try make(environment: environment)
-        try server.start()
+        // The local lane is a child process, not a lazy connect: a host that
+        // never starts it answers `local` with a refused socket. Start it
+        // first, and stop it if the listener cannot come up.
+        try await engine?.start()
+        do {
+            try server.start()
+        } catch {
+            await engine?.stop()
+            throw error
+        }
         print(summary)
         // `engine` stays alive through the closures the server holds.
         _ = engine
+        #if canImport(Darwin) || os(Linux)
+        // No shell above this host: SIGINT/SIGTERM must take the child with
+        // it, or the next start finds a llama-server still holding the RAM.
+        let (stop, signalSources) = stopSignals()
+        for await _ in stop { break }
+        _ = signalSources
+        await engine?.stop()
+        server.stop()
+        #else
         while true {
             try await Task.sleep(for: .seconds(3600))
         }
+        #endif
     }
+
+    #if canImport(Darwin) || os(Linux)
+    /// SIGINT and SIGTERM end the host. The sources are returned so the caller
+    /// keeps them alive; a released signal source stops delivering.
+    private static func stopSignals() -> (AsyncStream<Void>, [DispatchSourceSignal]) {
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        var sources: [DispatchSourceSignal] = []
+        for number in [SIGINT, SIGTERM] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler { continuation.yield() }
+            source.resume()
+            sources.append(source)
+        }
+        return (stream, sources)
+    }
+    #endif
 
     /// Build the host without starting it. `engine` is started by the caller.
     static func make(
@@ -146,6 +185,14 @@ public enum PortableHost {
                     throw ServiceError.backendNotAvailable(
                         "two upstreams declare the same model: \(upstream.model)")
                 }
+                // `local` is this host's own alias. With an engine it names the
+                // child; an upstream with that name would be listed once and
+                // relayed by a route the alias resolution never reaches.
+                if self.engine != nil, upstream.model == PortableLocalEngine.alias {
+                    throw ServiceError.backendNotAvailable(
+                        "an upstream cannot be named \(PortableLocalEngine.alias): "
+                            + "that is the local engine's alias")
+                }
             }
             self.upstreams = upstreams
 
@@ -196,9 +243,20 @@ public enum PortableHost {
                 throw ServiceError.backendNotAvailable(
                     "an upstream needs base_url, model and api_key")
             }
+            let parsedWire: CloudAPIProfile.Wire
+            if wire.isEmpty {
+                parsedWire = .chat
+            } else if let declared = CloudAPIProfile.Wire(rawValue: wire.lowercased()) {
+                parsedWire = declared
+            } else {
+                let known = CloudAPIProfile.Wire.allCases
+                    .map(\.rawValue).joined(separator: ", ")
+                throw ServiceError.backendNotAvailable(
+                    "unknown upstream wire \"\(wire)\"; use one of: \(known)")
+            }
             let profile = CloudAPIProfile(
                 baseURL: baseURL, model: model,
-                wire: CloudAPIProfile.Wire(rawValue: wire.lowercased()) ?? .chat)
+                wire: parsedWire)
             // The profile owns the upstream trust rule: HTTPS, or plain HTTP on
             // loopback only. The host does not restate it.
             try profile.validate()

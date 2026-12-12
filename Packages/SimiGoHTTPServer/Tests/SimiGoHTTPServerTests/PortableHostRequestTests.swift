@@ -177,6 +177,44 @@ final class PortableHostRequestTests: XCTestCase {
         XCTAssertNotEqual(simigo?["answer_reuse"] as? Bool, true, body)
     }
 
+    /// A wire name this host cannot speak is refused at startup: silently
+    /// treating a typo as Chat Completions would send an Anthropic body to a
+    /// provider that cannot read it.
+    func testUnknownUpstreamWireIsRefused() throws {
+        XCTAssertThrowsError(
+            try PortableHost.make(environment: [
+                "SIMIGO_UPSTREAMS": """
+                [{"base_url":"http://127.0.0.1:9/v1","model":"stub",
+                  "api_key":"k","wire":"respons"}]
+                """,
+            ])
+        ) { error in
+            XCTAssertTrue("\(error)".contains("unknown upstream wire"), "\(error)")
+        }
+    }
+
+    /// `local` is the host's alias. With an engine it names the child, so an
+    /// upstream with that name would never be reached by its own route.
+    func testUpstreamCannotTakeTheLocalAliasWhenAnEngineIsConfigured() throws {
+        let model = FileManager.default.temporaryDirectory
+            .appendingPathComponent("alias-\(UUID().uuidString).gguf")
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: model.path, contents: Data()))
+        defer { try? FileManager.default.removeItem(at: model) }
+
+        XCTAssertThrowsError(
+            try PortableHost.make(environment: [
+                "SIMIGO_ENGINE_GGUF": model.path,
+                "SIMIGO_ENGINE_BIN": "/bin/sh",
+                "SIMIGO_UPSTREAMS": """
+                [{"base_url":"http://127.0.0.1:9/v1","model":"local","api_key":"k"}]
+                """,
+            ])
+        ) { error in
+            XCTAssertTrue("\(error)".contains("cannot be named local"), "\(error)")
+        }
+    }
+
     private func reservePort() throws -> Int {
         let reservation = try PlatformSockets.listen(port: 0)
         guard let port = PlatformSockets.port(of: reservation) else {
