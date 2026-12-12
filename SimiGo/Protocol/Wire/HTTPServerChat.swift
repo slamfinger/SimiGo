@@ -39,7 +39,7 @@ extension HTTPServer {
         if let validation = error as? NativeMLXValidationError {
             return (500, "server_error", validation.localizedDescription)
         }
-        if let tool = error as? MCPToolError,
+        if let tool = error as? InformationToolError,
            case .invalidArguments(let message) = tool {
             return (400, "invalid_request_error", message)
         }
@@ -446,10 +446,10 @@ extension HTTPServer {
                 case "1", "true", "yes": return true
                 case "0", "false", "no": return false
                 default:
-                    throw MCPToolError.invalidArguments("x-simigo-aux must be a boolean")
+                    throw InformationToolError.invalidArguments("x-simigo-aux must be a boolean")
                 }
             }
-            throw MCPToolError.invalidArguments("x-simigo-aux must be a boolean")
+            throw InformationToolError.invalidArguments("x-simigo-aux must be a boolean")
         }
         return false
     }
@@ -735,7 +735,7 @@ extension HTTPServer {
         // say which one it read.
         let wire = Self.wireName(json: json)
         if json["turn_index"] != nil {
-            throw MCPToolError.invalidArguments(
+            throw InformationToolError.invalidArguments(
                 "turn_index is server-owned and must not be supplied by the client")
         }
         let selectedModelID = requestedModelID(from: json) ?? modelId
@@ -914,14 +914,14 @@ extension HTTPServer {
                   let values = rawRootIDs as? [String],
                   values.allSatisfy({ !$0.isEmpty }),
                   Set(values).count == values.count else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "root_ids must be a unique string array in the owner IS namespace")
             }
             rootIDs = values
         } else if let rawRootID = json["root_id"] {
             guard clientIdentityID == ESISDatabase.ownerNamespace,
                   let value = rawRootID as? String, !value.isEmpty else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "root_id must be a non-empty string in the owner IS namespace")
             }
             rootIDs = [value]
@@ -2897,6 +2897,30 @@ extension HTTPServer {
         let settlementID: String
         let demandID: String
         let sourceStateID: String
+        let riskNotices: [SettlementRiskNotice]
+    }
+
+    /// The `simigo` block for a zero-call reuse. Freshness findings ride with
+    /// the result: the client sees that the basis moved without the text being
+    /// regenerated. Integrity failures never reach a served answer.
+    func reuseSimigoBlock(_ reuse: ReusableAnswer) -> [String: Any] {
+        var block: [String: Any] = [
+            "answer_reuse": true,
+            "model_calls": 0,
+            "settlement_id": reuse.settlementID,
+            "demand_id": reuse.demandID,
+            "source_state_id": reuse.sourceStateID,
+        ]
+        if !reuse.riskNotices.isEmpty {
+            block["risk_notices"] = reuse.riskNotices.map {
+                [
+                    "code": $0.code,
+                    "settlement_id": $0.settlementID,
+                    "detail": $0.detail,
+                ]
+            }
+        }
+        return block
     }
 
     /// Reuse instead of calling the model is the product behaviour, so the switch
@@ -3331,9 +3355,18 @@ extension HTTPServer {
                         + "session=\(RuntimeTraceLogger.short(turn.sessionID))")
             })
         else { return nil }
+        if !reuse.riskNotices.isEmpty {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_REUSE_RISK] notices="
+                    + reuse.riskNotices.map {
+                        "\($0.code)@\(RuntimeTraceLogger.short($0.settlementID))"
+                    }.joined(separator: ",")
+                    + " session=\(RuntimeTraceLogger.short(turn.sessionID))")
+        }
         return ReusableAnswer(
             text: reuse.text, settlementID: reuse.settlementID,
-            demandID: reuse.demandID, sourceStateID: reuse.sourceStateID)
+            demandID: reuse.demandID, sourceStateID: reuse.sourceStateID,
+            riskNotices: reuse.riskNotices)
     }
 
     /// Serving a reused answer is a read, not a new generation: no settlement is
@@ -3420,13 +3453,7 @@ extension HTTPServer {
                     "delta": ["role": "assistant", "content": reuse.text],
                     "finish_reason": NSNull(),
                 ]],
-                "simigo": [
-                    "answer_reuse": true,
-                    "model_calls": 0,
-                    "settlement_id": reuse.settlementID,
-                    "demand_id": reuse.demandID,
-                    "source_state_id": reuse.sourceStateID,
-                ],
+                "simigo": reuseSimigoBlock(reuse),
             ],
             context: context)
 
@@ -4348,13 +4375,7 @@ extension HTTPServer {
                                 "message": ["role": "assistant", "content": reuse.text],
                                 "finish_reason": "stop",
                             ]],
-                            "simigo": [
-                                "answer_reuse": true,
-                                "model_calls": 0,
-                                "settlement_id": reuse.settlementID,
-                                "demand_id": reuse.demandID,
-                                "source_state_id": reuse.sourceStateID,
-                            ],
+                            "simigo": reuseSimigoBlock(reuse),
                         ],
                         status: 200,
                         on: context.connection,
@@ -4456,13 +4477,7 @@ extension HTTPServer {
                             "message": ["role": "assistant", "content": reuse.text],
                             "finish_reason": "stop",
                         ]],
-                        "simigo": [
-                            "answer_reuse": true,
-                            "model_calls": 0,
-                            "settlement_id": reuse.settlementID,
-                            "demand_id": reuse.demandID,
-                            "source_state_id": reuse.sourceStateID,
-                        ],
+                        "simigo": reuseSimigoBlock(reuse),
                     ],
                     status: 200,
                     on: context.connection,

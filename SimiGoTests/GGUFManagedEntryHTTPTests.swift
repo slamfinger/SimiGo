@@ -919,6 +919,9 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             XCTAssertEqual(assistantContent(first.body), "节点工期 42 天")
             XCTAssertNotNil(stub.requestBody, "the first turn must reach the engine")
 
+            // The commit is visible to the reuse gate only after the settle
+            // lands; a request sent straight away can miss it under load.
+            try await self.waitUntilAnswerIsReusable(session: session, query: query)
             let second = try await sendChat(to: port, session: session, query: query)
             XCTAssertEqual(second.status, 200)
             XCTAssertEqual(assistantContent(second.body), "节点工期 42 天")

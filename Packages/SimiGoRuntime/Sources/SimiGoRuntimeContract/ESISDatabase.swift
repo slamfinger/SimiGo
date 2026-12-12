@@ -8067,11 +8067,13 @@ try apply(stmt)
     }
 
     /// Record that `demandID` was answered by an ALREADY-SETTLED result with zero
-    /// model calls. The lookup gate ran before generation; validity is re-read
-    /// inside this write, so a settlement invalidated in between can never be
-    /// recorded as reused. `(sessionID, query)` is the exact key the lookup used;
-    /// only its digest is stored because the demand row already carries the text.
-    /// Re-recording the same demand returns the existing row unchanged.
+    /// model calls. The lookup gate ran before generation; this write re-checks
+    /// that the source row still exists and matches its state, but an
+    /// invalidation in between does not revoke the result: the answer was
+    /// produced and stays servable, with staleness carried by the risk notices
+    /// read at lookup time. `(sessionID, query)` is the exact key the lookup
+    /// used; only its digest is stored because the demand row already carries
+    /// the text. Re-recording the same demand returns the existing row unchanged.
     @discardableResult
     public func recordInformationReuse(
         sourceSettlementID: String,
@@ -8120,11 +8122,12 @@ try apply(stmt)
         guard !query.isEmpty else {
             throw InformationReuseError.emptyField("query")
         }
-        // Re-check the source even for an idempotent retry. Otherwise an event
-        // created while the source was valid could bypass this validity check
-        // after the source is invalidated between lookup and transport commit.
-        guard let receipt = try settlementReceipt(sourceSettlementID),
-            receipt.validity == "valid"
+        // Re-check the source even for an idempotent retry: an id invalidated
+        // between lookup and commit must not be recorded against a row that no
+        // longer exists or no longer matches its state. Invalidation itself is
+        // NOT a refusal — the answer was produced and stays servable, its
+        // staleness is reported by the risk notices read at lookup time.
+        guard let receipt = try settlementReceipt(sourceSettlementID)
         else {
             throw InformationReuseError.sourceNotValid(sourceSettlementID)
         }

@@ -5,7 +5,7 @@ import SimiGoCollection
 /// Ingest bridge: **one-shot** import of a chosen directory's existing Qoder sessions.
 ///
 /// Not a resident watcher: it stops at a no-byte pass and releases the state lease.
-/// Later sessions enter IS via the agent's MCP calls (`simigo_es_begin` / `es_settle`),
+/// Later sessions enter IS through the HTTP rounds/settle routes,
 /// not by continuous tailing here.
 ///
 /// Persistence uses `ExternalTurnSink` (IS external-turn contract); delivery is

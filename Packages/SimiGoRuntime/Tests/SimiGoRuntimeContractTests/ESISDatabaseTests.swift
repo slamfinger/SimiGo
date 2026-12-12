@@ -1455,9 +1455,10 @@ extension ESISDatabaseTests {
         XCTAssertEqual(try db.count("information_reuse_events"), 1)
     }
 
-    /// Fail-closed: a settlement invalidated after the lookup gate ran can never
-    /// be recorded as reused, and a refusal writes nothing.
-    func testAnswerReuseRefusesInvalidSource() throws {
+    /// The result still exists after invalidation, so the reuse record is
+    /// written; staleness is carried by the notices read at lookup, not by
+    /// refusing the write.
+    func testAnswerReuseRecordsInvalidatedSource() throws {
         let url = tempURL("reuse-invalid")
         let db = try ESISDatabase(url: url)
         defer { db.close(); cleanup(url) }
@@ -1465,14 +1466,11 @@ extension ESISDatabaseTests {
         let source = try settleSource(db, stateID: "S-SRC")
         _ = try db.invalidateSettlement(source)
 
-        XCTAssertThrowsError(try db.recordInformationReuse(
+        _ = try db.recordInformationReuse(
             sourceSettlementID: source, sourceStateID: "S-SRC",
             demandID: "D-1", sessionID: "info-a", query: "q"
-        )) { e in
-            XCTAssertEqual(
-                e as? ESISDatabase.InformationReuseError, .sourceNotValid(source))
-        }
-        XCTAssertEqual(try db.count("information_reuse_events"), 0)
+        )
+        XCTAssertEqual(try db.count("information_reuse_events"), 1)
 
         XCTAssertThrowsError(try db.recordInformationReuse(
             sourceSettlementID: source, sourceStateID: "S-SRC",

@@ -38,10 +38,10 @@ final class InformationPreparationDegradeTests: XCTestCase {
     func testClientArgumentErrorsStillThrow() {
         XCTAssertThrowsError(
             try HTTPServer.prepareInfoTurnDegrading(original) {
-                throw HTTPServer.MCPToolError.invalidArguments("root_ids must be unique")
+                throw HTTPServer.InformationToolError.invalidArguments("root_ids must be unique")
             }
         ) { error in
-            guard case HTTPServer.MCPToolError.invalidArguments = error else {
+            guard case HTTPServer.InformationToolError.invalidArguments = error else {
                 return XCTFail("参数错误必须照抛，不能被降级掩盖：\(error)")
             }
         }

@@ -1168,6 +1168,10 @@ public struct InformationLoop {
         public let sourceStateID: String
         public let sessionID: String
         public let query: String
+        /// Freshness/lineage findings that no longer block reuse. Empty when the
+        /// whole settlement chain is still valid. Integrity failures never reach
+        /// here — they return nil before an answer is built.
+        public let riskNotices: [SettlementRiskNotice]
     }
 
     /// A demand is never information about itself. Exclude this question's own
@@ -1226,14 +1230,14 @@ public struct InformationLoop {
         }
         return excluded
     }
-    /// Fail-closed gate for serving a turn without a model call. Every condition
-    /// is required; any miss returns nil, which means "generate", never a
-    /// best-effort answer:
+    /// Gate for serving a turn without a model call. A miss returns nil, which
+    /// means "generate", never a fabricated answer:
     /// 1. this exact question was already ANSWERED in this information scope;
-    /// 2. the answering settlement is still `valid`;
-    /// 3. the retrieval settlement behind that demand is still `valid` — the
-    ///    answer row carries no file edges of its own, so this dependency check
-    ///    is what catches a source that moved since the answer was settled.
+    /// 2. the answering settlement's own sealed object is intact — row present,
+    ///    not MIGRATED_LEGACY, payload digest matching, answer content non-empty;
+    /// 3. the retrieval settlement behind that demand is readable — its freshness
+    ///    (validity, upstream closure, source movement) is reported as a risk
+    ///    notice, not treated as a reason to deny a result that was produced.
     ///
     /// The retrieval demand id is deliberately NOT a condition. That id hashes
     /// the whole evaluation basis, including this session's own chat watermark
@@ -1241,9 +1245,10 @@ public struct InformationLoop {
     /// requiring the settled answer to carry it was the KV-cache-era rule (it
     /// proved a result could leave the engine that produced it) and made reuse
     /// miss on every exact repeat of a settled question. At the IS level the
-    /// answer is a semantic result: same question, same scope, live dependency
-    /// closure. Freshness is carried by that closure — a changed source
-    /// invalidates the settlement, and this gate then fails closed.
+    /// answer is a semantic result: same question, same scope, preserved result.
+    /// Freshness is carried by that closure — a changed source invalidates the
+    /// settlement, and the reuse proceeds with the notice saying so. Invalidation
+    /// flips a status; it never unsays a result (ruling A7195E7A).
     ///
     /// Producer identity is likewise NOT a condition. `producer.*` bindings are
     /// provenance, recorded for audit, and compared only when a task explicitly
@@ -1280,25 +1285,59 @@ public struct InformationLoop {
             onMiss?("root_scope_mismatch")
             return nil
         }
-        // Persistence failures are not cache misses. Surface them to the
-        // transport so it can refuse the request rather than silently generate.
-        guard let receipt = try database.settlementReceipt(answered.answerSettlementID),
-              receipt.validity == "valid"
+        // A settled answer is a preserved result, not a status flag. Integrity of
+        // its own sealed object — row present, not MIGRATED_LEGACY, payload digest
+        // matching, content non-empty — is still fail-closed below. Freshness is a
+        // risk, not a deletion: a changed source or an invalid upstream marks the
+        // chain stale but never unsays the result, so reuse proceeds and the
+        // notices ride along for the caller to report.
+        guard let receipt = try database.settlementReceipt(answered.answerSettlementID)
         else {
-            onMiss?("answer_settlement_missing_or_invalid")
+            onMiss?("answer_settlement_missing")
             return nil
         }
         guard receipt.stateID == answered.stateID else {
             throw ESISDatabase.DatabaseError.sql(
                 "reusableAnswer: demand \(answered.demandID) and settlement are bound to different states")
         }
+        var riskNotices: [SettlementRiskNotice] = []
+        let answerGate = try database.settlementFreshnessGate(
+            settlementID: answered.answerSettlementID,
+            acceptInvalidated: true,
+            notices: &riskNotices)
+        if answerGate.refusal != nil {
+            onMiss?("answer_settlement_integrity_failed")
+            return nil
+        }
         if let retrievalID = answered.retrievalSettlementID, !retrievalID.isEmpty {
-            guard let retrieval = try database.settlementReceipt(retrievalID),
-                  retrieval.validity == "valid"
-            else {
-                onMiss?("retrieval_settlement_missing_or_invalid")
-                return nil
+            let retrievalGate = try database.settlementFreshnessGate(
+                settlementID: retrievalID,
+                acceptInvalidated: true,
+                notices: &riskNotices)
+            if let refusal = retrievalGate.refusal {
+                // The retrieval settlement is lineage, not the served result:
+                // its absence or corruption is reported, never a reason to drop
+                // the answer that was actually produced.
+                switch refusal.kind {
+                case .unknownSettlement:
+                    riskNotices.append(SettlementRiskNotice(
+                        code: SettlementRiskNotice.upstreamMissing,
+                        settlementID: retrievalID))
+                case .payloadDigestMismatch:
+                    riskNotices.append(SettlementRiskNotice(
+                        code: SettlementRiskNotice.upstreamInvalidated,
+                        settlementID: retrievalID,
+                        detail: "payload digest mismatch"))
+                case .invalidated, .upstreamMissing, .upstreamInvalidated:
+                    break
+                }
             }
+        }
+        // The answer's upstream closure already walks the retrieval settlement,
+        // so asking the retrieval gate directly can report the same finding
+        // twice. One notice per (code, settlement, detail) is enough.
+        riskNotices = riskNotices.reduce(into: []) { unique, notice in
+            if !unique.contains(notice) { unique.append(notice) }
         }
         guard let object = try? JSONSerialization.jsonObject(with: receipt.payload)
                 as? [String: Any],
@@ -1311,7 +1350,7 @@ public struct InformationLoop {
         return ReusableAnswer(
             text: content, settlementID: answered.answerSettlementID,
             demandID: answered.demandID, sourceStateID: answered.stateID,
-            sessionID: sessionID, query: query)
+            sessionID: sessionID, query: query, riskNotices: riskNotices)
     }
 
     /// Settlement binds to the demand whose Information-Space bytes were
