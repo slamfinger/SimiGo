@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-12 现树（main @ 352e7192 / #526）。
+**快照**：2026-12-12 现树（main @ a18f04e1；origin/main 4c916a16）。
 **用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -22,7 +22,7 @@
 
 | 模块 | 文件 | 行 | 判定 | 卡在哪 |
 |---|---:|---:|---|---|
-| SimiGoRuntimeContract | 38 | 30,432 | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
+| SimiGoRuntimeContract | 38 | 30,381 | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
 | ExternalBrain | 2 | 278 | **可移植** | 无；8 例在两条车道原生执行 |
 | SimiGoHeadless | 4 | 400 | **可移植** | 独立 loopback HTTP / OpenAI 兼容网关；raw socket 无第三方依赖；6 例在两条车道原生执行 |
 | ProcessRunner | 1 | — | **可移植** | 子进程 `PATH` 分隔符与键名大小写按平台处理；已纳入根包测试 |
@@ -35,14 +35,14 @@
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
 | LOCALBCore | 6 | 5,636 | 近可移植 | `Security` 与 `Darwin` 导入都在守卫内；非 Apple 平台仍缺 Keychain / flock 的替代实现（未在本机验证） |
-| Protocol / Context | 7 | 1,793 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
-| Protocol / Continuation | 9 | 1,659 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
+| Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
+| Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
 | Protocol / Transport | 5 | 4,832 | 第二实现已合并，`simigo-server` 已接入 | Network 仍只在 `NetworkTransport.swift`；`start()` 仍直接命名 `NetworkTransport.SecurityMode` / `Configuration` / `Failure`（见 §3、§5） |
-| Protocol / Wire | 10 | 15,787 | 部分 | Chat / Responses 仍直接写 connection；随 `SimiGoHTTPServer` 目标编译 |
+| Protocol / Wire | 10 | 15,818 | 部分 | Chat / Responses 仍直接写 connection；随 `SimiGoHTTPServer` 目标编译 |
 | Inference / Policy | 9 | 3,182 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
-| Inference / Memory · Engine | 14 | 8,542 | 不可移植 | MLX / llama.cpp 载体 |
+| Inference / Memory · Engine | 14 | 8,540 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,088 | 部分 | 依赖引擎快照类型 |
-| App | 15 | 7,465 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
+| App | 15 | 7,467 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
 | System | 12 | 4,532 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
 Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
@@ -237,7 +237,7 @@ SimiGo。终止走 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `S
   - `HTTPServer` 这个类不自包含：`route` 声明在 `HTTPServerManagement.swift`，`resolveExplicitSession` /
     `resolveThreadId` / `resolveExplicitBranch` / `normalizedSessionTopology` / `closeStream` /
     `passthroughRequest` 在 `HTTPServerResponses.swift`，`corsHeaders` 在 `HTTPServerCompletions.swift`，
-    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 10 个文件（15,787 行）
+    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 10 个文件（15,818 行）
     必须一起进去，它们自己的闭包还没有逐层清点。
   - `LOCALBCore`（见 §2）。
 - Wire 层读请求靠一个此前只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
