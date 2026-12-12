@@ -132,7 +132,7 @@ final class EngineIdentityLedgerTests: XCTestCase {
         let entry = try XCTUnwrap(row.entry)
         XCTAssertEqual(
             entry.sha256,
-            try NativeMLX.sha256HexOfFile(at: URL(fileURLWithPath: row.realpath)))
+            try sha256HexOfFile(at: URL(fileURLWithPath: row.realpath)))
         // size and mtime are equally recomputable: the ledger writes filesystem values, not claims.
         let attrsOnDisk = try FileManager.default.attributesOfItem(atPath: row.realpath)
         XCTAssertEqual(

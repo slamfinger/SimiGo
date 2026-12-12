@@ -1,9 +1,18 @@
 import Foundation
 import LOCALBCore
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+import SimiGoSocketTransport
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 enum ListenerBackend {
+    #if canImport(Network)
     case network
+    #endif
     case socket
 }
 
@@ -1267,6 +1276,7 @@ public final class HTTPServer: @unchecked Sendable {
         guard plaintextCompatListener == nil else { return }
         let compatListener: any WireListener
         switch listenerBackend {
+        #if canImport(Network)
         case .network:
             compatListener = try NetworkTransport.makeListener(
                 .init(
@@ -1278,6 +1288,7 @@ public final class HTTPServer: @unchecked Sendable {
                     bonjourEnabled: false
                 )
             )
+        #endif
         case .socket:
             compatListener = try SocketWireListener(bindHost: "127.0.0.1", port: port)
         }
@@ -1446,9 +1457,11 @@ public final class HTTPServer: @unchecked Sendable {
             try startPlaintextCompatListener(on: compatPort)
         }
 
+        let acceptSecurity: ConnectionContext.TransportSecurity
+        let newListener: any WireListener
+        #if canImport(Network)
         let securityMode: NetworkTransport.SecurityMode
         let bonjourServiceType: String
-        let acceptSecurity: ConnectionContext.TransportSecurity
         switch localbSecurityMode {
         case .secure:
             // LAN TLS remains fail-closed. When its identity is missing or
@@ -1497,7 +1510,6 @@ public final class HTTPServer: @unchecked Sendable {
             acceptSecurity = .plainHTTP
         }
 
-        let newListener: any WireListener
         do {
             switch listenerBackend {
             case .network:
@@ -1535,6 +1547,19 @@ public final class HTTPServer: @unchecked Sendable {
             }
             throw error
         }
+        #else
+        // ponytail: off Apple there is no Network.framework listener, so the
+        // socket listener is the only backend and it is plaintext loopback
+        // only — the same listener-boundary invariant the legacy plaintext
+        // branch enforces above. A LAN bind fails closed here instead of
+        // serving plaintext on a LAN-facing port; the secure mode already
+        // threw at the top of start().
+        guard isLoopback else {
+            throw LOCALBStatus.plaintextNotAllowedOnLAN
+        }
+        acceptSecurity = .plainHTTP
+        newListener = try SocketWireListener(bindHost: bindHost, port: endpointPort)
+        #endif
 
         newListener.setNewConnectionHandler { [weak self] connection in
             self?.accept(connection, transportSecurity: acceptSecurity)

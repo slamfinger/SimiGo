@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// SimiGo v4.5 Lifecycle Control Plane
 /// RuntimeState + legal transition table + single terminal exit; nothing else owns termination.

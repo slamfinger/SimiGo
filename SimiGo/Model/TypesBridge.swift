@@ -155,7 +155,7 @@ nonisolated public enum JSONValue: Codable, Equatable, Sendable, CustomStringCon
     /// ponytail: one small serialization per number on Windows. An identity check
     /// against `NSNumber(value: true)` is the O(1) form once a Windows lane has shown
     /// that JSON booleans and it share one object.
-    private static func isBoolean(_ number: NSNumber) -> Bool {
+    nonisolated public static func isBoolean(_ number: NSNumber) -> Bool {
         #if canImport(CoreFoundation)
         return CFGetTypeID(number) == CFBooleanGetTypeID()
         #else

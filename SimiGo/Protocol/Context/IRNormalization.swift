@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Sole normalization entry point for the three ingress surfaces.
 ///

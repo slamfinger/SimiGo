@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Runs once after the summary is persisted: tags this turn for mid-filter and opens a
 /// topic chain for a new genesis segment when needed. **Writes no attribution** —

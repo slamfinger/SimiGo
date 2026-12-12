@@ -1,6 +1,6 @@
 import Foundation
 
-enum WireConnectionState: Sendable {
+public enum WireConnectionState: Sendable {
     case setup
     case waiting(Error)
     case preparing
@@ -9,7 +9,7 @@ enum WireConnectionState: Sendable {
     case cancelled
 }
 
-protocol WireConnection: AnyObject, Sendable {
+public protocol WireConnection: AnyObject, Sendable {
     var isLoopbackPeer: Bool { get }
     func setWireStateUpdateHandler(_ handler: (@Sendable (WireConnectionState) -> Void)?)
     func start(queue: DispatchQueue)
@@ -26,7 +26,7 @@ protocol WireConnection: AnyObject, Sendable {
     )
 }
 
-enum WireListenerState: Sendable {
+public enum WireListenerState: Sendable {
     case setup
     case waiting(Error)
     case ready
@@ -34,7 +34,7 @@ enum WireListenerState: Sendable {
     case cancelled
 }
 
-protocol WireListener: AnyObject, Sendable {
+public protocol WireListener: AnyObject, Sendable {
     var state: WireListenerState { get }
     func setStateUpdateHandler(_ handler: (@Sendable (WireListenerState) -> Void)?)
     func setNewConnectionHandler(_ handler: (@Sendable (any WireConnection) -> Void)?)
@@ -42,12 +42,12 @@ protocol WireListener: AnyObject, Sendable {
     func cancel()
 }
 
-enum SocketTransportError: LocalizedError {
+public enum SocketTransportError: LocalizedError {
     case listenFailed(String)
     case closed
     case tlsUnsupported
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .listenFailed(let reason): return reason
         case .closed: return "Socket transport is closed"

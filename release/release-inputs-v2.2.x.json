@@ -33,6 +33,10 @@
       "output": "OPEN_SOURCE.md"
     },
     {
+      "path": "Package.resolved",
+      "output": "Package.resolved"
+    },
+    {
       "path": "Package.swift",
       "output": "Package.swift"
     },
@@ -263,6 +267,10 @@
     {
       "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TurnAccumulatorTests.swift",
       "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TurnAccumulatorTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift"
     },
     {
       "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
@@ -873,6 +881,10 @@
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnSpaceAttributionTests.swift"
     },
     {
+      "path": "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry/SimiGoServerMain.swift",
+      "output": "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry/SimiGoServerMain.swift"
+    },
+    {
       "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift",
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
     },
@@ -989,6 +1001,10 @@
       "output": "SimiGo/Headless/LocalBManagementEntry.swift"
     },
     {
+      "path": "SimiGo/Headless/PortableHost.swift",
+      "output": "SimiGo/Headless/PortableHost.swift"
+    },
+    {
       "path": "SimiGo/Inference/Engine/CloudAPIRuntime.swift",
       "output": "SimiGo/Inference/Engine/CloudAPIRuntime.swift"
     },
@@ -1043,6 +1059,10 @@
     {
       "path": "SimiGo/Inference/Memory/RuntimeCachePaths.swift",
       "output": "SimiGo/Inference/Memory/RuntimeCachePaths.swift"
+    },
+    {
+      "path": "SimiGo/Inference/Memory/SessionCacheMetadata.swift",
+      "output": "SimiGo/Inference/Memory/SessionCacheMetadata.swift"
     },
     {
       "path": "SimiGo/Inference/Observe/ExecutionStateProjection.swift",
@@ -1101,6 +1121,10 @@
       "output": "SimiGo/Lifecycle/RuntimeTuning.swift"
     },
     {
+      "path": "SimiGo/Model/CloudAPIKeychainStore.swift",
+      "output": "SimiGo/Model/CloudAPIKeychainStore.swift"
+    },
+    {
       "path": "SimiGo/Model/CloudAPIProfile.swift",
       "output": "SimiGo/Model/CloudAPIProfile.swift"
     },
@@ -1135,6 +1159,10 @@
     {
       "path": "SimiGo/Model/TypesBridge.swift",
       "output": "SimiGo/Model/TypesBridge.swift"
+    },
+    {
+      "path": "SimiGo/Observability/RuntimeLog.swift",
+      "output": "SimiGo/Observability/RuntimeLog.swift"
     },
     {
       "path": "SimiGo/Observability/RuntimeStateReporter.swift",
@@ -1185,8 +1213,16 @@
       "output": "SimiGo/Protocol/Continuation/ContinuationSettlement.swift"
     },
     {
+      "path": "SimiGo/Protocol/Continuation/ContinuationSettlementAdapter.swift",
+      "output": "SimiGo/Protocol/Continuation/ContinuationSettlementAdapter.swift"
+    },
+    {
       "path": "SimiGo/Protocol/Continuation/InformationTurnProducer.swift",
       "output": "SimiGo/Protocol/Continuation/InformationTurnProducer.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/Continuation/ManagedContinuationAdapter.swift",
+      "output": "SimiGo/Protocol/Continuation/ManagedContinuationAdapter.swift"
     },
     {
       "path": "SimiGo/Protocol/Continuation/ManagedContinuationEntry.swift",
@@ -1195,6 +1231,10 @@
     {
       "path": "SimiGo/Protocol/Continuation/SettlementEntry.swift",
       "output": "SimiGo/Protocol/Continuation/SettlementEntry.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/Continuation/SettlementEntryAdapter.swift",
+      "output": "SimiGo/Protocol/Continuation/SettlementEntryAdapter.swift"
     },
     {
       "path": "SimiGo/Protocol/Transport/HTTPServer.swift",
@@ -1275,6 +1315,14 @@
     {
       "path": "SimiGo/System/EnvManager.swift",
       "output": "SimiGo/System/EnvManager.swift"
+    },
+    {
+      "path": "SimiGo/System/EnvPathHelpers.swift",
+      "output": "SimiGo/System/EnvPathHelpers.swift"
+    },
+    {
+      "path": "SimiGo/System/FileSHA256.swift",
+      "output": "SimiGo/System/FileSHA256.swift"
     },
     {
       "path": "SimiGo/System/PlatformSockets.swift",

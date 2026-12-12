@@ -158,7 +158,7 @@ final class GenerationLifecycleRaceTests: XCTestCase {
 
         let saved = try Self.metadata(for: cacheURL)
         XCTAssertEqual(
-            saved.cacheSHA256, try NativeMLX.sha256HexOfFile(at: cacheURL))
+            saved.cacheSHA256, try sha256HexOfFile(at: cacheURL))
         XCTAssertFalse(generation.text.isEmpty)
     }
 

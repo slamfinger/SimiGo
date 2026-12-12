@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// What one generation turn offers a wire adapter: the turn record, the way bytes
 /// reach the client, and the way the answer is settled.

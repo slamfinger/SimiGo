@@ -1,7 +1,11 @@
 import Foundation
-import CoreFoundation
-import Crypto
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// SimiGo local / LAN-shared OpenAI-compatible HTTP server
 ///
@@ -3272,14 +3276,14 @@ extension HTTPServer {
         let riskAcceptanceFlagPresent = json.keys.contains("accept_invalidated_dependency")
         let riskAcceptanceNumber = json["accept_invalidated_dependency"] as? NSNumber
         let riskAcceptanceIsBoolean = riskAcceptanceNumber.map {
-            CFGetTypeID($0) == CFBooleanGetTypeID()
+            JSONValue.isBoolean($0)
         } ?? false
         let acceptInvalidatedDependency = riskAcceptanceIsBoolean
             ? (riskAcceptanceNumber?.boolValue ?? false) : false
         let settleFlagPresent = json.keys.contains("continuation_settle")
         let settleFlagNumber = json["continuation_settle"] as? NSNumber
         let settleFlagIsBoolean = settleFlagNumber.map {
-            CFGetTypeID($0) == CFBooleanGetTypeID()
+            JSONValue.isBoolean($0)
         } ?? false
         let esSettleRequested = settleFlagIsBoolean
             ? (json["continuation_settle"] as? Bool ?? false) : false

@@ -1,5 +1,14 @@
 import Foundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Each turn in a receipt needs a `sessionID#turnIndex`. The contract-package type does
 /// not know receipts exist, and only the scheduler builds the key, so it lives here.
@@ -357,8 +366,8 @@ enum TurnDigestScheduler {
                 if let index = pending.firstIndex(where: { $0.key == job.key }) {
                     let nextBytes = pendingBytes + job.bytes - pending[index].bytes
                     guard job.bytes <= maxPendingBytes, nextBytes <= maxPendingBytes else {
-                        Service.log("[digest] 更新后的正文超出内存队列预算，保留既有待办：\(job.key)",
-                                    level: .warning)
+                        runtimeLog("[digest] 更新后的正文超出内存队列预算，保留既有待办：\(job.key)",
+                                   level: .warning)
                         return false
                     }
                     pendingBytes = nextBytes
@@ -370,8 +379,8 @@ enum TurnDigestScheduler {
             }
             guard pending.count < maxPending,
                   pendingBytes + job.bytes <= maxPendingBytes else {
-                Service.log("[digest] 队列已满（\(pending.count) 轮 / \(pendingBytes) B），"
-                            + "\(job.key) 留在 IS 缺口账，排空后自动补入", level: .warning)
+                runtimeLog("[digest] 队列已满（\(pending.count) 轮 / \(pendingBytes) B），"
+                           + "\(job.key) 留在 IS 缺口账，排空后自动补入", level: .warning)
                 // If a previous transient failure left a full queue dormant, the
                 // rejected new turn still wakes that existing durable backlog.
                 guard !working, !pending.isEmpty else { return false }
@@ -420,7 +429,7 @@ enum TurnDigestScheduler {
             let (tries, depth): (Int, Int) = state.sync {
                 ((attempts[job.key] ?? 0) + 1, pending.count)
             }
-            Service.log("[digest] 尝试开始 \(job.key)，第 \(tries) 次，队里 \(depth) 轮")
+            runtimeLog("[digest] 尝试开始 \(job.key)，第 \(tries) 次，队里 \(depth) 轮")
 
             do {
                 // The summary is mechanical. It differs from LLM synthesis only in elegance,
@@ -442,7 +451,7 @@ enum TurnDigestScheduler {
                 requestTopicSemantics(sessionID: job.sessionID)
 
                 finish(job)
-                Service.log("[digest] 完成 \(job.key)（mechanical，"
+                runtimeLog("[digest] 完成 \(job.key)（mechanical，"
                     + "elapsed_ms=\(Int(Date().timeIntervalSince(t0) * 1000))），摘要已落库")
                 continue
             } catch Digestion.staleSource {
@@ -452,7 +461,7 @@ enum TurnDigestScheduler {
                 enqueueLatestUndigestedTurn(
                     sessionID: job.sessionID, turnIndex: job.turnIndex)
                 finish(job)
-                Service.log(
+                runtimeLog(
                     "[digest] \(job.key) 源正文已变化，拒绝旧摘要并重新排队当前版本")
                 continue
             } catch {
@@ -471,8 +480,8 @@ enum TurnDigestScheduler {
                 guard isRetryable(error, attempts: priorTries) else {
                     // Unrecoverable (format mismatch past the bounded retry cap): dequeue,
                     // leave a gap, and report the reason separately from 'model not up'.
-                    Service.log("[digest] 永久失败 \(job.key)（\(reason)），出队留缺口：\(error)",
-                                level: .warning)
+                    runtimeLog("[digest] 永久失败 \(job.key)（\(reason)），出队留缺口：\(error)",
+                               level: .warning)
                     finish(job, permanentlyDefer: true)
                     continue
                 }
@@ -490,9 +499,9 @@ enum TurnDigestScheduler {
                     working = false
                     return (n, pending.count)
                 }
-                Service.log("[digest] 暂时失败 \(job.key)（\(reason)），第 \(tries) 次，"
-                            + "不出队，队里共 \(depth) 轮等下一次调度：\(error)",
-                            level: .warning)
+                runtimeLog("[digest] 暂时失败 \(job.key)（\(reason)），第 \(tries) 次，"
+                           + "不出队，队里共 \(depth) 轮等下一次调度：\(error)",
+                           level: .warning)
                 return
             }
         }
@@ -531,7 +540,7 @@ enum TurnDigestScheduler {
                 $0.sessionID == sessionID && $0.turnIndex == turnIndex
             }
         } catch {
-            Service.log(
+            runtimeLog(
                 "[digest] \(sessionID)#\(turnIndex) 读取更正后的轮次失败：\(error)",
                 level: .error)
             return
@@ -553,7 +562,7 @@ enum TurnDigestScheduler {
             defer { db.close() }
             gaps = try db.undigestedTurns()
         } catch {
-            Service.log("[digest] 从 IS 缺口账补入队列失败：\(error)", level: .error)
+            runtimeLog("[digest] 从 IS 缺口账补入队列失败：\(error)", level: .error)
             return false
         }
 
@@ -566,8 +575,8 @@ enum TurnDigestScheduler {
                     question: turn.question, answer: turn.answer)
                 guard job.bytes <= maxPendingBytes else {
                     deferredKeys.insert(key)
-                    Service.log("[digest] 单轮正文超过内存队列预算，留在 IS 缺口账：\(key)",
-                                level: .warning)
+                    runtimeLog("[digest] 单轮正文超过内存队列预算，留在 IS 缺口账：\(key)",
+                               level: .warning)
                     continue
                 }
                 if pending.count >= maxPending { break }
@@ -662,8 +671,8 @@ enum TurnDigestScheduler {
             do {
                 _ = try await processTopicSemantics(sessionID)
             } catch {
-                Service.log("[topics] \(sessionID) 话题语义未落库，保留持久缺口：\(error)",
-                            level: .warning)
+                runtimeLog("[topics] \(sessionID) 话题语义未落库，保留持久缺口：\(error)",
+                           level: .warning)
             }
             _ = topicState.sync { topicQueued.remove(sessionID) }
         }
@@ -785,10 +794,10 @@ enum TurnDigestScheduler {
             do {
                 try db.recordSpaceAssignmentFailure(
                     sessionID: sessionID, turnIndex: turnIndex, error: error)
-                Service.log("[spaces] \(sessionID)#\(turnIndex) 进房间失败，已在重试队列：\(error)", level: .error)
+                runtimeLog("[spaces] \(sessionID)#\(turnIndex) 进房间失败，已在重试队列：\(error)", level: .error)
             } catch {
                 // Pending sits in the summary transaction; only failure reason is lost.
-                Service.log("[spaces] \(sessionID)#\(turnIndex) 进房间失败，"
+                runtimeLog("[spaces] \(sessionID)#\(turnIndex) 进房间失败，"
                       + "失败原因也没写进库：\(error)", level: .error)
             }
         }
@@ -834,17 +843,17 @@ enum TurnDigestScheduler {
         do {
             let report = try db.retryPendingSpaceAssignments()
             if !report.isEmpty {
-                Service.log("[spaces] \(label)重放待重试归属：试 \(report.retried)，"
+                runtimeLog("[spaces] \(label)重放待重试归属：试 \(report.retried)，"
                       + "成 \(report.succeeded)，源已失效丢弃 \(report.staleDiscarded)，"
                       + "仍失败 \(report.stillPending)，没到时间 \(report.deferred)，"
                       + "已放弃 \(report.abandoned)")
             }
             if report.abandoned > 0 {
-                Service.log("[spaces] ⚠️ \(report.abandoned) 轮归属已达重试上限，不再自动重试；"
+                runtimeLog("[spaces] ⚠️ \(report.abandoned) 轮归属已达重试上限，不再自动重试；"
                       + "设置页「重放」可重新武装", level: .warning)
             }
         } catch {
-            Service.log("[spaces] \(label)重放待重试归属失败：\(error)", level: .error)
+            runtimeLog("[spaces] \(label)重放待重试归属失败：\(error)", level: .error)
         }
     }
 
@@ -873,7 +882,7 @@ enum TurnDigestScheduler {
                 stopRetryMonitorIfStillIdle(generation: generation)
             }
         } catch {
-            Service.log("[spaces] 定时重试检查失败：\(error)", level: .error)
+            runtimeLog("[spaces] 定时重试检查失败：\(error)", level: .error)
         }
     }
 
@@ -1158,7 +1167,7 @@ enum TurnDigestScheduler {
                 if deferOnNonRetryable, !isRetryable(error) {
                     _ = state.sync { deferredKeys.insert(key(item)) }
                 }
-                Service.log(
+                runtimeLog(
                     "[digest] \(logLabel(item))失败：\(error)", level: .error)
             }
             progress(index + 1, items.count)
@@ -1179,7 +1188,7 @@ enum TurnDigestScheduler {
             defer { db.close() }
             pending = try db.undigestedTurns()
         } catch {
-            Service.log("[digest] 读缺口失败：\(error)", level: .error)
+            runtimeLog("[digest] 读缺口失败：\(error)", level: .error)
             return .empty
         }
         if let limit, limit < pending.count { pending = Array(pending.prefix(limit)) }
@@ -1245,7 +1254,7 @@ enum TurnDigestScheduler {
             defer { db.close() }
             pending = try db.turnsWithThinKeywords(limit: limit)
         } catch {
-            Service.log("[digest] 读缺词轮次失败：\(error)", level: .error)
+            runtimeLog("[digest] 读缺词轮次失败：\(error)", level: .error)
             return .empty
         }
         return await repairLoop(
@@ -1287,7 +1296,7 @@ enum TurnDigestScheduler {
             case .noNewWords:
                 return .failed(reason: "模型没补出新词")
             case .writeFailed(let detail):
-                Service.log(
+                runtimeLog(
                     "[digest] 修词 \(turn.sessionID)#\(turn.turnIndex) 写库失败：\(detail)",
                     level: .error)
                 return .failed(reason: "写库：\(detail)")
@@ -1306,7 +1315,7 @@ enum TurnDigestScheduler {
                 defer { db.close() }
                 replayPendingAssignments(db, label: "启动时")
             } catch {
-                Service.log("[spaces] 启动重放失败：\(error)", level: .error)
+                runtimeLog("[spaces] 启动重放失败：\(error)", level: .error)
             }
         }
     }
@@ -1325,13 +1334,13 @@ enum TurnDigestScheduler {
                 defer { db.close() }
                 let gaps = try db.undigestedTurns()
                 guard !gaps.isEmpty else { return }
-                Service.log("[digest] 启动重建恢复 \(gaps.count) 轮缺口；先装入有界批次，其余由账本续取")
+                runtimeLog("[digest] 启动重建恢复 \(gaps.count) 轮缺口；先装入有界批次，其余由账本续取")
                 for turn in gaps.prefix(maxPending) {
                     schedule(sessionID: turn.sessionID, turnIndex: turn.turnIndex,
                              question: turn.question, answer: turn.answer)
                 }
             } catch {
-                Service.log("[digest] 启动重建待办失败：\(error)", level: .error)
+                runtimeLog("[digest] 启动重建待办失败：\(error)", level: .error)
             }
         }
     }
@@ -1351,11 +1360,11 @@ enum TurnDigestScheduler {
                 let report = try db.backfillSourceTimes(
                     deepseekJSON: export.flatMap(SourceTimeExport.deepseekFile),
                     aistudioDirectories: export.map(SourceTimeExport.subdirectories) ?? [])
-                Service.log(
+                runtimeLog(
                     "[time] 启动补时间：轮账补 \(ledger.turnsInserted) 轮，"
                         + "时间命中 \(report.updated) 轮，缺 \(report.missing) 轮")
             } catch {
-                Service.log("[time] 启动补时间失败：\(error)", level: .error)
+                runtimeLog("[time] 启动补时间失败：\(error)", level: .error)
             }
         }
     }

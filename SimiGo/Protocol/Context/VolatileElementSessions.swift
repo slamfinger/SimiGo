@@ -1,6 +1,9 @@
 import Foundation
 import SimiGoRuntimeContract
 import Synchronization
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Volatile-element session memory: prior first-user fingerprint plus element keys.
 ///

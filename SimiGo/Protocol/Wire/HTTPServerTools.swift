@@ -1,7 +1,14 @@
 import Foundation
-import CoreFoundation
+#if canImport(Security)
 import Security
+#endif
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 extension Notification.Name {
     /// Posted after a round records a turn index, so the menu can show the ledger
@@ -40,6 +47,7 @@ extension HTTPServer {
     /// Issue a Client credential through the local management plane.
     /// Only the digest is persisted; the token is returned exactly once.
     static func issueClientCredential(databaseURL: URL = ManagedPaths.databaseURL) throws -> ClientCredential {
+        #if canImport(Security)
         var random = Data(count: 32)
         let status = random.withUnsafeMutableBytes { bytes in
             SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
@@ -47,6 +55,11 @@ extension HTTPServer {
         guard status == errSecSuccess else {
             throw InformationToolError.invalidArguments("could not generate a secure Client credential")
         }
+        #else
+        // No Keychain CSPRNG off Apple; UInt8.random draws from the platform
+        // CSPRNG (getrandom / BCryptGenRandom) and keeps the same 32 bytes.
+        let random = Data((0..<32).map { _ in UInt8.random(in: UInt8.min...UInt8.max) })
+        #endif
         let token = random.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -544,7 +557,7 @@ extension HTTPServer {
                 throw InformationToolError.invalidArguments("not a directory: \(standardized)")
             }
             let db = try openESISDatabase(databaseURL)
-            let rootID = "work-" + EnvManager.stableRootID(forPath: standardized)
+            let rootID = "work-" + stableRootID(forPath: standardized)
             try db.upsertRoot(
                 rootID: rootID, category: "work", displayName: standardized,
                 locatorType: "path", status: "registered")
@@ -1991,7 +2004,7 @@ extension HTTPServer {
     ) throws -> Bool? {
         guard let raw = arguments[key] else { return nil }
         guard let number = raw as? NSNumber,
-              CFGetTypeID(number) == CFBooleanGetTypeID() else {
+              JSONValue.isBoolean(number) else {
             throw InformationToolError.invalidArguments("\(key) must be a boolean")
         }
         return number.boolValue
@@ -2002,7 +2015,7 @@ extension HTTPServer {
     ) throws -> Int? {
         guard let raw = arguments[key] else { return nil }
         guard let number = raw as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else {
+              !JSONValue.isBoolean(number) else {
             throw InformationToolError.invalidArguments("\(key) must be an integer")
         }
         if let exactInteger = Int(number.stringValue) {

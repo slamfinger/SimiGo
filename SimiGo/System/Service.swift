@@ -19,7 +19,7 @@ public func loadLocalModel(id: String) async throws -> String {
 
 extension HostLogLevel {
     /// Bridge from the portable host seam onto this shell's log panel.
-    var serviceLevel: Service.LogLevel {
+    var serviceLevel: LogLevel {
         switch self {
         case .debug: return .debug
         case .info: return .info
@@ -178,13 +178,6 @@ public extension Service {
 @MainActor
 public final class Service: ObservableObject {
     public static let shared = Service()
-
-    public enum LogLevel: Int {
-        case debug
-        case info
-        case warning
-        case error
-    }
 
     @Published public var status = "已停止"
     @Published public var isRunning = false
@@ -494,33 +487,8 @@ public final class Service: ObservableObject {
 
     // MARK: Logging
 
-    nonisolated private static var consoleLoggingEnabled: Bool {
-        let value = ProcessInfo.processInfo.environment["SIMIGO_LOG_CONSOLE"]?.lowercased()
-        return value == "1" || value == "true" || value == "on"
-    }
-
     nonisolated public static func log(_ message: String, level: LogLevel = .info) {
-        let icon: String
-
-        switch level {
-        case .debug: icon = "🔍"
-        case .info: icon = "ℹ️"
-        case .warning: icon = "⚠️"
-        case .error: icon = "❌"
-        }
-
-        let line = "\(icon) \(message)"
-        // debug folds into verbose: per-frame polling hints are not logged by default,
-        // and `SIMIGO_TRACE_VERBOSE=1` turns them back on.
-        if level == .debug {
-            RuntimeTraceLogger.shared.traceVerbose(line)
-        } else {
-            RuntimeTraceLogger.shared.trace(line)
-        }
-
-        if consoleLoggingEnabled || level.rawValue >= LogLevel.warning.rawValue {
-            print(line)
-        }
+        runtimeLog(message, level: level)
     }
 
     // MARK: Public Config

@@ -68,24 +68,6 @@ extension NativeMLX {
     /// Checkpoint core without the gate; saveSessionCache wraps it with the gate.
     /// roll-forward calls it directly under generate's gate so re-entering the
     /// gate cannot deadlock.
-    /// Streams SHA-256 over a file in O(chunk) memory: checkpoint content
-    /// identity must never pull a multi-GiB representation into RAM, and this
-    /// lifecycle-boundary operation must stay out of the generation hot path.
-    nonisolated static func sha256HexOfFile(at url: URL, chunkBytes: Int = 4 << 20) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            let chunk = try handle.read(upToCount: chunkBytes)
-            guard let chunk, !chunk.isEmpty else { break }
-            let data = chunk
-            autoreleasepool {
-                hasher.update(data: data)
-            }
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
     @discardableResult
     func performSave(
         key: String, traceKey: String, container: ModelContainer,
@@ -114,7 +96,7 @@ extension NativeMLX {
         // Upstream saveCache(to:) writes the file but returns no digest, so this layer
         // recomputes the digest from the persisted bytes: identical file bytes yield
         // an identical sha256, preserving checkpoint semantics.
-        let cacheSHA256 = try Self.sha256HexOfFile(at: cacheURL)
+        let cacheSHA256 = try sha256HexOfFile(at: cacheURL)
         let checkpointGeneration = UUID().uuidString.lowercased()
 
         let encoder = JSONEncoder()
@@ -230,7 +212,7 @@ extension NativeMLX {
                 "session checkpoint has no generation/hash commit proof"
             )
         }
-        let actualCacheSHA256 = try Self.sha256HexOfFile(at: cacheURL)
+        let actualCacheSHA256 = try sha256HexOfFile(at: cacheURL)
         guard actualCacheSHA256 == expectedCacheSHA256 else {
             throw RuntError.generationFailed(
                 "session checkpoint generation mismatch: generation=\(checkpointGeneration)"

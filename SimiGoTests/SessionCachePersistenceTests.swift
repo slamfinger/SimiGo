@@ -77,8 +77,8 @@ final class SessionCachePersistenceTests: XCTestCase {
             .map { String(format: "%02x", $0) }
             .joined()
 
-        XCTAssertEqual(try NativeMLX.sha256HexOfFile(at: url), digest)
-        XCTAssertEqual(try NativeMLX.sha256HexOfFile(at: url, chunkBytes: 1), digest)
+        XCTAssertEqual(try sha256HexOfFile(at: url), digest)
+        XCTAssertEqual(try sha256HexOfFile(at: url, chunkBytes: 1), digest)
         XCTAssertFalse(digest.isEmpty)
     }
 

@@ -1,4 +1,10 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 extension HTTPServer {
     /// One turn, described by what it is rather than by which wire parsed it.

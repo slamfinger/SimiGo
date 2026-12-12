@@ -1,6 +1,8 @@
 import Crypto
-import Darwin
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 private enum LOCALBRegistryEventKind: String {
     case lineageInitialized = "LINEAGE_INITIALIZED"
@@ -70,6 +72,8 @@ public struct LOCALBRegistryCheckpoint: Equatable, Sendable {
         return try LOCALBRegistryCheckpoint(lineageID: lineage, sequence: sequence, headHash: bytes)
     }
 }
+
+#if canImport(Darwin)
 
 /// Append-only LOCALB key registry. The caller-supplied checkpoint is the
 /// operator's trusted external head; the local journal never creates its own
@@ -1056,3 +1060,82 @@ public struct LOCALBRegistryStore {
         return value > 0 ? UInt64(value) : 0
     }
 }
+
+#else
+
+/// ponytail: the journal is anchored to POSIX semantics this package does not
+/// abstract yet — flock, O_NOFOLLOW and geteuid ownership — so off Apple every
+/// operation fails closed instead of guessing at a lock. Stage 4 supplies the
+/// platform store (DPAPI/libsecret plus a real lock and ownership model). The
+/// checkpoint value type above stays real, so offline records still parse.
+public struct LOCALBRegistryStore {
+    public init(rootURL: URL) {}
+
+    public func initializeNewLineage(lineageID: String = UUID().uuidString.lowercased()) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    public func loadVerified(checkpoint: LOCALBRegistryCheckpoint?) throws -> LOCALBRegistrySnapshot {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    func loadPairingState(checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBPairingStateView {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    func currentCheckpoint(extending trustedCheckpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    public func appendKeyRegistration(publicKeyRaw: [UInt8], generation: UInt32,
+                                      checkpoint: LOCALBRegistryCheckpoint?) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    public func appendKeyStatusChange(keyID: String, to newStatus: LOCALBKeyStatus,
+                                      reason: String,
+                                      checkpoint: LOCALBRegistryCheckpoint?) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    func expireDuePairingCredentials(checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    func appendPairingCredentialIssued(_ credential: LOCALBPairingCredentialEntry,
+                                      checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    func commitPairing(_ pending: LOCALBPairingApprovalRequest,
+                       operatorAuthorizationReference: String?,
+                       checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    func appendPairingCredentialRevocation(credentialID: String, reason: String,
+                                           checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    func appendClientRevocation(clientKeyID: String, reason: String,
+                                checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+
+    @discardableResult
+    func appendClientPermissions(clientKeyID: String, permissions: Set<LOCALBPermission>,
+                                reason: String,
+                                checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
+        throw LOCALBStatus.registryPersistenceFailure
+    }
+}
+
+#endif

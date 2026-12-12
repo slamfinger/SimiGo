@@ -1,5 +1,7 @@
 import Foundation
-import Crypto
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// SimiGo OpenAI-compatible HTTP server shared on localhost / LAN
 ///

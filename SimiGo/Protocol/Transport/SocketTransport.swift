@@ -5,7 +5,7 @@ import Dispatch
 import SimiGoPlatformSockets
 #endif
 
-final class SocketWireListener: WireListener, @unchecked Sendable {
+public final class SocketWireListener: WireListener, @unchecked Sendable {
     private let descriptor: Socket
     private let acceptQueue = DispatchQueue(label: "com.simigo.socket.listener.accept")
     private let lock = NSLock()
@@ -15,7 +15,7 @@ final class SocketWireListener: WireListener, @unchecked Sendable {
     private var running = false
     private var closed = false
 
-    init(bindHost: String, port: UInt16) throws {
+    public init(bindHost: String, port: UInt16) throws {
         guard ["127.0.0.1", "localhost", "::1"].contains(where: {
             $0.caseInsensitiveCompare(bindHost) == .orderedSame
         }) else {
@@ -29,18 +29,18 @@ final class SocketWireListener: WireListener, @unchecked Sendable {
         currentState = .ready
     }
 
-    var state: WireListenerState { lock.withLock { currentState } }
+    public var state: WireListenerState { lock.withLock { currentState } }
 
-    func setStateUpdateHandler(_ handler: (@Sendable (WireListenerState) -> Void)?) {
+    public func setStateUpdateHandler(_ handler: (@Sendable (WireListenerState) -> Void)?) {
         let snapshot = lock.withLock { stateHandler = handler; return currentState }
         handler?(snapshot)
     }
 
-    func setNewConnectionHandler(_ handler: (@Sendable (any WireConnection) -> Void)?) {
+    public func setNewConnectionHandler(_ handler: (@Sendable (any WireConnection) -> Void)?) {
         lock.withLock { connectionHandler = handler }
     }
 
-    func start(queue: DispatchQueue) {
+    public func start(queue: DispatchQueue) {
         let shouldStart = lock.withLock { () -> Bool in
             guard !running, !closed else { return false }
             running = true
@@ -67,7 +67,7 @@ final class SocketWireListener: WireListener, @unchecked Sendable {
         }
     }
 
-    func cancel() {
+    public func cancel() {
         let changed = lock.withLock { () -> Bool in
             guard !closed else { return false }
             closed = true

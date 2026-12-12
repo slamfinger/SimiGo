@@ -1,6 +1,9 @@
-import Crypto
 import Foundation
+import SimiGoRuntimeContract
 import Synchronization
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// Minimal runtime limits that delegate memory governance to MLX.
 nonisolated enum RuntimeTuning {
@@ -404,6 +407,7 @@ nonisolated enum RuntimeTuning {
     /// Process physical footprint (phys_footprint) — the direct observable for MLX
     /// allocations and unified-memory pressure.
     static func footprintBytes() -> UInt64 {
+        #if canImport(Darwin)
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<integer_t>.stride
@@ -415,12 +419,17 @@ nonisolated enum RuntimeTuning {
         }
         guard result == KERN_SUCCESS else { return 0 }
         return info.phys_footprint
+        #else
+        // No Mach task info off Apple; the memory line reports the absence.
+        return 0
+        #endif
     }
 
     /// `vm.swapusage` returns a binary `xsw_usage` (sys/sysctl.h), not a string — the
     /// text a terminal shows is formatted by the sysctl(8) tool. It must be read as the
     /// struct: the first byte is 0x00, so a C-string read yields an empty string and
     /// always 0. The mirrored struct matches the layout sysctl(8) reads.
+    #if canImport(Darwin)
     private struct XswUsage {
         var total: UInt64 = 0
         var avail: UInt64 = 0
@@ -428,10 +437,12 @@ nonisolated enum RuntimeTuning {
         var pageSize: UInt32 = 0
         var encrypted: Int32 = 0
     }
+    #endif
 
     /// System swap in use (the xsu_used field). Returns nil when unreadable: unknown
     /// must not masquerade as 0.
     static func swapUsedBytes() -> UInt64? {
+        #if canImport(Darwin)
         var usage = XswUsage()
         var size = MemoryLayout<XswUsage>.size
         guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0,
@@ -439,6 +450,9 @@ nonisolated enum RuntimeTuning {
             return nil
         }
         return usage.used
+        #else
+        return nil
+        #endif
     }
 
     /// Unified Memory snapshot; caller injects MLX counters to keep this file MLX-free.
@@ -503,9 +517,7 @@ nonisolated enum MessageSignatureDiagnostics {
 
     static func fingerprint(_ value: String?) -> String? {
         guard let value, !value.isEmpty else { return nil }
-        return SHA256.hash(data: Data(value.utf8)).prefix(6).map {
-            String(format: "%02x", $0)
-        }.joined()
+        return String(NativeSHA256.hexDigest(Data(value.utf8)).prefix(12))
     }
 
     static func record(
@@ -770,7 +782,7 @@ nonisolated enum MessageSignatureDiagnostics {
     }
 
     private static func sha256(_ value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        NativeSHA256.hexDigest(Data(value.utf8))
     }
 
     private static func sequenceSHA(_ values: [String]) -> String {

@@ -1,6 +1,8 @@
-import Crypto
 import Foundation
 import SimiGoRuntimeContract
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 /// Append-only engine identity ledger.
 ///
@@ -210,7 +212,7 @@ nonisolated enum EngineIdentityLedger {
     static func fileDigest(at url: URL, withMtime: Bool = false) -> FileDigest? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
             let size = attrs[.size] as? Int,
-            let sha = try? NativeMLX.sha256HexOfFile(at: url)
+            let sha = try? sha256HexOfFile(at: url)
         else { return nil }
         let modified = withMtime
             ? (attrs[.modificationDate] as? Date).map { timestamp($0) } : nil
@@ -240,8 +242,7 @@ nonisolated enum EngineIdentityLedger {
     }
 
     static func argsDigest(_ args: [String]) -> String {
-        SHA256.hash(data: Data(args.joined(separator: "\u{0}").utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        NativeSHA256.hexDigest(Data(args.joined(separator: "\u{0}").utf8))
     }
 
     // MARK: - Append
@@ -262,6 +263,17 @@ nonisolated enum EngineIdentityLedger {
         // on disk (the previous seekToEnd+write path fell back to an
         // overwriting write whenever the file handle failed to open). fsync
         // commits the accepted row before the caller moves on.
+        #if os(Windows)
+        // Windows has no `O_APPEND` reachable from Foundation, and this ledger
+        // has one writer there; end-of-file plus a flush is its contract.
+        guard fm.fileExists(atPath: url.path)
+            || fm.createFile(atPath: url.path, contents: nil) else { return }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        guard (try? handle.seekToEnd()) != nil,
+              (try? handle.write(contentsOf: Data(line.utf8))) != nil else { return }
+        try? handle.synchronize()
+        #else
         let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         guard fd >= 0 else { return }
         defer { close(fd) }
@@ -271,6 +283,7 @@ nonisolated enum EngineIdentityLedger {
         }
         guard written == bytes.count else { return }
         _ = fsync(fd)
+        #endif
     }
 
     static func timestamp(_ date: Date) -> String {

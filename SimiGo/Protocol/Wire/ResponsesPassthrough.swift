@@ -1,4 +1,10 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Forwards a client request to an upstream that speaks the same wire and writes the
 /// upstream's bytes back unchanged. It re-encodes nothing: the only things it reads
@@ -50,10 +56,32 @@ nonisolated enum ResponsesPassthrough {
         onTextDelta: @escaping @Sendable (String) -> Void = { _ in },
         onToolCall: @escaping @Sendable (ParsedToolCall) -> Void = { _ in }
     ) async throws -> Summary {
+        #if canImport(Darwin)
         let (bytes, response) = try await session.bytes(for: request)
+        return try await drain(
+            bytes, response: response, dialect: dialect,
+            forward: forward, onTextDelta: onTextDelta, onToolCall: onToolCall)
+        #else
+        // `URLSession.bytes(for:)` is Apple-only; the chunks arrive through a
+        // delegate so the relay still forwards as it reads.
+        let (chunks, response) = try await session.passthroughChunks(for: request)
+        return try await drain(
+            ByteChunks(chunks: chunks), response: response, dialect: dialect,
+            forward: forward, onTextDelta: onTextDelta, onToolCall: onToolCall)
+        #endif
+    }
+
+    private static func drain<S: AsyncSequence>(
+        _ source: S,
+        response: URLResponse,
+        dialect: Dialect,
+        forward: @escaping @Sendable (Data) -> Void,
+        onTextDelta: @escaping @Sendable (String) -> Void,
+        onToolCall: @escaping @Sendable (ParsedToolCall) -> Void
+    ) async throws -> Summary where S.Element == UInt8 {
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             var body = Data()
-            for try await byte in bytes {
+            for try await byte in source {
                 body.append(byte)
                 if body.count >= 64 * 1024 { break }
             }
@@ -62,7 +90,7 @@ nonisolated enum ResponsesPassthrough {
 
         var summary = Summary()
         var line = Data()
-        for try await byte in bytes {
+        for try await byte in source {
             line.append(byte)
             guard byte == 0x0A else { continue }
             forward(line)
@@ -385,3 +413,141 @@ nonisolated enum ResponsesPassthrough {
         }
     }
 }
+
+#if !canImport(Darwin)
+extension URLSession {
+    /// `bytes(for:)` is absent outside Apple Foundation. The same chunks arrive
+    /// through a delegate, so a passthrough relay still forwards as it reads.
+    func passthroughChunks(for request: URLRequest) async throws
+        -> (AsyncThrowingStream<Data, Error>, URLResponse) {
+        let collector = PassthroughChunkCollector(configuration: configuration)
+        let chunks = collector.start(request)
+        do {
+            return (chunks, try await collector.response())
+        } catch {
+            collector.cancel()
+            throw error
+        }
+    }
+}
+
+/// Flattens the delegate's chunk stream into bytes without an async hop per
+/// byte: the relay's line scanner is written against `S.Element == UInt8`.
+private struct ByteChunks: AsyncSequence {
+    typealias Element = UInt8
+    let chunks: AsyncThrowingStream<Data, Error>
+
+    struct Iterator: AsyncIteratorProtocol {
+        var inner: AsyncThrowingStream<Data, Error>.AsyncIterator
+        var buffered = Data()
+        var offset = 0
+
+        mutating func next() async throws -> UInt8? {
+            while offset >= buffered.count {
+                guard let chunk = try await inner.next() else { return nil }
+                buffered = chunk
+                offset = 0
+            }
+            let byte = buffered[buffered.index(buffered.startIndex, offsetBy: offset)]
+            offset += 1
+            return byte
+        }
+    }
+
+    func makeAsyncIterator() -> Iterator { Iterator(inner: chunks.makeAsyncIterator()) }
+}
+
+/// Turns a data task back into a chunk sequence: the response header is awaited
+/// before the first chunk, because the relay decides from the status whether it
+/// copies the body or turns it into a failure.
+private final class PassthroughChunkCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var response: URLResponse?
+    private var failure: Error?
+    private var responseWaiter: CheckedContinuation<URLResponse, Error>?
+    private var continuation: AsyncThrowingStream<Data, Error>.Continuation?
+
+    init(configuration: URLSessionConfiguration) {
+        super.init()
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
+
+    func start(_ request: URLRequest) -> AsyncThrowingStream<Data, Error> {
+        let (chunks, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+        self.continuation = continuation
+        continuation.onTermination = { [weak self] _ in self?.cancel() }
+        let task = session?.dataTask(with: request)
+        self.task = task
+        task?.resume()
+        return chunks
+    }
+
+    func response() async throws -> URLResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.lock()
+            if let response {
+                lock.unlock()
+                continuation.resume(returning: response)
+            } else if let failure {
+                lock.unlock()
+                continuation.resume(throwing: failure)
+            } else {
+                responseWaiter = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        lock.lock()
+        self.response = response
+        let waiter = responseWaiter
+        responseWaiter = nil
+        lock.unlock()
+        waiter?.resume(returning: response)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        let continuation = self.continuation
+        lock.unlock()
+        continuation?.yield(data)
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
+    ) {
+        lock.lock()
+        let waiter = responseWaiter
+        responseWaiter = nil
+        if let error { failure = error }
+        let continuation = self.continuation
+        self.continuation = nil
+        let session = self.session
+        self.session = nil
+        lock.unlock()
+        if let waiter { waiter.resume(throwing: error ?? URLError(.badServerResponse)) }
+        if let error {
+            continuation?.finish(throwing: error)
+        } else {
+            continuation?.finish()
+        }
+        session?.finishTasksAndInvalidate()
+    }
+}
+#endif

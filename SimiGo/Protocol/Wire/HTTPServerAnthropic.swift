@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// The Anthropic Messages surface.
 ///

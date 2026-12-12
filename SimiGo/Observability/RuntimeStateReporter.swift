@@ -1,5 +1,8 @@
 import Foundation
 import SimiGoRuntimeContract
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 /// Structured machine-readable surface for runtime state.
 ///

@@ -1,5 +1,5 @@
 import Foundation
-import Crypto
+import SimiGoRuntimeContract
 
 /// Presentation-only filter for streamed text. Tool-call parsing and generation
 /// remain entirely in mlx-swift-lm.
@@ -200,9 +200,7 @@ nonisolated struct AgentExecutionKey: Hashable, Sendable {
         if trimmed.count <= 128 { return trimmed }
 
         let prefix = String(trimmed.prefix(64))
-        let digest = SHA256.hash(data: Data(trimmed.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
+        let digest = NativeSHA256.hexDigest(Data(trimmed.utf8))
         return "\(prefix)_\(digest.prefix(16))"
     }
 

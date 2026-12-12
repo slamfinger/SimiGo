@@ -1,7 +1,9 @@
 import Foundation
-import Crypto
 import LOCALBCore
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 /// SimiGo local management endpoints (database interface), moved verbatim
 /// from HTTPServer.swift to keep the transport file navigable. Pure file
@@ -384,10 +386,10 @@ extension HTTPServer {
     ) async throws {
         let fm = FileManager.default
         let root = ManagedPaths.managedRoot()
-        let llama = EnvManager.findTool("llama-server")
+        let llama = findTool("llama-server")
             ?? (fm.isExecutableFile(atPath: ManagedPaths.bin.appendingPathComponent("llama-server").path)
                 ? ManagedPaths.bin.appendingPathComponent("llama-server").path : nil)
-        let hf = EnvManager.findTool("hf")
+        let hf = findTool("hf")
             ?? (fm.isExecutableFile(atPath: ManagedPaths.bin.appendingPathComponent("hf").path)
                 ? ManagedPaths.bin.appendingPathComponent("hf").path : nil)
         let databaseStatus = Self.simigoDatabaseStatus(at: ManagedPaths.databaseURL)
@@ -953,7 +955,7 @@ extension HTTPServer {
         do {
             let db = try ESISDatabase(url: ManagedPaths.databaseURL, createIfNeeded: true)
             try db.runMigrations()
-            let rootID = "work-" + EnvManager.stableRootID(forPath: standardized)
+            let rootID = "work-" + stableRootID(forPath: standardized)
             try db.upsertRoot(
                 rootID: rootID, category: "work", displayName: standardized,
                 locatorType: "path", status: "registered")

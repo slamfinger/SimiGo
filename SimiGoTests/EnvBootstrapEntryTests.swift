@@ -50,7 +50,7 @@ final class EnvBootstrapEntryTests: XCTestCase {
 
         // Work-root registration, then read back from a fresh handle.
         let workPath = "/tmp/simigo-work-\(UUID().uuidString)"
-        let rootID = "work-" + EnvManager.stableRootID(forPath: workPath)
+        let rootID = "work-" + stableRootID(forPath: workPath)
         try db.upsertRoot(
             rootID: rootID, category: "work",
             displayName: workPath, locatorType: "path", status: "registered")
@@ -288,11 +288,11 @@ final class EnvBootstrapEntryTests: XCTestCase {
 
     func testStableRootIDIsDeterministic() {
         XCTAssertEqual(
-            EnvManager.stableRootID(forPath: "/a/b/c"),
-            EnvManager.stableRootID(forPath: "/a/b/c"))
+            stableRootID(forPath: "/a/b/c"),
+            stableRootID(forPath: "/a/b/c"))
         XCTAssertNotEqual(
-            EnvManager.stableRootID(forPath: "/a/b/c"),
-            EnvManager.stableRootID(forPath: "/a/b/d"))
+            stableRootID(forPath: "/a/b/c"),
+            stableRootID(forPath: "/a/b/d"))
     }
 }
 

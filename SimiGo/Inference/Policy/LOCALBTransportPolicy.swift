@@ -1,4 +1,7 @@
 import Foundation
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 @preconcurrency import LOCALBCore
 
 /// Single LOCALB transport-policy decision point for every HTTPServer
