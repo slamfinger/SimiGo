@@ -94,11 +94,13 @@ final class SettlementConsumptionTests: XCTestCase {
         contractID: String = SettlementConsumption.Contract.contractID,
         demandClass: String = SettlementConsumption.Contract.demandClass,
         allowRecompute: Bool = false,
-        identity: SettlementIdentityBinding.Identity? = nil
+        identity: SettlementIdentityBinding.Identity? = nil,
+        currentDemandID: String? = nil
     ) -> SettlementConsumption.Request {
         return .init(
             sourceSettlementID: source,
             consumerStateID: consumer,
+            currentDemandID: currentDemandID,
             contractID: contractID,
             demandClass: demandClass,
             contractVersion: contractVersion,
@@ -193,6 +195,23 @@ final class SettlementConsumptionTests: XCTestCase {
     }
 
     // MARK: - 2. idempotent repeat
+
+    /// R-39: the demand handle is lineage, not a gate. A handle that names no
+    /// resolved demand is recorded and never refuses the consume.
+    func testUnknownCurrentDemandHandleDoesNotRefuseConsumption() throws {
+        let fixture = try makeFixture("unknown-demand")
+        defer { cleanup(fixture) }
+        let source = try makeSource(fixture)
+
+        let result = try consumed(SettlementConsumption.consume(
+            db: fixture.db,
+            request: request(
+                source: source, consumer: "consumer-unknown-demand",
+                currentDemandID: "not-a-resolved-demand")))
+
+        XCTAssertEqual(result.modelCalls, 0)
+        XCTAssertEqual(result.sourceSettlementID, source)
+    }
 
     func testRepeatedConsumptionIsIdempotent() throws {
         let fixture = try makeFixture("idempotent")
