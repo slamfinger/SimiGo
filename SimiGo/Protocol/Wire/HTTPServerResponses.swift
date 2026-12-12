@@ -529,9 +529,6 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     /// fail closed instead of silently falling back.
     let esStateIDPresent: Bool
     let esStateID: String?
-    /// Explicit acceptance of stale/missing upstream freshness only. The
-    /// native admission and settlement transaction still enforce payload integrity.
-    let acceptInvalidatedDependency: Bool
 
     /// Explicit post-generation settlement opt-in (`continuation_settle`).
     /// Absent/false leaves the dispatch path unchanged. Present values must be
@@ -629,8 +626,7 @@ extension HTTPServer {
             return nil
         }
         do {
-            let outcome = try await admission(
-                anchor, parsed.acceptInvalidatedDependency)
+            let outcome = try await admission(anchor)
             // The client may disappear or the request task may be cancelled while
             // the authority is suspended. Re-check before publishing either the
             // per-request binding or the KV bind grant.
@@ -649,7 +645,6 @@ extension HTTPServer {
                     parentSettlementID: outcome.settlementID,
                     childESStateID: childESStateID,
                     verifiedBindings: outcome.verifiedBindings,
-                    acceptInvalidatedDependency: parsed.acceptInvalidatedDependency,
                     riskNotices: outcome.riskNotices))
             // A-2: the IS settlement is the PRE-AUTHORITY for KV reuse on this
             // continuation. The digests verified by admission travel to the child
@@ -739,7 +734,6 @@ extension HTTPServer {
                         parentSettlementID: binding.parentSettlementID,
                         childESStateID: binding.childESStateID,
                         verifiedBindings: binding.verifiedBindings,
-                        acceptInvalidatedDependency: binding.acceptInvalidatedDependency,
                         contractJSON: parsed.resultContract)))
         } catch {
             sendTerminal(continuationSettlementTerminal(for: error), context: context)
@@ -820,7 +814,6 @@ extension HTTPServer {
             "canonical_digest": receipt.canonicalDigest,
             "model_calls": receipt.modelCalls,
             "reused_existing": receipt.reusedExisting,
-            "accept_invalidated_dependency": receipt.acceptInvalidatedDependency,
             "risk_notices": receipt.riskNotices.map { notice -> [String: Any] in
                 [
                     "code": notice.code,
@@ -1107,7 +1100,6 @@ extension HTTPServer {
             // the anchor a subsequent continuation must pass as
             // `previous_es_state_id`.
             "child_es_state_id": outcome.childESStateID,
-            "accept_invalidated_dependency": outcome.acceptInvalidatedDependency,
             "risk_notices": outcome.riskNotices.map { notice -> [String: Any] in
                 [
                     "code": notice.code,
@@ -1130,7 +1122,6 @@ extension HTTPServer {
             "outcome": binding.riskNotices.isEmpty ? "verified" : "accepted_with_risk",
             "parent_es_state_id": binding.parentESStateID,
             "parent_settlement_id": binding.parentSettlementID,
-            "accept_invalidated_dependency": binding.acceptInvalidatedDependency,
             "risk_notices": binding.riskNotices.map { notice -> [String: Any] in
                 [
                     "code": notice.code,
@@ -2932,7 +2923,7 @@ extension HTTPServer {
         "agent_id", "agent", "session_id", "conversation_id", "thread_id", "threadId",
         "branch_id", "logical_branch_id", "request_id", "metadata", "client_metadata",
         "fork_from_branch", "root_id", "root_ids",
-        "previous_es_state_id", "accept_invalidated_dependency", "continuation_settle",
+        "previous_es_state_id", "continuation_settle",
         "result_contract", "settlement_consumption", "recompute_policy",
         "idempotency_key", "consumer_es_state_id",
     ]
@@ -3273,13 +3264,6 @@ extension HTTPServer {
         let esAnchorPresent = json.keys.contains("previous_es_state_id")
         let esAnchorValue = (json["previous_es_state_id"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let riskAcceptanceFlagPresent = json.keys.contains("accept_invalidated_dependency")
-        let riskAcceptanceNumber = json["accept_invalidated_dependency"] as? NSNumber
-        let riskAcceptanceIsBoolean = riskAcceptanceNumber.map {
-            JSONValue.isBoolean($0)
-        } ?? false
-        let acceptInvalidatedDependency = riskAcceptanceIsBoolean
-            ? (riskAcceptanceNumber?.boolValue ?? false) : false
         let settleFlagPresent = json.keys.contains("continuation_settle")
         let settleFlagNumber = json["continuation_settle"] as? NSNumber
         let settleFlagIsBoolean = settleFlagNumber.map {
@@ -3288,17 +3272,9 @@ extension HTTPServer {
         let esSettleRequested = settleFlagIsBoolean
             ? (json["continuation_settle"] as? Bool ?? false) : false
         let managedFields = ManagedContinuationFields.parse(json)
-        let riskAcceptanceScopeInvalid = acceptInvalidatedDependency
-            && (!esAnchorPresent || json.keys.contains("settlement_consumption")
-                || managedFields.policyPresent || managedFields.hasCScopeFields)
         let requestShapeError: ContinuationTerminal?
         if settleFlagPresent && !settleFlagIsBoolean {
             requestShapeError = .invalidContinuationSettle
-        } else if riskAcceptanceFlagPresent && !riskAcceptanceIsBoolean {
-            requestShapeError = .invalidRiskAcceptance
-        } else if riskAcceptanceScopeInvalid {
-            requestShapeError = esAnchorPresent
-                ? .invalidRiskAcceptance : .riskAcceptanceWithoutAnchor
         } else {
             requestShapeError = nil
         }
@@ -3332,7 +3308,6 @@ extension HTTPServer {
             parent: parent,
             esStateIDPresent: esAnchorPresent,
             esStateID: esAnchorValue,
-            acceptInvalidatedDependency: acceptInvalidatedDependency,
             continuationSettle: esSettleRequested,
             requestShapeError: requestShapeError,
             resultContract: resultContract,

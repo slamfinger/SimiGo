@@ -2954,9 +2954,9 @@ extension HTTPServer {
         let riskNotices: [SettlementRiskNotice]
     }
 
-    /// The `simigo` block for a zero-call reuse. Freshness findings ride with
-    /// the result: the client sees that the basis moved without the text being
-    /// regenerated. Integrity failures never reach a served answer.
+    /// The `simigo` block for a zero-call reuse. Payload/freshness findings ride
+    /// with the result: the client sees that the basis moved without the text
+    /// being regenerated. Only a missing record or empty value is not served.
     func reuseSimigoBlock(_ reuse: ReusableAnswer) -> [String: Any] {
         var block: [String: Any] = [
             "answer_reuse": true,

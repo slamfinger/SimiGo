@@ -860,7 +860,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                     baseConfigProvider: { [weak self] in
                         self?.baseConfig ?? ModelConfig()
                     },
-                    continuationAdmission: { [weak self] esStateID, acceptInvalidatedDependency in
+                    continuationAdmission: { [weak self] esStateID in
                         guard let self else { throw ContinuationAdmissionFailure.unavailable }
                         let modelPath = self.modelPath
                         // The admission's verified bindings are carried forward:
@@ -868,8 +868,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         // exactly what this admission verified.
                         let admitted = try await MainActor.run {
                             try ProducerIdentity.recoverForContinuation(
-                                stateID: esStateID, modelPath: modelPath,
-                                acceptInvalidatedDependency: acceptInvalidatedDependency)
+                                stateID: esStateID, modelPath: modelPath)
                         }
                         return ContinuationAdmissionOutcome(
                             esStateID: esStateID,

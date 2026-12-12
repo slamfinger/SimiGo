@@ -100,8 +100,7 @@ func settleForNativeMLXContinuation(
         contractJSON: request.contractJSON
             ?? ExecutionStateGraphStore.referenceResultContractJSON,
         producerIdentity: producer,
-        kvRepresentation: kvRepresentation,
-        acceptInvalidatedDependency: request.acceptInvalidatedDependency
+        kvRepresentation: kvRepresentation
     )
     // The atomic database method returns only after the child state row, the
     // settlement rows and both producer identity rows commit as one unit.
@@ -111,7 +110,6 @@ func settleForNativeMLXContinuation(
         settlementID: commit.settlementID,
         identityBindingPublished: true,
         childESStateID: commit.childStateID,
-        acceptInvalidatedDependency: request.acceptInvalidatedDependency,
         riskNotices: commit.riskNotices
     )
 }

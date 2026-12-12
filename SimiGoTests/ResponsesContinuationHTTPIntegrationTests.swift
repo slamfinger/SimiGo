@@ -384,7 +384,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
             // refusal). `testAdmissionInternalFaultThroughRealClosureIs500` below
             // proves the REAL production closure now preserves that distinction
             // rather than swallowing internal faults into a 422.
-            admission = { _, _ in
+            admission = { _ in
                 stub.bumpAdmission()
                 throw NSError(
                     domain: "ResponsesContinuationHTTPIntegrationTests.EngineFault",
@@ -393,12 +393,11 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
             }
         } else if wireAdmission {
             // The REAL admission authority, mirroring the NativeMLX wiring.
-            admission = { esStateID, acceptInvalidatedDependency in
+            admission = { esStateID in
                 stub.bumpAdmission()
                 let admitted = try await MainActor.run {
                     try ProducerIdentity.recoverForContinuation(
-                        stateID: esStateID, modelPath: mp,
-                        acceptInvalidatedDependency: acceptInvalidatedDependency)
+                        stateID: esStateID, modelPath: mp)
                 }
                 return ContinuationAdmissionOutcome(
                     esStateID: esStateID,

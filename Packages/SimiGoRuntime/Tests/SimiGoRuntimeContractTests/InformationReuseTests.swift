@@ -426,10 +426,9 @@ final class InformationReuseTests: XCTestCase {
             "the notice must name the invalidated upstream")
     }
 
-    /// The other half of the boundary: freshness is accepted, integrity is not.
-    /// A settlement whose payload no longer matches its digest cannot be served
-    /// as a result, however stale or fresh the chain claims to be.
-    func testTamperedAnswerPayloadIsNotReusable() throws {
+    /// A settlement whose payload no longer matches its digest is a revised
+    /// result, not a missing one (R-42): it is reused with a notice.
+    func testTamperedAnswerPayloadIsReusedWithNotice() throws {
         _ = try settleAnsweredTurn()
         let answer = try XCTUnwrap(
             try db.answeredDemand(sessionID: "info-a", query: query))
@@ -438,9 +437,14 @@ final class InformationReuseTests: XCTestCase {
             "UPDATE settlements SET payload_digest='\(zeros)' "
                 + "WHERE settlement_id='\(answer.answerSettlementID)';")
 
-        XCTAssertThrowsError(try loop.reusableAnswer(
+        let reuse = try XCTUnwrap(try loop.reusableAnswer(
             sessionID: "info-a", query: query,
             identity: identity))
+        XCTAssertTrue(
+            reuse.riskNotices.contains {
+                $0.code == SettlementRiskNotice.payloadDigestMismatch
+                    && $0.settlementID == answer.answerSettlementID
+            })
     }
 
     func testAnsweredDemandRechecksSettlementValidityInsideTransaction() throws {

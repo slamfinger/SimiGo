@@ -1168,9 +1168,9 @@ public struct InformationLoop {
         public let sourceStateID: String
         public let sessionID: String
         public let query: String
-        /// Freshness/lineage findings that no longer block reuse. Empty when the
-        /// whole settlement chain is still valid. Integrity failures never reach
-        /// here — they return nil before an answer is built.
+        /// Payload/freshness/lineage findings that no longer block reuse. Empty
+        /// when the whole settlement chain is intact. A missing record or empty
+        /// content returns nil before an answer is built.
         public let riskNotices: [SettlementRiskNotice]
     }
 
@@ -1285,12 +1285,11 @@ public struct InformationLoop {
             onMiss?("root_scope_mismatch")
             return nil
         }
-        // A settled answer is a preserved result, not a status flag. Integrity of
-        // its own sealed object — row present, not MIGRATED_LEGACY, payload digest
-        // matching, content non-empty — is still fail-closed below. Freshness is a
-        // risk, not a deletion: a changed source or an invalid upstream marks the
-        // chain stale but never unsays the result, so reuse proceeds and the
-        // notices ride along for the caller to report.
+        // A settled answer is a preserved result, not a status flag. The only hard
+        // stops below are a missing record and empty content. Payload drift and
+        // freshness are risks, not deletions: a revised payload, a changed source
+        // or an invalid upstream never unsays the result, so reuse proceeds and
+        // the notices ride along for the caller to report (R-42).
         guard let receipt = try database.settlementReceipt(answered.answerSettlementID)
         else {
             onMiss?("answer_settlement_missing")
@@ -1303,41 +1302,45 @@ public struct InformationLoop {
         var riskNotices: [SettlementRiskNotice] = []
         let answerGate = try database.settlementFreshnessGate(
             settlementID: answered.answerSettlementID,
-            acceptInvalidated: true,
             notices: &riskNotices)
         if answerGate.refusal != nil {
-            onMiss?("answer_settlement_integrity_failed")
+            onMiss?("answer_settlement_missing")
             return nil
         }
         if let retrievalID = answered.retrievalSettlementID, !retrievalID.isEmpty {
             let retrievalGate = try database.settlementFreshnessGate(
                 settlementID: retrievalID,
-                acceptInvalidated: true,
                 notices: &riskNotices)
             if let refusal = retrievalGate.refusal {
                 // The retrieval settlement is lineage, not the served result:
-                // its absence or corruption is reported, never a reason to drop
-                // the answer that was actually produced.
+                // its absence is reported, never a reason to drop the answer
+                // that was actually produced.
                 switch refusal.kind {
                 case .unknownSettlement:
                     riskNotices.append(SettlementRiskNotice(
                         code: SettlementRiskNotice.upstreamMissing,
                         settlementID: retrievalID))
-                case .payloadDigestMismatch:
-                    riskNotices.append(SettlementRiskNotice(
-                        code: SettlementRiskNotice.upstreamInvalidated,
-                        settlementID: retrievalID,
-                        detail: "payload digest mismatch"))
-                case .invalidated, .upstreamMissing, .upstreamInvalidated:
-                    break
                 }
             }
         }
         // The answer's upstream closure already walks the retrieval settlement,
-        // so asking the retrieval gate directly can report the same finding
-        // twice. One notice per (code, settlement, detail) is enough.
+        // so the retrieval gate can report the same finding twice: once as the
+        // relationship and once as the member's own state. Keep the relationship.
         riskNotices = riskNotices.reduce(into: []) { unique, notice in
-            if !unique.contains(notice) { unique.append(notice) }
+            if unique.contains(notice) { return }
+            let duplicate = unique.firstIndex {
+                $0.settlementID == notice.settlementID && $0.detail == notice.detail
+                    && $0.code != notice.code
+                    && ($0.code == SettlementRiskNotice.upstreamInvalidated
+                        || notice.code == SettlementRiskNotice.upstreamInvalidated)
+            }
+            if let duplicate {
+                if notice.code == SettlementRiskNotice.upstreamInvalidated {
+                    unique[duplicate] = notice
+                }
+                return
+            }
+            unique.append(notice)
         }
         guard let object = try? JSONSerialization.jsonObject(with: receipt.payload)
                 as? [String: Any],

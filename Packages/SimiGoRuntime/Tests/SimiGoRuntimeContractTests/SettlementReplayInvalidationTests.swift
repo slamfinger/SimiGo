@@ -4,11 +4,10 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// P1 regression: idempotent replay must not bypass invalidation checks.
-/// External review (rechecking current main 301bc20): `settlementReuseOf` only checks dependency
-/// address/edge existence, not old validity / upstream closure / retrieval match; the reuse
-/// branch still writes chat and returns reused. After the fix the reuse branch rechecks
-/// `validatedSettleDepObjectID` + retrieval match in the transaction, refusing replay
+/// P1 regression: idempotent replay must not bypass the in-transaction recheck.
+/// The reuse branch re-validates the dependency and the retrieval match inside
+/// the write transaction. Under R-37 a stale chain is reused with a recorded risk
+/// notice instead of being refused; a mismatched retrieval is still refused.
 final class SettlementReplayInvalidationTests: XCTestCase {
 
     private let identity = SettlementIdentityBinding.Identity(
@@ -82,8 +81,9 @@ final class SettlementReplayInvalidationTests: XCTestCase {
                             assistantText: "the answer", model: identity.model, createdAt: Date()))
     }
 
-    /// After source invalidation, idempotent replay of the same identity/key is refused; no chat.
-    func testIdempotentSettlementRetryRejectsInvalidatedRetrieval() throws {
+    /// After source invalidation, idempotent replay reuses the settlement with a
+    /// durable risk notice and commits the new turn's chat row.
+    func testIdempotentSettlementRetryReusesInvalidatedWithRisk() throws {
         let f = try makeFixture("invalidated")
         defer { cleanup(f) }
         let resolution = try f.loop.resolve(
@@ -118,12 +118,16 @@ final class SettlementReplayInvalidationTests: XCTestCase {
         XCTAssertNotEqual(try f.db.settlementValidity(retrieval), "valid")
         XCTAssertNotEqual(try f.db.settlementValidity(answer), "valid")
 
-        // An idempotent replay after invalidation must be refused: roll back, write no chat row.
-        XCTAssertThrowsError(try settleAnswer(
-            f, resolution: resolution, state: "S-3", key: "op-1", userText: "needle? stale replay"))
-        XCTAssertEqual(try assistantCount(f), committedBefore,
-                       "被拒的重放不得提交新的 assistant 行")
+        // An idempotent replay after invalidation is re-admitted with a risk notice.
+        let staleReplay = try settleAnswer(
+            f, resolution: resolution, state: "S-3", key: "op-1", userText: "needle? stale replay")
+        XCTAssertTrue(staleReplay.reused)
+        XCTAssertEqual(staleReplay.settlementID, answer)
+        XCTAssertEqual(try assistantCount(f), committedBefore + 1)
         XCTAssertNotEqual(try f.db.settlementValidity(answer), "valid")
+        let durable = Int(try rawText(f.url,
+            "SELECT COUNT(*) FROM settlement_risk_notices WHERE settlement_id='\(answer)';")) ?? -1
+        XCTAssertGreaterThanOrEqual(durable, 1, "接受的风险须持久化到 settlement_risk_notices")
     }
 
     /// Answer is valid, but this replay declares a different retrieval → refused (consistency).

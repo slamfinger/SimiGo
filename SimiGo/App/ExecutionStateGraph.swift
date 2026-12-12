@@ -597,8 +597,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         verifiedBindings: [String: NativeContractValue],
         contractJSON: Data = ExecutionStateGraphStore.referenceResultContractJSON,
         producerIdentity: SettlementIdentityBinding.Identity,
-        kvRepresentation: SettlementKVBinding.Representation? = nil,
-        acceptInvalidatedDependency: Bool = false
+        kvRepresentation: SettlementKVBinding.Representation? = nil
     ) throws -> ContinuationSettlementCommit {
         guard let parent = document.states.first(where: { $0.id == parentStateID }) else {
             throw ExecutionGraphError.invalidTransition("continuation parent state not found")
@@ -644,8 +643,7 @@ final class ExecutionStateGraphStore: ObservableObject {
             kvRepresentation: kvRepresentation,
             settlementDependencies: [
                 .init(settlementID: parentSettlementID, kind: "continuation-parent")
-            ],
-            acceptInvalidatedDependency: acceptInvalidatedDependency
+            ]
         )
         let settlementUUID = settlementWrite.settlementID
 
@@ -695,22 +693,20 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// The IS admission (recovery) edge for a continuation, driven through the
     /// product's authoritative store. It calls the native `ISAdmission`
     /// authority against the store's SQLite IS: a settled value is returned with
-    /// `verifiedBindings` only after its digest integrity, dynamic validity and
-    /// full upstream dependency closure verify. Producer model/tokenizer identity
-    /// remains provenance for semantic reuse; the physical KV bind site enforces
-    /// exact identity when it considers restoring a producer's KV representation.
-    /// Any unmet semantic precondition throws before a binding can feed generation.
+    /// `verifiedBindings` unless the record is missing or the value is empty.
+    /// Payload drift, freshness and lineage findings are risk notices (R-42),
+    /// not refusals. Producer model/tokenizer identity remains provenance
+    /// for semantic reuse; the physical KV bind site enforces exact identity when
+    /// it considers restoring a producer's KV representation.
     func admitContinuation(
         stateID: String,
-        consumer: SettlementIdentityBinding.Identity,
-        acceptInvalidatedDependency: Bool = false
+        consumer: SettlementIdentityBinding.Identity
     ) throws -> ISAdmission.Admitted {
         guard let db = ensureESIS() else {
             throw ExecutionGraphError.storeUnavailable(persistError ?? "ES/IS authority unavailable")
         }
         return try ISAdmission.admit(
-            db: db, stateID: stateID, consumer: consumer,
-            acceptInvalidated: acceptInvalidatedDependency)
+            db: db, stateID: stateID, consumer: consumer)
     }
 
     /// Stage B consumption edge: one authoritative transaction consumes an
@@ -829,6 +825,12 @@ final class ExecutionStateGraphStore: ObservableObject {
                 position: $0.position, continuationID: $0.continuationID,
                 nextInput: $0.nextInput, anchor: $0.anchor, prefix: $0.prefix,
                 createdAt: $0.createdAt, checksum: $0.checksum)
+        }
+        for receipt in receipts where !receipt.payloadDigestMatches {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_RISK] code=payload_digest_mismatch "
+                    + "settlement=\(RuntimeTraceLogger.short(receipt.id.uuidString)) "
+                    + "source=readSettlementReceipts")
         }
         doc.settlements = receipts.map {
             SettlementReceipt(

@@ -4,12 +4,11 @@ import XCTest
 
 @testable import SimiGoRuntimeContract
 
-/// ④ semantics impose no opt-in limit + ⑤ risk-notice surface (owner ruling A7195E7A).
+/// ④ semantics + ⑤ risk-notice surface (owner ruling A7195E7A, R-42).
 ///
-/// Layers: the settlement's own sealed object (row exists / not MIGRATED_LEGACY, payload digest
-/// matches, value non-empty) is always fail-closed; explicit acceptance cannot bypass it.
-/// Freshness/lineage gates (own validity, upstream closure invalid or missing) become risk
-/// notices under explicit acceptInvalidated and pass; default false refuses as before (#236).
+/// Only a missing record, a migrated legacy row or an empty value is unusable.
+/// Payload digest drift, own validity and upstream closure (invalid or missing)
+/// become risk notices and the preserved result is served.
 /// Invalidation flips validity only, deletes nothing → ⑤ settlementRiskReport always answers.
 ///
 /// Everything runs on an isolated temp SQLite; no model/Keychain/GUI/shared user state.
@@ -99,23 +98,18 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         }
     }
 
-    // MARK: - ④ opt-in freshness gates (admission)
+    // MARK: - ④ freshness gates (admission)
 
-    func testOptInAdmitInvalidatedProceedsWithNotice() throws {
+    func testAdmitInvalidatedProceedsWithNotice() throws {
         let (url, db) = try open("inv")
         defer { db.close(); cleanup(url) }
         let sid = try mkSettlement(db, stateID: "S-inv", value: "hello")
         try invalidateViaSource(db, settlementID: sid, file: "src.md")
         XCTAssertEqual(try db.settlementValidity(sid), "invalid")
 
-        // Still refused by default (#236 zero regression).
-        expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-inv", consumer: producer) },
-            { if case .invalidated(let s) = $0 { return s == sid }; return false })
-
-        // Explicit acceptance → pass + notice, and the value is still the sealed original.
+        // The value is still the sealed original; the notice names the cause.
         let admitted = try ISAdmission.admit(
-            db: db, stateID: "S-inv", consumer: producer, acceptInvalidated: true)
+            db: db, stateID: "S-inv", consumer: producer)
         XCTAssertEqual(admitted.recoveredValue, "hello")
         XCTAssertEqual(admitted.riskNotices.count, 1)
         XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.invalidated)
@@ -123,26 +117,22 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(admitted.riskNotices.first?.detail, "source-file:work/src.md")
     }
 
-    func testOptInAdmitMissingDependencyProceedsWithNotice() throws {
+    func testAdmitMissingDependencyProceedsWithNotice() throws {
         let (url, db) = try open("depmissing")
         defer { db.close(); cleanup(url) }
         let sid = try mkSettlement(db, stateID: "S-child", value: "hello")
         try db.addDependency(fromSettlement: sid, toSettlement: "GHOST")
 
-        expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-child", consumer: producer) },
-            { if case .dependencyMissing(let s, let d) = $0 { return s == sid && d == "GHOST" }; return false })
-
-        // Upstream deletion cannot negate this sealed result → risk, acceptable.
+        // Upstream deletion cannot negate this sealed result → risk, acceptable by default.
         let admitted = try ISAdmission.admit(
-            db: db, stateID: "S-child", consumer: producer, acceptInvalidated: true)
+            db: db, stateID: "S-child", consumer: producer)
         XCTAssertEqual(admitted.recoveredValue, "hello")
         XCTAssertEqual(admitted.riskNotices.count, 1)
         XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.upstreamMissing)
         XCTAssertEqual(admitted.riskNotices.first?.settlementID, "GHOST")
     }
 
-    func testOptInAdmitInvalidDependencyProceedsWithNotice() throws {
+    func testAdmitInvalidDependencyProceedsWithNotice() throws {
         let (url, db) = try open("depinvalid")
         defer { db.close(); cleanup(url) }
         let sa = try mkSettlement(db, stateID: "S-A", value: "a")
@@ -154,21 +144,17 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(try db.settlementValidity(sa), "invalid")
         XCTAssertEqual(try db.settlementValidity(sb), "valid")
 
-        expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-B", consumer: producer) },
-            { if case .dependencyInvalid(let s, let d) = $0 { return s == sb && d == sa }; return false })
-
         let admitted = try ISAdmission.admit(
-            db: db, stateID: "S-B", consumer: producer, acceptInvalidated: true)
+            db: db, stateID: "S-B", consumer: producer)
         XCTAssertEqual(admitted.recoveredValue, "b")
         XCTAssertEqual(admitted.riskNotices.count, 1)
         XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.upstreamInvalidated)
         XCTAssertEqual(admitted.riskNotices.first?.settlementID, sa)
     }
 
-    // MARK: - Integrity gates stay hard-refuse under opt-in
+    // MARK: - Tampered payloads stay readable
 
-    func testIntegrityTamperRefusedEvenUnderOptIn() throws {
+    func testTamperedPayloadAdmittedWithNotice() throws {
         let (url, db) = try open("tamper")
         defer { db.close(); cleanup(url) }
         try db.recordExecutionState(id: "S-t", parentID: nil, modelIdentity: "m",
@@ -185,39 +171,36 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let sid = try db.recordNativeSettlement(tampered, stateID: "S-t")
         try db.recordIdentityBindings(settlementID: sid, identity: producer)
 
-        expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-t", consumer: producer, acceptInvalidated: true) },
-            { if case .digestMismatch(let s) = $0 { return s == sid }; return false })
+        let admitted = try ISAdmission.admit(
+            db: db, stateID: "S-t", consumer: producer)
+        XCTAssertEqual(admitted.recoveredValue, "hello")
+        XCTAssertEqual(
+            admitted.riskNotices.first?.code, SettlementRiskNotice.payloadDigestMismatch)
+        XCTAssertEqual(admitted.riskNotices.first?.settlementID, sid)
     }
 
-    func testIntegrityEmptyValueRefusedEvenUnderOptIn() throws {
+    func testIntegrityEmptyValueRefused() throws {
         let (url, db) = try open("empty")
         defer { db.close(); cleanup(url) }
         try mkSettlement(db, stateID: "S-e", value: "x", contract: Self.deltaContract)
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-e", consumer: producer, acceptInvalidated: true) },
+            { try ISAdmission.admit(db: db, stateID: "S-e", consumer: producer) },
             { if case .emptyValue = $0 { return true }; return false })
     }
 
-    // MARK: - Continuation edge opt-in
+    // MARK: - Continuation edge
 
-    func testSettleContinuationOptInAgainstInvalidatedParent() throws {
+    func testSettleContinuationAgainstInvalidatedParent() throws {
         let (url, db) = try open("cont")
         defer { db.close(); cleanup(url) }
         let parent = try mkSettlement(db, stateID: "P", value: "hello")
         try invalidateViaSource(db, settlementID: parent, file: "p.md")
 
-        // Default: parent invalid → child settlement refused, and nothing is written.
-        XCTAssertThrowsError(try ISAdmission.settleContinuation(
-            db: db, parentStateID: "P", consumer: producer, childStateID: "C",
-            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8)))
-        XCTAssertNil(try db.latestSettlementID(forStateID: "C"))
-
-        // Explicit acceptance: child settles with a notice; row lands, can be admitted again.
+        // A stale parent is admitted with a notice; the child row lands and can
+        // be admitted again.
         let done = try ISAdmission.settleContinuation(
             db: db, parentStateID: "P", consumer: producer, childStateID: "C",
-            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8),
-            acceptInvalidatedDependency: true)
+            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8))
         XCTAssertEqual(done.admission.recoveredValue, "hello")
         XCTAssertEqual(done.admission.riskNotices.first?.code, SettlementRiskNotice.invalidated)
         XCTAssertEqual(try db.latestSettlementID(forStateID: "C"), done.settlementID)
@@ -243,7 +226,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
     }
 
 
-    func testRiskReportRefusesTamperedPayload() throws {
+    func testRiskReportServesTamperedPayloadWithNotice() throws {
         let (url, db) = try open("report-tamper")
         defer { db.close(); cleanup(url) }
         try db.recordExecutionState(id: "S-report-tamper", parentID: nil, modelIdentity: "m",
@@ -259,7 +242,11 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
             trace: good.trace, settledAt: good.settledAt)
         let sid = try db.recordNativeSettlement(tampered, stateID: "S-report-tamper")
 
-        XCTAssertThrowsError(try db.settlementRiskReport(settlementID: sid))
+        let report = try db.settlementRiskReport(settlementID: sid)
+        XCTAssertEqual(report.value, "hello")
+        XCTAssertEqual(
+            report.notices.first?.code, SettlementRiskNotice.payloadDigestMismatch)
+        XCTAssertEqual(report.notices.first?.settlementID, sid)
     }
 
     func testRiskReportRefusesMigratedLegacyPayload() throws {
@@ -273,7 +260,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertThrowsError(try db.settlementRiskReport(settlementID: sid))
     }
 
-    func testSettlementReceiptRefusesTamperedPayloadDigest() throws {
+    func testSettlementReceiptServesTamperedPayloadDigestWithNotice() throws {
         let (url, db) = try open("receipt-tamper")
         defer { db.close(); cleanup(url) }
         let sid = try mkSettlement(db, stateID: "S-receipt-tamper", value: "hello")
@@ -281,7 +268,24 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         try executeSQL(
             url,
             "UPDATE settlements SET payload_digest='\(zeros)' WHERE settlement_id='\(sid)';")
-        XCTAssertThrowsError(try db.settlementReceipt(sid))
+        let receipt = try XCTUnwrap(db.settlementReceipt(sid))
+        XCTAssertEqual(
+            receipt.riskNotices.first?.code, SettlementRiskNotice.payloadDigestMismatch)
+        XCTAssertEqual(receipt.riskNotices.first?.settlementID, sid)
+    }
+
+    func testReadSettlementReceiptsFlagsDriftWithoutDroppingTheRow() throws {
+        let (url, db) = try open("receipt-drift")
+        defer { db.close(); cleanup(url) }
+        let sid = try mkSettlement(db, stateID: "S-receipt-drift", value: "hello")
+        let zeros = String(repeating: "0", count: 64)
+        try executeSQL(
+            url,
+            "UPDATE settlements SET payload_digest='\(zeros)' WHERE settlement_id='\(sid)';")
+
+        let row = try XCTUnwrap(db.readSettlementReceipts().first)
+        XCTAssertFalse(row.payloadDigestMatches)
+        XCTAssertEqual(String(data: row.payload, encoding: .utf8)?.contains("hello"), true)
     }
 
     func testSettlementReceiptRefusesMigratedLegacyPayload() throws {
@@ -351,15 +355,14 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
     }
 
     private func consumptionRequest(
-        source: String, consumer: String, accept: Bool
+        source: String, consumer: String
     ) -> SettlementConsumption.Request {
         .init(
             sourceSettlementID: source, consumerStateID: consumer,
-            query: "alpha facts", rootIDs: ["work"],
-            acceptInvalidatedDependency: accept)
+            query: "alpha facts", rootIDs: ["work"])
     }
 
-    func testConsumptionOptInProceedsWithNoticeAndBasis() throws {
+    func testConsumptionProceedsWithNoticeAndBasis() throws {
         let f = try makeConsumptionFixture("optin")
         defer { f.db.close(); try? FileManager.default.removeItem(at: f.directory) }
         let source = try makeConsumptionSource(f)
@@ -367,13 +370,9 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         _ = try f.db.invalidateSourceFile(rootID: "work", relativePath: "notes.md")
         XCTAssertEqual(try f.db.settlementValidity(source), "invalid")
 
-        // Refused by default.
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: f.db, request: consumptionRequest(source: source, consumer: "c-default", accept: false)))
-
-        // Explicit acceptance → consumption succeeds, zero model calls, with a notice.
+        // A stale source is consumed with zero model calls and a notice.
         let outcome = try SettlementConsumption.consume(
-            db: f.db, request: consumptionRequest(source: source, consumer: "c-optin", accept: true))
+            db: f.db, request: consumptionRequest(source: source, consumer: "c-risk"))
         guard case .consumed(let consumed) = outcome else {
             return XCTFail("expected consumption, got \(outcome)")
         }
@@ -382,11 +381,10 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(consumed.riskNotices.first?.code, SettlementRiskNotice.invalidated)
         XCTAssertEqual(consumed.riskNotices.first?.settlementID, source)
 
-        // Stored basis records opt-in and risks; source_validity is no longer hardcoded valid.
-        let rows = try f.db.settlementConsumptions(consumerStateID: "c-optin")
+        // Stored basis records the risk; source_validity is not hardcoded valid.
+        let rows = try f.db.settlementConsumptions(consumerStateID: "c-risk")
         XCTAssertEqual(rows.count, 1)
         let basis = try JSONSerialization.jsonObject(with: rows[0].basisJSON) as? [String: Any]
-        XCTAssertEqual(basis?["accept_invalidated_dependency"] as? Bool, true)
         XCTAssertEqual(basis?["source_validity"] as? String, "accepted-with-risk")
         let notices = basis?["risk_notices"] as? [[String: Any]]
         XCTAssertEqual(notices?.first?["code"] as? String, SettlementRiskNotice.invalidated)
@@ -399,7 +397,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
 
         let firstOutcome = try SettlementConsumption.consume(
             db: f.db, request: consumptionRequest(
-                source: source, consumer: "c-replay-risk", accept: false))
+                source: source, consumer: "c-replay-risk"))
         guard case .consumed(let first) = firstOutcome else {
             return XCTFail("expected initial consumption, got \(firstOutcome)")
         }
@@ -412,17 +410,11 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(try f.db.settlementValidity(source), "invalid")
         XCTAssertEqual(try f.db.settlementValidity(first.consumerSettlementID), "invalid")
 
-        // Default remains fail-closed and must not append an acceptance event.
-        XCTAssertThrowsError(try SettlementConsumption.consume(
-            db: f.db, request: consumptionRequest(
-                source: source, consumer: "c-replay-risk", accept: false)))
-        XCTAssertEqual(try f.db.count("settlement_risk_notices"), 0)
-
-        // Explicitly accepting the newly discovered risk reuses the one existing
-        // consumption record and appends the event to its settlement risk ledger.
+        // The retry reuses the one existing consumption record and appends the
+        // newly discovered risk to its settlement risk ledger.
         let retryOutcome = try SettlementConsumption.consume(
             db: f.db, request: consumptionRequest(
-                source: source, consumer: "c-replay-risk", accept: true))
+                source: source, consumer: "c-replay-risk"))
         guard case .consumed(let retry) = retryOutcome else {
             return XCTFail("expected idempotent consumption replay, got \(retryOutcome)")
         }
@@ -434,7 +426,6 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         let rows = try f.db.settlementConsumptions(consumerStateID: "c-replay-risk")
         XCTAssertEqual(rows.count, 1, "replay must not create a second consumption row")
         let originalBasis = try JSONSerialization.jsonObject(with: rows[0].basisJSON) as? [String: Any]
-        XCTAssertEqual(originalBasis?["accept_invalidated_dependency"] as? Bool, false)
         XCTAssertEqual(originalBasis?["source_validity"] as? String, "valid",
                        "the original basis must remain immutable")
 
@@ -511,7 +502,7 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
 
     @discardableResult
     private func replayDirect(
-        _ f: ReplayFixture, stateID: String, accept: Bool
+        _ f: ReplayFixture, stateID: String
     ) throws -> ESISDatabase.SettlementWithAdvancement {
         let settled = try SettlementAuthority.authorize(
             generatedText: "the answer", contractJSON: InformationLoop.chatResultContractJSON,
@@ -523,11 +514,10 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
             advancement: nil, sourceIdentity: replaySource(), operationKey: "op-1",
             chatTurn: .init(sessionID: "s1", userMessageID: userID,
                             assistantText: "the answer", model: replayIdentity.model, createdAt: Date()),
-            chatSessionID: "s1", chatModelIdentity: replayIdentity.model,
-            acceptInvalidatedDependency: accept)
+            chatSessionID: "s1", chatModelIdentity: replayIdentity.model)
     }
 
-    func testOptInReplayRecordsDurableRiskNotices() throws {
+    func testReplayRecordsDurableRiskNotices() throws {
         let f = try makeReplayFixture("durable")
         defer { cleanupReplay(f) }
         let answer = try firstSettle(f)
@@ -538,13 +528,9 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertTrue(invalidated.contains(answer), "答案须被失效：\(invalidated)")
         let committedBefore = try assistantCount(f)
 
-        // Default replay refused, transaction rolls back, no chat row, no notice.
-        XCTAssertThrowsError(try replayDirect(f, stateID: "S-2", accept: false))
-        XCTAssertEqual(try assistantCount(f), committedBefore)
-        XCTAssertEqual(try f.db.count("settlement_risk_notices"), 0)
-
-        // Explicit-accept replay: reuse the settlement, one chat row, notice stored (append-only).
-        let replay = try replayDirect(f, stateID: "S-3", accept: true)
+        // A stale replay reuses the settlement, writes one chat row and stores
+        // the notice (append-only).
+        let replay = try replayDirect(f, stateID: "S-3")
         XCTAssertTrue(replay.reused)
         XCTAssertEqual(replay.settlementID.uuidString, answer)
         XCTAssertEqual(replay.riskNotices.first?.code, SettlementRiskNotice.invalidated)

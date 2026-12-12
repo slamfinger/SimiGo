@@ -688,8 +688,6 @@ extension HTTPServer {
             let currentDemandID = try strictOptionalString(arguments, "current_demand_id")
             let query = try requiredString(arguments, "query")
             let rootIDs = try strictOptionalStringArray(arguments, "root_ids") ?? []
-            let acceptInvalidatedDependency =
-                try strictOptionalBoolean(arguments, "accept_invalidated_dependency") ?? false
             let requestedSourceID = try strictOptionalString(arguments, "source_settlement_id")
             let requestedParentID = try strictOptionalString(arguments, "parent_state_id")
             let explicitPosition = try strictOptionalInteger(arguments, "position")
@@ -794,8 +792,7 @@ extension HTTPServer {
                         currentDemandID: currentDemandID,
                         existingDemandID: existingConsumptions.first?.demandID,
                         query: query,
-                        rootIDs: rootIDs,
-                        acceptInvalidatedDependency: acceptInvalidatedDependency))
+                        rootIDs: rootIDs))
             } catch let refusal as SettlementConsumption.Refusal {
                 throw InformationToolError.invalidArguments(
                     "settlement consumption refused: \(refusal)")
@@ -819,7 +816,6 @@ extension HTTPServer {
                     "consumption_id": receipt.consumptionID,
                     "model_calls": receipt.modelCalls,
                     "reused_existing": receipt.reusedExisting,
-                    "accept_invalidated_dependency": acceptInvalidatedDependency,
                     "risk_notices": receipt.riskNotices.map { notice -> [String: Any] in
                         [
                             "code": notice.code,
