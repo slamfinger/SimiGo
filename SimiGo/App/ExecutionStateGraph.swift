@@ -598,7 +598,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         contractJSON: Data = ExecutionStateGraphStore.referenceResultContractJSON,
         producerIdentity: SettlementIdentityBinding.Identity,
         kvRepresentation: SettlementKVBinding.Representation? = nil,
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) throws -> ContinuationSettlementCommit {
         guard let parent = document.states.first(where: { $0.id == parentStateID }) else {
             throw ExecutionGraphError.invalidTransition("continuation parent state not found")
@@ -695,15 +695,15 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// The IS admission (recovery) edge for a continuation, driven through the
     /// product's authoritative store. It calls the native `ISAdmission`
     /// authority against the store's SQLite IS: a settled value is returned with
-    /// `verifiedBindings` only after its digest integrity, dynamic validity and
-    /// full upstream dependency closure verify. Producer model/tokenizer identity
-    /// remains provenance for semantic reuse; the physical KV bind site enforces
-    /// exact identity when it considers restoring a producer's KV representation.
-    /// Any unmet semantic precondition throws before a binding can feed generation.
+    /// `verifiedBindings` only after digest integrity verifies. Freshness and
+    /// lineage findings are risk notices (R-37), not refusals, unless the caller
+    /// asks for strict mode. Producer model/tokenizer identity remains provenance
+    /// for semantic reuse; the physical KV bind site enforces exact identity when
+    /// it considers restoring a producer's KV representation.
     func admitContinuation(
         stateID: String,
         consumer: SettlementIdentityBinding.Identity,
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) throws -> ISAdmission.Admitted {
         guard let db = ensureESIS() else {
             throw ExecutionGraphError.storeUnavailable(persistError ?? "ES/IS authority unavailable")

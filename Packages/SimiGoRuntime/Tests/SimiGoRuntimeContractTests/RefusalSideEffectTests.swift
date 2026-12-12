@@ -316,7 +316,8 @@ final class RefusalSideEffectTests: XCTestCase {
             contractVersion: contractVersion,
             query: query,
             rootIDs: roots,
-            allowRecompute: false)
+            allowRecompute: false,
+            acceptInvalidatedDependency: false)
     }
 
     private func rawExec(_ url: URL, _ sql: String) throws {

@@ -192,8 +192,9 @@ public struct ContinuationSettlementRequest: Sendable {
     public let parentSettlementID: String
     public let childESStateID: String
     public let verifiedBindings: [String: NativeContractValue]
-    /// Same explicit choice used at pre-generation admission. The native commit
-    /// rechecks the parent dependency under its write transaction.
+    /// Same freshness choice used at pre-generation admission. Default true:
+    /// a stale parent is committed with a risk notice. The native commit
+    /// rechecks the parent dependency under its write transaction either way.
     public let acceptInvalidatedDependency: Bool
     /// Task-level result contract that authorizes THIS settlement, already
     /// parsed and validated by the transport layer. `nil` means the restatement
@@ -206,7 +207,7 @@ public struct ContinuationSettlementRequest: Sendable {
         parentSettlementID: String,
         childESStateID: String,
         verifiedBindings: [String: NativeContractValue],
-        acceptInvalidatedDependency: Bool = false,
+        acceptInvalidatedDependency: Bool = true,
         contractJSON: Data? = nil
     ) {
         self.generatedText = generatedText

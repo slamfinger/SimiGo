@@ -303,7 +303,7 @@ nonisolated enum ProducerIdentity {
     static func recoverForContinuation(
         stateID: String,
         modelPath: String,
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) throws -> ISAdmission.Admitted {
         let store = ExecutionStateGraphStore()
         let consumer = identity(fromPath: modelPath)

@@ -142,7 +142,7 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
     }
 
     @MainActor
-    func testRiskAcceptanceDefaultsToFalseForContinuation() async throws {
+    func testRiskAcceptanceDefaultsToAcceptedForContinuation() async throws {
         let box = Box()
         box.behavior = { anchor in
             ContinuationAdmissionOutcome(
@@ -163,8 +163,8 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
 
         _ = await server.continuationGate(parsed: parsed, context: makeContext())
 
-        XCTAssertEqual(box.riskAcceptanceChoices, [false],
-                       "omission must keep continuation admission fail-closed")
+        XCTAssertEqual(box.riskAcceptanceChoices, [true],
+                       "omission accepts freshness risk by default (R-37)")
     }
 
     @MainActor
@@ -376,7 +376,7 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
         XCTAssertNil(out, "an unwired continuation must fail closed, not fall back to generation")
     }
 
-    func testSettlementConsumptionRiskAcceptanceIsStrictAndDefaultsFalse() throws {
+    func testSettlementConsumptionRiskAcceptanceDefaultsAcceptedAndCanBeStrict() throws {
         let base: [String: Any] = [
             "source_settlement_id": "settlement-1",
             "query": "exact repeat",
@@ -388,9 +388,15 @@ final class ResponsesContinuationAdmissionGateTests: XCTestCase {
             ],
         ]
 
-        XCTAssertFalse(try SettlementConsumptionEntry.parse(base)
+        XCTAssertTrue(try SettlementConsumptionEntry.parse(base)
             .acceptInvalidatedDependency,
-            "omission must preserve the fail-closed default")
+            "omission accepts freshness risk by default (R-37)")
+
+        var strict = base
+        strict["accept_invalidated_dependency"] = false
+        XCTAssertFalse(try SettlementConsumptionEntry.parse(strict)
+            .acceptInvalidatedDependency,
+            "an explicit false asks for the strict recheck")
 
         var accepted = base
         accepted["accept_invalidated_dependency"] = true

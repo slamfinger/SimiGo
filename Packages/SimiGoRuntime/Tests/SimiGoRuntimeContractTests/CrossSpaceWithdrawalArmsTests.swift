@@ -107,7 +107,10 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
         do {
             let admitted = try ISAdmission.admit(
                 db: db, settlementID: settlementID, consumer: consumer)
-            return "ADMITTED(value=\(admitted.recoveredValue))"
+            let notices = admitted.riskNotices
+                .map { "\($0.code):\($0.settlementID)" }
+                .joined(separator: ",")
+            return "ADMITTED(value=\(admitted.recoveredValue), notices=[\(notices)])"
         } catch let refusal as ISAdmission.Refusal {
             return "REFUSED(\(refusal))"
         } catch {
@@ -155,8 +158,9 @@ final class CrossSpaceWithdrawalArmsTests: XCTestCase {
         try Data("V2".utf8).write(to: doc)
         let r1 = try s1.settleWorkRootContents(rootID: "work", rootURL: shared)
         let aOutcome = admitOutcome(s1, a1)
-        XCTAssertFalse(aOutcome.hasPrefix("ADMITTED"),
-                       "A 臂阳性对照失败：S1 重扫后仍放行，探针是瞎的，B/C 读数不算数")
+        XCTAssertTrue(
+            aOutcome.hasPrefix("ADMITTED") && !aOutcome.hasSuffix("notices=[]"),
+            "A 臂阳性对照失败：S1 重扫后未见失效风险通知，探针是瞎的，B/C 读数不算数")
         print("ARM_A \(aOutcome) validity=\(try s1.settlementValidity(a1)) "
             + "changed=\(r1.changed) removed=\(r1.removed) "
             + "invalidatedSettlements=\(r1.invalidatedSettlements)")

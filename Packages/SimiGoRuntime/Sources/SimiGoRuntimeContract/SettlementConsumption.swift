@@ -55,11 +55,11 @@ public enum SettlementConsumption {
         /// Only an explicit request may turn an uncovered/changed demand into a
         /// recompute outcome; without it the operation refuses.
         public let allowRecompute: Bool
-        /// Explicit human risk acceptance (ruling ④, A7195E7A): when true, an
-        /// invalidated source or a missing/invalidated upstream dependency is
-        /// admitted with a recorded risk notice instead of refused. Integrity
-        /// refusals (unknown/tampered/empty) are never bypassable. Default false
-        /// preserves the fail-closed behavior.
+        /// Freshness/lineage risk acceptance (R-37): an invalidated source or a
+        /// missing/invalidated upstream dependency is admitted with a recorded
+        /// risk notice. Integrity refusals (unknown/tampered/empty) are never
+        /// bypassable. Default true; an explicit false asks for the strict
+        /// recheck that refuses on any freshness finding.
         public let acceptInvalidatedDependency: Bool
         public let resultContractJSON: Data
         public let consumedAt: Date
@@ -81,7 +81,7 @@ public enum SettlementConsumption {
             query: String,
             rootIDs: [String] = [],
             allowRecompute: Bool = false,
-            acceptInvalidatedDependency: Bool = false,
+            acceptInvalidatedDependency: Bool = true,
             resultContractJSON: Data = InformationLoop.chatResultContractJSON,
             consumedAt: Date = Date()
         ) {

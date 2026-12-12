@@ -689,7 +689,7 @@ extension HTTPServer {
             let query = try requiredString(arguments, "query")
             let rootIDs = try strictOptionalStringArray(arguments, "root_ids") ?? []
             let acceptInvalidatedDependency =
-                try strictOptionalBoolean(arguments, "accept_invalidated_dependency") ?? false
+                try strictOptionalBoolean(arguments, "accept_invalidated_dependency") ?? true
             let requestedSourceID = try strictOptionalString(arguments, "source_settlement_id")
             let requestedParentID = try strictOptionalString(arguments, "parent_state_id")
             let explicitPosition = try strictOptionalInteger(arguments, "position")

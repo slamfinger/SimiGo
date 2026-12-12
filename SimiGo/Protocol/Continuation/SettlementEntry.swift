@@ -20,7 +20,7 @@ import SimiGoInferenceHost
 //     "query": "...",                    // the demand this unit answers
 //     "root_ids": ["work"],              // optional; absent = all indexed roots
 //     "allow_recompute": false,          // explicit permission to recompute
-//     "accept_invalidated_dependency": false, // explicit freshness/lineage risk acceptance
+//     "accept_invalidated_dependency": true,  // default; false = strict recheck
 //   }
 //
 // Absence of the field leaves the ordinary Responses path byte-identical. A
@@ -50,8 +50,8 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
     public let query: String
     public let rootIDs: [String]
     public let allowRecompute: Bool
-    /// Explicit acceptance of freshness/lineage risk. Integrity failures remain
-    /// non-bypassable; omission preserves the fail-closed default.
+    /// Freshness/lineage risk acceptance (R-37). Integrity failures remain
+    /// non-bypassable. Default true; explicit false asks for the strict recheck.
     public let acceptInvalidatedDependency: Bool
 
     public init(
@@ -63,7 +63,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
         query: String,
         rootIDs: [String] = [],
         allowRecompute: Bool = false,
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) {
         self.sourceSettlementID = sourceSettlementID
         self.contractID = contractID
@@ -136,7 +136,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
             allowRecompute = number.boolValue
         }
 
-        var acceptInvalidatedDependency = false
+        var acceptInvalidatedDependency = true
         if let rawFlag = object["accept_invalidated_dependency"] {
             guard let number = rawFlag as? NSNumber,
                   JSONValue.isBoolean(number) else {

@@ -94,6 +94,7 @@ final class SettlementConsumptionTests: XCTestCase {
         contractID: String = SettlementConsumption.Contract.contractID,
         demandClass: String = SettlementConsumption.Contract.demandClass,
         allowRecompute: Bool = false,
+        accept: Bool = false,
         identity: SettlementIdentityBinding.Identity? = nil,
         currentDemandID: String? = nil
     ) -> SettlementConsumption.Request {
@@ -106,7 +107,8 @@ final class SettlementConsumptionTests: XCTestCase {
             contractVersion: contractVersion,
             query: query,
             rootIDs: roots,
-            allowRecompute: allowRecompute)
+            allowRecompute: allowRecompute,
+            acceptInvalidatedDependency: accept)
     }
 
     private func rawExec(_ url: URL, _ sql: String) throws {
@@ -334,6 +336,28 @@ final class SettlementConsumptionTests: XCTestCase {
         }
 
         XCTAssertEqual(try fixture.db.count("settlement_consumptions"), 0)
+    }
+
+    /// R-37 default: an invalidated source is consumed with a risk notice. The
+    /// strict mode asserted above remains available through `accept: false`.
+    func testInvalidatedSourceIsConsumedWithRiskByDefault() throws {
+        let fixture = try makeFixture("default-accept")
+        defer { cleanup(fixture) }
+        let invalidated = try makeSource(fixture)
+        _ = try fixture.db.invalidateSettlement(invalidated)
+
+        let outcome = try SettlementConsumption.consume(
+            db: fixture.db,
+            request: .init(
+                sourceSettlementID: invalidated,
+                consumerStateID: UUID().uuidString,
+                query: "alpha facts", rootIDs: ["work"]))
+        guard case .consumed(let consumed) = outcome else {
+            return XCTFail("expected consumption, got \(outcome)")
+        }
+        XCTAssertEqual(consumed.value, "alpha beta gamma")
+        XCTAssertEqual(consumed.riskNotices.first?.code, SettlementRiskNotice.invalidated)
+        XCTAssertEqual(consumed.riskNotices.first?.settlementID, invalidated)
     }
 
     // MARK: - 5. invalid upstream dependency

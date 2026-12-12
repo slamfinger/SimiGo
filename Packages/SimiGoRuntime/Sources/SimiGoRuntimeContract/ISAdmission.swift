@@ -44,9 +44,9 @@ public enum ISAdmission {
         /// representation when its own re-derived model + tokenizer identity matches
         /// the producer's. Empty for a derived consumption (no producer KV claim).
         public let producerBindings: [String: String]
-        /// Risk notices accepted on this admission (ruling ④, A7195E7A). Empty
-        /// unless the caller explicitly accepted an invalidated/missing dependency.
-        /// Integrity refusals (unknown/tampered/empty) never produce notices.
+        /// Risk notices accepted on this admission (R-37). Empty when the chain
+        /// is fresh or when the caller asked for the strict recheck. Integrity
+        /// refusals (unknown/tampered/empty) never produce notices.
         public let riskNotices: [SettlementRiskNotice]
 
         public init(
@@ -104,14 +104,16 @@ public enum ISAdmission {
         }
     }
 
-    /// Verify the settled IS value for `stateID` and, only when EVERY native
-    /// precondition holds, return the recovered value plus `verifiedBindings`
-    /// for a fresh ES. The checks, in order, all fail-closed before returning:
+    /// Verify the settled IS value for `stateID` and return the recovered value
+    /// plus `verifiedBindings` for a fresh ES. Integrity is fail-closed; freshness
+    /// is a risk notice (R-37):
     ///   1. resolve the newest settlement for the state (missing → refuse)
     ///   2. load its receipt row
     ///   3. canonical digest integrity via the SAME production seal digest
-    ///   4. dynamic validity of the settlement itself
-    ///   5. full upstream dependency closure — every member present AND valid
+    ///   4. dynamic validity of the settlement itself (risk notice, not a refusal,
+    ///      unless the caller asks for strict mode with `acceptInvalidated: false`)
+    ///   5. full upstream dependency closure (missing/invalid members are risk
+    ///      notices under the same rule)
     ///   6. recover the settled semantic value and mint the bindings
     ///
     /// Producer identity remains provenance metadata. It is not a universal gate:
@@ -130,7 +132,7 @@ public enum ISAdmission {
         consumer: SettlementIdentityBinding.Identity = .absent,
         bindingName: String = "next_input",
         valueField: String = "content",
-        acceptInvalidated: Bool = false
+        acceptInvalidated: Bool = true
     ) throws -> Admitted {
         // 1. newest settlement for the state.
         guard let settlementID = try db.latestSettlementID(forStateID: stateID) else {
@@ -152,21 +154,22 @@ public enum ISAdmission {
         consumer: SettlementIdentityBinding.Identity = .absent,
         bindingName: String = "next_input",
         valueField: String = "content",
-        acceptInvalidated: Bool = false
+        acceptInvalidated: Bool = true
     ) throws -> Admitted {
         // Kept only so existing callers still compile: IS admission never
         // compares consumer identity with producer provenance.
         _ = consumer
-        // Risk notices collected only when the caller explicitly accepts a stale
-        // or broken-lineage dependency (ruling ④). Integrity refusals below never
-        // populate this; they throw regardless of `acceptInvalidated`.
+        // Freshness/lineage risk is accepted by default (R-37) and reported
+        // through `riskNotices`; explicit `acceptInvalidated: false` keeps the
+        // strict recheck. Integrity refusals below never populate this; they
+        // throw regardless of `acceptInvalidated`.
         var riskNotices: [SettlementRiskNotice] = []
         // 2-5. One gate, one evaluation — the ruling-④ core shared with the
         // consumption write side. Integrity (row present, not MIGRATED_LEGACY,
         // sealed digest intact) refuses in this vocabulary regardless of
         // `acceptInvalidated`; freshness findings (own validity, upstream
-        // closure members invalid OR missing) become risk notices under
-        // explicit acceptance and refusals otherwise. The settlement's own
+        // closure members invalid OR missing) become risk notices by default
+        // and refusals only in the explicit strict mode. The settlement's own
         // sealed object stays intact, so a deleted/changed upstream does not
         // negate this preserved result (ruling A7195E7A).
         let (row, refusal) = try db.settlementFreshnessGate(
@@ -249,9 +252,10 @@ public enum ISAdmission {
     /// settlement authority, and no headless-only chain.
     ///
     /// Ordering guarantees the acceptance invariants:
-    ///   * admission runs BEFORE the child contract, so a missing/tampered/
-    ///     invalidated/dependency-broken parent throws before the child result is
-    ///     processed — no child settlement is created.
+    ///   * admission runs BEFORE the child contract, so a missing/tampered
+    ///     parent throws before the child result is processed; a stale
+    ///     (invalidated or broken-lineage) parent is admitted with a risk
+    ///     notice by default — no child settlement is created on a refusal.
     ///   * the native contract runs BEFORE `recordNativeSettlement`, so a contract
     ///     failure throws with nothing written — no partially settled record.
     public static func settleContinuation(
@@ -263,7 +267,7 @@ public enum ISAdmission {
         contractJSON: Data,
         parentBindingName: String = "next_input",
         valueField: String = "content",
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) throws -> SettledContinuation {
         // (1) recover + verify the parent's IS value (fail-closed before child work).
         let admitted = try admit(

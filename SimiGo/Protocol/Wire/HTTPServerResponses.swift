@@ -529,8 +529,9 @@ struct ResponsesParsedRequest: @unchecked Sendable {
     /// fail closed instead of silently falling back.
     let esStateIDPresent: Bool
     let esStateID: String?
-    /// Explicit acceptance of stale/missing upstream freshness only. The
-    /// native admission and settlement transaction still enforce payload integrity.
+    /// Freshness/lineage risk acceptance (R-37). The native admission and
+    /// settlement transaction still enforce payload integrity; an explicit
+    /// `false` asks for the strict recheck that refuses on stale lineage.
     let acceptInvalidatedDependency: Bool
 
     /// Explicit post-generation settlement opt-in (`continuation_settle`).
@@ -3279,7 +3280,7 @@ extension HTTPServer {
             JSONValue.isBoolean($0)
         } ?? false
         let acceptInvalidatedDependency = riskAcceptanceIsBoolean
-            ? (riskAcceptanceNumber?.boolValue ?? false) : false
+            ? (riskAcceptanceNumber?.boolValue ?? true) : true
         let settleFlagPresent = json.keys.contains("continuation_settle")
         let settleFlagNumber = json["continuation_settle"] as? NSNumber
         let settleFlagIsBoolean = settleFlagNumber.map {
@@ -3288,7 +3289,8 @@ extension HTTPServer {
         let esSettleRequested = settleFlagIsBoolean
             ? (json["continuation_settle"] as? Bool ?? false) : false
         let managedFields = ManagedContinuationFields.parse(json)
-        let riskAcceptanceScopeInvalid = acceptInvalidatedDependency
+        let riskAcceptanceScopeInvalid = riskAcceptanceFlagPresent
+            && riskAcceptanceIsBoolean && acceptInvalidatedDependency
             && (!esAnchorPresent || json.keys.contains("settlement_consumption")
                 || managedFields.policyPresent || managedFields.hasCScopeFields)
         let requestShapeError: ContinuationTerminal?

@@ -165,7 +165,9 @@ final class ISAdmissionTests: XCTestCase {
         XCTAssertEqual(try db.settlementValidity(sid), "invalid")
 
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-inv", consumer: producer) },
+            { try ISAdmission.admit(
+                db: db, stateID: "S-inv", consumer: producer,
+                acceptInvalidated: false) },
             { if case .invalidated(let s) = $0 { return s == sid }; return false }
         )
     }
@@ -180,7 +182,9 @@ final class ISAdmissionTests: XCTestCase {
         try db.addDependency(fromSettlement: sid, toSettlement: "GHOST")
 
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-child", consumer: producer) },
+            { try ISAdmission.admit(
+                db: db, stateID: "S-child", consumer: producer,
+                acceptInvalidated: false) },
             { if case .dependencyMissing(let s, let d) = $0 { return s == sid && d == "GHOST" }; return false }
         )
     }
@@ -288,7 +292,9 @@ final class ISAdmissionTests: XCTestCase {
         XCTAssertEqual(try db.settlementValidity(parentSettlement), "invalid")
         XCTAssertEqual(try db.settlementValidity(done.settlementID), "invalid")
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "C-source", consumer: producer) },
+            { try ISAdmission.admit(
+                db: db, stateID: "C-source", consumer: producer,
+                acceptInvalidated: false) },
             { if case .invalidated(let id) = $0 { return id == done.settlementID }; return false })
     }
 

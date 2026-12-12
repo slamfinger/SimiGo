@@ -7,9 +7,9 @@ import XCTest
 /// ④ semantics impose no opt-in limit + ⑤ risk-notice surface (owner ruling A7195E7A).
 ///
 /// Layers: the settlement's own sealed object (row exists / not MIGRATED_LEGACY, payload digest
-/// matches, value non-empty) is always fail-closed; explicit acceptance cannot bypass it.
+/// matches, value non-empty) is always fail-closed; acceptance cannot bypass it.
 /// Freshness/lineage gates (own validity, upstream closure invalid or missing) become risk
-/// notices under explicit acceptInvalidated and pass; default false refuses as before (#236).
+/// notices and pass by default (R-37); explicit `acceptInvalidated: false` is the strict mode.
 /// Invalidation flips validity only, deletes nothing → ⑤ settlementRiskReport always answers.
 ///
 /// Everything runs on an isolated temp SQLite; no model/Keychain/GUI/shared user state.
@@ -108,14 +108,16 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         try invalidateViaSource(db, settlementID: sid, file: "src.md")
         XCTAssertEqual(try db.settlementValidity(sid), "invalid")
 
-        // Still refused by default (#236 zero regression).
+        // Strict mode (explicit false) still refuses.
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-inv", consumer: producer) },
+            { try ISAdmission.admit(
+                db: db, stateID: "S-inv", consumer: producer,
+                acceptInvalidated: false) },
             { if case .invalidated(let s) = $0 { return s == sid }; return false })
 
-        // Explicit acceptance → pass + notice, and the value is still the sealed original.
+        // Default → pass + notice, and the value is still the sealed original.
         let admitted = try ISAdmission.admit(
-            db: db, stateID: "S-inv", consumer: producer, acceptInvalidated: true)
+            db: db, stateID: "S-inv", consumer: producer)
         XCTAssertEqual(admitted.recoveredValue, "hello")
         XCTAssertEqual(admitted.riskNotices.count, 1)
         XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.invalidated)
@@ -130,12 +132,14 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         try db.addDependency(fromSettlement: sid, toSettlement: "GHOST")
 
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-child", consumer: producer) },
+            { try ISAdmission.admit(
+                db: db, stateID: "S-child", consumer: producer,
+                acceptInvalidated: false) },
             { if case .dependencyMissing(let s, let d) = $0 { return s == sid && d == "GHOST" }; return false })
 
-        // Upstream deletion cannot negate this sealed result → risk, acceptable.
+        // Upstream deletion cannot negate this sealed result → risk, acceptable by default.
         let admitted = try ISAdmission.admit(
-            db: db, stateID: "S-child", consumer: producer, acceptInvalidated: true)
+            db: db, stateID: "S-child", consumer: producer)
         XCTAssertEqual(admitted.recoveredValue, "hello")
         XCTAssertEqual(admitted.riskNotices.count, 1)
         XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.upstreamMissing)
@@ -155,11 +159,13 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
         XCTAssertEqual(try db.settlementValidity(sb), "valid")
 
         expectRefusal(
-            { try ISAdmission.admit(db: db, stateID: "S-B", consumer: producer) },
+            { try ISAdmission.admit(
+                db: db, stateID: "S-B", consumer: producer,
+                acceptInvalidated: false) },
             { if case .dependencyInvalid(let s, let d) = $0 { return s == sb && d == sa }; return false })
 
         let admitted = try ISAdmission.admit(
-            db: db, stateID: "S-B", consumer: producer, acceptInvalidated: true)
+            db: db, stateID: "S-B", consumer: producer)
         XCTAssertEqual(admitted.recoveredValue, "b")
         XCTAssertEqual(admitted.riskNotices.count, 1)
         XCTAssertEqual(admitted.riskNotices.first?.code, SettlementRiskNotice.upstreamInvalidated)
@@ -201,23 +207,23 @@ final class SettlementRiskAcceptanceTests: XCTestCase {
 
     // MARK: - Continuation edge opt-in
 
-    func testSettleContinuationOptInAgainstInvalidatedParent() throws {
+    func testSettleContinuationAgainstInvalidatedParent() throws {
         let (url, db) = try open("cont")
         defer { db.close(); cleanup(url) }
         let parent = try mkSettlement(db, stateID: "P", value: "hello")
         try invalidateViaSource(db, settlementID: parent, file: "p.md")
 
-        // Default: parent invalid → child settlement refused, and nothing is written.
+        // Strict mode: parent invalid → child settlement refused, nothing written.
         XCTAssertThrowsError(try ISAdmission.settleContinuation(
             db: db, parentStateID: "P", consumer: producer, childStateID: "C",
-            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8)))
+            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8),
+            acceptInvalidatedDependency: false))
         XCTAssertNil(try db.latestSettlementID(forStateID: "C"))
 
-        // Explicit acceptance: child settles with a notice; row lands, can be admitted again.
+        // Default: child settles with a notice; row lands, can be admitted again.
         let done = try ISAdmission.settleContinuation(
             db: db, parentStateID: "P", consumer: producer, childStateID: "C",
-            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8),
-            acceptInvalidatedDependency: true)
+            generatedText: "RESULT=hello", contractJSON: Data(Self.referenceContract.utf8))
         XCTAssertEqual(done.admission.recoveredValue, "hello")
         XCTAssertEqual(done.admission.riskNotices.first?.code, SettlementRiskNotice.invalidated)
         XCTAssertEqual(try db.latestSettlementID(forStateID: "C"), done.settlementID)

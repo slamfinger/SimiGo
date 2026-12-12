@@ -7,7 +7,7 @@ import Foundation
 /// The integrity of the settlement's OWN sealed object — row present, payload
 /// digest matching, value non-empty — is never a notice; it stays a hard refusal.
 /// Only validity and the upstream dependency closure (invalid OR missing members)
-/// are risk notices an explicit acceptance may proceed past.
+/// are risk notices: the default path proceeds past them, strict mode refuses.
 public struct SettlementRiskNotice: Sendable, Equatable {
     public static let invalidated = "invalidated"
     public static let upstreamInvalidated = "upstream_invalidated"
@@ -52,8 +52,8 @@ public struct SettlementRiskReport: Sendable, Equatable {
 /// `payloadDigestMismatch` are integrity findings — no acceptance may bypass
 /// them. `invalidated`, `upstreamMissing` and `upstreamInvalidated` are
 /// freshness findings: the gate either appends the matching
-/// `SettlementRiskNotice` (explicit acceptance) or returns the finding for the
-/// caller to refuse in its own vocabulary.
+/// `SettlementRiskNotice` (default acceptance) or returns the finding for the
+/// caller to refuse in its own vocabulary (explicit strict mode).
 public struct SettlementFreshnessFinding: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         case unknownSettlement

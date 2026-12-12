@@ -4641,7 +4641,7 @@ try apply(stmt)
         kvRepresentation: SettlementKVBinding.Representation? = nil,
         inputSnapshotObjectID: String? = nil,
         settlementDependencies: [SettlementDependency] = [],
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) throws -> UUID {
         try recordNativeSettleWithIDAndAdv(
             settled, stateID: stateID, identity: identity,
@@ -4685,7 +4685,7 @@ try apply(stmt)
         chatSessionID: String? = nil,
         chatModelIdentity: String? = nil,
         clientIdentityID: String? = ESISDatabase.ownerNamespace,
-        acceptInvalidatedDependency: Bool = false
+        acceptInvalidatedDependency: Bool = true
     ) throws -> SettlementWithAdvancement {
         let declared = try sourceIdentity?.normalized()
         let key = Self.cleanedOperationKey(operationKey)
@@ -10557,7 +10557,8 @@ try apply(stmt)
     /// gates (own validity, and upstream closure members that are invalid OR
     /// missing) become risk notices appended to `notices` instead of refusals, so
     /// a deliberate, risk-acknowledged write may proceed against a preserved but
-    /// stale result. Default false preserves the original fail-closed behavior.
+    /// stale result. The settlement write entries default to true (R-37); the
+    /// flagless internal edge helpers below stay strict.
     /// The one gate core shared by the IS read side (ISAdmission.admit) and the
     /// consumption write side (validatedSettleDepObjectID): one
     /// evaluation, one order — admission row (present, not MIGRATED_LEGACY),
