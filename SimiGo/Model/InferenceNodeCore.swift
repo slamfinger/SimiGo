@@ -53,7 +53,10 @@ public enum InferenceNodeDefaults {
             .first.map(String.init) ?? unbracketed
         var ipv4 = in_addr()
         if addressOnly.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 {
-            return UInt32(bigEndian: ipv4.s_addr) >> 24 == 127
+            // `inet_pton` writes network order, so the first byte is the first
+            // octet. Winsock's `in_addr` hides the address inside a union, so
+            // the bytes are read rather than a named field.
+            return withUnsafeBytes(of: ipv4) { $0.first == 127 }
         }
         var ipv6 = in6_addr()
         guard addressOnly.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 else {
