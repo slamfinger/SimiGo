@@ -1,6 +1,8 @@
 import Foundation
-import CoreFoundation
 import SimiGoRuntimeContract
+#if SIMIGO_CORE_PACKAGE
+import SimiGoInferenceHost
+#endif
 
 // MARK: - Settlement consumption response contract v0.1
 //
@@ -125,10 +127,10 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
 
         var allowRecompute = false
         if let rawFlag = object["allow_recompute"] {
-            // NSNumber bridges JSON numbers to Bool with an ordinary cast; distinguish
-            // CFBoolean-backed JSON booleans from numeric 0/1 explicitly.
+            // NSNumber bridges JSON numbers to Bool with an ordinary cast; the
+            // shared check keeps numeric 0/1 out of the boolean fields.
             guard let number = rawFlag as? NSNumber,
-                  CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                  JSONValue.isBoolean(number) else {
                 throw ParseError.invalidField("allow_recompute (must be a boolean)")
             }
             allowRecompute = number.boolValue
@@ -137,7 +139,7 @@ public struct SettlementConsumptionEntry: Sendable, Equatable {
         var acceptInvalidatedDependency = false
         if let rawFlag = object["accept_invalidated_dependency"] {
             guard let number = rawFlag as? NSNumber,
-                  CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                  JSONValue.isBoolean(number) else {
                 throw ParseError.invalidField(
                     "accept_invalidated_dependency (must be a boolean)")
             }

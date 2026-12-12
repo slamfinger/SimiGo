@@ -1,5 +1,4 @@
 import Foundation
-import CoreFoundation
 #if canImport(Security)
 import Security
 #endif
@@ -433,12 +432,12 @@ extension HTTPServer {
     }
 
     /// JSON-RPC ids are strings, numbers, or null. JSONSerialization bridges
-    /// booleans through NSNumber too, so exclude CFBoolean explicitly.
+    /// booleans through NSNumber too, so the shared check excludes them.
     private static func isValidMCPRequestID(_ value: Any) -> Bool {
         if value is NSNull { return true }
         if value is String { return true }
         guard let number = value as? NSNumber else { return false }
-        return CFGetTypeID(number) != CFBooleanGetTypeID()
+        return !JSONValue.isBoolean(number)
     }
 
     static func mcpResult(id: Any, result: [String: Any]) -> [String: Any] {
@@ -2810,7 +2809,7 @@ extension HTTPServer {
     ) throws -> Bool? {
         guard let raw = arguments[key] else { return nil }
         guard let number = raw as? NSNumber,
-              CFGetTypeID(number) == CFBooleanGetTypeID() else {
+              JSONValue.isBoolean(number) else {
             throw MCPToolError.invalidArguments("\(key) must be a boolean")
         }
         return number.boolValue
@@ -2821,7 +2820,7 @@ extension HTTPServer {
     ) throws -> Int? {
         guard let raw = arguments[key] else { return nil }
         guard let number = raw as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else {
+              !JSONValue.isBoolean(number) else {
             throw MCPToolError.invalidArguments("\(key) must be an integer")
         }
         if let exactInteger = Int(number.stringValue) {
