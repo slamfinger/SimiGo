@@ -1952,8 +1952,8 @@ extension HTTPServer {
             let agentCompacted = vanished > 0 && !observation.firstUserChanged
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_BOUNDARY] session=\(RuntimeTraceLogger.short(sessionID))"
-                    + " chars=\(chars) window=\(windowTokens)"
-                    + String(format: " pct=%.2f", percent)
+                    + " raw_chars=\(chars) window=\(windowTokens)"
+                    + String(format: " raw_pct=%.2f", percent)
                     + " agent_compacted=\(agentCompacted ? 1 : 0)"
                     + " elem_dropped=\(vanished)")
         }
@@ -2240,6 +2240,9 @@ extension HTTPServer {
             let carrier = sourceBlocks[head].flatMap { text.hasSuffix($0) ? nil : "\n" + $0 } ?? ""
             return "[Earlier turn t\(head) digest] \(text)\(carrier)"
         }
+        func turnPointer(_ turn: Int) -> String {
+            "[Earlier turn t\(matchedRuns[turn - 1])]"
+        }
         var replacements: [Int: String] = [:]
         // Fold one turn in place: the question stays, everything after it up to
         // the next question becomes a pointer, and the last element carries the
@@ -2247,11 +2250,10 @@ extension HTTPServer {
         // tool bytes stay raw. Folding it would replace a whole agent turn with
         // a pointer that summarises nothing, which is deletion, not compaction.
         func foldTurn(_ turn: Int, header: String?) {
-            let head = matchedRuns[turn - 1]
             let start = genuineStarts[turn - 1]
             let end = spanEnd(after: turn)
             guard end > start + 1 else { return }
-            let pointer = "[Earlier turn t\(head)]"
+            let pointer = turnPointer(turn)
             for index in (start + 1)..<end { replacements[index] = pointer }
             if let header { replacements[end - 1] = header }
         }
@@ -2296,25 +2298,44 @@ extension HTTPServer {
         }
         if keep > 0 {
             let eligible = max(0, covered - keep)
-            var rawTurnChars: [Int] = []
+            // Ruler is the rendered turn, not the client's raw bytes: a folded
+            // turn keeps its question, one pointer per folded element, and the
+            // digest header. Tool-leg originals never reach the prompt, so they
+            // must not advance the checkpoint.
+            func renderedTurnSize(_ turn: Int) -> Int {
+                let start = genuineStarts[turn - 1]
+                let end = spanEnd(after: turn)
+                guard end > start + 1, let header = digestHeader(turn) else {
+                    return messages[start..<end].reduce(0) {
+                        $0 + (($1.object?["content"]?.messageText ?? "").count)
+                    }
+                }
+                let question = messages[start].object?["content"]?.messageText.count ?? 0
+                return question
+                    + max(0, end - start - 2) * turnPointer(turn).count
+                    + header.count
+            }
+            var renderedTurnChars: [Int] = []
             if eligible > 0 {
                 for t in 1...eligible {
-                    let start = genuineStarts[t - 1]
-                    let end = t < genuineStarts.count ? genuineStarts[t] : needIndex
-                    rawTurnChars.append(messages[start..<end].reduce(0) {
-                        $0 + (($1.object?["content"]?.messageText ?? "").count)
-                    })
+                    renderedTurnChars.append(renderedTurnSize(t))
                 }
             }
             let triggerPolicy = RuntimeTuning.digestCompactionTriggerPolicy
             let triggerChars = RuntimeTuning.digestCompactionTriggerChars
             let triggerTurns = RuntimeTuning.digestCompactionTriggerTurns
+            let renderedChars = renderedTurnChars.reduce(0, +)
+            let renderedPct = windowTokens.map {
+                String(format: "%.2f", Double(renderedChars) / (Double($0) * 2.0) * 100)
+            }
             RuntimeTraceLogger.shared.trace(
                 "[DIGEST_COMPACTION] session=\(RuntimeTraceLogger.short(sessionID)) "
                 + "policy=\(triggerPolicy.rawValue) trigger_chars=\(triggerChars) "
-                + "trigger_turns=\(triggerTurns) eligible=\(eligible)")
+                + "trigger_turns=\(triggerTurns) eligible=\(eligible) "
+                + "rendered_chars=\(renderedChars)"
+                + (renderedPct.map { " rendered_pct=\($0)" } ?? ""))
             let boundary = DigestPrefixCompaction.boundary(
-                rawTurnChars: rawTurnChars,
+                turnChars: renderedTurnChars,
                 triggerChars: triggerChars,
                 triggerTurns: triggerTurns,
                 policy: triggerPolicy)
@@ -3316,7 +3337,7 @@ extension HTTPServer {
     }
 
     /// Characters of the client's array, counted the same way the
-    /// `[DIGEST_BOUNDARY]` reading does; tokens are this / 2.
+    /// `[DIGEST_BOUNDARY] raw_chars` reading does; tokens are this / 2.
     static func promptChars(of messages: [JSONValue]) -> Int {
         messages.reduce(0) {
             $0 + ($1.object?["content"]?.messageText.count ?? 0)
