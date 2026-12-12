@@ -221,11 +221,10 @@ nonisolated enum RuntimeTuning {
             .flatMap(Int.init) ?? 0)
     }
 
-    /// Character checkpoint = cold-rebuild point. Default ~200K follows model
-    /// capability: rebuild alongside the agent's own context compaction, not more
-    /// frequently. Boundaries between checkpoints are fixed and the raw tail is
-    /// append-only, so the prefix stays stable; jump again past the threshold.
-    /// <=0 disables the character trigger.
+    /// Checkpoint in characters of the RENDERED history: question + folded
+    /// pointers + digest header, never raw tool-leg bytes. Folding shrinks the
+    /// tail, so the same ~200K fires later than the agent's own context
+    /// compaction instead of more often. <=0 disables the trigger.
     static var digestCompactionTriggerChars: Int {
         Int(ProcessInfo.processInfo.environment["SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS"]
             .flatMap(Int.init) ?? 200_000)

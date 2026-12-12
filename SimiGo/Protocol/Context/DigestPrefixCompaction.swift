@@ -15,11 +15,14 @@ enum DigestPrefixCompaction {
     }
 
     /// The brief is the cold-rebuild point, so compaction happens at checkpoints,
-    /// NOT every turn. The decision is a pure function of raw turn sizes and
+    /// NOT every turn. The decision is a pure function of rendered turn sizes and
     /// thresholds, hence deterministic and cross-process reproducible (no mutable
-    /// boundary state). It walks the eligible turns placing a checkpoint whenever
-    /// accumulated raw chars reach `triggerChars` OR turns reach `triggerTurns`
-    /// (first to hit), and returns the LAST checkpoint index B (0 = none yet).
+    /// boundary state). A rendered turn is what remains after digest substitution
+    /// and element folding: its question, one pointer per folded element, and the
+    /// digest header — never the raw tool-leg bytes. It walks the eligible turns
+    /// placing a checkpoint whenever accumulated rendered chars reach
+    /// `triggerChars` OR turns reach `triggerTurns` (first to hit), and returns
+    /// the LAST checkpoint index B (0 = none yet).
     /// Between checkpoints B is fixed and the raw tail appends, so the engine
     /// message-prefix gate passes (append-only reuse); at a checkpoint B jumps and
     /// the bounded brief prefix cold-rebuilds once, amortized over the interval.
@@ -29,12 +32,12 @@ enum DigestPrefixCompaction {
     /// compact. `legacy` keeps first-to-hit behavior; opt-in policies can disable
     /// the char trigger or require a three-turn floor before it may fire.
     static func boundary(
-        rawTurnChars: [Int], triggerChars: Int, triggerTurns: Int,
+        turnChars: [Int], triggerChars: Int, triggerTurns: Int,
         policy: TriggerPolicy = .legacy
     ) -> Int {
         guard triggerChars > 0 || triggerTurns > 0 else { return 0 }
         var last = 0, chars = 0, turns = 0
-        for (i, size) in rawTurnChars.enumerated() {
+        for (i, size) in turnChars.enumerated() {
             chars += size
             turns += 1
             let charTrigger: Bool

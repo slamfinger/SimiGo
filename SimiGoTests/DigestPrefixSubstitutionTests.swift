@@ -1538,6 +1538,45 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
         }
     }
 
+    /// `turn_index` is assigned when a round settles, so a round that settles
+    /// late carries a high number while the client still shows it where it was
+    /// asked. A question the client shows once is placed by its text; its number
+    /// must not fail the whole chain (owner 2026-12-12: session 01a247b3 turn
+    /// 254 was asked 12-09 and numbered 12-11, wedging every request shut).
+    func testLateNumberedUniqueQuestionStillSubstitutes() async throws {
+        setenv("SIMIGO_DIGEST_PREFIX_SUBSTITUTION", "1", 1)
+        let session = "late-\(UUID().uuidString)"
+        try await withServer {
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"), self.assistant("A1-L"),
+                self.user("Q2-L"),
+            ])
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"), self.assistant("A1-L"),
+                self.user("Q2-L"), self.assistant("A2-L"), self.user("Q3-L"),
+            ])
+            try await self.seedDigest(session: session, turn: 1, text: "DIGEST-L-ONE")
+            try await self.seedDigest(session: session, turn: 2, text: "DIGEST-L-TWO")
+            try await self.seedDigest(session: session, turn: 3, text: "DIGEST-L-THREE")
+            // The client still shows t3 where it was asked: between t1 and t2,
+            // while its ledger number (3) is higher than t2's (2).
+            _ = try await self.dispatch(session: session, messages: [
+                self.system, self.user("Q1-L"), self.assistant("A1-L"),
+                self.user("Q3-L"), self.assistant("A3-L"),
+                self.user("Q2-L"), self.assistant("A2-L"), self.user("Q4-L"),
+            ])
+            let rendered = self.renderedTexts(self.stub.messages)
+            XCTAssertEqual(rendered.count, 8)
+            self.assertFolded(rendered, at: 2, "[Earlier turn t1 digest] DIGEST-L-ONE")
+            self.assertFolded(rendered, at: 4, "[Earlier turn t3 digest] DIGEST-L-THREE")
+            self.assertFolded(rendered, at: 6, "[Earlier turn t2 digest] DIGEST-L-TWO")
+            XCTAssertTrue(rendered[7].hasSuffix("Q4-L"), "frontier intact")
+        }
+    }
+
     /// A retried question is served by ES zero-call reuse (`IS_REUSE model_calls=0`).
     /// L63 folds that duplicate into the original ledger turn while the client's
     /// deduped history shows the question only once. Substitution must still use
@@ -2098,39 +2137,51 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
     func testCompactionBoundaryIsCheckpointedNotPerTurn() {
         // Turn checkpoint every 2 eligible turns.
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [100, 100], triggerChars: 0, triggerTurns: 2), 2)
+            DigestPrefixCompaction.boundary(turnChars: [100, 100], triggerChars: 0, triggerTurns: 2), 2)
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [100, 100, 100], triggerChars: 0, triggerTurns: 2),
+            DigestPrefixCompaction.boundary(turnChars: [100, 100, 100], triggerChars: 0, triggerTurns: 2),
             2, "stable between checkpoints => append-only reuse")
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [100, 100, 100, 100], triggerChars: 0, triggerTurns: 2),
+            DigestPrefixCompaction.boundary(turnChars: [100, 100, 100, 100], triggerChars: 0, triggerTurns: 2),
             4, "jumps at the checkpoint => one cold rebuild")
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [100, 100, 100, 100, 100], triggerChars: 0, triggerTurns: 2), 4)
+            DigestPrefixCompaction.boundary(turnChars: [100, 100, 100, 100, 100], triggerChars: 0, triggerTurns: 2), 4)
         // Char checkpoint (token proxy), every 2000 chars.
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [1000, 1000, 1000], triggerChars: 2000, triggerTurns: 0), 2)
+            DigestPrefixCompaction.boundary(turnChars: [1000, 1000, 1000], triggerChars: 2000, triggerTurns: 0), 2)
         // First-to-hit: legacy lets a big turn cross the char budget before the turn cap.
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [3000], triggerChars: 2000, triggerTurns: 8), 1)
+            DigestPrefixCompaction.boundary(turnChars: [3000], triggerChars: 2000, triggerTurns: 8), 1)
         // Opt-in policies: turn-first ignores chars; char-floor-3 waits for three turns.
         XCTAssertEqual(
             DigestPrefixCompaction.boundary(
-                rawTurnChars: [3000, 100, 100], triggerChars: 2000, triggerTurns: 8,
+                turnChars: [3000, 100, 100], triggerChars: 2000, triggerTurns: 8,
                 policy: .turnFirst), 0)
         XCTAssertEqual(
             DigestPrefixCompaction.boundary(
-                rawTurnChars: [3000, 100, 100], triggerChars: 2000, triggerTurns: 8,
+                turnChars: [3000, 100, 100], triggerChars: 2000, triggerTurns: 8,
                 policy: .charFloor3), 3)
         XCTAssertEqual(
             DigestPrefixCompaction.boundary(
-                rawTurnChars: [3000, 100, 100, 100], triggerChars: 2000, triggerTurns: 8,
+                turnChars: [3000, 100, 100, 100], triggerChars: 2000, triggerTurns: 8,
                 policy: .charFloor3), 3)
         // Both disabled => never compact; empty => 0.
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [100, 100], triggerChars: 0, triggerTurns: 0), 0)
+            DigestPrefixCompaction.boundary(turnChars: [100, 100], triggerChars: 0, triggerTurns: 0), 0)
         XCTAssertEqual(
-            DigestPrefixCompaction.boundary(rawTurnChars: [], triggerChars: 2000, triggerTurns: 2), 0)
+            DigestPrefixCompaction.boundary(turnChars: [], triggerChars: 2000, triggerTurns: 2), 0)
+    }
+
+    /// The checkpoint ruler is the rendered history; its default stays the
+    /// historical 200K chars and the env override still wins.
+    func testCompactionTriggerDefaultAndOverride() {
+        unsetenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS")
+        XCTAssertEqual(RuntimeTuning.digestCompactionTriggerChars, 200_000)
+        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS", "50000", 1)
+        XCTAssertEqual(RuntimeTuning.digestCompactionTriggerChars, 50_000)
+        setenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS", "0", 1)
+        XCTAssertEqual(RuntimeTuning.digestCompactionTriggerChars, 0)
+        unsetenv("SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS")
     }
 
     /// Keep resolution order (owner 2026-11-28, L31): the explicit env value
