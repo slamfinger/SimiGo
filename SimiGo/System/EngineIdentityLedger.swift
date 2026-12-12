@@ -263,6 +263,17 @@ nonisolated enum EngineIdentityLedger {
         // on disk (the previous seekToEnd+write path fell back to an
         // overwriting write whenever the file handle failed to open). fsync
         // commits the accepted row before the caller moves on.
+        #if os(Windows)
+        // Windows has no `O_APPEND` reachable from Foundation, and this ledger
+        // has one writer there; end-of-file plus a flush is its contract.
+        guard fm.fileExists(atPath: url.path)
+            || fm.createFile(atPath: url.path, contents: nil) else { return }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        guard (try? handle.seekToEnd()) != nil,
+              (try? handle.write(contentsOf: Data(line.utf8))) != nil else { return }
+        try? handle.synchronize()
+        #else
         let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         guard fd >= 0 else { return }
         defer { close(fd) }
@@ -272,6 +283,7 @@ nonisolated enum EngineIdentityLedger {
         }
         guard written == bytes.count else { return }
         _ = fsync(fd)
+        #endif
     }
 
     static func timestamp(_ date: Date) -> String {
