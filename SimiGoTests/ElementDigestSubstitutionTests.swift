@@ -53,13 +53,13 @@ final class SideCallClassifierTests: XCTestCase {
 
     func testOneShotQuestionWithADifferentSurfaceIsASideCall() {
         XCTAssertTrue(HTTPServer.isSideCall(
-            messages: questionOnly, tools: [], surfaceMatches: false,
-            repeatsStoredQuestion: true))
+            messages: questionOnly, tools: [], surfaceMatches: false))
         XCTAssertTrue(HTTPServer.isSideCall(
-            messages: questionOnly, tools: nil, surfaceMatches: false,
-            repeatsStoredQuestion: true))
+            messages: questionOnly, tools: nil, surfaceMatches: false))
     }
 
+    /// A repeat of the stored question is a supplement, not an entry: the same
+    /// surface with no tools and no conversation element stays the conversation.
     func testSameSurfaceIsTheConversation() {
         XCTAssertFalse(HTTPServer.isSideCall(
             messages: questionOnly, tools: [], surfaceMatches: true,
@@ -82,11 +82,26 @@ final class SideCallClassifierTests: XCTestCase {
             repeatsStoredQuestion: true))
     }
 
-    /// A client can change its leading system block between turns. The question
-    /// is new, so this is the conversation, not a one-shot title call: dropping
-    /// it would lose the turn from the information space.
-    func testChangedSurfaceWithANewQuestionKeepsTheTurn() {
+    /// A client can change its leading system block between turns. What keeps
+    /// that request in the conversation is a real-turn shape — a tool list or a
+    /// conversation element — not the question being new (ruling 2026-12-12).
+    func testChangedSurfaceWithANewQuestionKeepsTheTurnAsARealTurn() {
+        let tools: [JSONValue] = [.object(["type": .string("function")])]
         XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly, tools: tools, surfaceMatches: false))
+        XCTAssertFalse(HTTPServer.isSideCall(
+            messages: questionOnly + [message("assistant", "上一轮回答")],
+            tools: nil, surfaceMatches: false))
+    }
+
+    /// The three structural readings decide on their own: a new question with
+    /// no tools and no assistant/tool element is a one-shot call beside the
+    /// conversation, whatever it asks (ruling 2026-12-12).
+    func testNewQuestionWithNoToolsIsASideCall() {
+        XCTAssertTrue(HTTPServer.isSideCall(
+            messages: questionOnly, tools: [], surfaceMatches: false,
+            repeatsStoredQuestion: false))
+        XCTAssertTrue(HTTPServer.isSideCall(
             messages: questionOnly, tools: nil, surfaceMatches: false,
             repeatsStoredQuestion: false))
     }

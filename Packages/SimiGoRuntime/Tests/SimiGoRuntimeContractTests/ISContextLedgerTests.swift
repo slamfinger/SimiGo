@@ -199,23 +199,15 @@ nonisolated final class ISContextLedgerTests: XCTestCase {
             ledger.frozenBlock(scope: "s", userText: "extra", index: capacity), "newest")
     }
 
-    /// Observation seam for the side-call classifier: the first request of a
-    /// session sets the surface, a later request with a different leading
-    /// system/developer block is reported as a mismatch (qoder title calls).
-    func testSurfaceFingerprintEstablishesBaselineAndReportsMismatch() {
+    /// Read seam for the side-call classifier: reading a request's surface must
+    /// not create the baseline, so the request can still be dropped as a side
+    /// call without opening the session it rode in on (qoder title calls).
+    func testSurfaceBaselineIsReadOnlyUntilATurnIsKept() {
         let ledger = ISContextLedger()
-        let first = ledger.observeSurface(scope: "s", fingerprint: "MAIN")
-        XCTAssertTrue(first.matches)
-        XCTAssertTrue(first.firstSighting)
-        XCTAssertEqual(first.baseline, "MAIN")
-        let repeatMain = ledger.observeSurface(scope: "s", fingerprint: "MAIN")
-        XCTAssertTrue(repeatMain.matches)
-        XCTAssertFalse(repeatMain.firstSighting)
-        let side = ledger.observeSurface(scope: "s", fingerprint: "TITLE")
-        XCTAssertFalse(side.matches)
-        XCTAssertFalse(side.firstSighting)
-        XCTAssertEqual(side.baseline, "MAIN", "the baseline never follows a side call")
-        XCTAssertEqual(ledger.observeSurface(scope: "a", fingerprint: "OTHER").baseline, "OTHER")
+        XCTAssertNil(ledger.surfaceBaseline(scope: "s"), "a read never establishes the baseline")
+        ledger.adoptSurface(scope: "s", fingerprint: "MAIN")
+        XCTAssertEqual(ledger.surfaceBaseline(scope: "s"), "MAIN")
+        XCTAssertEqual(ledger.surfaceBaseline(scope: "a"), nil, "scopes are independent")
     }
 
     /// A kept turn moves the baseline when the client switched models or edited
@@ -223,14 +215,12 @@ nonisolated final class ISContextLedgerTests: XCTestCase {
     /// the same mismatch and a real turn can be read as a side call.
     func testAdoptedSurfaceBecomesTheNewBaseline() {
         let ledger = ISContextLedger()
-        _ = ledger.observeSurface(scope: "s", fingerprint: "MAIN")
+        ledger.adoptSurface(scope: "s", fingerprint: "MAIN")
         ledger.adoptSurface(scope: "s", fingerprint: "MAIN-2")
-        let after = ledger.observeSurface(scope: "s", fingerprint: "MAIN-2")
-        XCTAssertTrue(after.matches)
-        XCTAssertFalse(after.firstSighting)
-        XCTAssertEqual(after.baseline, "MAIN-2")
-        let newScope = ledger.observeSurface(scope: "t", fingerprint: "T")
-        XCTAssertTrue(newScope.firstSighting, "adopting one scope leaves the others alone")
+        XCTAssertEqual(ledger.surfaceBaseline(scope: "s"), "MAIN-2")
+        XCTAssertNil(
+            ledger.surfaceBaseline(scope: "t"),
+            "adopting one scope leaves the others alone")
     }
 
     /// The digest index rides on the question, so it freezes with the occurrence:

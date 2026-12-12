@@ -787,14 +787,18 @@ extension HTTPServer {
         if !rawQuery.isEmpty, let needIndex {
             let surface = Self.leadingSurfaceFingerprint(messages, before: needIndex)
             if surface.roles > 0 {
-                let observed = ISContextLedger.shared.observeSurface(
-                    scope: infoSession, fingerprint: surface.fingerprint)
-                sideCallSurface = (observed.matches, observed.firstSighting, surface.fingerprint)
+                // Read the baseline, do not write it here: this request may turn
+                // out to be a side call, and a side call opens no occurrence —
+                // not the session surface, not a turn, not the block or index.
+                let baseline = ISContextLedger.shared.surfaceBaseline(scope: infoSession)
+                let firstSighting = baseline == nil
+                let matches = baseline.map { $0 == surface.fingerprint } ?? true
+                sideCallSurface = (matches, firstSighting, surface.fingerprint)
                 RuntimeTraceLogger.shared.trace(
                     "[PREFIX_SHAPE] session=\(RuntimeTraceLogger.short(infoSession))"
-                        + " base=" + String(observed.baseline.prefix(8))
+                        + " base=" + String((baseline ?? "").prefix(8))
                         + " fp=" + String(surface.fingerprint.prefix(8))
-                        + " match=\(observed.matches ? 1 : 0)"
+                        + " match=\(matches ? 1 : 0)"
                         + " roles=\(surface.roles)"
                         + " tools=\(tools?.count ?? 0)")
             }
@@ -832,17 +836,23 @@ extension HTTPServer {
         try db.runMigrations()
         perfMark("db")
 
-        // A side call is the client asking one question beside the conversation:
-        // no tools, no assistant/tool element, a leading surface that differs
-        // from the conversation's, and the same question the session just
-        // stored. That last reading keeps a real turn from being dropped when a
-        // client changes its system prompt — its question is new. A side call
-        // gets neither the IS block nor a turn: injecting there pays bytes the
-        // conversation never shares, and recording it leaves an empty-answer
-        // digest turn (qoder 2026-12-11 16:53:51 / 16:54:54).
+        // A side call is the client asking one question beside the conversation.
+        // Three structural readings decide it: no tool list, no assistant/tool
+        // element, and a leading surface that differs from the session's. The
+        // question text is not one of them — a client that changes its system
+        // prompt and asks something new is still a side call when the request
+        // has no real-turn shape (ruling 2026-12-12).
+        //
+        // It returns here, before the IS block and before the digest baseline:
+        // the pass-through is the whole treatment. Booking it would leave an
+        // empty-answer turn whose text anchors nothing (qoder 2026-12-11
+        // 16:53:51 / 16:54:54; the same event at 21:12:12 booked turn 254 and
+        // wedged the session on anchor_order for 1,420 requests).
         if let surface = sideCallSurface {
-            let stored = try? db.latestUserQuestionText(sessionID: infoSession)
-            let repeats = (stored ?? nil) == query
+            // The supplements are read only where the structural readings cannot
+            // decide on their own: a first sighting has no baseline to compare.
+            let repeats = surface.firstSighting
+                && ((try? db.latestUserQuestionText(sessionID: infoSession)) ?? nil) == query
             if Self.isSideCall(
                 messages: messages, tools: tools, surfaceMatches: surface.matches,
                 firstSighting: surface.firstSighting,
@@ -855,11 +865,12 @@ extension HTTPServer {
                         + " action=pass_without_block_or_turn")
                 return (messages, nil)
             }
-            if !surface.matches {
+            if surface.firstSighting || !surface.matches {
                 RuntimeTraceLogger.shared.trace(
                     "[PREFIX_SHAPE] session=\(RuntimeTraceLogger.short(infoSession))"
-                        + " action=keep_turn reason=question_changed")
-                // A kept turn may legitimately move the session's surface (a
+                        + " action=keep_turn reason="
+                        + (surface.firstSighting ? "first_sighting" : "surface_changed"))
+                // A kept turn establishes or moves the session's surface (a
                 // model switch, an edited system prompt); the side call may not.
                 // Re-baselining here is what keeps the next comparison honest
                 // instead of reporting the same mismatch for the rest of the
@@ -1343,26 +1354,30 @@ extension HTTPServer {
     }
 
     /// A one-shot question asked beside the conversation: the client's title or
-    /// suggestion call. All three readings must agree — a different leading
-    /// surface, no conversation element, and no tool list. The tool list is what
-    /// separates it from a real turn that follows a client-side compaction: the
+    /// suggestion call. Three structural readings decide it on their own — no
+    /// tool list, no conversation element, and a leading surface that differs
+    /// from the session's. The tool list and the conversation element are what
+    /// separate it from a real turn that follows a client-side compaction: the
     /// compacted prompt also has a different surface and few messages, but an
-    /// agent's conversation turn still carries its tools.
+    /// agent's turn still carries one of the two.
     ///
     /// A session's first request has no surface to compare against, so a
     /// suggestion call that opens its own session matches its own baseline. The
-    /// transcript it carries is the evidence there: a message that hands over
-    /// the history (`User:`/`Assistant:` lines or a `<conversation>` block) is
-    /// not a user question, and it keeps neither the IS block nor a turn
-    /// (minimax 2026-12-11 17:28:25 booked one as turn 1).
+    /// transcript it carries — or a repeat of the question the session just
+    /// stored, when a bounded baseline was evicted — is the supplement there: a
+    /// message that hands over the history (`User:`/`Assistant:` lines or a
+    /// `<conversation>` block) is not a user question, and it keeps neither the
+    /// IS block nor a turn (minimax 2026-12-11 17:28:25 booked one as turn 1).
+    /// Neither supplement is an entry on its own, and the question text is never
+    /// a substitute for the structural readings.
     nonisolated static func isSideCall(
         messages: [JSONValue], tools: [JSONValue]?, surfaceMatches: Bool,
         firstSighting: Bool = false, carriesTranscript: Bool = false,
-        repeatsStoredQuestion: Bool
+        repeatsStoredQuestion: Bool = false
     ) -> Bool {
         guard tools?.isEmpty ?? true, !carriesConversation(messages) else { return false }
-        if firstSighting && carriesTranscript { return true }
-        return !surfaceMatches && repeatsStoredQuestion
+        if !surfaceMatches { return true }
+        return firstSighting && (carriesTranscript || repeatsStoredQuestion)
     }
 
     /// Did this render keep the previous one's bytes and only append a tail?
