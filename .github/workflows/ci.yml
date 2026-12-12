@@ -872,9 +872,13 @@ jobs:
       # compile here is the only evidence the guards hold. It runs before the
       # slices because swift-crypto's BoringSSL build is slow and a guard break
       # should fail in minutes, not after the 60-minute suite.
+      # MSVC's STL in the Windows image gates on Clang 22 and the Swift 6.1.3
+      # toolchain carries Clang 19, so every C++ unit swift-crypto compiles dies
+      # there. `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` is the STL's own
+      # escape hatch for that check; it is passed only on Windows.
       - name: Build LOCALBCore
         timeout-minutes: 30
-        run: swift build --package-path Packages/LOCALBCore
+        run: swift build --package-path Packages/LOCALBCore ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # Every Apple-only door inside the portable HTTP/Wire server target (TLS
       # listener, Keychain, settlement authority) is guarded and fails closed
       # off Apple. Its test slice further down only exercises the socket
@@ -883,7 +887,7 @@ jobs:
       # a failed test slice 60 minutes later.
       - name: Build the portable server target
         timeout-minutes: 30
-        run: swift build --package-path . --target SimiGoHTTPServer
+        run: swift build --package-path . --target SimiGoHTTPServer ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # The suite runs in slices, not one command. Windows buffers the test
       # bundle's stdout until it exits, so one slow or stuck test left a log with
       # no test output at all and no way to name it. A slice's output appears when
@@ -896,17 +900,17 @@ jobs:
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoProcessSupportTests"
+        run: swift test --package-path . --filter "SimiGoProcessSupportTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Platform socket tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoPlatformSocketsTests"
+        run: swift test --package-path . --filter "SimiGoPlatformSocketsTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Socket transport tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoSocketTransportTests"
+        run: swift test --package-path . --filter "SimiGoSocketTransportTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # One request through the wire layer as a non-Apple host runs it: the
       # socket listener, plaintext loopback, models and a served completion.
       # This is the first runtime evidence the portable server target serves.
@@ -914,27 +918,27 @@ jobs:
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoHTTPServerTests"
+        run: swift test --package-path . --filter "SimiGoHTTPServerTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Headless relay tests
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoHeadlessTests"
+        run: swift test --package-path . --filter "SimiGoHeadlessTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: External brain tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "ExternalBrainTests"
+        run: swift test --package-path . --filter "ExternalBrainTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Inference host tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoInferenceHostTests"
+        run: swift test --package-path . --filter "SimiGoInferenceHostTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Model identity tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoModelIdentityTests"
+        run: swift test --package-path . --filter "SimiGoModelIdentityTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # One class per run. Selecting the whole contract target (63 classes,
       # ~400 cases) makes SwiftPM on Windows die before the first test prints --
       # "The file name is invalid" (Foundation 258) -- while one class runs
