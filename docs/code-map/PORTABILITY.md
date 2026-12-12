@@ -94,7 +94,8 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
 - 本地引擎：`SIMIGO_ENGINE_GGUF` 指向 `.gguf`；`SIMIGO_ENGINE_BIN` 默认
   `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，
   `SIMIGO_ENGINE_NGL` 默认 99。子进程用 `--alias local` 起在随机 loopback 端口，`/v1/models`
-  只公布 `local`。`SIGINT` / `SIGTERM` 先停子进程再退出。
+  只公布 `local`。Darwin / Linux 上 `SIGINT` / `SIGTERM` 先停子进程再退出；Windows 依赖控制台把
+  Ctrl-C 送给子进程，宿主自己不接管。
 - 上游表：`SIMIGO_UPSTREAMS` 是 JSON 数组或 `@path`。每项
   `{base_url, model, api_key, wire}`，`wire` 取 `chat` / `responses` / `anthropic`，缺省 `chat`；
   写错直接拒绝启动。每个 `model` 出现在 `/v1/models` 并按自己的上游转发。
