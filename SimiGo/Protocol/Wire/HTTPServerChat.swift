@@ -2476,7 +2476,7 @@ extension HTTPServer {
         needIndex: Int,
         messages: [JSONValue]
     ) -> [JSONValue] {
-        var applied = replacements
+        let applied = replacements
         var out = messages
         for (index, text) in applied where index >= 0 && index < out.count {
             guard var object = out[index].object else { continue }

@@ -740,7 +740,7 @@ public final class EnvManager: ObservableObject {
             .appendingPathComponent(".uv-extract-\(UUID().uuidString)")
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: extractDir) }
-        try await captureCommand(
+        _ = try await captureCommand(
             "/usr/bin/tar", args: ["-xzf", staging.path, "-C", extractDir.path])
         let unpacked = extractDir.appendingPathComponent("uv-\(arch)-apple-darwin/uv")
         guard fm.isExecutableFile(atPath: unpacked.path) else {
