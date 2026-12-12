@@ -188,7 +188,7 @@ final class StatusBarCoordinator: NSObject, NSPopoverDelegate, NSWindowDelegate 
             name = "bolt.fill"
             color = .systemGreen
         } else {
-            // Information Space host (IS default on, MCP fallback): hollow. A template
+            // Information Space host (IS default on, HTTP fallback): hollow. A template
             // image, not fixed white, stays visible in light appearance; renders dark
             // or white per appearance. Hollow is monitoring; solid is local model.
             button.image = NSImage(

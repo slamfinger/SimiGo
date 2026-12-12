@@ -55,7 +55,7 @@ extension HTTPServer {
                 arguments: arguments, databaseURL: ManagedPaths.databaseURL,
                 clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace)
             sendJSON(result, status: 200, on: context.connection, context: context)
-        } catch let error as MCPToolError {
+        } catch let error as InformationToolError {
             if case .invalidArguments = error {
                 sendJSON(
                     ["error": "INVALID_REQUEST", "detail": String(describing: error)],
@@ -120,33 +120,33 @@ extension HTTPServer {
         do {
             guard let components = URLComponents(
                 string: "http://simigo.local" + request.requestTarget) else {
-                throw MCPToolError.invalidArguments("invalid request target")
+                throw InformationToolError.invalidArguments("invalid request target")
             }
             let items = components.queryItems ?? []
             func single(_ name: String) throws -> String? {
                 let matches = items.filter { $0.name == name }
                 guard matches.count <= 1 else {
-                    throw MCPToolError.invalidArguments("\(name) may appear only once")
+                    throw InformationToolError.invalidArguments("\(name) may appear only once")
                 }
                 guard let item = matches.first else { return nil }
                 guard let value = item.value, !value.isEmpty else {
-                    throw MCPToolError.invalidArguments("\(name) must have a value")
+                    throw InformationToolError.invalidArguments("\(name) must have a value")
                 }
                 return value
             }
             let kind = try single("kind") ?? "brief"
             guard Self.readableProjectKinds.contains(kind) else {
-                throw MCPToolError.invalidArguments(
+                throw InformationToolError.invalidArguments(
                     "kind must be one of "
                         + Self.readableProjectKinds.sorted().joined(separator: ", "))
             }
             let section = try single("section")
             let query = try single("query")
             guard section == nil || query == nil else {
-                throw MCPToolError.invalidArguments("pass either section or query, not both")
+                throw InformationToolError.invalidArguments("pass either section or query, not both")
             }
             guard section == nil && query == nil || kind == "brief" else {
-                throw MCPToolError.invalidArguments("section/query apply only to kind=brief")
+                throw InformationToolError.invalidArguments("section/query apply only to kind=brief")
             }
             let wantsFull = (try single("full"))
                 .map { $0 == "1" || $0.lowercased() == "true" } ?? false
@@ -158,7 +158,7 @@ extension HTTPServer {
             var arguments: [String: Any] = ["kind": kind]
             if let section { arguments["section"] = section }
             if let query { arguments["query"] = query }
-            let read = try HTTPServer.runMCPTool(
+            let read = try HTTPServer.runInformationTool(
                 name: "simigo_project_brief",
                 arguments: arguments,
                 clientIdentityID: scope)
@@ -221,7 +221,7 @@ extension HTTPServer {
             }
             response["fetch_hint"] = "GET /v1/simigo/brief?section=<section-number>"
             sendJSON(response, status: 200, on: context.connection, context: context)
-        } catch let error as MCPToolError {
+        } catch let error as InformationToolError {
             sendJSON([
                 "error": "INVALID_REQUEST",
                 "detail": String(describing: error),
@@ -316,12 +316,12 @@ extension HTTPServer {
         }
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let result = try HTTPServer.runMCPTool(
+            let result = try HTTPServer.runInformationTool(
                 name: "simigo_project_note",
                 arguments: arguments,
                 clientIdentityID: scope)
             sendJSON(result, status: 200, on: context.connection, context: context)
-        } catch let error as MCPToolError {
+        } catch let error as InformationToolError {
             sendJSON(
                 ["error": "NOTE_WRITE_FAILED", "detail": String(describing: error)],
                 status: 400, on: context.connection, context: context)
@@ -362,10 +362,10 @@ extension HTTPServer {
         }
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let result = try HTTPServer.runMCPTool(
+            let result = try HTTPServer.runInformationTool(
                 name: tool, arguments: arguments, clientIdentityID: scope)
             sendJSON(result, status: 200, on: context.connection, context: context)
-        } catch let error as MCPToolError {
+        } catch let error as InformationToolError {
             sendJSON(
                 ["error": errorCode, "detail": String(describing: error)],
                 status: 400, on: context.connection, context: context)
@@ -470,7 +470,7 @@ extension HTTPServer {
             let result = try Self.runInformationStatus(
                 arguments: arguments, databaseURL: ManagedPaths.databaseURL)
             sendJSON(result, status: 200, on: context.connection, context: context)
-        } catch let error as MCPToolError {
+        } catch let error as InformationToolError {
             if case .invalidArguments = error {
                 sendJSON(
                     ["error": "INVALID_REQUEST", "detail": String(describing: error)],
@@ -1183,12 +1183,6 @@ extension HTTPServer {
                     "reads": ["index", "section", "query"],
                     "scope": "authenticated_client",
                 ] as [String: Any],
-                "mcp": [
-                    "method": "POST",
-                    "path": "/mcp",
-                    "role": "legacy_compatibility",
-                    "required_for_managed_agent": false,
-                ] as [String: Any],
             ] as [String: Any],
             "memory_kv_cache": ["state": "supported"] as [String: Any],
             // The continuation surface is the same routes everywhere, so the
@@ -1211,7 +1205,7 @@ extension HTTPServer {
             // external result intake, and settle through the normal turn path.
             "external_api_intake": [
                 "state": "compatibility_only",
-                "channels": ["mcp_legacy"],
+                "channels": ["http_settle"],
                 "applies_to": "agent_owned_generation_outside_simigo",
                 "managed_generation": "cloud_api",
             ] as [String: Any],
@@ -1430,8 +1424,24 @@ extension HTTPServer {
         case ("POST", "/v1/simigo/models/load"):
             handleLocalModelLoadRequest(request, context: context)
 
+        // The MCP door is closed (owner 2026-12-12): every agent, codex included,
+        // reads the IS contract over HTTP. Answer 410 rather than 404 so a client
+        // with a stale MCP entry gets one truthful, non-retryable answer that names
+        // the routes that replaced it; an auth failure or 5xx would be retried.
         case ("POST", "/mcp"), ("GET", "/mcp"):
-            await handleMCPRequest(request, context: context)
+            sendJSON(
+                [
+                    "error": "mcp_retired",
+                    "message":
+                        "The MCP door is closed. Agents use the IS contract over HTTP: "
+                        + "POST /v1/simigo/search, GET /v1/simigo/is/object, "
+                        + "POST /v1/simigo/es/consume, POST /v1/simigo/es/settle, "
+                        + "POST /v1/simigo/chats/rounds.",
+                ],
+                status: 410,
+                on: context.connection,
+                context: context
+            )
 
         case ("PUT", "/v1/simigo/roots"), ("POST", "/v1/simigo/roots"):
             try await handleSimigoRootsPutRequest(request, context: context)

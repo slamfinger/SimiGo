@@ -67,18 +67,18 @@ enum ExternalResearch {
         arguments: [String: Any], databaseURL: URL, clientIdentityID: String?
     ) throws -> [String: Any] {
         guard let configuration = configuration() else {
-            throw HTTPServer.MCPToolError.invalidArguments(
+            throw HTTPServer.InformationToolError.invalidArguments(
                 "simigo_external_research is not configured")
         }
         guard let query = arguments["query"] as? String,
               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            throw HTTPServer.MCPToolError.invalidArguments("query is required")
+            throw HTTPServer.InformationToolError.invalidArguments("query is required")
         }
         var maxSources = 5
         if let value = arguments["max_sources"] {
             guard let number = value as? Int, (1...10).contains(number) else {
-                throw HTTPServer.MCPToolError.invalidArguments(
+                throw HTTPServer.InformationToolError.invalidArguments(
                     "max_sources must be an integer from 1 to 10")
             }
             maxSources = number

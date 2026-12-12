@@ -36,7 +36,7 @@ struct MenuPanelView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 8)
-                    .help("经 MCP 工具进入信息空间的轮次。缺口＝调用方自己选的轮次号没出现。")
+                    .help("经 IS 回合计入信息空间的轮次（/v1/simigo/chats/rounds）。缺口＝调用方自己选的轮次号没出现。")
             }
             networkSlider.padding(.horizontal, 4)
 
@@ -116,20 +116,20 @@ struct MenuPanelView: View {
         .frame(width: 190)
         .onAppear {
             syncNetworkMode()
-            refreshMCPTurnStatus()
+            refreshTurnStatus()
         }
         .onReceive(
-            NotificationCenter.default.publisher(for: .simigoMCPTurnRecorded)
+            NotificationCenter.default.publisher(for: .simigoTurnRecorded)
                 .receive(on: RunLoop.main)
         ) { _ in
-            refreshMCPTurnStatus()
+            refreshTurnStatus()
         }
     }
 
     // MARK: - Status
 
     @MainActor
-    private func refreshMCPTurnStatus() {
+    private func refreshTurnStatus() {
         guard
             let db = try? ESISDatabase(
                 url: ManagedPaths.databaseURL, createIfNeeded: false),
