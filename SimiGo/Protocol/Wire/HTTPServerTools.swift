@@ -683,7 +683,9 @@ extension HTTPServer {
                 throw InformationToolError.invalidArguments("MCP client identity is required")
             }
             let requestID = try requiredString(arguments, "request_id")
-            let currentDemandID = try requiredString(arguments, "current_demand_id")
+            // The demand handle is a hint, not a gate (R-39): it is recorded
+            // when the client sends it and never used to refuse the consume.
+            let currentDemandID = try strictOptionalString(arguments, "current_demand_id")
             let query = try requiredString(arguments, "query")
             let rootIDs = try strictOptionalStringArray(arguments, "root_ids") ?? []
             let acceptInvalidatedDependency =
@@ -695,23 +697,6 @@ extension HTTPServer {
                 throw InformationToolError.invalidArguments("position must be a non-negative integer")
             }
             let db = try openESISDatabase(databaseURL)
-
-            // The current demand handle pins this attempt to one owner-scoped
-            // retrieval resolved this round. A missing, stale, or foreign handle
-            // is a caller error and refuses the attempt; only a valid handle
-            // with no matching answer is a miss that writes nothing.
-            guard let currentDemand = try db.informationDemand(demandID: currentDemandID),
-                  currentDemand.state == "RESOLVED",
-                  currentDemand.query == query,
-                  currentDemand.inputDigest == currentDemandID,
-                  (clientIdentityID != nil
-                      ? currentDemand.clientIdentityID == clientIdentityID
-                      : currentDemand.continuityID == continuityID)
-            else {
-                throw InformationToolError.invalidArguments(
-                    "current_demand_id \(currentDemandID) is missing, superseded, "
-                        + "or does not belong to this identity scope")
-            }
 
             // request_id, not the latest answer, selects an idempotent retry.
             // The key is scoped to this MCP client (or a legacy direct continuity).
@@ -829,7 +814,7 @@ extension HTTPServer {
                     "consumer_es_state_id": receipt.consumerStateID,
                     "consumer_settlement_id": receipt.consumerSettlementID,
                     "demand_id": receipt.demandID,
-                    "current_demand_id": currentDemandID,
+                    "current_demand_id": currentDemandID ?? "",
                     "canonical_digest": receipt.canonicalDigest,
                     "consumption_id": receipt.consumptionID,
                     "model_calls": receipt.modelCalls,

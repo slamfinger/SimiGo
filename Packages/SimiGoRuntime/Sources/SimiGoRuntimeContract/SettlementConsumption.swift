@@ -38,8 +38,8 @@ public enum SettlementConsumption {
         public let continuityID: String?
         /// Stable ES/IS namespace: owner for local execution or bearer digest for external MCP.
         public let clientIdentityID: String?
-        /// Current IS demand resolved by simigo_is_search for this call.
-        /// It is checked under the same transaction as source settlement admission.
+        /// Lineage hint: the IS demand the client says it came from. Recorded
+        /// in the basis and never used to refuse the consume (R-39).
         public let currentDemandID: String?
         /// Existing persisted demand key for an already-recorded idempotent retry.
         /// It is accepted only when the exact consumption row already exists.
@@ -240,25 +240,10 @@ public enum SettlementConsumption {
         }
 
         return try db.transactionResult {
-            if let currentDemandID = request.currentDemandID {
-                let requestedRootIDs = Array(Set(request.rootIDs)).sorted()
-                guard !currentDemandID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let current = try db.informationDemand(demandID: currentDemandID),
-                      current.state == "RESOLVED",
-                      current.query == request.query,
-                      current.rootIDs == requestedRootIDs,
-                      (
-                          (request.clientIdentityID != nil
-                              && current.clientIdentityID == request.clientIdentityID)
-                          || (request.clientIdentityID == nil
-                              && request.continuityID != nil
-                              && current.continuityID == request.continuityID)
-                      ),
-                      current.inputDigest == currentDemandID
-                else {
-                    throw Refusal.currentDemandMismatch(currentDemandID)
-                }
-            }
+            // The demand handle is a lineage hint, not a gate (R-39). What
+            // authorises a consume is the declared contract, the source's
+            // ownership and the canonical input; what identifies the attempt
+            // is request_id. Recording the handle never refuses the call.
             if let clientIdentityID = request.clientIdentityID,
                try db.settlementClientIdentityID(request.sourceSettlementID) != clientIdentityID {
                 throw Refusal.sourceOwnershipMismatch(request.sourceSettlementID)
@@ -382,14 +367,9 @@ public enum SettlementConsumption {
                 else {
                     throw Refusal.consumerSettlementCollision(request.consumerStateID)
                 }
-                if let currentDemandID = request.currentDemandID {
-                    guard let basis = try? JSONSerialization.jsonObject(
-                        with: existing.basisJSON) as? [String: Any],
-                        basis["current_demand_id"] as? String == currentDemandID
-                    else {
-                        throw Refusal.currentDemandMismatch(currentDemandID)
-                    }
-                }
+                // A retry is keyed by request_id, not by the demand handle the
+                // client happened to carry (R-39). The handle stays in the basis
+                // as a lineage hint and never refuses an idempotent repeat.
                 // A repeat is not an unchecked cache hit: re-admit the derived
                 // settlement and return only the value that verifies.
                 let repeatAdmitted = try ISAdmission.admit(
