@@ -205,7 +205,8 @@ final class PortableHostRequestTests: XCTestCase {
         XCTAssertThrowsError(
             try PortableHost.make(environment: [
                 "SIMIGO_ENGINE_GGUF": model.path,
-                "SIMIGO_ENGINE_BIN": "/bin/sh",
+                // The test runner itself: an executable on every lane.
+                "SIMIGO_ENGINE_BIN": CommandLine.arguments[0],
                 "SIMIGO_UPSTREAMS": """
                 [{"base_url":"http://127.0.0.1:9/v1","model":"local","api_key":"k"}]
                 """,

@@ -85,6 +85,24 @@ macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
 shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连接池。它不含 TLS 监听、GUI、MCP、
 本地推理或 ES/IS 持久化，不能替代桌面 Transport。6 个网关测试随根包在 macOS、Windows / Ubuntu 车道执行。
 
+### 便携宿主：`simigo-server`
+
+`Packages/SimiGoServerEntry` 把 `HTTPServer` 和 Wire 层放到 socket 监听上，是 off-Apple 的完整宿主；
+它读环境变量，不读 `~/.simigo/config.json`。
+
+- 监听：`SIMIGO_HTTP_PORT` 默认 `8000`，只绑 `127.0.0.1`，明文（loopback 兼容模式）。
+- 本地引擎：`SIMIGO_ENGINE_GGUF` 指向 `.gguf`；`SIMIGO_ENGINE_BIN` 默认
+  `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，
+  `SIMIGO_ENGINE_NGL` 默认 99。子进程用 `--alias local` 起在随机 loopback 端口，`/v1/models`
+  只公布 `local`。`SIGINT` / `SIGTERM` 先停子进程再退出。
+- 上游表：`SIMIGO_UPSTREAMS` 是 JSON 数组或 `@path`。每项
+  `{base_url, model, api_key, wire}`，`wire` 取 `chat` / `responses` / `anthropic`，缺省 `chat`；
+  写错直接拒绝启动。每个 `model` 出现在 `/v1/models` 并按自己的上游转发。
+- 单上游旧形式：`SIMIGO_UPSTREAM_BASE_URL` + `SIMIGO_UPSTREAM_MODEL` +
+  `SIMIGO_UPSTREAM_API_KEY`（`SIMIGO_UPSTREAM_WIRE` 可选），等价于表里一项。
+- 拒绝而不是降级：上游重名、上游占用 `local` 别名（有引擎时）、未知 `wire`、非 loopback 的明文
+  `base_url` 都在启动时报错。分支 fork / delete 仍拒绝：它们需要本地分支存储。
+
 ### socket：`Transport` 与 `PlatformSockets`
 
 桌面 `Protocol/Transport/HTTPServer.swift` 不认识 Network：接受连接、发、收、取消都走
