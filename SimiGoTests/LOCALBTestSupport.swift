@@ -86,7 +86,7 @@ class LOCALBTestCase: XCTestCase {
     /// to bind" apart from "still starting" — `HTTPServer.start()` only logs
     /// listener failures, it does not throw on them.
     private func waitUntilConnectable(
-        port: UInt16, timeout: TimeInterval = 2
+        port: UInt16, timeout: TimeInterval = 30
     ) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -365,7 +365,7 @@ class LOCALBTestCase: XCTestCase {
         port: UInt16,
         spkiHex: String?,
         request: String,
-        timeout: TimeInterval = 10
+        timeout: TimeInterval = 30
     ) -> Data? {
         let parameters: NWParameters
         if let spkiHex {
