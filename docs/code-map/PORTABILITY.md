@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-12 现树（main @ a18f04e1；origin/main 4c916a16）。
+**快照**：2026-12-13 现树。
 **用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -16,7 +16,9 @@
 下文说"Windows / Ubuntu 车道"，指 `SimiGoCore cross-platform tests`（Swift 6.1.3，
 `x86_64-unknown-windows-msvc` / `x86_64-unknown-linux-gnu`）。它按 target 逐个
 `swift test --filter`，只有被选中的 target 才会被编译和执行；根包里没有的东西不在它的覆盖内。
-最近记录：main @ #507 的 run #2117 与 PR #508 的 run #2118 两条车道均通过。
+最近记录：`SimiGoHTTPServer`（完整 Wire 层）已在 windows-latest 与 ubuntu-24.04 车道真实编译，
+并通过 `SimiGoHTTPServerTests` 端到端（models / chat completion / 本地引擎 / 上游路由）。最近一次为
+#533 的 run 49063256007。
 
 ## 2. 模块现状
 
@@ -37,24 +39,21 @@
 | LOCALBCore | 6 | 5,636 | 近可移植 | `Security` 与 `Darwin` 导入都在守卫内；非 Apple 平台仍缺 Keychain / flock 的替代实现（未在本机验证） |
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
-| Protocol / Transport | 5 | 4,832 | 第二实现已合并，`simigo-server` 已接入 | Network 仍只在 `NetworkTransport.swift`；`start()` 仍直接命名 `NetworkTransport.SecurityMode` / `Configuration` / `Failure`（见 §3、§5） |
-| Protocol / Wire | 10 | 15,818 | 部分 | Chat / Responses 仍直接写 connection；随 `SimiGoHTTPServer` 目标编译 |
-| Inference / Policy | 9 | 3,182 | 近可移植 | 宿主接缝（Runtime / ProcessRuntime）已脱离 AppKit、MLX 与 wire 编译；`ManagedGGUFRuntime` 仍认 HTTPServer |
+| Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS / LAN 身份未实现（fail-closed） |
+| Protocol / Wire | 10 | 15,818 | **已随 `SimiGoHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行 |
+| Inference / Policy | 9 | 3,182 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `SimiGoInferenceHost` 与 `SimiGoHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
 | Inference / Memory · Engine | 14 | 8,540 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,088 | 部分 | 依赖引擎快照类型 |
 | App | 15 | 7,467 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
 | System | 12 | 4,532 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
-Inference / Policy 剩下 4 个文件各自卡在哪（2026-12-10 实测，编译期报错）：
+Inference / Policy 的现状（2026-12-13 复核）：
 
-- `ExecutionPolicy.swift`：`RuntimeTuning`（外壳配置入口）不在核心包里，屏蔽它就等于改掉这个配置入口。
-- `RequestBudget.swift`：2026-12-11 实测。`import Crypto` 已去掉，摘要改走
-  `NativeSHA256.Hasher`（与 `GGUFModelIdentity` 同一条路，输出逐字节一致）；
-  但文件仍编不进根包——真正的卡点是 8 处 `RuntimeConfig.tuning.*`（外壳配置单例）。
-  下一刀是给这几个校准值一个注入面（启动时读一次 config.json），而不是再动哈希。
-- `LifecycleGates.swift`：`AgentExecutionKey` 定义在 `Protocol/Wire/StreamTokenFilter.swift`，跟着它纳入就等于把 wire 拉进核心。
-- `ExecutionLineage.swift`：`Synchronization.Mutex` 要求 macOS 15；根包现已声明 `.macOS("15.0")`，
-  Apple 侧不再阻塞，Windows 车道未在本机验证。
+- `RuntimeHost.swift` / `ToolGovernance.swift` / `LifecycleGates.swift` / `RequestBudget.swift`：已随
+  `SimiGoInferenceHost` / `SimiGoHTTPServer` 编译，Windows / Linux 车道覆盖。`RuntimeConfig.tuning.*`
+  与 `StreamTokenFilter.swift` 都在 `SimiGoHTTPServer` 的 sources 内，不再是阻塞项。
+- `ExecutionPolicy.swift` / `ExecutionControlling.swift` / `ExecutionLineage.swift`：仍在 App 壳
+  （依赖外壳配置单例与 `@MainActor` 图），未进跨平台 target。
 
 
 ## 3. 三条边界（做完的）
@@ -201,7 +200,9 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 1. **HTTP 监听器与 Wire 层**：loopback 明文的第二份监听器已合并（`SocketTransport.swift`），
    `HTTPServer` 与 Wire 层已进根包 `SimiGoHTTPServer`，`simigo-server` 在两条车道上跑它。
-   还缺两段：socket 模式的 TLS 与 LAN 身份；`start()` 不再命名 `NetworkTransport.*`。
+   已编译并跑端到端（见 §1、§5）。仍未做：socket 模式的 TLS 与 LAN 身份（非 Apple fail-closed 为
+   明文 loopback）。`start()` 对 `NetworkTransport.*` 的命名已在 `#if canImport(Network)` 守卫内，
+   不再是阻塞项。
 2. **进程启动**：`System/EnvManager.swift` 里的 brew、llama.cpp 构建、`launchctl` 全部是 macOS 路径。
    接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit，
    并可脱离 MLX 与 wire 层单独编译；外壳相关的三件事已改为注入（见 §3）。剩下的 macOS 路径在
@@ -218,31 +219,21 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   定义在 `Transport/WireTransport.swift`，`NW*` 与 `Security` 只在 `NetworkTransport.swift`；
   `HTTPServer.swift` 没有 `import Network`，也不再 `import Synchronization`（原是死导入）和
   `import Crypto`（唯一用点改走 `NativeSHA256.hexDigest`，与 #504 对 `RequestBudget` 的处理同一条路）。
-- `HTTPServer.swift` 与 `HTTPServerWireRelay.swift` 已随 `SimiGoHTTPServer` 编译；进 Windows/Linux 车道前，
-  这两份文件按依赖还差（2026-12-12 逐个核对声明位置）：
-  - 传输：`start()` 和 `startPlaintextCompatListener()` 对 `NetworkTransport.SecurityMode` / `Configuration` /
-    `Failure` 的 4 处直接命名，TLS 分支带 `SecIdentity`。两个文件用 `DispatchQueue` / `URLSession` 却只有
-    `import Foundation`，非 Apple 平台还要 `import Dispatch` / `FoundationNetworking`。
-  - 外壳配置：`RuntimeConfig.tuning.*`（`HTTPServer.swift` 4 处、relay 2 处，声明在 `App/Config.swift`）和
-    `RuntimeTuning.requestConcurrencyLevel` 1 处（`Lifecycle/RuntimeTuning.swift`）。
-  - 声明在 App 壳或 MLX 载体里的类型：`InferenceNodeDefaults.isLoopbackBindHost` 在 `Model/InferenceNodeCfg.swift`
-    （import AppKit / SwiftUI / SystemConfiguration；根包收录的是不含它的 `InferenceNodeCore.swift`）；
-    `SessionCacheMetadata` 已单独在 `Inference/Memory/SessionCacheMetadata.swift`。
-  - Inference 侧：`RequestAdmissionScheduler`（`Inference/Policy/LifecycleGates.swift`）、
-    `RequestBudgetController` / `RequestBudgetVerdict`（`Inference/Policy/RequestBudget.swift`）、
-    `ISKVBindAuthority`（`Inference/Memory/ISKVBindAuthority.swift`）、`PassthroughRoute`
-    （`Inference/Engine/CloudAPIRuntime.swift`，通向 `Model/CloudAPIKeychainStore` 的 `canImport(Security)` 守卫实现）。
-  - 观测与目录：`RuntimeLifecycleCoordinator`（`Lifecycle/RuntimeLifecycle.swift`）、
-    `RuntimeStateReporter`（`Observability/RuntimeStateReporter.swift`）、`ModelHubCatalog` / `ModelArbitration`
-    （`Model/ModelHubCatalog.swift`，读 `RuntimeConfig` 与 `AppConfig`）。
-  - Continuation 的 handler 类型大多只依赖 Foundation 与核心包；`ContinuationSettlement.swift` 仍有一个
-    入参为 `ExecutionStateGraphStore` 的 `@MainActor` 入口（`App/ExecutionStateGraph.swift`，import SwiftUI）。
-  - `HTTPServer` 这个类不自包含：`route` 声明在 `HTTPServerManagement.swift`，`resolveExplicitSession` /
-    `resolveThreadId` / `resolveExplicitBranch` / `normalizedSessionTopology` / `closeStream` /
-    `passthroughRequest` 在 `HTTPServerResponses.swift`，`corsHeaders` 在 `HTTPServerCompletions.swift`，
-    relay 还调 `withHostTurn` / `informationScope` / `sendAnthropicError`。Wire 那 10 个文件（15,818 行）
-    必须一起进去，它们自己的闭包还没有逐层清点。
-  - `LOCALBCore`（见 §2）。
+- `HTTPServer.swift` 与 `HTTPServerWireRelay.swift` **已随 `SimiGoHTTPServer` 在 windows-latest 与
+  ubuntu-24.04 车道编译，并通过 `SimiGoHTTPServerTests` 端到端**。2026-12-12 列为"进车道前还差"的依赖，
+  现已全部收编或守卫（2026-12-13 复核）：
+  - 传输：`start()` / `startPlaintextCompatListener()` 对 `NetworkTransport.SecurityMode` / `Configuration` /
+    `Failure` 的命名都在 `#if canImport(Network)` 守卫内；非 Apple 平台走 `.socket` 明文
+    （TLS / LAN 身份未实现，fail-closed）。
+  - 外壳配置：`RuntimeConfig.tuning.*` 与 `RuntimeTuning` 随 `App/Config.swift` / `Lifecycle/RuntimeTuning.swift`
+    进了 `SimiGoHTTPServer`，只依赖 Foundation。
+  - 类型：`InferenceNodeDefaults` 已在 `Model/InferenceNodeCore.swift`（`SimiGoInferenceHost`）；
+    `SessionCacheMetadata` 在 `Inference/Memory/SessionCacheMetadata.swift`；`InferenceNodeCfg.swift`（AppKit）仍只在 App 壳。
+  - Inference 侧：`RequestAdmissionScheduler`、`RequestBudgetController`、`ISKVBindAuthority`、`PassthroughRoute`
+    都在 `SimiGoHTTPServer` 的 sources 内。
+  - 观测与目录：`RuntimeLifecycleCoordinator`、`RuntimeStateReporter`、`ModelHubCatalog` 也在 sources 内。
+  - `HTTPServer` 的 `route` / `resolveThreadId` / `corsHeaders` / relay 辅助都在 `SimiGoHTTPServer` 一起编译。
+  - `LOCALBCore`：独立包，`swift build --package-path Packages/LOCALBCore` 在两条车道编译；运行时替代见 §4。
 - Wire 层读请求靠一个此前只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
   类型 ID 的 `NSNumber`。`JSONValue.any` 有 19 处调用靠它区分 `true` / `false` 与 `0` / `1`，另有 6 处
   直接写 `CFGetTypeID` 判断。`TypesBridge.swift` 因此进根包（`SimiGoInferenceHost`），`JSONValueTests`
@@ -273,7 +264,25 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
     `Core/CollectionCandidateInbox`（`stat`/`fstat`/`open`/`pread`/`realpath`/`write`，且禁跟随）
   - Experimental 1：`SimiGo2Experimental/PrefixSnapshotStore.swift`（`stat`/`open`/`fstat`/`O_EXCL` 建文件）
   - `SimiGoRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
-- Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 分支由 CI 的
-  `SimiGoCore cross-platform tests` 验证（§1）。本机没有 Windows / Linux 工具链，不能把源码适配
-  等同于本机验证通过；两条车道跑的是根包里的东西，不代表 `HTTPServer`、Wire 层或推理载体
-  已在 Windows/Linux 真机跑通（车道实际选中哪些 target 以 CI 记录为准）。
+- Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 车道由 Windows / Linux 真跑（§1）。
+  两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`SimiGoHTTPServerTests` 端到端、
+  推理宿主接缝都在覆盖内。**仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、
+  GUI 外壳、`SimiGoCollection`、`SimiGo2Experimental` 的未守卫 Darwin 文件、`LOCALBCore` 的非 Apple 运行时。
+
+### 尚未进跨平台 target 的四项（2026-12-13 逐文件复核）
+
+1. **GUI 外壳**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
+   `BootstrapRunner` / `ExecutionStateGraph` / `CollectionLifecycle` / `MultiFormatCollection` /
+   `FirstRunWizard` / `SettingsStatusViews` / `ExternalTurnSink` / `TopicSemanticsBackfill`），加
+   `Headless/EnvBootstrapEntry`、`LocalBManagementEntry`、`Inference/Host/InformationSpaceRuntime`、
+   `Inference/Policy/ExecutionPolicy|ExecutionControlling|ExecutionLineage`、`Model/InferenceNodeCfg`、
+   `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。
+2. **SimiGoCollection**：独立包（`platforms: [.macOS(.v14)]`），`TranscriptTailer` / `RootFileIdentity` /
+   `CollectionLease` / `CollectionCandidateInbox` 4 个文件直用 Darwin（`realpath` / `lstat` / `openat` /
+   `O_NOFOLLOW`）。
+3. **SimiGo2Experimental / `PrefixSnapshotStore.swift`**：未守卫 `import Darwin`。
+4. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
+   车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
+
+桌面 MLX / llama.cpp 载体（`Inference/Engine` 6 + `Memory` 4 + `Observe` 3 文件）不算缺口：off-Apple 用
+`PortableLocalEngine`（llama.cpp 子进程）替代，见 §3「推理宿主」与 §4 第 4 项。
