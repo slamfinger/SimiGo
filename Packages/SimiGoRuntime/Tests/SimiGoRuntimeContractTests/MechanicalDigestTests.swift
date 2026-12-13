@@ -87,6 +87,25 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertEqual(MechanicalDigest.toolDigest(short), short)
     }
 
+    /// Render width is configuration; the fold decision is not. The defaults
+    /// keep the historical numbers, and a narrower budget narrows the cut.
+    func testBudgetsDriveTheCutWidth() {
+        XCTAssertEqual(
+            MechanicalDigest.Budgets(),
+            MechanicalDigest.Budgets(
+                headChars: 900, tailChars: 240, totalBudget: 1200, lineCap: 160))
+        let saved = MechanicalDigest.budgets
+        defer { MechanicalDigest.budgets = saved }
+        let text = String(repeating: "x", count: 3000)
+        MechanicalDigest.budgets = MechanicalDigest.Budgets(
+            headChars: 200, tailChars: 60, totalBudget: 1200, lineCap: 160)
+        let narrow = MechanicalDigest.headTailDigest(text)
+        XCTAssertTrue(narrow.contains("头 200 尾 60"), narrow)
+        XCTAssertLessThan(narrow.count, 400)
+        MechanicalDigest.budgets = saved
+        XCTAssertTrue(MechanicalDigest.headTailDigest(text).contains("头 900 尾 240"))
+    }
+
     /// Size is not a criterion: a short leg folds when its shape extraction is
     /// shorter than the source, and stays verbatim when it is not.
     func testShortSearchLegFoldsWhenTheExtractionPays() {

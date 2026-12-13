@@ -57,6 +57,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Lifecycle self-check: asserts the transition table on a scratch
         // coordinator, so a broken table shows up at launch, in Release too.
         RuntimeLifecycleCoordinator.demoSelfCheck()
+        // Digest render budgets are a launch-time read: they shape the fold, so
+        // applying a change mid-conversation would rewrite the rendered prefix.
+        // A hand-edited file is a trust boundary — clamp instead of trusting it.
+        let tuning = RuntimeConfig.tuning
+        MechanicalDigest.budgets = MechanicalDigest.Budgets(
+            headChars: max(200, tuning.digestHeadChars),
+            tailChars: max(60, tuning.digestTailChars),
+            totalBudget: max(400, tuning.digestTotalBudgetChars),
+            lineCap: max(40, tuning.digestLineCapChars))
+        RuntimeTraceLogger.shared.trace(
+            "[DIGEST_BUDGET] head=\(MechanicalDigest.budgets.headChars)"
+                + " tail=\(MechanicalDigest.budgets.tailChars)"
+                + " total=\(MechanicalDigest.budgets.totalBudget)"
+                + " line=\(MechanicalDigest.budgets.lineCap) source=config.json")
         let processLaunchStartedAt = Date()
         StatusBarCoordinator.shared.start()
         if FirstRunWizard.isNeeded() {

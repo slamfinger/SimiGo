@@ -15,11 +15,35 @@ import Foundation
 /// 3. Citations reconcile — every line coordinate falls inside the source's line
 ///    range and the body is a fragment of that source line.
 ///
-/// An unrecognised payload falls back to head 900 / tail 240, and says
-/// `未识别` in its header: that is the safety net, not the default.
+/// An unrecognised payload falls back to a head/tail cut (see `Budgets`) and
+/// says `未识别` in its header: that is the safety net, not the default.
 public enum MechanicalDigest {
     public static let version = 3
-    static let totalBudget = 1200
+
+    /// How wide a folded leg may be rendered. These decide the shape of a fold,
+    /// never whether it happens — the shortest candidate wins either way. Set
+    /// once at startup from `config.json`; a change re-renders the fold span, so
+    /// it must not be applied mid-conversation.
+    public struct Budgets: Sendable, Equatable {
+        public var headChars: Int
+        public var tailChars: Int
+        public var totalBudget: Int
+        public var lineCap: Int
+
+        public init(
+            headChars: Int = 900, tailChars: Int = 240,
+            totalBudget: Int = 1200, lineCap: Int = 160
+        ) {
+            self.headChars = headChars
+            self.tailChars = tailChars
+            self.totalBudget = totalBudget
+            self.lineCap = lineCap
+        }
+    }
+
+    nonisolated(unsafe) public static var budgets = Budgets()
+
+    static var totalBudget: Int { budgets.totalBudget }
 
     /// What a leg actually did. The tool name is the one piece of evidence that
     /// cannot be wrong about the operation, while `Shape` only measures features
@@ -42,10 +66,11 @@ public enum MechanicalDigest {
             return .unknown
         }
     }
-    static let lineCap = 160
+    static var lineCap: Int { budgets.lineCap }
+    /// A form rule, not a budget: fewer lines leave no repeated shape to segment.
     static let minLines = 12
-    static let headChars = 900
-    static let tailChars = 240
+    static var headChars: Int { budgets.headChars }
+    static var tailChars: Int { budgets.tailChars }
 
     enum Kind: String {
         case conclusion = "结论"
