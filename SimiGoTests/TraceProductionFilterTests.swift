@@ -19,6 +19,7 @@ final class TraceProductionFilterTests: XCTestCase {
             "[MEM] turn:turn mode=off active=19015MB cache=0MB peak=20649MB "
                 + "footprint=19666MB swapUsed=4498MB",
             "[PERF] prepare id=abc messages=3 12ms",
+            "[BOOTSTRAP] llama_cpp=skipped_under_test",
         ]
         for line in kept {
             XCTAssertTrue(RuntimeTraceLogger.keepsInProduction(line), "应保留：\(line)")
