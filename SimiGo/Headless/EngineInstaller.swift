@@ -178,12 +178,28 @@ public enum EngineInstaller {
         ])
     }
 
-    /// `tar` is bsdtar on Windows (reads zip) and GNU tar on Linux (reads the
-    /// pinned `.tar.gz`). Both take the same arguments, so the pin's kind only
-    /// decides which archive is pinned, not which tool runs.
+    /// One `tar -x -f` for both shapes: bsdtar on Windows reads the pinned zip,
+    /// GNU tar on Linux reads the pinned `.tar.gz`.
     private static func extract(_ archive: URL, into directory: URL) throws {
-        let tar = try tool("tar")
+        let tar = try tarTool()
         try run(tar, ["-x", "-f", archive.path, "-C", directory.path])
+    }
+
+    /// On Windows, PATH usually resolves `tar` to the GNU tar inside Git for
+    /// Windows, and GNU tar reads `-f D:\a\…` as the remote form `host:path`
+    /// ("Cannot connect to D:"). The bsdtar that ships in System32 since Win10
+    /// 1803 takes the same arguments and the drive letter.
+    private static func tarTool() throws -> URL {
+        #if os(Windows)
+        let root = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
+        let system = URL(fileURLWithPath: root).appendingPathComponent("System32/tar.exe")
+        guard FileManager.default.fileExists(atPath: system.path) else {
+            throw InstallError.toolMissing("tar (System32)")
+        }
+        return system
+        #else
+        return try tool("tar")
+        #endif
     }
 
     private static func findEngine(in root: URL) -> URL? {
