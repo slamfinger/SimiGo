@@ -5,6 +5,14 @@ import Glibc
 #endif
 import Foundation
 
+#if canImport(Darwin)
+/// `DIR` is nameable on Darwin; the Linux Glibc module imports it as an opaque
+/// pointer, and `fdopendir` / `readdir` / `closedir` take that same handle.
+private typealias DirectoryStream = UnsafeMutablePointer<DIR>
+#else
+private typealias DirectoryStream = OpaquePointer
+#endif
+
 /// Descriptor-based access to Qoder transcript files. Candidate paths are
 /// discovered by the scanner, but every metadata/content read re-opens the
 /// path beneath the pinned scan root with O_NOFOLLOW on each component.
@@ -580,7 +588,7 @@ public struct TranscriptScanner {
         /// when readdir failed mid-stream. Absence is POSIXError(.ENOENT).
         private(set) var error: Error?
 
-        private var dirp: UnsafeMutablePointer<DIR>?
+        private var dirp: DirectoryStream?
         private let directory: URL
 
         init(

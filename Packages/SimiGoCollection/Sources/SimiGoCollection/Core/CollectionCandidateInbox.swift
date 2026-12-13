@@ -572,7 +572,8 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         }
         let renameStatus = Self.quarantineIntentTemporaryFileName.withCString { source in
             Self.quarantineIntentFileName.withCString { destination in
-                renameatx_np(stateFD, source, stateFD, destination, UInt32(RENAME_EXCL))
+                Self.renameExclusive(
+                    sourceFD: stateFD, source, destinationFD: stateFD, destination)
             }
         }
         guard renameStatus == 0 else {
@@ -582,6 +583,24 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         }
         published = true
         try syncDirectory(stateFD, path: directoryURL.path)
+    }
+
+    /// Publish `source` under `destination` without replacing an existing entry.
+    /// Darwin has `renameatx_np(RENAME_EXCL)`; the Swift Glibc module has no
+    /// `renameat2`, so Linux links first (which refuses an existing name) and
+    /// then unlinks the source. A crash between the two leaves both names, and
+    /// this file already treats "both exist" as refuse-and-report, not overwrite.
+    private static func renameExclusive(
+        sourceFD: Int32, _ source: UnsafePointer<CChar>,
+        destinationFD: Int32, _ destination: UnsafePointer<CChar>
+    ) -> Int32 {
+        #if canImport(Darwin)
+        return renameatx_np(sourceFD, source, destinationFD, destination, UInt32(RENAME_EXCL))
+        #else
+        let linked = linkat(sourceFD, source, destinationFD, destination, 0)
+        guard linked == 0 else { return linked }
+        return unlinkat(sourceFD, source, 0)
+        #endif
     }
 
     private func readQuarantineIntent(in stateFD: Int32) throws -> String {
@@ -712,9 +731,9 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
                 }
                 let status = name.withCString { sourceName in
                     name.withCString { destinationName in
-                        renameatx_np(
-                            stateFD, sourceName, destinationFD, destinationName,
-                            UInt32(RENAME_EXCL))
+                        Self.renameExclusive(
+                            sourceFD: stateFD, sourceName,
+                            destinationFD: destinationFD, destinationName)
                     }
                 }
                 guard status == 0 else {
