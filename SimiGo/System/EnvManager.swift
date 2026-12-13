@@ -974,7 +974,8 @@ public final class EnvManager: ObservableObject {
         let underTest = environment["XCTestConfigurationFilePath"] != nil
         let testBuildsEngine = environment["SIMIGO_TEST_BUILD_LLAMA"] == "1"
         if underTest, !testBuildsEngine {
-            RuntimeTraceLogger.shared.trace("[BOOTSTRAP] llama_cpp=skipped_under_test")
+            appendCommandLog(
+                "⏭ 测试宿主：跳过 llama.cpp 构建（需要时设 SIMIGO_TEST_BUILD_LLAMA=1）。")
             report["llama_cpp"] = [
                 "status": "skipped_under_test",
                 "llama_server": Self.llamaServerExecutable,

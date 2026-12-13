@@ -111,11 +111,10 @@ nonisolated public final class RuntimeTraceLogger: @unchecked Sendable {
     /// the portable host target, which has no `AppConfig`. Unset = build default.
     nonisolated(unsafe) static var settingsOverride: (@Sendable () -> Bool?)?
 
-    /// Production keeps only the readings of "how fast this turn ran and how
+    /// Production keeps only the four readings of "how fast this turn ran and how
     /// much it ate": `[MLX] prefill 17408/17408`, `[MLX] prefillStep=…`,
     /// `[MLX] session=… ttft=… tps=… cacheEff=…`, `[MEM] … footprint=… swapUsed=…`,
-    /// `[PERF] prepare …`. The once-per-launch bootstrap decision also stays: a
-    /// skipped engine step must read as skipped, not as missing.
+    /// `[PERF] prepare …`.
     ///
     /// Everything else is diagnostic-only: protocol negotiation ([PROTOCOL]), the
     /// digest pipeline ([DIGEST_*], [ELEMENT_*], [LEG_PREFIX]), tool governance
@@ -130,10 +129,6 @@ nonisolated public final class RuntimeTraceLogger: @unchecked Sendable {
         "[MEM] ",
         "[MLX] prefill",  // covers both `prefill 262/262` and `prefillStep=2048`
         "[MLX] session=",
-        // Once per launch, and only in a test host today: the engine bootstrap
-        // says it was skipped instead of leaving an empty sources/ tree to
-        // interpret.
-        "[BOOTSTRAP] ",
     ]
 
     static func keepsInProduction(_ message: String) -> Bool {
