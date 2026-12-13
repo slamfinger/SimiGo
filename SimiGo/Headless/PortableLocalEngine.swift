@@ -9,14 +9,16 @@ import SimiGoInferenceHost
 ///
 /// The app's launch flags (`Service.llama`) carry speculative decoding, mmproj
 /// and per-model templates; a headless host needs the subset below.
-/// shortcut: no orphan sweep and no health restart here — the app shell owns
-/// both, and a killed host leaves the engine to that sweep.
+/// shortcut: no health restart here — the app shell owns supervision. The
+/// orphan sweep runs once in the host, before this engine is started.
 final class PortableLocalEngine: @unchecked Sendable {
     /// The Agent-facing id. The wire layer resolves `local` to the serving
     /// model already, so the alias survives a restart with a different file.
     static let alias = "local"
 
     let client: GGUFEngineClient
+    /// The executable the sweep matches orphaned engines by.
+    let binary: String
 
     private let runtime: ProcessRuntime
     private let info: ModelInfo
@@ -26,6 +28,7 @@ final class PortableLocalEngine: @unchecked Sendable {
         guard let port = Self.freeLoopbackPort() else {
             throw ServiceError.backendNotAvailable("no free loopback port for the local engine")
         }
+        self.binary = binary
         self.port = port
         self.info = ModelInfo(path: modelPath, kind: .gguf)
         let args = [

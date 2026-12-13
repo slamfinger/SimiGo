@@ -93,6 +93,30 @@ final class EngineOrphanSweepTests: XCTestCase {
         XCTAssertEqual(orphans.map(\.pid), [101])
     }
 
+    /// The off-Apple host is `simigo-server`, not `SimiGo`: its live engine is
+    /// not an orphan, and neither is the one a second host is running.
+    func testPortableHostIsALiveOwnerToo() {
+        let hostName: String
+        let hostCommand: String
+        #if os(Windows)
+        hostName = "simigo-server.exe"
+        hostCommand = #"C:\simigo\simigo-server.exe"#
+        #else
+        hostName = "simigo-server"
+        hostCommand = "/usr/local/bin/simigo-server"
+        #endif
+        let rows = [
+            ProcessSnapshot(pid: 201, parentPID: 1, command: hostCommand, executableName: hostName),
+            ProcessSnapshot(pid: 202, parentPID: 201, command: engine.lastPathComponent, executableName: engine.lastPathComponent),
+        ]
+
+        let orphans = EngineOrphanSweep.findOrphans(
+            in: rows, executables: [engine.path],
+            selfPID: Int32(ProcessInfo.processInfo.processIdentifier))
+
+        XCTAssertEqual(orphans, [])
+    }
+
     private func spawnEngine() throws -> Process {
         let task = Process()
         task.executableURL = engine

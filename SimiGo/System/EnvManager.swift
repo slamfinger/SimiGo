@@ -963,14 +963,33 @@ public final class EnvManager: ObservableObject {
         report["hf"] = await bootstrapHFTool()
         // 2) Directory tree + llama.cpp (reuses the shipped, version-locked
         //    recipe path incl. cache pruning).
-        let previousEngine = selectedEngineID
-        selectedEngineID = "llama.cpp"
-        await setupEnvironment()
-        selectedEngineID = previousEngine
-        report["llama_cpp"] = [
-            "status": commandStatus,
-            "llama_server": Self.llamaServerExecutable,
-        ]
+        //
+        // Under XCTest the step is opt-in. The P0/P1 and isolated suites drive
+        // stubs and never load a llama child, yet every fresh isolation root
+        // cloned llama.cpp and started a C++ compile while the suite ran
+        // (measured 2026-12-13 06:09:59: 5,133 files checked out, build
+        // competing with the tests on the same CPU). A gated real-engine test
+        // sets SIMIGO_TEST_BUILD_LLAMA=1.
+        let environment = ProcessInfo.processInfo.environment
+        let underTest = environment["XCTestConfigurationFilePath"] != nil
+        let testBuildsEngine = environment["SIMIGO_TEST_BUILD_LLAMA"] == "1"
+        if underTest, !testBuildsEngine {
+            appendCommandLog(
+                "⏭ 测试宿主：跳过 llama.cpp 构建（需要时设 SIMIGO_TEST_BUILD_LLAMA=1）。")
+            report["llama_cpp"] = [
+                "status": "skipped_under_test",
+                "llama_server": Self.llamaServerExecutable,
+            ]
+        } else {
+            let previousEngine = selectedEngineID
+            selectedEngineID = "llama.cpp"
+            await setupEnvironment()
+            selectedEngineID = previousEngine
+            report["llama_cpp"] = [
+                "status": commandStatus,
+                "llama_server": Self.llamaServerExecutable,
+            ]
+        }
         // 3) Fresh ES/IS database + work root.
         report["database"] = bootstrapFreshDatabase(workRoot: workRoot)
         // 4) LOCALB operational status against the SAME managed root the
