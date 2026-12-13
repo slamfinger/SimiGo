@@ -20,6 +20,11 @@
 并通过 `SimiGoHTTPServerTests` 端到端（models / chat completion / 本地引擎 / 上游路由）。最近一次为
 #533 的 run 49063256007。
 
+同两条车道还链接**可执行体**并实跑它：`swift build --product simigo-server` 之后由
+`tools/portable_host_smoke.sh` 启动进程、经 socket 后端读 `/v1/models` 后杀掉（#538）。这条检查
+不接触任何上游（`/v1/models` 只读已声明的上游表），所以它证明的是"这个平台能链接、能起监听、
+能应答"，而不是某个模型能推理。run 49138333663：windows-latest 与 ubuntu-24.04 均 PASS。
+
 ## 2. 模块现状
 
 | 模块 | 文件 | 行 | 判定 | 卡在哪 |
