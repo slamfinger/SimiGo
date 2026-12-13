@@ -25,13 +25,14 @@ log=$(mktemp)
 pid=
 cleanup() {
   if [ -n "$pid" ]; then
-    case $(uname -s) in
-      MINGW*|MSYS*|CYGWIN*) taskkill //F //PID "$pid" >/dev/null 2>&1 || true ;;
-      *) kill -TERM "$pid" 2>/dev/null || true ;;
-    esac
-    wait "$pid" 2>/dev/null || true
+    # `kill` reaches MSYS native children too (it maps to TerminateProcess), and
+    # unlike `taskkill //PID` it takes the pid this shell was given. No `wait`:
+    # reaping a native child through the Windows API left the Windows run
+    # waiting for an exit the shell never saw, and the step hit its 5m timeout
+    # after the smoke had already printed PASS.
+    kill -9 "$pid" 2>/dev/null || true
   fi
-  rm -f "$log"
+  rm -f "$log" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -42,6 +43,8 @@ SIMIGO_HTTP_PORT=$port \
 SIMIGO_UPSTREAMS="[{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"smoke-first\",\"api_key\":\"k\"},{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"smoke-second\",\"api_key\":\"k\"}]" \
   "$binary" >"$log" 2>&1 &
 pid=$!
+# Keep the kill out of the log as a job-control message; the pid stays valid.
+disown "$pid" 2>/dev/null || true
 
 body=
 deadline=$((SECONDS + 30))
