@@ -94,7 +94,8 @@ reason=model_warmup`）与拒绝缓存冻结旧判定两个新的正确性问题
 4. **测试**：`RequestBudgetGateHTTPTests` 由「断言 503」改为「断言判定仍被
    取得、请求照常准入」；`W4BudgetCalibrationE2ETests` 的 Phase B/C（拒绝相位）
    默认退役，仅 `W4_MEASURE_ENFORCEMENT=1` 时对旧二进制运行；Phase A 的
-   8K/24K/40K 冷 prefill 读数继续有效。控制器数学测试未改。
+   8K/24K/40K 冷 prefill 读数继续有效。控制器数学测试未改。（该套件已于
+   2026-12-13 随磁盘 KV 研究残留迁出产品仓，见 R-45。）
 5. **孤儿让位（决定 3 补充裁定）**：`ConnectionContext` 新增只读
    `generationStarted`（`_generationStarted && !_closed`）与一次性取走的
    `takeDetachedRequestTask()`（`closeAndTakeRequestTask` 在锁内保存

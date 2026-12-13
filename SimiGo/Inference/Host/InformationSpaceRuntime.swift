@@ -116,7 +116,7 @@ public final class InformationSpaceRuntime: Runtime, @unchecked Sendable {
             deleteBranchHandler: { _, _, _, _ in
                 throw RuntError.generationFailed("信息空间服务宿主不提供模型分支")
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { [weak self] in
                 await self?.checkHealth() ?? false
             },

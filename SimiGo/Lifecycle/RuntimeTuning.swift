@@ -146,18 +146,6 @@ nonisolated enum RuntimeTuning {
         ProcessInfo.processInfo.environment["SIMIGO_LIVE_SESSION_MAX_BYTES"]
             .flatMap(Int.init)
 
-    /// Cross-session content-addressed KV sharing (`SIMIGO17_PREFIX_POOL` gate): a
-    /// new session consults the shared pool before a cold rebuild and, on a hit,
-    /// pays only the delta. Default off: persisted KV must not be a precondition for
-    /// product operation. `SIMIGO_PREFIX_POOL=1` enables it explicitly, only as a
-    /// performance-comparison or research mode.
-    static let prefixPoolEnabled =
-        ProcessInfo.processInfo.environment["SIMIGO_PREFIX_POOL"] == "1"
-
-    /// Prefix-pool token budget (the accounting unit for in-pool LRU eviction;
-    /// `tokenCount` counts message-stream elements — 2 per message).
-    static let prefixPoolTokenBudget = 200_000
-
     /// In-memory prefix pool: continuation carrier for a cancelled turn's
     /// engine-provable prefix boundary — the standalone cache from
     /// `ChatSession.interruptedPrefixBoundary()`, keyed by (model identity, KV
@@ -248,30 +236,6 @@ nonisolated enum RuntimeTuning {
         return policy
     }
 
-    /// [EXPERIMENTAL] Must not be enabled in normal operation: an A/B research branch,
-    /// not the product continuity path. Product behavior does not depend on the
-    /// `~/.simigo/branch-checkpoints` directory; the code remains only for experiment
-    /// review. Default off.
-    ///
-    /// branch-checkpoints is an optional cache: ES/IS are the sole authority for
-    /// semantic continuity, so persistent KV must not become a recovery prerequisite.
-    /// `SIMIGO_BRANCH_CHECKPOINTS=0` means no directory creation, no reads, no writes,
-    /// and no restore from these files; suspend must not refuse because a dirty session
-    /// cannot persist; unsettled in-flight generations are discarded, recovery uses
-    /// settled ES/IS anchors plus re-execution. Default off; `=1` enables it explicitly
-    /// for performance comparison or research experiments.
-    static let branchCheckpointsEnabled =
-        ProcessInfo.processInfo.environment["SIMIGO_BRANCH_CHECKPOINTS"] == "1"
-
-    /// Clone-cost probe (research experiment, off by default).
-    ///
-    /// When enabled, adoption samples monotonic clock and footprint around
-    /// `clonedForAdoption()` and forces eval of the clone to measure materialize;
-    /// that eval occurs at first update anyway, so semantics/totals are unchanged.
-    /// Readings go to `~/.simigo/clone_cost_probe/readings.jsonl` and trace.
-    static let cloneCostProbeEnabled =
-        ProcessInfo.processInfo.environment["SIMIGO_CLONE_COST_PROBE"] == "1"
-
     /// Request wall-clock budget, default 60,000 ms.
     /// A missing request header must not disable budget governance; `0` is only a
     /// local explicit off switch for operations and tests. This is the whole-request
@@ -281,71 +245,12 @@ nonisolated enum RuntimeTuning {
         ProcessInfo.processInfo.environment["SIMIGO_REQUEST_BUDGET_MS"]
             .flatMap(Int.init) ?? 60_000
 
-    /// Physical cost cannot be derived from token or message counts, so
-    /// persisted prefix snapshots are bounded by bytes as well as logic tokens;
-    /// LRU is shared by both budgets.
-    static let prefixPoolPhysicalByteBudget = Int(
-        ProcessInfo.processInfo.environment["SIMIGO_PREFIX_POOL_MAX_BYTES"]
-            .flatMap(Int.init) ?? 16 * gibibyte)
-
-    /// Durable checkpoints are owned receipts, but retention still needs an
-    /// explainable physical ceiling. Active keys are protected; the oldest valid
-    /// durable receipts are released only after this budget.
-    ///
-    /// 16 GiB cap. Request-scoped one-shot sessions (*-request:UUID) do not
-    /// persist, so the retained surface holds only real sessions' working set;
-    /// enforcement evicts dead weight by LRU into the budget.
-    static let branchCheckpointByteBudget = Int(
-        ProcessInfo.processInfo.environment["SIMIGO_BRANCH_CHECKPOINT_MAX_BYTES"]
-        .flatMap(Int.init) ?? 16 * gibibyte)
-
     /// Swap-pressure trigger threshold: a machine-wide signal that also counts other
     /// processes, so using it to trigger is conservatively correct. The eviction loop
     /// exits on in-process warm-token totals that can be re-measured immediately, not
     /// on swap, which falls back with lag. Unreadable swap (nil = unknown) does not
     /// trigger the memory dimension: unknown must not masquerade as pressure.
     static let swapPressureThresholdBytes: UInt64 = 2 * UInt64(gibibyte)
-
-    /// Roll-forward: a ledger tail assistant with multi-key tool_calls restores the
-    /// same-key checkpoint before the next turn, entering fragment-continuation.
-    /// Raw cache has no ledger, so there is no comparison and no divergence tax.
-    /// Cost is 0.16 s/turn vs 300-490 s divergence tax (~2000x). Switch false
-    /// reverts to pure live-session behavior. Not production verified until real-
-    /// client replay passes: fork-no-rewind always 0, fingerprints continuously
-    /// reused after restore, and no detached session.
-    ///
-    /// Roll-forward: multi-key tool_calls in the ledger tail restore the same-key
-    /// checkpoint before the next turn, entering fragment-continuation. Raw cache
-    /// has no ledger, so no comparison and no divergence tax; switch false reverts
-    /// to pure live-session behavior. With a live session, restored KV costs 4-6x
-    /// more per eval step (12,141 tok / 128.8 s vs extend 441 tok / 2.8 s,
-    /// cacheEff=0.99 after echo-shape normalization). Cross-restart value does not
-    /// apply while the gate sits after reusedSession; default off, keeping code and
-    /// checkpoints for future cross-restart recovery. Materialization adds only 48%
-    /// and is depth-swamped; its API remains for reuse; tool turns use extend/fork.
-    /// Required pin dc3ca61 includes the ring-wrap fix; 5ba0bc14 lacks it, so
-    /// 60k+ over-window decode hangs—do not roll back; not production verified.
-    static var rollforwardEnabled = false
-
-    /// Conditional Restore keeps the rollforwardRisk shape gate and triggers restore
-    /// only for small delta turns. Divergence sits in the last segment: for >40k
-    /// contexts the common prefix is >=96.3% and the tail 1.2-1.9k, so
-    /// checkpoint@ledgerEnd is state-at-P. Full rebuild is 170-248 tok/s vs restore
-    /// 94-139 tok/s, so delta < 0.8x full makes restore win. A false trigger on an
-    /// extend-hit turn costs ~2-4 s; a missed trigger costs 100-500 s. When
-    /// rollforwardEnabled is on, pass unconditionally without the delta gate; this
-    /// flag independently controls checkpoint persistence and conditional trigger.
-    /// False reverts to pure extend. Gray validation in progress.
-    /// `tuning.conditionalRestoreEnabled` (default true).
-    static var conditionalRestoreEnabled = RuntimeConfig.tuning.conditionalRestoreEnabled
-
-    /// Conditional Restore delta gate (rough tokens = added-message compact-JSON
-    /// chars / 4): above it, hand back to extend. On large delta turns restore's
-    /// per-token degradation (94-139 tok/s vs extend-hit 389-476) overtakes the
-    /// rebuild-avoidance gain; 8192 is the expected-cost crossover at hit 0.5-0.8.
-    /// `tuning.conditionalRestoreMaxDeltaTokens` (default 8192).
-    static var conditionalRestoreMaxDeltaTokens =
-        RuntimeConfig.tuning.conditionalRestoreMaxDeltaTokens
 
     /// Per-generation KV token limit (official maxKVSize); nil = ctx only.
     static var maxKVSize: Int? = nil

@@ -152,7 +152,6 @@ let package = Package(
                 "Headless/PortableLocalEngine.swift",
                 "Inference/Engine/CloudAPIRuntime.swift",
                 "Inference/Engine/GGUFEngineClient.swift",
-                "Inference/Memory/ISKVBindAuthority.swift",
                 "Inference/Memory/SessionCacheMetadata.swift",
                 "Inference/Policy/LOCALBHostRuntime.swift",
                 "Inference/Policy/LOCALBTransportPolicy.swift",

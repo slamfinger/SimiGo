@@ -39,12 +39,6 @@ public enum RequestBudgetVerdictKind: String, Sendable {
     case disabled
     /// Gate inactive: exact-payload identity cannot be defined (empty transcript).
     case emptyTranscript
-    /// Gate inactive: prefix pool may supply a warm representation this gate
-    /// cannot model (research mode; default off).
-    case poolActive
-    /// Gate inactive: a branch checkpoint may restore a representation this
-    /// gate cannot model (research mode; default off).
-    case restoreActive
 
     /// Trace / response spelling (snake_case). The raw value stays the Swift
     /// case name so decoding/log parsing elsewhere is unaffected.
@@ -58,8 +52,6 @@ public enum RequestBudgetVerdictKind: String, Sendable {
         case .estimateUnavailable: return "estimate_unavailable"
         case .disabled: return "disabled"
         case .emptyTranscript: return "empty_transcript"
-        case .poolActive: return "pool_active"
-        case .restoreActive: return "restore_active"
         }
     }
 }
@@ -98,8 +90,7 @@ public struct RequestBudgetVerdict: Sendable {
         switch kind {
         case .admitWithinBudget, .rejectEstimated, .rejectPriorAttempt, .admitPriorAttempt:
             return true
-        case .insufficientSamples, .estimateUnavailable, .disabled, .emptyTranscript,
-             .poolActive, .restoreActive:
+        case .insufficientSamples, .estimateUnavailable, .disabled, .emptyTranscript:
             return false
         }
     }
@@ -136,8 +127,7 @@ nonisolated public final class RequestBudgetController: @unchecked Sendable {
     /// Prefill duration is not an admission condition; there is no withdrawn-rejection state.
     /// The 503 path, `gate=withdrawn` accounting, and `enforced=0` suffix are absent.
     /// Verdict, estMs, and samples are still computed and traced as readouts only.
-    /// Open limits: cannot account for memory-pool-proven prefix or checkpoint restore,
-    /// and sample contamination remains; both affect readout trust, not admission.
+    /// Open limit: sample contamination affects readout trust, not admission.
     private struct RateKey: Hashable {
         let identity: RequestBudgetIdentity
         let bucket: String

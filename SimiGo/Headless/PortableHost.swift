@@ -111,7 +111,7 @@ public enum PortableHost {
             deleteBranchHandler: { _, _, _, _ in
                 throw ServiceError.backendNotAvailable("branch deletes need a local engine")
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true },
             additionalModelEntriesProvider: { extraModels.map { ["id": $0] } },
             passthroughProfileProvider: { requested in

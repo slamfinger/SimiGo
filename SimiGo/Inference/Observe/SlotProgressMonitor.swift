@@ -151,7 +151,7 @@ public nonisolated final class SlotProgressMonitor {
         self.config = config
     }
 
-    /// Production wiring: a label-only window, overridable for experiments.
+    /// Production wiring: a label-only window, overridable for local diagnostics.
     /// Nothing in the product reads candidateStall to restart anything.
     public static func productionDefault() -> SlotProgressMonitor {
         let raw = ProcessInfo.processInfo.environment["SIMIGO_SLOT_PROGRESS_WINDOW_MS"]

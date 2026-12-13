@@ -7,8 +7,7 @@ import Foundation
 /// are fixed per session, independent of context length, from `config.json` geometry.
 ///
 /// Matches the real arrays byte-for-byte (40 layers = 10 full + 30 linear):
-/// `~/.simigo/prefix-pool/44eaa202ce92e06d/e4890e3f1b45e353-12.safetensors`,
-/// T = 10 102, tensor total 271 278 080 B, byte-for-byte equal to the per-term sum:
+/// at T = 10 102 the tensor total is 271 278 080 B, equal to the per-term sum:
 /// - Attention: `20 × (1, 2, T, 256) bf16` (one K and one V per layer) ⇒
 ///   `10×2×2×256×2 = 20 480 B/token`;
 /// - Conv state: `30 × (1, 3, 8192) bf16 = 30 × 49 152 = 1 474 560 B`;
@@ -17,7 +16,7 @@ import Foundation
 /// dtype rules follow the fork implementation, not guesswork: `Qwen35.swift` conv state
 /// `convState = zeros([B, convKernel-1, convDim], dtype: inputs.dtype)` uses
 /// the **activation dtype** (bf16); recurrent state follows `mamba_ssm_dtype` (f32).
-/// The disk side is cross-validation only, not a data source for this type.
+/// Measurements are taken from live residency, not from a disk artifact.
 ///
 /// Directionality: KV width uses the activation dtype; compression (affine/turboquant)
 /// shrinks the real footprint, so this estimate is **high** — a conservative direction.

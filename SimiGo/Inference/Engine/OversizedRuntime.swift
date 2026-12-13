@@ -170,7 +170,7 @@ nonisolated public final class OversizedRuntime: Runtime, @unchecked Sendable {
                     // a silent ok.
                     throw RuntError.generationFailed("oversized 路径不提供分支生命周期")
                 },
-                listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+                listBranchesHandler: { _, _ in [] },
                 checkHealthHandler: { [weak self] in
                     (self?.engine.sessionInfo) != nil
                 },

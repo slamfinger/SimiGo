@@ -102,7 +102,7 @@ final class PortableHostRequestTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 throw ServiceError.backendNotAvailable("no branch storage on this host")
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true })
         server.listenerBackend = .socket
         server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
@@ -244,7 +244,7 @@ final class PortableHostRequestTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 throw ServiceError.backendNotAvailable("no branch storage on this stub")
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true })
         server.listenerBackend = .socket
         server.configureLOCALBSecurityMode(.legacyPlaintextCompat)

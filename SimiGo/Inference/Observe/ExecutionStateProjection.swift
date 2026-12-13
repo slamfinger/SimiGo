@@ -19,10 +19,6 @@ nonisolated public struct EngineExecutionStateSnapshot: Sendable {
         public let label: String
         /// Number of message-level ledger entries (history).
         public let historyCount: Int
-        /// Session restored from a checkpoint: raw cache only, the vendor side keeps no ledger.
-        public let isRestoredSnapshot: Bool
-        /// Live execution is newer than the durable checkpoint; the suspend-retry path persists it.
-        public let checkpointDirty: Bool
         /// Per-request session (`*-request:UUID`); never reused across requests.
         public let requestScoped: Bool
         public let lastActivity: Date

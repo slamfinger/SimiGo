@@ -646,28 +646,11 @@ extension HTTPServer {
                     childESStateID: childESStateID,
                     verifiedBindings: outcome.verifiedBindings,
                     riskNotices: outcome.riskNotices))
-            // A-2: the IS settlement is the PRE-AUTHORITY for KV reuse on this
-            // continuation. The digests verified by admission travel to the child
-            // ES; the pool bind site re-checks them against the representation it
-            // is about to consume. No KV binding in the settlement therefore means
-            // NO authority to reuse KV state — the bind is refused and the turn
-            // prefills cold. Requests without an ES anchor register nothing, so the
-            // everyday path stays byte-identical to before A-2.
-            //
-            // The producer identity rows travel in the SAME grant (disjoint `kv.*`
-            // / `producer.*` namespaces): the bind site gates physical restore on
-            // both the prefix boundary AND an exact model+tokenizer identity match.
-            ISKVBindAuthority.shared.register(
-                esStateID: childESStateID,
-                verdict: outcome.kvBindings.isEmpty
-                    ? .unauthorized(reason: "no_settled_kv_binding")
-                    : .authorized(outcome.kvBindings.merging(outcome.producerBindings) { kv, _ in kv }))
             RuntimeTraceLogger.shared.trace(
                 "[PROTOCOL] continuation_admitted"
                 + " r=\(RuntimeTraceLogger.short(context.requestId))"
                 + " parent=\(anchor) child=\(childESStateID)"
-                + " bindings=\(outcome.verifiedBindings.count)"
-                + " kvBindings=\(outcome.kvBindings.count)")
+                + " bindings=\(outcome.verifiedBindings.count)")
             return parsed.canonicalMessages + [
                 JSONValue.object([
                     "role": .string("user"),

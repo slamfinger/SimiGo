@@ -59,7 +59,7 @@
 | `schema_version` | 自举协议版本（当前 `1`），与数据库 schema 无关 |
 | `capabilities` | `es`、`is`（含 `search` 与 `mcp` 路由）、`memory_kv_cache`、`external_api_intake`（兼容入口；受管 Chat / Responses 由 SimiGo 自行结算，常规路径不依赖 MCP） |
 | `request_scopes` | 声明键（`metadata.simigo_request_scope`、`client_metadata.simigo_request_scope`、header `X-SimiGo-Request-Scope`）、内部值（`internal` / `internal_operation` / `internal-op`）、默认 `ordinary`，以及三条 wire 的受管状态 |
-| `carrier` | `kv_cache.mode = memory` 与 `disk_persistence`（两个 KV 持久化开关的实时值）；`information_space` 为磁盘对象存储 |
+| `carrier` | `kv_cache.mode = memory`（KV 只在进程内存中，不落盘）；`information_space` 为磁盘对象存储 |
 | `runtime_status` | `health`（`ok` / `unavailable`）与 `observed_at`（ISO-8601 观测时间） |
 
 边界：
@@ -435,7 +435,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 | MCP 身份自证 | 远程 bearer 只标识可撤销的客户端命名空间，不证明自然人或 Agent 软件身份；`model` / `tokenizer` 仍由调用方自报 |
 | 真实第三方 Agent 端到端读取 | 未做（#100）；目前只有测试层与 stand-in 证据 |
 | 跨模型复用（语义值） | 允许。IS 准入不比较消费者身份（`ISAdmission.admit` 保留签名但不使用 `consumer`，2026-11-12 裁定，见 [`docs/decisions/TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md`](decisions/TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md)）；真实引擎 A→B 换模型的读数未取 |
-| 跨模型复用（物理 KV） | 不成立。表示绑定不匹配即 decline 并回落冷 prefill，见 `ISKVBindAuthority` / `NativeMLXPrefixPool` |
+| 跨模型复用（物理 KV） | 不成立。产品只在进程内保留内存前缀池，同一前缀的身份不匹配即回落冷 prefill，见 `NativeMLXPrefixPool` |
 | 推理内容的持久化与审计 | 不支持；默认只在响应生命周期内处理，未来若需审计须单独授权的保留设计 |
 
 

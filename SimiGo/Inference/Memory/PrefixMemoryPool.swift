@@ -7,14 +7,9 @@ import SimiGoRuntimeContract
 
 /// In-process carrier for the provable prefix boundary of a cancelled turn.
 ///
-/// Division of labour with the disk pool: the disk pool serves reuse across
-/// settled executions and keeps its message-level gate (`checkBindAuthority`
-/// plus the IS settlement digest check). The token-level hook
-/// (`crossSessionPrefixLookup`) is a physical prefix lookup and grants no bind
-/// authority. This pool serves only the continuation of the *same* unfinished
-/// execution: after a long first prefill is cut off by a client timeout, the
-/// retry does not recompute from zero the span the engine already proved it
-/// holds.
+/// This pool serves only the continuation of the *same* unfinished execution:
+/// after a long first prefill is cut off by a client timeout, the retry does
+/// not recompute from zero the span the engine already proved it holds.
 ///
 /// Three invariants:
 ///
@@ -75,6 +70,14 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
         let bytes: Int
     }
 
+    private static func key(
+        modelID: String, kvFingerprint: String, tokenCount: Int,
+        boundaryHash: UInt64, contentDigest: String
+    ) -> String {
+        "\(modelID)|\(kvFingerprint)|\(tokenCount)|"
+            + String(boundaryHash, radix: 16, uppercase: false) + "|" + contentDigest
+    }
+
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private var tokenTotal = 0
@@ -86,32 +89,12 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
     /// (`RuntimeTuning.serializeGeneration`), so concurrent turns cannot
     /// collide.
     ///
-    /// `authority` is the IS settlement authority the protocol layer registered
-    /// for this ES identity and consumed at this turn's bind. `.notGoverned`
-    /// means an ordinary turn (no governed continuation) and passes on exact
-    /// identity equality. Once the turn is under governed continuation, memory
-    /// adoption must pass the *same* digest comparison as the disk pool:
-    /// moving into memory must not let settled reuse go unchecked.
     private var adoptionContext: String?
-    private var adoptionAuthority = ISKVBindAuthority.Lookup.notGoverned
-    /// This resident model's re-derived identity, recorded at hook install. The
-    /// governed adopt path gates physical KV restore on it matching the producer
-    /// rows the settlement recorded; `.absent` fails closed (no restore).
-    private var engineIdentity = SettlementIdentityBinding.Identity.absent
 
     // MARK: - Authority context
 
-    func setAdoptionContext(
-        _ esStateID: String?, authority: ISKVBindAuthority.Lookup = .notGoverned
-    ) {
-        lock.withLock {
-            adoptionContext = esStateID
-            adoptionAuthority = authority
-        }
-    }
-
-    func setEngineIdentity(_ identity: SettlementIdentityBinding.Identity) {
-        lock.withLock { engineIdentity = identity }
+    func setAdoptionContext(_ esStateID: String?) {
+        lock.withLock { adoptionContext = esStateID }
     }
 
     // MARK: - Capture
@@ -128,12 +111,10 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
         let cumulative = PrefixChain.cumulative(boundary.tokens)
         let hash = cumulative.last ?? 0
         let contentDigest = PrefixChain.contentDigest(boundary.tokens, domain: .tokenIDs)
-        let key = SettlementKVBinding.Representation(
-            modelID: namespace.modelID,
-            kvFingerprint: namespace.kvFingerprint,
-            tokenCount: boundary.tokenCount,
-            boundaryHash: hash,
-            contentDigest: contentDigest).poolKey
+        let key = Self.key(
+            modelID: namespace.modelID, kvFingerprint: namespace.kvFingerprint,
+            tokenCount: boundary.tokenCount, boundaryHash: hash,
+            contentDigest: contentDigest)
         let now = Date()
         let entry = Entry(
             key: key,
@@ -177,26 +158,17 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
     /// Return the entry matching on longest content prefix and ES identity, as an
     /// independent copy, with the boundary length. Every miss falls back to cold
     /// prefill: no entry, wrong namespace, wrong identity, boundary hash
-    /// mismatch (the prefix diverged), ES authority rejection, or a copy that
-    /// fails self-verification.
+    /// mismatch (the prefix diverged), or a copy that fails self-verification.
     func adopt(
         promptTokenIds: [Int],
         namespace: PrefixPoolNamespace
     ) -> (snapshot: PromptCacheSnapshot, matchedTokenCount: Int)? {
         guard RuntimeTuning.prefixMemoryPoolEnabled, !promptTokenIds.isEmpty else { return nil }
-        // Candidate and authority are taken under one lock: the authority used
-        // for adoption must be the same turn context that filtered the identity,
-        // with no window between the two reads.
-        let gate: (context: String?, authority: ISKVBindAuthority.Lookup) = lock.withLock {
-            (adoptionContext, adoptionAuthority)
-        }
+        let context = lock.withLock { adoptionContext }
         guard let candidate = passingCandidate(
             promptTokenIds: promptTokenIds, namespace: namespace,
-            context: gate.context, authority: gate.authority, source: "adopt"
+            context: context, source: "adopt"
         ) else { return nil }
-        let probeOn = RuntimeTuning.cloneCostProbeEnabled
-        let probeStart = probeOn ? DispatchTime.now().uptimeNanoseconds : 0
-        let probeFootprintBefore = probeOn ? RuntimeTuning.footprintBytes() : 0
         let clone: PromptCacheSnapshot
         do {
             clone = try candidate.boundary.clonedForAdoption()
@@ -212,25 +184,6 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
                 "[MLX] memPoolCloneRejected tokens=\(candidate.tokenCount)"
                     + " key=\(candidate.key.suffix(12)) err=\(String(describing: error))")
             return nil
-        }
-        if probeOn {
-            // The clone is a view and the materialisation happens on the first
-            // update. The probe forces evaluation of the cloned arrays to measure
-            // that materialisation directly; semantics are unchanged, the work
-            // that would happen anyway just moves to the adoption point.
-            let cloneDone = DispatchTime.now().uptimeNanoseconds
-            let cloneFootprint = RuntimeTuning.footprintBytes()
-            let arrays = clone.cache.flatMap { $0.state }
-            let evalStart = DispatchTime.now().uptimeNanoseconds
-            MLX.eval(arrays)
-            let evalDone = DispatchTime.now().uptimeNanoseconds
-            let materializedFootprint = RuntimeTuning.footprintBytes()
-            Self.recordCloneCostProbe(
-                candidate: candidate,
-                cloneNanos: cloneDone - probeStart,
-                cloneFootprintDelta: Int64(cloneFootprint) - Int64(probeFootprintBefore),
-                materializeNanos: evalDone - evalStart,
-                materializeFootprintDelta: Int64(materializedFootprint) - Int64(cloneFootprint))
         }
         lock.withLock {
             if var current = entries[candidate.key] {
@@ -263,13 +216,12 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
     func provenMatchTokenCount(
         promptTokenIds: [Int],
         namespace: PrefixPoolNamespace,
-        esStateID: String?,
-        authority: ISKVBindAuthority.Lookup
+        esStateID: String?
     ) -> Int? {
         guard RuntimeTuning.prefixMemoryPoolEnabled, !promptTokenIds.isEmpty else { return nil }
         return passingCandidate(
             promptTokenIds: promptTokenIds, namespace: namespace,
-            context: esStateID, authority: authority, source: "budget"
+            context: esStateID, source: "budget"
         )?.tokenCount
     }
 
@@ -280,24 +232,21 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
         promptTokenIds: [Int],
         namespace: PrefixPoolNamespace,
         context esStateID: String?,
-        authority: ISKVBindAuthority.Lookup,
         source: String
     ) -> Entry? {
-        let (candidates, identity) = lock.withLock {
-            (entries.values
+        let candidates = lock.withLock {
+            entries.values
                 .filter {
                     $0.modelID == namespace.modelID
                         && $0.kvFingerprint == namespace.kvFingerprint
                         && $0.tokenCount < promptTokenIds.count
                         && $0.esStateID == esStateID
                 }
-                .sorted { $0.tokenCount > $1.tokenCount },
-             engineIdentity)
+                .sorted { $0.tokenCount > $1.tokenCount }
         }
         guard !candidates.isEmpty else { return nil }
         // Compute every chain hash in one pass: cumulative[i] == hash(tokens[0...i]).
         let cumulative = PrefixChain.cumulative(promptTokenIds)
-        var bindRejected = false
         for candidate in candidates {
             guard cumulative.indices.contains(candidate.tokenCount - 1),
                 cumulative[candidate.tokenCount - 1] == candidate.boundaryHash,
@@ -305,39 +254,15 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
                     Array(promptTokenIds.prefix(candidate.tokenCount)), domain: .tokenIDs
                 ) == candidate.contentDigest
             else { continue }
-            // After the content boundary matches, ES authority still decides —
-            // the same `bindVerdict` the disk pool calls. An ungoverned turn
-            // passes on identity equality; a governed continuation whose
-            // boundary was never settled is rejected. A physical representation
-            // is never a reuse permit, and moving to a memory pool does not
-            // relax that.
-            let bind = NativeMLXPrefixPool.bindVerdict(
-                authority, namespace: namespace,
-                tokenCount: candidate.tokenCount, boundaryHash: candidate.boundaryHash,
-                contentDigest: candidate.contentDigest,
-                engineIdentity: identity)
-            guard bind.permitsBind else {
-                bindRejected = true
-                RuntimeTraceLogger.shared.trace(
-                    "[MLX] memPoolBindRejected reason=\(bind.rejectionReason ?? "kv_binding_blocked")"
-                        + " tokens=\(candidate.tokenCount) key=\(candidate.key.suffix(12))"
-                        + " es=\(candidate.esStateID.map { String($0.suffix(12)) } ?? "-")"
-                        + " src=\(source)")
-                continue
-            }
             return candidate
         }
         // A candidate exists but the boundary hash differs: the prefix content
         // diverged before this span. Do not adopt, fall back to cold prefill.
-        // ES authority rejections are already recorded as `memPoolBindRejected`
-        // and are not reported as hash divergence.
-        if !bindRejected {
-            RuntimeTraceLogger.shared.trace(
-                "[MLX] memPoolHashReject candidates=\(candidates.count)"
-                    + " longest=\(candidates.first?.tokenCount ?? 0)"
-                    + " promptTokens=\(promptTokenIds.count)"
-                    + " src=\(source)")
-        }
+        RuntimeTraceLogger.shared.trace(
+            "[MLX] memPoolHashReject candidates=\(candidates.count)"
+                + " longest=\(candidates.first?.tokenCount ?? 0)"
+                + " promptTokens=\(promptTokenIds.count)"
+                + " src=\(source)")
         return nil
     }
 
@@ -384,62 +309,6 @@ nonisolated final class PrefixMemoryPool: @unchecked Sendable {
 
     var stats: Stats {
         lock.withLock { Stats(entries: entries.count, tokens: tokenTotal, bytes: byteTotal) }
-    }
-
-    // MARK: - Clone cost probe
-
-    private static let cloneCostProbeWriteLock = NSLock()
-
-    /// Clone and materialise cost of one adoption: one trace line plus a JSONL
-    /// append. Called only when `RuntimeTuning.cloneCostProbeEnabled` is set.
-    private static func recordCloneCostProbe(
-        candidate: Entry,
-        cloneNanos: UInt64,
-        cloneFootprintDelta: Int64,
-        materializeNanos: UInt64,
-        materializeFootprintDelta: Int64
-    ) {
-        let cloneMs = Double(cloneNanos) / 1_000_000
-        let materializeMs = Double(materializeNanos) / 1_000_000
-        RuntimeTraceLogger.shared.trace(
-            "[MLX] cloneCostProbe cloneMs=\(String(format: "%.3f", cloneMs))"
-                + " materializeMs=\(String(format: "%.1f", materializeMs))"
-                + " cloneFpDeltaMB=\(cloneFootprintDelta / 1_048_576)"
-                + " materializeFpDeltaMB=\(materializeFootprintDelta / 1_048_576)"
-                + " bytes=\(candidate.bytes) matchedTokens=\(candidate.tokenCount)"
-                + " es=\(candidate.esStateID.map { String($0.suffix(12)) } ?? "-")")
-        let root: URL
-        if let home = ProcessInfo.processInfo.environment["SIMIGO_HOME"], !home.isEmpty {
-            root = URL(fileURLWithPath: home, isDirectory: true)
-        } else {
-            root = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".simigo", isDirectory: true)
-        }
-        let dir = root.appendingPathComponent("clone_cost_probe", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let record: [String: Any] = [
-            "at": ISO8601DateFormatter().string(from: Date()),
-            "snapshotBytes": candidate.bytes,
-            "matchedTokens": candidate.tokenCount,
-            "cloneMs": (cloneMs * 1000).rounded() / 1000,
-            "cloneFootprintDeltaBytes": cloneFootprintDelta,
-            "materializeMs": (materializeMs * 1000).rounded() / 1000,
-            "materializeFootprintDeltaBytes": materializeFootprintDelta,
-        ]
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: record, options: [.sortedKeys]),
-            let line = String(data: data, encoding: .utf8)
-        else { return }
-        let url = dir.appendingPathComponent("readings.jsonl")
-        cloneCostProbeWriteLock.withLock {
-            if let handle = try? FileHandle(forWritingTo: url) {
-                defer { try? handle.close() }
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: Data((line + "\n").utf8))
-            } else {
-                try? Data((line + "\n").utf8).write(to: url)
-            }
-        }
     }
 
     private func enforceBudgetLocked() {

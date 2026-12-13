@@ -150,11 +150,9 @@ final class ResponsesAnswerReuseHTTPTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 BranchDeletionOutcome(
                     deletedBranch: "", hadLiveSession: false,
-                    hadCheckpointFile: false, generation: 1,
-                    remainingLiveBranches: [],
-                    remainingCheckpointBranches: [])
+                    remainingLiveBranches: [])
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true },
             informationTurnProducer: {
                 InformationTurnProducer(

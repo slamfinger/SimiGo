@@ -36,7 +36,6 @@ public enum ISAdmission {
         /// This is the read half of A-2: the KV boundary a continuation is allowed
         /// to reuse is the one recorded by the settlement and independently checked
         /// by the engine against its concrete model/KV namespace and prefix boundary.
-        public let kvBindings: [String: String]
         /// The producer identity rows (`producer.model_identity` /
         /// `producer.tokenizer_identity`) the settlement recorded, as name -> digest.
         /// These are provenance for semantic reuse, but at a PHYSICAL KV bind site
@@ -53,7 +52,6 @@ public enum ISAdmission {
             payloadDigest: String,
             recoveredValue: String,
             verifiedBindings: [String: NativeContractValue],
-            kvBindings: [String: String] = [:],
             producerBindings: [String: String] = [:],
             riskNotices: [SettlementRiskNotice] = []
         ) {
@@ -61,7 +59,6 @@ public enum ISAdmission {
             self.payloadDigest = payloadDigest
             self.recoveredValue = recoveredValue
             self.verifiedBindings = verifiedBindings
-            self.kvBindings = kvBindings
             self.producerBindings = producerBindings
             self.riskNotices = riskNotices
         }
@@ -165,15 +162,6 @@ public enum ISAdmission {
         // that task's dependency/contract rather than inferred from its backend.
         let recorded = try db.settlementBindings(settlementID: settlementID)
         let derived = row.validationStatus == "DERIVED_CONSUMPTION"
-        // 6b. carry the settled prefix representation binding forward. No KV
-        // compatibility is inferred here: the engine must recompute and verify the
-        // concrete representation before restore. A mismatch declines KV reuse
-        // and falls back to cold prefill without discarding the admitted IS value.
-        // A derived consumption never records a representation, so it cannot
-        // authorize restoration of a producer's KV artifact.
-        let kvBindings = derived
-            ? [:]
-            : SettlementKVBinding.recordedBindings(from: recorded)
         // Producer identity travels with the admission as provenance. Semantic
         // reuse ignores it (post-#169); the physical KV bind site is the one place
         // that turns it into a strict model+tokenizer gate. A derived consumption
@@ -190,7 +178,6 @@ public enum ISAdmission {
             payloadDigest: row.recordedPayloadDigest,
             recoveredValue: value,
             verifiedBindings: [bindingName: .string(value)],
-            kvBindings: kvBindings,
             producerBindings: producerBindings,
             riskNotices: riskNotices
         )

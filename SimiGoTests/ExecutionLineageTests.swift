@@ -51,15 +51,13 @@ final class ExecutionLineageTests: XCTestCase {
         XCTAssertEqual(snapshot.records.last?.executionId, "exec-199")
     }
 
-    /// checkpoint linkage + terminal-state semantics.
-    func testCheckpointAssociationAndTerminalStatus() {
+    /// Terminal-state semantics.
+    func testTerminalStatus() {
         let lineage = ExecutionLineage()
         lineage.begin(record("exec-a"))
-        lineage.attachCheckpoint(executionId: "exec-a", checkpointKey: "k/main")
         lineage.end(executionId: "exec-a", status: .completed)
         let rec = lineage.snapshot.records.first
         XCTAssertEqual(rec?.status, .completed)
-        XCTAssertEqual(rec?.checkpointKey, "k/main")
         XCTAssertNotNil(rec?.completedAt)
     }
 

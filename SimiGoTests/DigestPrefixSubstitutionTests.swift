@@ -217,7 +217,7 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
 
     @MainActor
     private func withServer(
-        kv: CapabilityStatus = .unverified, _ run: () async throws -> Void
+        _ run: () async throws -> Void
     ) async throws {
         let stub = self.stub!
         let identity = ProducerIdentity.identity(fromPath: modelPath)
@@ -251,12 +251,10 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 BranchDeletionOutcome(
                     deletedBranch: "", hadLiveSession: false,
-                    hadCheckpointFile: false, generation: 1,
-                    remainingLiveBranches: [], remainingCheckpointBranches: [])
+                    remainingLiveBranches: [])
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true },
-            kvRepresentationAvailable: kv,
             informationTurnProducer: {
                 InformationTurnProducer(
                     modelIdentity: identity.model, identity: identity)
@@ -2287,21 +2285,19 @@ final class DigestPrefixSubstitutionTests: XCTestCase {
             "content": String(repeating: "TOOL-LEG-BODY ", count: 200),
         ]
         let legs = [self.system, self.user("Q1-L"), toolCall, toolResult]
-        for kv in [CapabilityStatus.unverified, CapabilityStatus.supported] {
-            try await withServer(kv: kv) {
-                let session = "leg-lane-\(UUID().uuidString)"
-                _ = try await self.dispatch(session: session, messages: legs)
-                // Covered and digested, below the checkpoint: the turn folds.
-                try await self.seedDigest(session: session, turn: 1, text: "LANE-DIGEST-ONE")
-                _ = try await self.dispatch(
-                    session: session, messages: legs + [self.user("Q2-L")])
-                let texts = self.renderedTexts(self.stub.messages)
-                XCTAssertLessThan(
-                    texts[3].count, 2000,
-                    "kv=\(kv): the element fold is a pure function of the array")
-                self.assertFolded(
-                    texts, at: 3, "[Earlier turn t1 digest] LANE-DIGEST-ONE")
-            }
+        try await withServer {
+            let session = "leg-lane-\(UUID().uuidString)"
+            _ = try await self.dispatch(session: session, messages: legs)
+            // Covered and digested, below the checkpoint: the turn folds.
+            try await self.seedDigest(session: session, turn: 1, text: "LANE-DIGEST-ONE")
+            _ = try await self.dispatch(
+                session: session, messages: legs + [self.user("Q2-L")])
+            let texts = self.renderedTexts(self.stub.messages)
+            XCTAssertLessThan(
+                texts[3].count, 2000,
+                "the element fold is a pure function of the array")
+            self.assertFolded(
+                texts, at: 3, "[Earlier turn t1 digest] LANE-DIGEST-ONE")
         }
     }
 

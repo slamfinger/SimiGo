@@ -35,13 +35,11 @@ final class SocketTransportHTTPTests: XCTestCase {
                 BranchDeletionOutcome(
                     deletedBranch: "",
                     hadLiveSession: false,
-                    hadCheckpointFile: false,
                     generation: 1,
                     remainingLiveBranches: [],
-                    remainingCheckpointBranches: []
                 )
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true }
         )
         server.listenerBackend = .socket

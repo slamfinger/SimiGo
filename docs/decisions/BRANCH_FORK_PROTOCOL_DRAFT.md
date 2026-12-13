@@ -1,10 +1,13 @@
 # Branch-Fork Protocol：v1 实现记录与 v2 设计草案（2026-09-17）
 
-**状态：v1 已实现并随 v1.4 发布（用户 2026-09-17 明确下令转正，覆盖窗口纪律）——
-Runtime：`forkSessionBranch` / `deleteSessionBranch` / `listSessionBranches` +
-默认存储 `~/.simigo/branch-checkpoints/`；协议：`POST /v1/branches/{fork,delete,list}` +
-chat 请求 `fork_from_branch` 内联触发。回归：`SimiGo/BranchFork/BranchForkTests.swift`（app 树内、仅入测试 target）。
-v2（内存版后端）与剩余决策点仍待窗口期满评审。**
+**状态（2026-12-13 更新）：分支协议只在进程内存中工作。**
+Runtime：`forkSessionBranch` / `deleteSessionBranch` / `listSessionBranches`；
+协议：`POST /v1/branches/{fork,delete,list}` + chat 请求 `fork_from_branch` 内联触发。
+回归：`SimiGoTests/BranchFork/BranchForkTests.swift`。
+**磁盘 `~/.simigo/branch-checkpoints/` 持久化已退役**：它是研究期的可选恢复臂，
+曾默认关闭，现已从产品移除（没有可再启用的开关）。ES/IS 是连续性的唯一权威，
+进程重启后分支从已结算锚点重建。
+下文关于磁盘存储的设计记录仅作历史说明。**
 **证据基础：** `docs/lessons/kv-fork-checkpoint-experiment-2026-09-17.md`（fe766a1→8e82fd8）。
 **能力边界已实证：** 磁盘 checkpoint fork（GDN 混合 + all-attention 双架构）、内存版
 `KVCache.copy()` fork 双向隔离、fork 增量 prefill、fork/cold greedy 逐字一致、长程记忆保持。

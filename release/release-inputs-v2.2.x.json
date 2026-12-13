@@ -385,10 +385,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionState.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStatePrefixPool.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionStatePrefixPool.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift"
     },
@@ -409,8 +405,8 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixSnapshotStore.swift"
+      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixIdentity.swift",
+      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixIdentity.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyController.swift",
@@ -573,10 +569,6 @@
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementConsumption.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementKVBinding.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementKVBinding.swift"
-    },
-    {
       "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementRiskNotice.swift",
       "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementRiskNotice.swift"
     },
@@ -613,8 +605,8 @@
       "output": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/QuantizedKVPoolRoundTripTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/QuantizedKVPoolRoundTripTests.swift"
+      "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/PrefixIdentityTests.swift",
+      "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/PrefixIdentityTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/BootstrapTests.swift",
@@ -747,10 +739,6 @@
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISObjectFTSTests.swift",
       "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISObjectFTSTests.swift"
-    },
-    {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISRenderingSnapshotTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISRenderingSnapshotTests.swift"
     },
     {
       "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ImportedTurnLedgerTests.swift",
@@ -1049,24 +1037,12 @@
       "output": "SimiGo/Inference/Host/InformationSpaceRuntime.swift"
     },
     {
-      "path": "SimiGo/Inference/Memory/CheckpointRetention.swift",
-      "output": "SimiGo/Inference/Memory/CheckpointRetention.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Memory/ISKVBindAuthority.swift",
-      "output": "SimiGo/Inference/Memory/ISKVBindAuthority.swift"
-    },
-    {
       "path": "SimiGo/Inference/Memory/NativeMLXPrefixPool.swift",
       "output": "SimiGo/Inference/Memory/NativeMLXPrefixPool.swift"
     },
     {
       "path": "SimiGo/Inference/Memory/PrefixMemoryPool.swift",
       "output": "SimiGo/Inference/Memory/PrefixMemoryPool.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Memory/RuntimeCachePaths.swift",
-      "output": "SimiGo/Inference/Memory/RuntimeCachePaths.swift"
     },
     {
       "path": "SimiGo/Inference/Memory/SessionCacheMetadata.swift",
@@ -1377,10 +1353,6 @@
       "output": "SimiGoTests/BranchFork/BranchForkTests.swift"
     },
     {
-      "path": "SimiGoTests/BranchFork/RollForwardExperimentTests.swift",
-      "output": "SimiGoTests/BranchFork/RollForwardExperimentTests.swift"
-    },
-    {
       "path": "SimiGoTests/CancelChainInternalTests.swift",
       "output": "SimiGoTests/CancelChainInternalTests.swift"
     },
@@ -1399,10 +1371,6 @@
     {
       "path": "SimiGoTests/ChatPassthroughTests.swift",
       "output": "SimiGoTests/ChatPassthroughTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CheckpointReconciliationEquivalenceTests.swift",
-      "output": "SimiGoTests/CheckpointReconciliationEquivalenceTests.swift"
     },
     {
       "path": "SimiGoTests/CloudAPIModelProbeTests.swift",
@@ -1477,10 +1445,6 @@
       "output": "SimiGoTests/ExecutionLineageTests.swift"
     },
     {
-      "path": "SimiGoTests/ExecutionPolicyGateTests.swift",
-      "output": "SimiGoTests/ExecutionPolicyGateTests.swift"
-    },
-    {
       "path": "SimiGoTests/ExecutionStateGraphAdmissionTests.swift",
       "output": "SimiGoTests/ExecutionStateGraphAdmissionTests.swift"
     },
@@ -1525,10 +1489,6 @@
       "output": "SimiGoTests/GenerationCompletionRealModelE2ETests.swift"
     },
     {
-      "path": "SimiGoTests/GovernedContinuationKVRestoreRealModelE2ETests.swift",
-      "output": "SimiGoTests/GovernedContinuationKVRestoreRealModelE2ETests.swift"
-    },
-    {
       "path": "SimiGoTests/HTTPChatParamsTests.swift",
       "output": "SimiGoTests/HTTPChatParamsTests.swift"
     },
@@ -1549,10 +1509,6 @@
       "output": "SimiGoTests/IRTests.swift"
     },
     {
-      "path": "SimiGoTests/ISKVBindAuthorityTests.swift",
-      "output": "SimiGoTests/ISKVBindAuthorityTests.swift"
-    },
-    {
       "path": "SimiGoTests/InformationPreparationDegradeTests.swift",
       "output": "SimiGoTests/InformationPreparationDegradeTests.swift"
     },
@@ -1563,10 +1519,6 @@
     {
       "path": "SimiGoTests/KVCacheSettingsTests.swift",
       "output": "SimiGoTests/KVCacheSettingsTests.swift"
-    },
-    {
-      "path": "SimiGoTests/KVFreeContinuityTests.swift",
-      "output": "SimiGoTests/KVFreeContinuityTests.swift"
     },
     {
       "path": "SimiGoTests/LOCALBAuthorizedE2ESupport.swift",
@@ -1593,10 +1545,6 @@
       "output": "SimiGoTests/LOCALBTransportWiringTests.swift"
     },
     {
-      "path": "SimiGoTests/Lifecycle/GenerationLifecycleRaceTests.swift",
-      "output": "SimiGoTests/Lifecycle/GenerationLifecycleRaceTests.swift"
-    },
-    {
       "path": "SimiGoTests/Lifecycle/SessionGenerationGateMultiKeyTests.swift",
       "output": "SimiGoTests/Lifecycle/SessionGenerationGateMultiKeyTests.swift"
     },
@@ -1615,10 +1563,6 @@
     {
       "path": "SimiGoTests/ManagedContinuationAdapterTests.swift",
       "output": "SimiGoTests/ManagedContinuationAdapterTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ManualProbesTests.swift",
-      "output": "SimiGoTests/ManualProbesTests.swift"
     },
     {
       "path": "SimiGoTests/MemoryReliefRealModelTests.swift",
@@ -1651,18 +1595,6 @@
     {
       "path": "SimiGoTests/OversizedRuntimeE2ETests.swift",
       "output": "SimiGoTests/OversizedRuntimeE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/PrefixBoundaryHashEquivalenceTests.swift",
-      "output": "SimiGoTests/PrefixBoundaryHashEquivalenceTests.swift"
-    },
-    {
-      "path": "SimiGoTests/PrefixPoolDailyPathE2ETests.swift",
-      "output": "SimiGoTests/PrefixPoolDailyPathE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/PrefixPoolNamespaceRecencyTests.swift",
-      "output": "SimiGoTests/PrefixPoolNamespaceRecencyTests.swift"
     },
     {
       "path": "SimiGoTests/ProducerIdentityWeightsTests.swift",
@@ -1733,16 +1665,8 @@
       "output": "SimiGoTests/ServiceHostFallbackTests.swift"
     },
     {
-      "path": "SimiGoTests/SessionAdoptionE2ETests.swift",
-      "output": "SimiGoTests/SessionAdoptionE2ETests.swift"
-    },
-    {
       "path": "SimiGoTests/SessionAdoptionTests.swift",
       "output": "SimiGoTests/SessionAdoptionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/SessionCachePersistenceTests.swift",
-      "output": "SimiGoTests/SessionCachePersistenceTests.swift"
     },
     {
       "path": "SimiGoTests/SlotActivityTests.swift",
@@ -1755,14 +1679,6 @@
     {
       "path": "SimiGoTests/SocketTransportHTTPTests.swift",
       "output": "SimiGoTests/SocketTransportHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/StaleAdmissionCacheEvictionTests.swift",
-      "output": "SimiGoTests/StaleAdmissionCacheEvictionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/StorageRetentionTests.swift",
-      "output": "SimiGoTests/StorageRetentionTests.swift"
     },
     {
       "path": "SimiGoTests/TestSupport.swift",
@@ -1815,10 +1731,6 @@
     {
       "path": "SimiGoTests/TypesBridgeTests.swift",
       "output": "SimiGoTests/TypesBridgeTests.swift"
-    },
-    {
-      "path": "SimiGoTests/W4BudgetCalibrationE2ETests.swift",
-      "output": "SimiGoTests/W4BudgetCalibrationE2ETests.swift"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",

@@ -6,7 +6,7 @@ import XCTest
 
 /// #90 B controlled sub-scenario: the byte cap's **runtime** eviction path (real model).
 ///
-/// Runs apart from the main loop (SessionAdoptionE2ETests): this test runs only when
+/// Runs apart from the main loop: this test runs only when
 /// `SIMIGO_LIVE_SESSION_MAX_BYTES` is set explicitly, and writes that override into assertions and
 /// the `[EVICT]` reading lines; the product default budget (`sessionLimit`×fixed state +
 /// `warmTokenBudget`×bytes per token) is unchanged. Default `XCTSkip`.
@@ -166,9 +166,6 @@ final class LiveSessionCeilingEvictionRealModelTests: XCTestCase {
               let ceiling = Int(ceilingText), ceiling > 0 else {
             throw XCTSkip("受控子场景：需显式 SIMIGO_LIVE_SESSION_MAX_BYTES 覆盖值")
         }
-        try XCTSkipIf(
-            RuntimeTuning.prefixPoolEnabled,
-            "前缀池开启时活会话复用路径不同；逐出判据须在默认关闭窗跑")
         let modelPath = try Self.modelPath()
         guard FileManager.default.fileExists(atPath: modelPath) else {
             throw XCTSkip("daily model not present: \(modelPath)")
