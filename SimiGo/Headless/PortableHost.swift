@@ -156,7 +156,9 @@ public enum PortableHost {
                     : value("SIMIGO_ENGINE_BIN")
                 guard FileManager.default.isExecutableFile(atPath: binary) else {
                     throw ServiceError.backendNotAvailable(
-                        "the local engine binary is not executable: \(binary)")
+                        "the local engine binary is not executable: \(binary) "
+                            + "(run `simigo-server --install-engine` for the pinned build, "
+                            + "or set SIMIGO_ENGINE_BIN)")
                 }
                 guard FileManager.default.fileExists(atPath: engineModel) else {
                     throw ServiceError.backendNotAvailable(

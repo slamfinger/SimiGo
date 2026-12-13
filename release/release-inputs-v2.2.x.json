@@ -289,6 +289,10 @@
       "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TurnAccumulatorTests.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/EngineInstallerTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/EngineInstallerTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift",
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift"
     },
@@ -983,6 +987,10 @@
     {
       "path": "SimiGo/App/TurnDigestScheduler.swift",
       "output": "SimiGo/App/TurnDigestScheduler.swift"
+    },
+    {
+      "path": "SimiGo/Headless/EngineInstaller.swift",
+      "output": "SimiGo/Headless/EngineInstaller.swift"
     },
     {
       "path": "SimiGo/Headless/EnvBootstrapEntry.swift",
