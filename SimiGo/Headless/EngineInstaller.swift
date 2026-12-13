@@ -121,7 +121,7 @@ public enum EngineInstaller {
     ) throws -> URL {
         let fm = FileManager.default
         let target = bin.appendingPathComponent(binaryName)
-        if !force, fm.isExecutableFile(atPath: target.path) {
+        if !force, isRunnable(target) {
             return target
         }
 
@@ -195,6 +195,16 @@ public enum EngineInstaller {
         return nil
     }
 
+    /// Windows has no execute bit: `isExecutableFile` answers "no" for every
+    /// file there, so presence is the only question that platform can answer.
+    private static func isRunnable(_ url: URL) -> Bool {
+        #if os(Windows)
+        return FileManager.default.fileExists(atPath: url.path)
+        #else
+        return FileManager.default.isExecutableFile(atPath: url.path)
+        #endif
+    }
+
     private static func tool(_ name: String) throws -> URL {
         let environment = ProcessInfo.processInfo.environment
         let key = environment.keys.first {
@@ -210,7 +220,7 @@ public enum EngineInstaller {
         for directory in (environment[key] ?? "").split(separator: separator) {
             let candidate = URL(fileURLWithPath: String(directory))
                 .appendingPathComponent(file)
-            if FileManager.default.isExecutableFile(atPath: candidate.path) {
+            if isRunnable(candidate) {
                 return candidate
             }
         }
