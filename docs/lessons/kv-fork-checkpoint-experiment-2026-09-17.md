@@ -3,7 +3,10 @@
 **日期：** 2026-09-17
 **模型：** peculiar-ragdoll/Nail-Qwen3.6-35B-A3B-MLX（`model_type: qwen3_5_moe`，快照 31a0106）
 **依赖：** mlx-swift-lm `5ba0bc1`（vendor 快照谱系，Package.resolved 钉扎）
-**载体：** `SimiGoTests/BranchFork/BranchForkCapabilityTests.swift`（`SIMIGO_FORK_EXP=1` 触发，宿主式 Release 测试；v1.4 起转正为能力回归）
+**载体（已退役）：** 早期 `BranchForkCapabilityTests` 的 checkpoint 执行代码与
+`SIMIGO_FORK_EXP` 入口已从产品仓移除；产品回归现在只保留
+`SimiGoTests/BranchFork/BranchForkTests.swift` 的分支协议用例（`SIMIGO_FORK_MODEL` 触发）。
+内存版 `KVCache.copy()` 专测归档在 ES-IS-research `tools/legacy/`，不再随产品编译。
 
 ## 背景
 
@@ -70,7 +73,7 @@ fork-no-rewind 遥测已证明：qwen3_5_moe 的 GDN 层（MambaCache，30 层�
 
 三个概念继续保持分离：**分支语义已验证 ≠ 生产级内存 fork 已完成 ≠ 增量计量协议闭合**。
 
-## 内存版 fork（KVCache.copy()）专测（2026-09-17 追加）
+## 内存版 fork（KVCache.copy()）专测（2026-09-17 追加，载体已归档）
 
 `testInMemoryForkCopyOwnership`：直接打官方层（自建 ModelContainer），从**同一个内存快照**
 构造两个分支——每 cache `copy()`（官方红线）、`LMOutput.State` 为 struct 值语义直接共享——

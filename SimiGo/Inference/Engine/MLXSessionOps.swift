@@ -82,8 +82,8 @@ extension NativeMLX {
     /// Live-session forks use the official `ChatSession.fork()`: KV/draft cache
     /// arrays are shared with in-process copy-on-write on first write, so no
     /// disk round-trip (saveCache → GB-scale copy → separate deserialization).
-    /// Isolation is pinned by `testInMemoryForkCopyOwnership`; the fork carries
-    /// conversation and token ledger — the child is a first-class live session.
+    /// The fork carries conversation and token ledger — the child is a
+    /// first-class live session.
     ///
     /// Fork output is memory-only. ES/IS are the continuity authority; a fork
     /// produces a live child in this process, never a disk artifact.

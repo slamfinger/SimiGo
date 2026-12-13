@@ -1,23 +1,13 @@
 import XCTest
 import Foundation
-import MLXLMCommon
-import MLXLLM
-import MLXHuggingFace
-import Tokenizers
-import SimiGo2Experimental
-import SimiGoRuntimeContract
 @testable import SimiGo
 
-/// Branch-Fork capability regression.
+/// Production branch protocol regression: fork/delete/list over live process
+/// state (Runtime API + HTTP e2e) and the generation-gate race. No disk
+/// checkpoint participates.
 ///
-/// In-memory `KVCache.copy()` two-way greedy output is byte-identical to cold
-/// and keeps long-range memory; the branch protocol is fork/delete/list over
-/// live process state. No disk checkpoint participates.
-///
-/// Cases: in-memory ownership, and the production branch protocol
-/// (forkSessionBranch/delete/list + HTTP e2e).
-/// Env gating: `SIMIGO_FORK_EXP=1` enables; `SIMIGO_FORK_MODEL` overrides the model
-/// (default real-machine qwen3_5_moe; a standard-attention model runs the all-attention control).
+/// Env gating: `SIMIGO_FORK_MODEL` points at real weights (absent ⇒ skip).
+/// The 2026-09 in-memory `KVCache.copy()` experiment lives in ES-IS-research.
 final class BranchForkTests: XCTestCase {
 
     private static let recallNumber = "4711"
@@ -58,9 +48,6 @@ final class BranchForkTests: XCTestCase {
 
     /// Env gating + model path (missing ⇒ skip, leaves regular test runs unpolluted).
     private static func requireModel() throws -> String {
-        guard ProcessInfo.processInfo.environment["SIMIGO_FORK_EXP"] == "1" else {
-            throw XCTSkip("Branch-Fork 回归：需 SIMIGO_FORK_EXP=1 且本机存在权重")
-        }
         guard let path = ProcessInfo.processInfo.environment["SIMIGO_FORK_MODEL"],
               !path.isEmpty else {
             throw XCTSkip("Branch-Fork 回归：需 SIMIGO_FORK_MODEL 指定本机测试权重")
@@ -126,102 +113,6 @@ final class BranchForkTests: XCTestCase {
                 error,
                 .branchUnknown(sessionId: "missing-delete", branchId: "missing"))
         }
-    }
-
-    // MARK: - In-memory ownership (`KVCache.copy()` two-way isolation)
-
-    /// Hits the official layer (own ModelContainer; one container on a 32GB box): one
-    /// in-memory snapshot → each cache copy() (official red line; state is a struct shared
-    /// by value) → two ChatSessions. A1→A2→B→A3 probes pollution; promptTokenCount proves it.
-    func testInMemoryForkCopyOwnership() async throws {
-        let modelPath = try Self.requireModel()
-        let container = try await LLMModelFactory.shared.loadContainer(
-            from: URL(fileURLWithPath: modelPath),
-            using: #huggingFaceTokenizerLoader())
-
-        let params = GenerateParameters(maxTokens: 24, temperature: 0)
-        let extra: [String: any Sendable] = ["enable_thinking": false]
-
-        func drain(
-            _ session: ChatSession, _ messages: [Chat.Message]
-        ) async throws -> (text: String, promptTokens: Int) {
-            var text = ""
-            var promptTokens = -1
-            for try await g in session.streamDetails(to: messages) {
-                switch g {
-                case .chunk(let t): text += t
-                case .info(let i): promptTokens = i.promptTokenCount
-                default: break
-                }
-            }
-            return (text, promptTokens)
-        }
-
-        let base = ChatSession(
-            container, history: [], generateParameters: params, additionalContext: extra)
-        let (a0, basePrompt) = try await drain(base, [
-            .system(Self.systemContent),
-            .user(Self.baseCorpus()),
-        ])
-        XCTAssertFalse(a0.isEmpty, "base 生成不应为空")
-        XCTAssertGreaterThan(basePrompt, 2000, "base 语料应 ≥2k tokens，实际 \(basePrompt)")
-
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kvfork-mem-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let snapshotURL = dir.appendingPathComponent("base.safetensors")
-        try await base.saveCache(to: snapshotURL)
-        let shared = try loadPromptCacheSnapshot(url: snapshotURL)
-
-        // Same snapshot: caches copy() separately, state shared by value
-        let forkA = ChatSession(
-            container, instructions: nil,
-            promptCache: PromptCacheSnapshot(
-                cache: shared.cache.map { $0.copy() }, state: shared.state),
-            generateParameters: params, additionalContext: extra)
-        let forkB = ChatSession(
-            container, instructions: nil,
-            promptCache: PromptCacheSnapshot(
-                cache: shared.cache.map { $0.copy() }, state: shared.state),
-            generateParameters: params, additionalContext: extra)
-
-        let questionA =
-            "Rewrite exactly this sentence and nothing else: The fork carries the prefix state."
-        let questionB = "What number did I ask you to remember? Reply with only that number."
-
-        // Interleaved: A1 → A2 (A mutates its own copy) → B → A3 (A resumes after B).
-        let (a1, pA1) = try await drain(forkA, [.user(questionA)])
-        let (a2, pA2) = try await drain(forkA, [.user("Append the word DONE to your previous answer.")])
-        let (b1, pB1) = try await drain(forkB, [.user(questionB)])
-        let (a3, pA3) = try await drain(forkA, [.user(questionB)])
-
-        // Cold reference: the history initialiser renders everything
-        let logicalHistory: [Chat.Message] = [
-            .system(Self.systemContent),
-            .user(Self.baseCorpus()),
-            .assistant(a0),
-        ]
-        let coldA = ChatSession(
-            container, history: logicalHistory, generateParameters: params,
-            additionalContext: extra)
-        let (ca, pCA) = try await drain(coldA, [.user(questionA)])
-        let coldB = ChatSession(
-            container, history: logicalHistory, generateParameters: params,
-            additionalContext: extra)
-        let (cb, pCB) = try await drain(coldB, [.user(questionB)])
-
-        // Acceptance: byte-identical, two-way isolation, incremental, long-range memory
-        XCTAssertEqual(a1, ca, "内存 forkA 与冷参照应逐字一致\nforkA: \(a1)\ncoldA: \(ca)")
-        XCTAssertEqual(b1, cb, "内存 forkB 与冷参照应逐字一致\nforkB: \(b1)\ncoldB: \(cb)")
-        XCTAssertTrue(a2.contains("DONE"), "A2 应延续 A 的回答，实际：\(a2)")
-        XCTAssertTrue(a3.contains(Self.recallNumber), "A3（B 运行后）应仍召回，实际：\(a3)")
-        for (label, tokens) in [("forkA1", pA1), ("forkA2", pA2), ("forkB1", pB1), ("forkA3", pA3)] {
-            XCTAssertLessThan(tokens, 400, "\(label) 只应预填增量（<400 tok），实际 \(tokens)")
-        }
-        XCTAssertGreaterThan(pCA, 2000, "冷参照应为全量预填，实际 \(pCA)")
-        XCTAssertGreaterThan(pCB, 2000, "冷参照应为全量预填，实际 \(pCB)")
-        print("[fork-cap][mem] promptTokens: forkA1=\(pA1) forkA2=\(pA2) forkB1=\(pB1) forkA3=\(pA3) coldA=\(pCA) coldB=\(pCB)")
     }
 
     // MARK: - Production branch protocol (Runtime API + HTTP endpoint e2e)
