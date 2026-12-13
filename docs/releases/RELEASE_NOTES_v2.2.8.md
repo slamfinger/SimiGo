@@ -4,14 +4,14 @@
 
 | 项 | 值 |
 | --- | --- |
-| 版本 / 构建号 | 2.2.8 / 2 |
-| 版本性质 | 正式发布（交付形态收口：一处配置，产品仓只留产品代码） |
+| 版本 / 构建号 | 2.2.8 / 33 |
+| 版本性质 | 正式发布（平台可移植面到端到端；MCP 关闭；折叠与复用去门） |
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `SimiGo-v2.2.8-2-73ed828d.dmg` |
-| 大小 | 23,899,286 bytes |
-| DMG SHA-256 | `e2ec1a9da3e70b5f4e1042c0de3bccbd8c301d4776c08b82b043d9c3e6070659` |
-| 可执行文件 SHA-256 前八位 | `73ed828d` |
+| 产物 | `SimiGo-v2.2.8-33-a6886d7b.dmg` |
+| 大小 | 23,911,388 bytes |
+| DMG SHA-256 | `c840266a08fea3f5ba201dd4a525ef9b64532bd755ea3aa77a47918689f8f21c` |
+| 可执行文件 SHA-256 前八位 | `a6886d7b` |
 | 签名 | ad-hoc，未公证；首次打开需在「系统设置 → 隐私与安全性」放行 |
 
 DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
@@ -66,13 +66,14 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 ## 八、证据
 
-- CI：`Open Source CI` run 48260201477（head `f9fca22`），7 项成功、1 项预注册跳过
-  （Real MLX smoke）。P0/P1 的 12 个用例组、answer-reuse 回归、targeted tests 全绿。
-- 本地：Xcode 构建与测试构建均无错误、无警告（`ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO`）。
-- 发布链：`release_chain.py` 7/7 PASS；`release_manifest.py check` PASS（525 输入 / 7 排除 /
-  532 候选）；`open_source_audit.sh` 全 PASS。
+- CI：`Open Source CI` run 49091821389（head `77a959ca`），9 项成功、1 项预注册跳过
+  （Real MLX smoke）。P0/P1 的 12 个用例组、answer-reuse 回归、targeted tests、
+  Windows / Ubuntu 跨平台车道、LOCALB 核心包与 Release audit 全绿。
+- 本地：Xcode Release 构建（`ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO`）无错误。
+- 发布链：`release_chain.py` 7/7 PASS；`release_manifest.py check` PASS（567 输入 / 7 排除 /
+  574 候选）；`open_source_audit.sh` 全 PASS。
 - 打包核对：`hdiutil verify` VALID；`codesign --verify --deep --strict` 通过（adhoc）；
-  包内 2.2.8 / 2，24 个文件，无 sqlite / jsonl / log；可执行文件路径字面量已擦除。
+  包内 2.2.8 / 33，24 个文件，无 sqlite / jsonl / log；可执行文件路径字面量已擦除。
 
 ## 九、边界（这一版没有证明的）
 
@@ -91,3 +92,37 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
   `Cloud API · …` 这类展示名当成模型名回送。
 - 发布页正文与 `RELEASE.md` 对齐到实际上传的资产：上一版正文写的是重建前的哈希，
   与下载到的文件不一致；本版正文里的文件名、大小与 SHA-256 都取自这颗 DMG。
+
+## 十一、本构建（33）相对（2）
+
+### 平台：从"部分模块可编译"到"宿主端到端"
+
+- 协议 / 传输 / 推理宿主的依赖边界拆开（#495–#513）：`Network`、`Security`、MLX 都退到守卫内，
+  libc 收敛到 `LibC.swift` 一门，Windows 的文件层补上（#490），摘要换 swift-crypto（#496）。
+- 完整 Wire 层（`SimiGoHTTPServer`）与便携宿主（`simigo-server`）在 windows-latest 与 ubuntu-24.04
+  车道真编译并跑端到端：models、chat completion、本地引擎、上游路由（#533 的 run 49063256007）。
+- 便携宿主支持本地 llama.cpp 引擎（`SIMIGO_ENGINE_GGUF`，别名 `local`）与多上游表
+  （`chat` / `responses` / `anthropic` 三种 wire）；启动子进程前先清扫被 `-9` 打死留下的孤儿引擎
+  （#533）。分支 fork / delete 仍拒绝——它们需要本地分支存储。
+- 现状与缺口按模块记在 `docs/code-map/PORTABILITY.md`（#527 刷新）。
+
+### 接入：MCP 面关闭
+
+- MCP facade 收掉（#515）：客户端不再经 MCP 读 IS，一切以契约为准；契约块内的顺序钉住（#510）。
+
+### 复用：失效是提示，不是拒绝
+
+- 失效开关删除（#516、#529）：上游依赖失效、缺失、内容被改写，都保留原结算并按风险提示复用；
+  只有自身记录缺失、内容为空这类完整性缺口继续拒绝。
+- 复用不再要求 `demand_id` 对齐（#507、#524）；检索准备失败时仍以已结算答案服务（#506 / #509）。
+
+### 折叠与替换：去门，预算进配置
+
+- 位置折叠按 R-33 首次到达（#508）；一条腿是一次操作而不是一段文本（#531）。
+- 尺寸门槛删除：折与不折只看"比原文短"，渲染预算从 `~/.simigo/config.json` 读（#534）。
+- 压缩标尺改量渲染后的轮（问句 + 折叠指针 + digest 头），不再按原始 leg 字节（#528）。
+
+### 构建
+
+- llama.cpp 按锁定版本重建，不再拉取会移动的 UI 资源（#530）。
+- Xcode 构建告警清零（#526）。

@@ -12,13 +12,13 @@
 
 | 项 | 值 |
 | --- | --- |
-| Release | [SimiGo v2.2.8 (2)](https://github.com/slamfinger/SimiGo/releases/tag/v2.2.8-2)（Latest） |
-| tag | `v2.2.8-2` |
-| 文件 | `SimiGo-v2.2.8-2-73ed828d.dmg` |
-| 大小 | 23,899,286 bytes |
-| DMG SHA-256 | `e2ec1a9da3e70b5f4e1042c0de3bccbd8c301d4776c08b82b043d9c3e6070659` |
-| 可执行文件 SHA-256 | `73ed828dc9c0f2ec04970f850423bfb2a62b9b4adbf4d4fdfe7c5f1552493fe4` |
-| 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 2` |
+| Release | [SimiGo v2.2.8 (33)](https://github.com/slamfinger/SimiGo/releases/tag/v2.2.8-33)（Latest） |
+| tag | `v2.2.8-33` |
+| 文件 | `SimiGo-v2.2.8-33-a6886d7b.dmg` |
+| 大小 | 23,911,388 bytes |
+| DMG SHA-256 | `c840266a08fea3f5ba201dd4a525ef9b64532bd755ea3aa77a47918689f8f21c` |
+| 可执行文件 SHA-256 | `a6886d7b49c3f8c0976efbc5d8b1a5e2eb8adecf492ca9275818f86199c5c7de` |
+| 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 33` |
 | 签名 | ad-hoc，未公证。首次打开需在「系统设置 → 隐私与安全性」放行 |
 | 平台 | Apple Silicon，macOS 26.4 及以上 |
 
@@ -32,9 +32,13 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 ## 这一版是什么
 
-交付形态收口：`~/.simigo/config.json` 一处管住全部参数，安装即生成；研究资料、实验入口与
-四个研究开关全部移出产品仓；契约进 agent 的指令块，门拆掉只留护栏；前缀与折叠按客户端数组走，
-预填按本轮工作量取档。细节与**未证明的边界**在
+交付形态收口之后的第一颗对外构建：`~/.simigo/config.json` 一处管住全部参数，安装即生成；
+研究资料、实验入口与研究开关不在产品仓；契约进 agent 的指令块，门拆掉只留护栏；digest 替换与
+折叠按客户端数组走，折叠只看"比原文短"，渲染预算从配置读。
+
+本构建把平台可移植面推进到可运行：完整 Wire 层与便携宿主（`simigo-server`）在 Windows / Linux
+车道端到端通过，本地引擎与多上游表都能在 off-Apple 宿主上起；macOS 桌面壳仍是唯一带 GUI 的形态。
+MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证明的边界**在
 [发布说明](docs/releases/RELEASE_NOTES_v2.2.8.md) 里，不在本文复述。
 
 ## 本版未包含
@@ -42,4 +46,5 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 - Developer ID 签名与公证：本机没有相应凭据，发布件是 ad-hoc 签名，离线可分发的
   免 Gatekeeper 安装未做。
 - 安装版端到端复验：没有把该 DMG 装进 `/Applications` 跑首启向导与真实请求。
+- Windows / Linux 桌面外壳：两条车道只覆盖核心包、Wire 层与便携宿主；App 壳仍依赖 AppKit / SwiftUI。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。
