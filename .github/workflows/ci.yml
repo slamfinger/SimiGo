@@ -138,14 +138,29 @@ jobs:
           echo "SCOPE|no app integration, transport or real-host claim"
 
   collection-package:
-    name: Transcript collection package
+    name: Transcript collection package (${{ matrix.os }})
     # MLX-free Swift package. The app links it on the GUI launch path, so a
     # package that stops building or loses cases blocks the product, not only
     # the package. No Xcode project, llama.cpp, model weights, or signing.
-    runs-on: macos-26
-    timeout-minutes: 15
+    #
+    # The Ubuntu row is the first off-Apple evidence this package has: its file
+    # access is POSIX (openat / O_NOFOLLOW / flock), which Linux serves with the
+    # same calls. Windows needs a file layer for writes, directory handles and
+    # locking before it can join; it would fail to compile, not to pass.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # The macOS image carries its own toolchain; the Linux row follows the
+      # same pinned Swift the core lanes use.
+      - uses: swift-actions/setup-swift@v2
+        if: runner.os == 'Linux'
+        with:
+          swift-version: '6.1.3'
       - name: Show toolchain
         run: swift --version
       - name: Derive the case count this lane must execute

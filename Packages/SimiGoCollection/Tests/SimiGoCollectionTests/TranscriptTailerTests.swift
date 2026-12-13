@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SimiGoCollection
@@ -635,7 +639,7 @@ final class TranscriptTailerTests: XCTestCase {
             at: link, withDestinationURL: external)
 
         let rootFD = try TranscriptPathAccess.openDirectoryPathNoFollow(root.path)
-        defer { Darwin.close(rootFD) }
+        defer { close(rootFD) }
         XCTAssertThrowsError(
             try TranscriptPathAccess.openDirectory(
                 rootDirectoryFD: rootFD,
@@ -884,11 +888,11 @@ final class TranscriptTailerTests: XCTestCase {
 
         let canonicalRoot = TranscriptPathAccess.canonicalPath(root.path)
         let rootFD = try TranscriptPathAccess.openDirectoryPathNoFollow(canonicalRoot)
-        defer { Darwin.close(rootFD) }
+        defer { close(rootFD) }
         let relative = "\(Fixture.projectID)/nested/session.jsonl"
         let opened = try TranscriptPathAccess.openFile(
             rootDirectoryFD: rootFD, relativePath: relative)
-        Darwin.close(opened.descriptor)
+        close(opened.descriptor)
 
         try fileManager.removeItem(at: regularFile)
         try fileManager.linkItem(at: outsideFile, to: regularFile)

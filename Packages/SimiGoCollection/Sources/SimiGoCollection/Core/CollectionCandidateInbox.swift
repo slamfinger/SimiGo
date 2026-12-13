@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import SQLite3
 
@@ -519,7 +523,7 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
             guard let baseAddress = rawBuffer.baseAddress else { return }
             var offset = 0
             while offset < rawBuffer.count {
-                let count = Darwin.write(
+                let count = write(
                     descriptor,
                     baseAddress.advanced(by: offset),
                     rawBuffer.count - offset)
@@ -604,7 +608,7 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         var buffer = [UInt8](repeating: 0, count: 128)
         while true {
             let count = buffer.withUnsafeMutableBytes {
-                Darwin.read(descriptor, $0.baseAddress, $0.count)
+                read(descriptor, $0.baseAddress, $0.count)
             }
             if count == 0 { break }
             if count < 0 {
@@ -745,7 +749,7 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         var resolvedParent = [CChar](repeating: 0, count: Int(PATH_MAX))
         let parentResolved = parentURL.path.withCString { source in
             resolvedParent.withUnsafeMutableBufferPointer { target in
-                Darwin.realpath(source, target.baseAddress) != nil
+                realpath(source, target.baseAddress) != nil
             }
         }
         guard parentResolved else {
@@ -817,7 +821,7 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         }
         var bytes = [UInt8](repeating: 0, count: 16)
         let count = bytes.withUnsafeMutableBytes {
-            Darwin.read(descriptor, $0.baseAddress, $0.count)
+            read(descriptor, $0.baseAddress, $0.count)
         }
         let header = count == 16 ? Data(bytes) : Data()
         guard header == CollectionInboxFiles.sqliteHeader else {

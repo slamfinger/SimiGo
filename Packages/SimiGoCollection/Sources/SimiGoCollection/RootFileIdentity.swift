@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// The shared identity floor for hardened descriptor opens in this package:
 /// fstat succeeds, the entry is a regular file, it is owned by the expected

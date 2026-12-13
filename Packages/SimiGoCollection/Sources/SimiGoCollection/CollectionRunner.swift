@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 public struct CollectionConfiguration: Sendable {
     /// Qoder's own transcript root. Never written to; scanned read-only.

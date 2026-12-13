@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import SQLite3
 
@@ -24,7 +28,7 @@ final class CollectionSQLiteErrorPropagationTests: XCTestCase {
         var resolvedParent = [CChar](repeating: 0, count: Int(PATH_MAX))
         let success = url.deletingLastPathComponent().path.withCString { source in
             resolvedParent.withUnsafeMutableBufferPointer { target in
-                Darwin.realpath(source, target.baseAddress) != nil
+                realpath(source, target.baseAddress) != nil
             }
         }
         guard success else {
