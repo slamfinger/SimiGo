@@ -24,7 +24,7 @@ public enum PortableHost {
         if let engine {
             await EngineOrphanSweep.sweep(
                 executables: [engine.binary],
-                trace: RuntimeTraceLogger.shared.trace)
+                trace: { RuntimeTraceLogger.shared.trace($0) })
         }
         // The local lane is a child process, not a lazy connect: a host that
         // never starts it answers `local` with a refused socket. Start it
