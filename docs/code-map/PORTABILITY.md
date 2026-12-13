@@ -220,6 +220,12 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    `llama-server` 本身只有 30 KB / 10 KB 的原因。**临时目录（`SIMIGO_HOME`）里的实跑证据**：
    ubuntu-24.04 与本机 macOS 均为 `bin/llama-server`，windows-latest 为 `bin/llama-server.exe`，
    三条车道 run 49148186945。macOS 不走这条路：它按钉住的源码自建。
+
+   引擎装好之后**真跑一次推理**也已进车道：`tools/portable_local_inference_smoke.sh` 用安装好的
+   引擎加一份钉住摘要的 88 MB SmolLM2-135M Q2_K（`741ad12b…14fb9`），`SIMIGO_HOME` 指向全新临时目录
+   （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
+   ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
+   llama.cpp 子进程出字"，不是吞吐数字：车道显式 `SIMIGO_ENGINE_NGL=0`。
 3. **凭据保管**：`Security`（Keychain）→ DPAPI / libsecret。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
