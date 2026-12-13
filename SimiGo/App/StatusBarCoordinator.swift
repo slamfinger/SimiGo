@@ -57,6 +57,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Lifecycle self-check: asserts the transition table on a scratch
         // coordinator, so a broken table shows up at launch, in Release too.
         RuntimeLifecycleCoordinator.demoSelfCheck()
+        // Digest render budgets are a launch-time read: they shape the fold, so
+        // applying a change mid-conversation would rewrite the rendered prefix.
+        // A hand-edited file is a trust boundary — clamp instead of trusting it.
+        let tuning = RuntimeConfig.tuning
+        let builtin = MechanicalDigest.Budgets()
+        MechanicalDigest.budgets = MechanicalDigest.Budgets(
+            headChars: max(200, tuning.digestHeadChars),
+            tailChars: max(60, tuning.digestTailChars),
+            totalBudget: max(400, tuning.digestTotalBudgetChars),
+            lineCap: max(40, tuning.digestLineCapChars))
+        // Built-ins ride along so a file edit is visible by comparison, and a
+        // clamped value says so instead of reading back as if it were applied.
+        let clamped = MechanicalDigest.budgets != MechanicalDigest.Budgets(
+            headChars: tuning.digestHeadChars,
+            tailChars: tuning.digestTailChars,
+            totalBudget: tuning.digestTotalBudgetChars,
+            lineCap: tuning.digestLineCapChars)
+        RuntimeTraceLogger.shared.trace(
+            "[DIGEST_BUDGET] head=\(MechanicalDigest.budgets.headChars)"
+                + " tail=\(MechanicalDigest.budgets.tailChars)"
+                + " total=\(MechanicalDigest.budgets.totalBudget)"
+                + " line=\(MechanicalDigest.budgets.lineCap)"
+                + " builtin=\(builtin.headChars)/\(builtin.tailChars)"
+                + "/\(builtin.totalBudget)/\(builtin.lineCap)"
+                + " clamped=\(clamped ? 1 : 0)")
         let processLaunchStartedAt = Date()
         StatusBarCoordinator.shared.start()
         if FirstRunWizard.isNeeded() {

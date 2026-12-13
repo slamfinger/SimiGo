@@ -455,6 +455,13 @@ public struct Tuning: Codable, Equatable, Sendable {
     public var upstreamStreamTimeoutSeconds: Double = 3600
     /// Requests allowed in flight into the generation window (1 = strict serial).
     public var requestConcurrencyLevel: Int = 1
+    /// Digest render budgets: how wide one folded leg may be rendered, not
+    /// whether it folds. Read once at startup — a change re-renders the fold
+    /// span and costs one cold prefill.
+    public var digestHeadChars: Int = 900
+    public var digestTailChars: Int = 240
+    public var digestTotalBudgetChars: Int = 1200
+    public var digestLineCapChars: Int = 160
 
     public init() {}
 
@@ -534,11 +541,25 @@ public struct Tuning: Codable, Equatable, Sendable {
         requestConcurrencyLevel =
             try container.decodeIfPresent(Int.self, forKey: .requestConcurrencyLevel)
             ?? base.requestConcurrencyLevel
+        digestHeadChars =
+            try container.decodeIfPresent(Int.self, forKey: .digestHeadChars)
+            ?? base.digestHeadChars
+        digestTailChars =
+            try container.decodeIfPresent(Int.self, forKey: .digestTailChars)
+            ?? base.digestTailChars
+        digestTotalBudgetChars =
+            try container.decodeIfPresent(Int.self, forKey: .digestTotalBudgetChars)
+            ?? base.digestTotalBudgetChars
+        digestLineCapChars =
+            try container.decodeIfPresent(Int.self, forKey: .digestLineCapChars)
+            ?? base.digestLineCapChars
     }
 }
 
 /// Read side of the `tuning` block. Re-read when the file changes, so an edit
-/// applies to the next turn rather than the next launch.
+/// applies to the next turn rather than the next launch. The one exception is
+/// the digest render budgets: they are captured once at launch because a change
+/// re-renders the folded prefix mid-conversation.
 public enum RuntimeConfig {
     public static var tuning: Tuning { ConfigStore.shared.tuning }
 }
