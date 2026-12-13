@@ -172,12 +172,20 @@ enum TranscriptPathAccess {
             close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
-        let creation = Date(
+        #if canImport(Darwin)
+        let creation: Date? = Date(
             timeIntervalSince1970: Double(info.st_birthtimespec.tv_sec)
                 + Double(info.st_birthtimespec.tv_nsec) / 1_000_000_000)
+        let modified = info.st_mtimespec
+        #else
+        // Linux keeps no birth time; the caller already falls back to the
+        // modification time when this is nil.
+        let creation: Date? = nil
+        let modified = info.st_mtim
+        #endif
         let modification = Date(
-            timeIntervalSince1970: Double(info.st_mtimespec.tv_sec)
-                + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+            timeIntervalSince1970: Double(modified.tv_sec)
+                + Double(modified.tv_nsec) / 1_000_000_000)
         return OpenedFile(
             descriptor: descriptor, size: Int64(info.st_size), inode: UInt64(info.st_ino),
             creationDate: creation, modificationDate: modification)
