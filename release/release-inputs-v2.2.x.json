@@ -2153,6 +2153,10 @@
       "output": "tools/portable_host_smoke.sh"
     },
     {
+      "path": "tools/portable_local_inference_smoke.sh",
+      "output": "tools/portable_local_inference_smoke.sh"
+    },
+    {
       "path": "tools/rc_noninterference.py",
       "output": "tools/rc_noninterference.py"
     },
