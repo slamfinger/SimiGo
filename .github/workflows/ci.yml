@@ -796,6 +796,20 @@ jobs:
       - name: Run the portable host
         timeout-minutes: 5
         run: bash tools/portable_host_smoke.sh
+      # The pin claims two real archives (one zip, one tar.gz) and two digests.
+      # Fetching it once per lane is what turns that claim into evidence: a wrong
+      # URL, a re-cut release, or a digest typo fails here instead of on a user's
+      # machine. It also proves `tar` unpacks that platform's archive shape — the
+      # Windows zip is flat, the Linux one has a top directory.
+      - name: Install the pinned engine
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          export SIMIGO_HOME="$RUNNER_TEMP/simigo-engine-home"
+          ".build/debug/simigo-server${{ runner.os == 'Windows' && '.exe' || '' }}" --install-engine
+          engine="$SIMIGO_HOME/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}"
+          test -x "$engine"
+          echo "ENGINE|installed|$engine|$(wc -c < "$engine") bytes"
       # The suite runs in slices, not one command. Windows buffers the test
       # bundle's stdout until it exits, so one slow or stuck test left a log with
       # no test output at all and no way to name it. A slice's output appears when
