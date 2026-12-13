@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// Process-level exclusive ownership of one collection state directory.
@@ -118,7 +122,7 @@ final class CollectionLease {
         var bytes = [UInt8](repeating: 0, count: 64)
         let count = bytes.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
-            return Darwin.pread(descriptor, base, raw.count, 0)
+            return pread(descriptor, base, raw.count, 0)
         }
         guard count > 0,
               let text = String(bytes: bytes.prefix(count), encoding: .utf8)?

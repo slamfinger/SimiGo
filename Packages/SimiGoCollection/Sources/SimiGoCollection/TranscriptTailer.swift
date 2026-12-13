@@ -1,5 +1,17 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
+
+#if canImport(Darwin)
+/// `DIR` is nameable on Darwin; the Linux Glibc module imports it as an opaque
+/// pointer, and `fdopendir` / `readdir` / `closedir` take that same handle.
+private typealias DirectoryStream = UnsafeMutablePointer<DIR>
+#else
+private typealias DirectoryStream = OpaquePointer
+#endif
 
 /// Descriptor-based access to Qoder transcript files. Candidate paths are
 /// discovered by the scanner, but every metadata/content read re-opens the
@@ -14,7 +26,7 @@ enum TranscriptPathAccess {
     }
 
     static func canonicalPath(_ path: String) -> String {
-        guard let resolved = path.withCString({ Darwin.realpath($0, nil) }) else {
+        guard let resolved = path.withCString({ realpath($0, nil) }) else {
             return URL(fileURLWithPath: path).standardizedFileURL.path
         }
         defer { free(resolved) }
@@ -33,23 +45,23 @@ enum TranscriptPathAccess {
         // component-wise O_NOFOLLOW sequence. Pin the resolved directory by
         // comparing the opened descriptor with the exact lstat leaf identity.
         var pathInfo = stat()
-        let statResult = canonical.withCString { Darwin.lstat($0, &pathInfo) }
+        let statResult = canonical.withCString { lstat($0, &pathInfo) }
         guard statResult == 0, (pathInfo.st_mode & S_IFMT) == S_IFDIR else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         let descriptor = canonical.withCString {
-            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         }
         guard descriptor >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         var openedInfo = stat()
-        guard Darwin.fstat(descriptor, &openedInfo) == 0,
+        guard fstat(descriptor, &openedInfo) == 0,
               (openedInfo.st_mode & S_IFMT) == S_IFDIR,
               openedInfo.st_dev == pathInfo.st_dev,
               openedInfo.st_ino == pathInfo.st_ino else {
             let code = errno
-            Darwin.close(descriptor)
+            close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
         }
         return descriptor
@@ -68,33 +80,33 @@ enum TranscriptPathAccess {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
 
-        var descriptor = Darwin.dup(rootDirectoryFD)
+        var descriptor = dup(rootDirectoryFD)
         guard descriptor >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         for component in components {
             let next = String(component).withCString {
-                Darwin.openat(
+                openat(
                     descriptor, $0,
                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
             }
             guard next >= 0 else {
                 let code = errno
-                Darwin.close(descriptor)
+                close(descriptor)
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
             }
-            Darwin.close(descriptor)
+            close(descriptor)
             descriptor = next
         }
 
         var info = stat()
-        guard Darwin.fstat(descriptor, &info) == 0 else {
+        guard fstat(descriptor, &info) == 0 else {
             let code = errno
-            Darwin.close(descriptor)
+            close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
         }
         guard (info.st_mode & S_IFMT) == S_IFDIR else {
-            Darwin.close(descriptor)
+            close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
         }
         return descriptor
@@ -125,47 +137,55 @@ enum TranscriptPathAccess {
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
-        var parentFD = Darwin.dup(rootDirectoryFD)
+        var parentFD = dup(rootDirectoryFD)
         guard parentFD >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
         for component in components.dropLast() {
             let next = String(component).withCString {
-                Darwin.openat(
+                openat(
                     parentFD, $0,
                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
             }
             guard next >= 0 else {
                 let code = errno
-                Darwin.close(parentFD)
+                close(parentFD)
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
             }
-            Darwin.close(parentFD)
+            close(parentFD)
             parentFD = next
         }
         let leaf = String(components[components.count - 1])
         let descriptor = leaf.withCString {
-            Darwin.openat(
+            openat(
                 parentFD, $0,
                 O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         }
         let openError = errno
-        Darwin.close(parentFD)
+        close(parentFD)
         guard descriptor >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(openError))
         }
         guard let info = RootFileIdentity.privateRegularFileInfo(fd: descriptor),
               info.st_size >= 0,
               expectedInode == nil || UInt64(info.st_ino) == expectedInode else {
-            Darwin.close(descriptor)
+            close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
-        let creation = Date(
+        #if canImport(Darwin)
+        let creation: Date? = Date(
             timeIntervalSince1970: Double(info.st_birthtimespec.tv_sec)
                 + Double(info.st_birthtimespec.tv_nsec) / 1_000_000_000)
+        let modified = info.st_mtimespec
+        #else
+        // Linux keeps no birth time; the caller already falls back to the
+        // modification time when this is nil.
+        let creation: Date? = nil
+        let modified = info.st_mtim
+        #endif
         let modification = Date(
-            timeIntervalSince1970: Double(info.st_mtimespec.tv_sec)
-                + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+            timeIntervalSince1970: Double(modified.tv_sec)
+                + Double(modified.tv_nsec) / 1_000_000_000)
         return OpenedFile(
             descriptor: descriptor, size: Int64(info.st_size), inode: UInt64(info.st_ino),
             creationDate: creation, modificationDate: modification)
@@ -181,7 +201,7 @@ enum TranscriptPathAccess {
             let requested = min(buffer.count, count - result.count)
             let amount = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return Darwin.pread(
+                return pread(
                     descriptor, base, requested, off_t(offset + Int64(result.count)))
             }
             if amount < 0 && errno == EINTR { continue }
@@ -346,7 +366,7 @@ public final class FileCursorStore {
         // Open once without following the final component, then validate and
         // consume bytes through that same descriptor.
         let descriptor = fileURL.path.withCString {
-            Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
             if errno == ENOENT { return nil }
@@ -354,7 +374,7 @@ public final class FileCursorStore {
                 path: fileURL.path, detail: "cannot open cursor without following links: "
                     + String(cString: strerror(errno)))
         }
-        defer { Darwin.close(descriptor) }
+        defer { close(descriptor) }
 
         guard let info = RootFileIdentity.privateRegularFileInfo(fd: descriptor),
               info.st_size >= 0,
@@ -369,7 +389,7 @@ public final class FileCursorStore {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let count = buffer.withUnsafeMutableBytes { raw in
-                Darwin.read(descriptor, raw.baseAddress, raw.count)
+                read(descriptor, raw.baseAddress, raw.count)
             }
             if count > 0 {
                 guard count <= Self.maximumCursorStateBytes - data.count else {
@@ -428,14 +448,14 @@ public final class FileCursorStore {
         // symlink swap cannot redirect chmod to an external file.
         try data.write(to: fileURL, options: [.atomic])
         let descriptor = fileURL.path.withCString {
-            Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
             throw CollectionStateFailure.unreadableState(
                 path: fileURL.path, detail: "cannot open saved cursor without following links: "
                     + String(cString: strerror(errno)))
         }
-        defer { Darwin.close(descriptor) }
+        defer { close(descriptor) }
         guard RootFileIdentity.privateRegularFileInfo(fd: descriptor) != nil,
               fchmod(descriptor, 0o600) == 0
         else {
@@ -576,7 +596,7 @@ public struct TranscriptScanner {
         /// when readdir failed mid-stream. Absence is POSIXError(.ENOENT).
         private(set) var error: Error?
 
-        private var dirp: UnsafeMutablePointer<DIR>?
+        private var dirp: DirectoryStream?
         private let directory: URL
 
         init(
@@ -593,7 +613,7 @@ public struct TranscriptScanner {
             }
             guard let handle = fdopendir(descriptor) else {
                 let code = errno
-                Darwin.close(descriptor)
+                close(descriptor)
                 error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
                 return
             }
@@ -638,10 +658,10 @@ public struct TranscriptScanner {
             return .partial(
                 files: [], errors: ["cannot safely open scan root \(root.path): \(error)"])
         }
-        defer { Darwin.close(rootDirectoryFD) }
+        defer { close(rootDirectoryFD) }
 
         var rootInfo = stat()
-        guard Darwin.fstat(rootDirectoryFD, &rootInfo) == 0 else {
+        guard fstat(rootDirectoryFD, &rootInfo) == 0 else {
             let code = errno
             return .partial(
                 files: [],
@@ -937,7 +957,7 @@ public struct TranscriptScanner {
             let relative = try TranscriptPathAccess.relativePath(url.path, under: root)
             let opened = try TranscriptPathAccess.openFile(
                 rootDirectoryFD: rootDirectoryFD, relativePath: relative)
-            defer { Darwin.close(opened.descriptor) }
+            defer { close(opened.descriptor) }
             return TranscriptFile(
                 path: url.path, projectID: projectID, sessionID: sessionID,
                 isSubagent: isSubagent, size: opened.size, inode: opened.inode,
@@ -1424,7 +1444,7 @@ public final class TranscriptTailer {
         guard offset > 0,
               let opened = try? openTranscriptFile(path: path, expectedInode: expectedInode)
         else { return offset == 0 }
-        defer { Darwin.close(opened.descriptor) }
+        defer { close(opened.descriptor) }
         guard let byte = try? TranscriptPathAccess.read(
             descriptor: opened.descriptor, offset: offset - 1, count: 1) else { return false }
         return byte == Data([0x0A])
@@ -1506,7 +1526,7 @@ public final class TranscriptTailer {
             report.errors.append("cannot safely open \(file.path): \(error)")
             return false
         }
-        defer { Darwin.close(opened.descriptor) }
+        defer { close(opened.descriptor) }
         guard opened.size >= working.offset else {
             report.errors.append("transcript changed before read: \(file.path)")
             return false
@@ -1779,7 +1799,7 @@ public final class TranscriptTailer {
         path: String, expectedInode: UInt64
     ) throws -> TranscriptPathAccess.OpenedFile {
         let rootFD = try TranscriptPathAccess.openDirectoryPathNoFollow(scanRoot.path)
-        defer { Darwin.close(rootFD) }
+        defer { close(rootFD) }
         let relative = try TranscriptPathAccess.relativePath(path, under: scanRoot)
         return try TranscriptPathAccess.openFile(
             rootDirectoryFD: rootFD, relativePath: relative, expectedInode: expectedInode)
@@ -1791,7 +1811,7 @@ public final class TranscriptTailer {
         guard offset >= 0, limit >= 0,
               let opened = try? openTranscriptFile(path: path, expectedInode: expectedInode)
         else { return (nil, 0, 0) }
-        defer { Darwin.close(opened.descriptor) }
+        defer { close(opened.descriptor) }
         var scanned: Int64 = 0
         // Bytes actually taken off disk. A chunk whose newline lands early is
         // still read in full, so this is what the poll budget must be charged:
@@ -1825,7 +1845,7 @@ public final class TranscriptTailer {
         let start = max(0, offset - window)
         guard let opened = try? openTranscriptFile(path: path, expectedInode: expectedInode)
         else { return nil }
-        defer { Darwin.close(opened.descriptor) }
+        defer { close(opened.descriptor) }
         guard let data = try? TranscriptPathAccess.read(
             descriptor: opened.descriptor, offset: start, count: Int(offset - start)),
             data.count == Int(offset - start) else { return nil }

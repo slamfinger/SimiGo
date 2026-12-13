@@ -35,7 +35,7 @@
 | Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
 | Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
-| SimiGoCollection | 22 | 8,035 | 近可移植 | `TranscriptTailer` 等 4 文件直用 Darwin |
+| SimiGoCollection | 22 | 8,035 | **Linux 可移植** | 文件访问是 POSIX（`openat` / `O_NOFOLLOW` / `flock`），Darwin 在 `canImport` 守卫内走 Glibc；`collection-package (ubuntu-24.04)` 车道真跑 227 例。Windows 待文件层（写、目录句柄、锁） |
 | LOCALBCore | 6 | 5,636 | 近可移植 | `Security` 与 `Darwin` 导入都在守卫内；非 Apple 平台仍缺 Keychain / flock 的替代实现（未在本机验证） |
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
@@ -63,8 +63,8 @@ Inference / Policy 的现状（2026-12-13 复核）：
 `Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift` 是 ES/IS 核心唯一
 import `Darwin`/`Glibc` 的地方：系统调用包装、错误分类和 `FileStat` 时间戳字段的平台差异。
 Windows 的 `WindowsFileSystem.swift` 把合成描述符映射到真实 `HANDLE`，保留逐组件禁重解析点、
-句柄身份校验、位置独立读取和跨线程安全。SQLite 经 `Sources/CSQLite` 模块映射到
-macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
+句柄身份校验、位置独立读取和跨线程安全。SQLite 经 `Packages/CSQLite`（独立包，契约与采集桥共用）
+模块映射到 macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
 
 根目录 `Package.swift` 是独立的 Contract 包，同时纳入零依赖的 `ExternalBrain` 网关客户端、
 进程三件套（`SimiGoProcessSupport`）、`PlatformSockets` loopback 层、`SimiGoSocketTransport`、
@@ -256,17 +256,17 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   解析一致、重写后身份改变、目录被拒），加 1 个分块摘要用例。门的公开面因此扩到
   `LibC` 的文件调用与 `FileStat` 字段，Windows 侧新增 `LibC.stat`（跟随符号链接，与
   POSIX `fstatat(..., 0)` 同义）。
-- 未守卫的 `import Darwin` 剩 6 个产品文件（三处死导入已在早前删除：`System/Service.swift`、
+- 未守卫的 `import Darwin` 剩 2 个产品文件（三处死导入已在早前删除：`System/Service.swift`、
   `Model/InferenceNodeCfg.swift`、`LOCALBCore/LOCALBI0Support.swift`）。各自要补什么：
   - App 1：`BootstrapRunner.swift`（`lstat` 判 legacy 图是否存在）
   - System 1：`EnvManager.swift`（`rename` 原子落位引擎二进制）
-  - Collection 4：`RootFileIdentity`、`CollectionLease`、`TranscriptTailer`、
-    `Core/CollectionCandidateInbox`（`stat`/`fstat`/`open`/`pread`/`realpath`/`write`，且禁跟随）
+  - Collection 4 个文件已改走 `canImport(Darwin)` / `canImport(Glibc)` 门，Linux 由车道真跑；Windows 见下
   - `SimiGoRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
 - Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 车道由 Windows / Linux 真跑（§1）。
   两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`SimiGoHTTPServerTests` 端到端、
-  推理宿主接缝都在覆盖内。**仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、
-  GUI 外壳、`SimiGoCollection`、`SimiGo2Experimental` 的未守卫 Darwin 文件、`LOCALBCore` 的非 Apple 运行时。
+  推理宿主接缝都在覆盖内；`SimiGoCollection` 的 Linux 行另由 `collection-package (ubuntu-24.04)` 真跑。
+  **仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、GUI 外壳、
+  `SimiGo2Experimental`（MLX-only）、`LOCALBCore` 的非 Apple 运行时、`SimiGoCollection` 的 Windows 行。
 
 ### 尚未进跨平台 target 的三项（2026-12-13 逐文件复核）
 
@@ -276,9 +276,13 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    `Headless/EnvBootstrapEntry`、`LocalBManagementEntry`、`Inference/Host/InformationSpaceRuntime`、
    `Inference/Policy/ExecutionPolicy|ExecutionControlling|ExecutionLineage`、`Model/InferenceNodeCfg`、
    `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。
-2. **SimiGoCollection**：独立包（`platforms: [.macOS(.v14)]`），`TranscriptTailer` / `RootFileIdentity` /
-   `CollectionLease` / `CollectionCandidateInbox` 4 个文件直用 Darwin（`realpath` / `lstat` / `openat` /
-   `O_NOFOLLOW`）。
+2. **SimiGoCollection**：Linux 已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` / `CollectionLease` /
+   `CollectionCandidateInbox`）的 POSIX 调用改走 `canImport(Darwin)` / `canImport(Glibc)` 门，
+   `collection-package (ubuntu-24.04)` 车道真跑 227 例（0 跳过）。两处 Darwin 专有语义按 POSIX 落地：
+   没有 `renameatx_np(RENAME_EXCL)` 就 link 再 unlink（拒绝覆盖不变，崩溃时留两个名字，恰是本文件的
+   拒绝条件），没有出生时间就用 mtime 兜底（调用方本来就有这条链）。**Windows 仍缺**：
+   `O_DIRECTORY` / `O_NOFOLLOW` 在 Windows 没有对应常量，`open` 只会开文件；写入（`O_CREAT|O_EXCL`）、
+   目录句柄与 `fchmod`/`flock`/`ftruncate` 的替代（ACL / `LockFileEx`）都要先在文件层落地。
 3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
    车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
 

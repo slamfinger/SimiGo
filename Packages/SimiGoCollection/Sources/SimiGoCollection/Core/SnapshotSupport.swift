@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreFoundation)
+import CoreFoundation
+#endif
 
 /// Shared reading support for whole-file snapshot carriers.
 ///
@@ -67,7 +70,7 @@ enum SnapshotJSON {
     /// separates the two, so every numeric accessor checks it first.
     private static func number(_ value: Any?) -> NSNumber? {
         guard let value = value as? NSNumber else { return nil }
-        return CFGetTypeID(value) == CFNumberGetTypeID() ? value : nil
+        return isBoolean(value) ? nil : value
     }
 
     static func integer(_ value: Any?) -> Int? {
@@ -80,9 +83,21 @@ enum SnapshotJSON {
     }
 
     static func bool(_ value: Any?) -> Bool? {
-        guard let value = value as? NSNumber else { return nil }
-        guard CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        guard let value = value as? NSNumber, isBoolean(value) else { return nil }
         return value.boolValue
+    }
+
+    /// Same split as `JSONValue.isBoolean` in the product bridge: type identity
+    /// where CoreFoundation exists, serialization where it does not.
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        #if canImport(CoreFoundation)
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+        #else
+        guard let data = try? JSONSerialization.data(withJSONObject: [number]),
+              let text = String(data: data, encoding: .utf8)
+        else { return false }
+        return text == "[true]" || text == "[false]"
+        #endif
     }
 
     /// The document's own identifier, or nil when the carrier never states one.

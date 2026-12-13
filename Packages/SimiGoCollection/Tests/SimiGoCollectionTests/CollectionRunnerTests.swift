@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import XCTest
 @testable import SimiGoCollection
@@ -10,7 +14,7 @@ private func canonicalParentFixturePath(_ url: URL) throws -> String {
     var resolvedParent = [CChar](repeating: 0, count: Int(PATH_MAX))
     let success = url.deletingLastPathComponent().path.withCString { source in
         resolvedParent.withUnsafeMutableBufferPointer { target in
-            Darwin.realpath(source, target.baseAddress) != nil
+            realpath(source, target.baseAddress) != nil
         }
     }
     guard success else {
@@ -267,7 +271,7 @@ final class CollectionRunnerTests: XCTestCase {
             at: stateDirectory, withIntermediateDirectories: true)
         let database = stateDirectory.appendingPathComponent(
             CandidateInbox.databaseFileName)
-        let result = database.path.withCString { Darwin.mkfifo($0, mode_t(0o600)) }
+        let result = database.path.withCString { mkfifo($0, mode_t(0o600)) }
         XCTAssertEqual(result, 0, "mkfifo failed: \(String(cString: strerror(errno)))")
 
         XCTAssertThrowsError(
