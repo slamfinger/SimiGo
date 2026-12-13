@@ -27,11 +27,11 @@ Runtime：`forkSessionBranch` / `deleteSessionBranch` / `listSessionBranches`；
   已支持寻址）+ `simigo_fork_from`（源分支）。
 - Runtime 新增 `forkSession(source:target:)`：源 checkpoint → 目标 logicalBranchId 注册。
 
-### 3. 快照获取路径 —— 先磁盘版，上游 API 跟进后切内存版
+### 3. 快照获取路径 —— 已切官方内存 fork
 
-关键约束：官方 ChatSession 公开面只有 `saveCache(to: URL)`，**没有 in-process 快照导出**。
-生产 fork 第一版走临时文件往返（已实证，≈175MB 级 IO）；上游公开 in-memory snapshot API
-后再切 `KVCache.copy()` 路径（隔离性已由 `testInMemoryForkCopyOwnership` 实证）。
+磁盘临时文件往返随持久化臂退役。生产 fork 现在使用官方 `ChatSession.fork()`：
+KV/draft cache 在进程内 copy-on-write，无磁盘往返；隔离性证据见已归档的内存版专测
+（ES-IS-research `tools/legacy/`）。
 
 ### 4. 分支生命周期与回收
 
