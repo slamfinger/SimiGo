@@ -703,6 +703,21 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         try await run(port, stub, client)
     }
 
+    /// Each HTTP request here uses its own connection pool. The P0/P1 suite
+    /// runs many HTTP classes in one process, so `URLSession.shared` can hand a
+    /// later request a half-open socket left by an earlier cancelled stream —
+    /// on CI that surfaces as a read that waits out the idle timeout (`-1001`)
+    /// while the very same test passes in isolation. A per-request ephemeral
+    /// session cannot inherit that socket, and the longer request timeout
+    /// absorbs a slow shared runner instead of failing the test.
+    private static func freshSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 90
+        config.timeoutIntervalForResource = 180
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }
+
     private func sendChatRaw(
         to port: Int,
         session: String,
@@ -714,7 +729,7 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             url: URL(string: "http://127.0.0.1:\(port)/v1/chat/completions")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 30
+        request.timeoutInterval = 90
         var payload: [String: Any] = [
             "model": "gguf-managed-entry-test",
             "session_id": session,
@@ -723,7 +738,9 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
         if stream { payload["stream"] = true }
         if let maxTokens { payload["max_tokens"] = maxTokens }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let netSession = Self.freshSession()
+        defer { netSession.invalidateAndCancel() }
+        let (data, response) = try await netSession.data(for: request)
         return ((response as? HTTPURLResponse)?.statusCode ?? -1, data)
     }
 
@@ -1142,9 +1159,11 @@ final class GGUFManagedEntryHTTPTests: XCTestCase {
             url: URL(string: "http://127.0.0.1:\(port)/v1/responses")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 30
+        request.timeoutInterval = 90
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let netSession = Self.freshSession()
+        defer { netSession.invalidateAndCancel() }
+        let (data, response) = try await netSession.data(for: request)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         return ((response as? HTTPURLResponse)?.statusCode ?? -1, json, data)
     }
