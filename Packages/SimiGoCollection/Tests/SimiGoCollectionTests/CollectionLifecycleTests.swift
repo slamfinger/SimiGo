@@ -393,7 +393,7 @@ final class CollectionLifecycleTests: XCTestCase {
         let state = root.appendingPathComponent("fifo-state", isDirectory: true)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let lock = state.appendingPathComponent(CollectionLease.lockFileName)
-        let result = lock.path.withCString { Darwin.mkfifo($0, mode_t(0o600)) }
+        let result = lock.path.withCString { mkfifo($0, mode_t(0o600)) }
         XCTAssertEqual(result, 0, "mkfifo failed: \(String(cString: strerror(errno)))")
 
         XCTAssertThrowsError(
