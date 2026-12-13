@@ -77,9 +77,10 @@ public enum MechanicalDigest {
 
         let lines = trimmed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let fallback = headTailDigest(trimmed)
-        // Short legs are identity: the bytes saved do not pay for a rewrite.
-        guard lines.count >= minLines, trimmed.count > fallback.count else {
-            return trimmed.count > fallback.count ? fallback : trimmed
+        // No size gate: a candidate is used only when it is shorter than the
+        // source. Head/tail is the last resort, the source itself the last.
+        func best(_ candidate: String) -> String {
+            shorter(candidate, than: trimmed, fallback: fallback)
         }
 
         // The operation decides when the name knows it; the line shape decides
@@ -100,27 +101,28 @@ public enum MechanicalDigest {
 
         switch form {
         case .diff:
-            return shorter(diffDigest(lines, bytes: trimmed.utf8.count),
-                           than: trimmed, fallback: fallback)
+            return best(diffDigest(lines, bytes: trimmed.utf8.count))
         case .search:
             // A named search with no `path:line` hit is not a search result;
             // an empty extraction falls through to head/tail instead of
             // claiming "0 hits" about a payload it did not parse.
             let digest = searchDigest(lines, bytes: trimmed.utf8.count)
-            return digest.isEmpty ? fallback
-                : shorter(digest, than: trimmed, fallback: fallback)
+            return digest.isEmpty ? best(fallback) : best(digest)
         case .markdown:
             let digest = markdownDigest(lines, bytes: trimmed.utf8.count)
-            return digest.isEmpty ? fallback
-                : shorter(digest, than: trimmed, fallback: fallback)
+            return digest.isEmpty ? best(fallback) : best(digest)
         case .code:
             let digest = codeDigest(lines, bytes: trimmed.utf8.count)
             // A code fragment with no structural lines would yield an empty
             // structure table, so fall back to head/tail.
-            return digest.isEmpty ? fallback
-                : shorter(digest, than: trimmed, fallback: fallback)
+            return digest.isEmpty ? best(fallback) : best(digest)
         case .log, .prose: break
         }
+
+        // Segmentation needs enough lines for a repeated shape to mean anything;
+        // the shape extractors above do not. Line count is a form rule, size is
+        // never a criterion: every candidate is compared with the source.
+        guard lines.count >= minLines else { return best(fallback) }
 
         var runs: [Run] = []
         var index = 0
@@ -217,7 +219,7 @@ public enum MechanicalDigest {
             rendered = String(rendered.prefix(totalBudget)) + "…"
         }
         // If it will not fold, do not fold.
-        return shorter(rendered, than: trimmed, fallback: fallback)
+        return best(rendered)
     }
 
     /// Shared closing for the three specialised extractions: use it only when
@@ -514,24 +516,36 @@ public enum MechanicalDigest {
     }
 
     /// Not an extraction: what is left when no extractor recognises the payload.
-    /// The header says so, so a cut is never mistaken for a selection.
+    /// The header says so, so a cut is never mistaken for a selection. Both ends,
+    /// always formatted — whether the form pays is the caller's comparison, and
+    /// a formatter that answers it by length is a gate in disguise.
     static func headTailDigest(_ text: String) -> String {
-        guard text.count > headChars + tailChars + 120 else { return text }
-        return "[leg 未识别 原文 \(text.count) 字，头 \(headChars) 尾 \(tailChars)]\n"
+        "[leg 未识别 原文 \(text.count) 字，头 \(headChars) 尾 \(tailChars)]\n"
             + String(text.prefix(headChars)) + "\n…\n" + String(text.suffix(tailChars))
     }
 
     /// A tool call's arguments are a command or a query, not prose: sentence
-    /// selection would cut it mid-flag and lose the target. Whole when it fits;
-    /// both ends when it does not — the head names what runs, the tail carries
-    /// the last flags.
+    /// selection would cut it mid-flag and lose the target. The head is cut at a
+    /// token boundary — the head names what runs, the tail carries the last
+    /// flags — and the result is used only when shorter than the source.
     public static func commandDigest(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("[leg ") else { return trimmed }
-        guard trimmed.count > headChars + tailChars + 120 else { return trimmed }
-        return "[leg 命令 \(trimmed.count) 字，头 \(headChars) 尾 \(tailChars)]\n"
-            + String(trimmed.prefix(headChars)) + "\n…\n"
-            + String(trimmed.suffix(tailChars))
+        let head = tokenBoundaryPrefix(trimmed, budget: headChars)
+        let digest = "[leg 命令 \(trimmed.count) 字，头 \(head.count) 尾 \(tailChars)]\n"
+            + head + "\n…\n" + String(trimmed.suffix(tailChars))
+        return digest.count < trimmed.count ? digest : trimmed
+    }
+
+    /// `budget` characters, backed up to the last space so a flag is never split
+    /// in half. shortcut: a quoted argument may still be cut, upgrade to
+    /// quote-aware scanning if a leg ever needs one verbatim.
+    static func tokenBoundaryPrefix(_ text: String, budget: Int) -> String {
+        let head = String(text.prefix(budget))
+        guard text.count > budget, !head.hasSuffix(" "),
+              let space = head.lastIndex(of: " "), space > head.startIndex
+        else { return head }
+        return String(head[..<space])
     }
 
     // MARK: - Classification

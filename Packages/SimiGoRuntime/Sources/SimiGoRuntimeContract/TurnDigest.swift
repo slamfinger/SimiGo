@@ -345,7 +345,7 @@ public enum TurnDigestText {
     /// answer", so folding by question cannot represent it — folding by element
     /// keeps the ledger and the digests in one-to-one correspondence.
     ///
-    /// Short elements are returned verbatim: rewriting them saves no bytes. The
+    /// An element is returned verbatim when its digest would not be shorter. The
     /// same input always yields the same output, which is what keeps the
     /// rendered prefix byte-stable.
     ///
@@ -354,17 +354,16 @@ public enum TurnDigestText {
     /// truncation is only the fallback for shapes it cannot recognise. The rule
     /// that conclusions never enter a digest is unchanged.
     ///
-    /// Assistant elements fold by selection, not by truncation. Below 800
-    /// characters the bytes saved do not pay for a rewrite, so the element is
-    /// returned verbatim. Above it, sentences are scored (conclusion cues, an
-    /// explicit digit, a path, position) and kept in source order until ~40% of
-    /// the original length is used, so the middle of an answer is never cut out
-    /// wholesale. The opening sentence is always kept: it is where a reply states
-    /// what it concluded.
+    /// Assistant elements fold by selection, not by truncation. Sentences are
+    /// scored (conclusion cues, an explicit digit, a path, position) and kept in
+    /// source order until ~40% of the original length is used, so the middle of
+    /// an answer is never cut out wholesale. The opening sentence is always
+    /// kept: it is where a reply states what it concluded. There is no size
+    /// floor — the comparison against the source decides whether folding pays.
     ///
-    /// A digest is never recomputed for an element already stored: the ledger
-    /// returns the bytes it already sent, so changing this rule only affects
-    /// elements seen from now on and never rewrites a prefix mid-conversation.
+    /// Elements are recomputed from the client's own bytes on every request, not
+    /// read back from a ledger, so a rule change re-renders the fold span once
+    /// and is byte-stable from the next request on.
     public static func elementDigest(
         role: String, text: String, op: MechanicalDigest.Operation = .unknown
     ) -> String {
@@ -376,7 +375,9 @@ public enum TurnDigestText {
         }
         // Idempotent: a digest already in the array is never folded twice.
         guard !trimmed.hasPrefix("[元素摘要") else { return trimmed }
-        guard trimmed.count > 800 else { return trimmed }
+        // No size floor: the budget decides how much to keep, and the comparison
+        // below decides whether folding pays. A single-sentence element is
+        // returned whole by `assistantExtract` and stays verbatim.
         let budget = max(320, trimmed.count * 2 / 5)
         let digest = assistantExtract(trimmed, budget: budget)
         return digest.count < trimmed.count ? digest : trimmed

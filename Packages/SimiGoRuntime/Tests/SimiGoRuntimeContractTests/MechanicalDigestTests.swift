@@ -87,6 +87,19 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertEqual(MechanicalDigest.toolDigest(short), short)
     }
 
+    /// Size is not a criterion: a short leg folds when its shape extraction is
+    /// shorter than the source, and stays verbatim when it is not.
+    func testShortSearchLegFoldsWhenTheExtractionPays() {
+        let text = (1...20)
+            .map { "/repo/Sources/File\($0).swift:\($0 * 7): let needle = \($0)" }
+            .joined(separator: "\n")
+        XCTAssertLessThan(text.count, MechanicalDigest.headChars + MechanicalDigest.tailChars)
+        let digest = MechanicalDigest.toolDigest(text, op: .search)
+        XCTAssertLessThan(digest.count, text.count, "20 处命中必须折得动")
+        XCTAssertTrue(digest.contains("20 处命中"), digest)
+        XCTAssertEqual(MechanicalDigest.toolDigest(digest, op: .search), digest)
+    }
+
     /// Every coordinate must land inside a source line, and the body must be findable on that line.
     /// This decides whether a "citation" is a real coordinate or decoration.
     func testCitationsAreRealCoordinates() {
@@ -176,6 +189,16 @@ final class MechanicalDigestTests: XCTestCase {
         XCTAssertLessThan(digest.count, command.count)
     }
 
+    /// The head cut backs up to a space: half a flag is not a command.
+    func testCommandCutsBetweenTokens() {
+        let token = String(repeating: "x", count: 500)
+        let command = token + " " + String(repeating: "y", count: 2000)
+        let digest = MechanicalDigest.commandDigest(command)
+        XCTAssertTrue(digest.contains(token + "\n…"), digest)
+        XCTAssertFalse(digest.contains(String(repeating: "y", count: 300)), "the long token is not in the head")
+        XCTAssertLessThan(digest.count, command.count)
+    }
+
     func testBoundedAndProfitable() {
         let log = buildLog()
         let digest = MechanicalDigest.toolDigest(log)
@@ -197,7 +220,7 @@ final class MechanicalDigestTests: XCTestCase {
 
     // MARK: - Shape-specific extraction
 
-    /// Fixtures exceed the fallback length (1260 chars): short legs just return identity.
+    /// Fixtures carry enough lines for their shape; size is not what decides a fold.
     private func diffText() -> String {
         var lines = ["diff --git a/Foo.swift b/Foo.swift",
                      "index 1a2b3c4..5d6e7f8 100644",

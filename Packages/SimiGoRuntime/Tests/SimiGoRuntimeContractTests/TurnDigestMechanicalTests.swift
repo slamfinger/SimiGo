@@ -102,16 +102,27 @@ final class TurnDigestMechanicalTests: XCTestCase {
         XCTAssertEqual(TurnDigestText.elementDigest(role: "tool", text: short), short)
     }
 
-    /// Owner ruling 2026-12-04 (B): an assistant element above 800 characters
-    /// folds by sentence selection at ~40% instead of being kept verbatim. The
-    /// opening sentence always survives — that is where the reply states its
-    /// conclusion — and no sentence is rewritten.
-    func testAssistantFoldsBySelectionAboveFloor() {
+    /// Owner ruling 2026-12-04 (B): an assistant element folds by sentence
+    /// selection at ~40% instead of being kept verbatim. The opening sentence
+    /// always survives — that is where the reply states its conclusion — and no
+    /// sentence is rewritten.
+    func testAssistantFoldsBySelection() {
         let answer = "先给结论：替换成立，前缀稳定。" + String(repeating: "这一段是过程叙述，不含判定。", count: 90)  // ~1400 字
         let folded = TurnDigestText.elementDigest(role: "assistant", text: answer)
-        XCTAssertTrue(folded.hasPrefix("[元素摘要·assistant"), "above the floor it must fold")
+        XCTAssertTrue(folded.hasPrefix("[元素摘要·assistant"), "it must fold")
         XCTAssertTrue(folded.contains("先给结论：替换成立"), "the conclusion sentence is always kept")
         XCTAssertLessThan(folded.count, answer.count * 3 / 5, "selection must actually save bytes")
+        XCTAssertLessThan(folded.count, answer.count)
+    }
+
+    /// No size floor: an element between the old 800-character line and the
+    /// budget still folds, because the digest is shorter than the source.
+    func testAssistantFoldsBelowTheOldFloor() {
+        let answer = "结论：门已拆。" + String(repeating: "这一段是补充说明。", count: 50)
+        XCTAssertLessThan(answer.count, 800)
+        let folded = TurnDigestText.elementDigest(role: "assistant", text: answer)
+        XCTAssertTrue(folded.hasPrefix("[元素摘要·assistant"), folded)
+        XCTAssertTrue(folded.contains("结论：门已拆"), folded)
         XCTAssertLessThan(folded.count, answer.count)
     }
 
