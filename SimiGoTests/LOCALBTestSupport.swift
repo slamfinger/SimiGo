@@ -6,19 +6,6 @@ import XCTest
 
 @testable import SimiGo
 
-/// Wall-clock ceilings for one raw LOCALB request and for a listener to become
-/// connectable.
-///
-/// Neither is a protocol verdict. The shared `xcode-27` runner is unevenly
-/// loaded: on 2026-12-13 the P0/P1 suite reported one class taking 58.8 s of
-/// test time inside 867.7 s of wall clock (~15x), and the 30 s request ceiling
-/// timed out `testBranchDeletionLifecycleFailureMatrix`, whose branch-delete
-/// path this PR does not change. 120 s is four times the ceiling that fired
-/// there and still bounds a genuinely stuck request inside the job ceiling;
-/// readiness only has to outlast listener startup.
-let localbRequestTimeout: TimeInterval = 120
-let localbReadyTimeout: TimeInterval = 60
-
 /// Shared LOCALB fixtures: a fully paired ACTIVE client, a real TLS
 /// listener, real challenge/proof construction, and raw HTTP bytes.
 /// Nothing here is a mock; subclasses add their own server construction.
@@ -99,7 +86,7 @@ class LOCALBTestCase: XCTestCase {
     /// to bind" apart from "still starting" — `HTTPServer.start()` only logs
     /// listener failures, it does not throw on them.
     private func waitUntilConnectable(
-        port: UInt16, timeout: TimeInterval = localbReadyTimeout
+        port: UInt16, timeout: TimeInterval = 2
     ) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -378,7 +365,7 @@ class LOCALBTestCase: XCTestCase {
         port: UInt16,
         spkiHex: String?,
         request: String,
-        timeout: TimeInterval = localbRequestTimeout
+        timeout: TimeInterval = 10
     ) -> Data? {
         let parameters: NWParameters
         if let spkiHex {

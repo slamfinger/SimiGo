@@ -227,12 +227,7 @@ jobs:
     # TLS/default-host tests run in a second process with secure mode explicitly set.
     # Both invocations are blocking and independently gate on executed test counts.
     runs-on: xcode-27
-    # The xcode-27 pool is shared and unevenly loaded: the exact same isolated
-    # suite has finished in 3 minutes and in 47 on back-to-back main runs. A
-    # 50-minute ceiling turned a slow-but-green run into a cancelled one. The
-    # 80-minute ceiling leaves room for the build plus a slow test pass; the
-    # per-request timeouts in the suites are what bound a genuinely stuck test.
-    timeout-minutes: 80
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Show toolchain
