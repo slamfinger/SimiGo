@@ -229,7 +229,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
     进了 `SimiGoHTTPServer`，只依赖 Foundation。
   - 类型：`InferenceNodeDefaults` 已在 `Model/InferenceNodeCore.swift`（`SimiGoInferenceHost`）；
     `SessionCacheMetadata` 在 `Inference/Memory/SessionCacheMetadata.swift`；`InferenceNodeCfg.swift`（AppKit）仍只在 App 壳。
-  - Inference 侧：`RequestAdmissionScheduler`、`RequestBudgetController`、`ISKVBindAuthority`、`PassthroughRoute`
+  - Inference 侧：`RequestAdmissionScheduler`、`RequestBudgetController`、`PassthroughRoute`
     都在 `SimiGoHTTPServer` 的 sources 内。
   - 观测与目录：`RuntimeLifecycleCoordinator`、`RuntimeStateReporter`、`ModelHubCatalog` 也在 sources 内。
   - `HTTPServer` 的 `route` / `resolveThreadId` / `corsHeaders` / relay 辅助都在 `SimiGoHTTPServer` 一起编译。
@@ -247,7 +247,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   进 Windows 车道时都要按这两种方式之一处理。
 - 加密已换到 swift-crypto 的 `Crypto`：13 个产品文件 import `Crypto`，App 目标显式链接 `Crypto`
   （4.5.2，经 `Package.resolved` 钉住）。产品里仍有 3 个文件写 `CryptoKit`：`InformationLoop` /
-  `DeclarativeResult`（`canImport` 守卫）与 Apple-only 的 `SimiGo2Experimental/ExecutionStatePrefixPool`；
+  `DeclarativeResult`（`canImport` 守卫）与 Apple-only 的 `SimiGo2Experimental/PrefixIdentity`；
   只剩 macOS 专用测试包 `SimiGoTests` 无条件用 CryptoKit。
 - 模型内容身份已过门：`Model/GGUFModelIdentity.swift` 不再直接 `import Darwin`，摘要走
   `NativeSHA256.Hasher`（Apple 用 CryptoKit，其他平台用包内可移植实现），文件系统走
@@ -256,20 +256,19 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   解析一致、重写后身份改变、目录被拒），加 1 个分块摘要用例。门的公开面因此扩到
   `LibC` 的文件调用与 `FileStat` 字段，Windows 侧新增 `LibC.stat`（跟随符号链接，与
   POSIX `fstatat(..., 0)` 同义）。
-- 未守卫的 `import Darwin` 剩 7 个产品文件（三处死导入已在早前删除：`System/Service.swift`、
+- 未守卫的 `import Darwin` 剩 6 个产品文件（三处死导入已在早前删除：`System/Service.swift`、
   `Model/InferenceNodeCfg.swift`、`LOCALBCore/LOCALBI0Support.swift`）。各自要补什么：
   - App 1：`BootstrapRunner.swift`（`lstat` 判 legacy 图是否存在）
   - System 1：`EnvManager.swift`（`rename` 原子落位引擎二进制）
   - Collection 4：`RootFileIdentity`、`CollectionLease`、`TranscriptTailer`、
     `Core/CollectionCandidateInbox`（`stat`/`fstat`/`open`/`pread`/`realpath`/`write`，且禁跟随）
-  - Experimental 1：`SimiGo2Experimental/PrefixSnapshotStore.swift`（`stat`/`open`/`fstat`/`O_EXCL` 建文件）
   - `SimiGoRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
 - Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 车道由 Windows / Linux 真跑（§1）。
   两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`SimiGoHTTPServerTests` 端到端、
   推理宿主接缝都在覆盖内。**仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、
   GUI 外壳、`SimiGoCollection`、`SimiGo2Experimental` 的未守卫 Darwin 文件、`LOCALBCore` 的非 Apple 运行时。
 
-### 尚未进跨平台 target 的四项（2026-12-13 逐文件复核）
+### 尚未进跨平台 target 的三项（2026-12-13 逐文件复核）
 
 1. **GUI 外壳**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
    `BootstrapRunner` / `ExecutionStateGraph` / `CollectionLifecycle` / `MultiFormatCollection` /
@@ -280,9 +279,8 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 2. **SimiGoCollection**：独立包（`platforms: [.macOS(.v14)]`），`TranscriptTailer` / `RootFileIdentity` /
    `CollectionLease` / `CollectionCandidateInbox` 4 个文件直用 Darwin（`realpath` / `lstat` / `openat` /
    `O_NOFOLLOW`）。
-3. **SimiGo2Experimental / `PrefixSnapshotStore.swift`**：未守卫 `import Darwin`。
-4. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
+3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
    车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
 
-桌面 MLX / llama.cpp 载体（`Inference/Engine` 6 + `Memory` 4 + `Observe` 3 文件）不算缺口：off-Apple 用
-`PortableLocalEngine`（llama.cpp 子进程）替代，见 §3「推理宿主」与 §4 第 4 项。
+桌面 MLX / llama.cpp 载体（`Inference/Engine` 6 + `Memory` 3 + `Observe` 3 文件）不算缺口：off-Apple 用
+`PortableLocalEngine`（llama.cpp 子进程）替代，见 §3「推理宿主」与 §4 第 3 项。

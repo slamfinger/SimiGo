@@ -596,8 +596,7 @@ final class ExecutionStateGraphStore: ObservableObject {
         childStateID: String,
         verifiedBindings: [String: NativeContractValue],
         contractJSON: Data = ExecutionStateGraphStore.referenceResultContractJSON,
-        producerIdentity: SettlementIdentityBinding.Identity,
-        kvRepresentation: SettlementKVBinding.Representation? = nil
+        producerIdentity: SettlementIdentityBinding.Identity
     ) throws -> ContinuationSettlementCommit {
         guard let parent = document.states.first(where: { $0.id == parentStateID }) else {
             throw ExecutionGraphError.invalidTransition("continuation parent state not found")
@@ -631,16 +630,14 @@ final class ExecutionStateGraphStore: ObservableObject {
             nextInput: Self.settledContent(settled)
         )
         // One transaction: child ES + settlement + constraint rows + producer
-        // identity bindings + the continuation-parent dependency edge + (when
-        // the engine exported one) the derived KV prefix-representation
-        // bindings. The method returns only after all of it committed.
+        // identity bindings + the continuation-parent dependency edge. The
+        // method returns only after all of it committed.
         let settlementWrite = try db.recordNativeSettleWithIDAndAdv(
             settled,
             stateID: childStateID,
             identity: producerIdentity,
             childState: child,
             advancement: nil,
-            kvRepresentation: kvRepresentation,
             settlementDependencies: [
                 .init(settlementID: parentSettlementID, kind: "continuation-parent")
             ]
@@ -1301,8 +1298,6 @@ private struct LiveExecutionStateView: View {
                         Spacer()
                         HStack(spacing: 4) {
                             if card.requestScoped { badge("一次性", .secondary) }
-                            if card.isRestoredSnapshot { badge("restore", .blue) }
-                            if card.checkpointDirty { badge("dirty", .orange) }
                         }
                     }
                 }

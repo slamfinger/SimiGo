@@ -1,7 +1,7 @@
 import XCTest
 @testable import SimiGo
 
-/// S4 acceptance: ExecutionControlling's five-action thin wrapper —
+/// S4 acceptance: ExecutionControlling's three-action thin wrapper —
 /// with no model loaded, every action must pass through the underlying error (notLoaded/no live
 /// session): protocol surface is pure delegation, no second execution semantics (review r8).
 final class ExecutionControllingTests: XCTestCase {
@@ -54,14 +54,12 @@ final class ExecutionControllingTests: XCTestCase {
         }
     }
 
-    func testCheckpointRestoreForkDelegationWithoutModel() async {
+    /// Fork stays a thin delegation to the in-process live fork; with no model
+    /// loaded it must surface `notLoaded` instead of inventing a second path.
+    func testForkDelegationWithoutModel() async {
         let runtime = freshRuntime()
-        await XCTAssertThrowsNotLoadedAsync(try await runtime.checkpoint(
-            identity, to: nil))
-        await XCTAssertThrowsNotLoadedAsync(try await runtime.restore(
-            identity, from: nil))
         await XCTAssertThrowsNotLoadedAsync(try await runtime.fork(
-            identity, sourceBranch: "main", targetBranch: "s4fork", in: nil))
+            identity, sourceBranch: "main", targetBranch: "s4fork"))
     }
 
     /// Protocol-surface dispatch check: called through an `any ExecutionControlling` existential,

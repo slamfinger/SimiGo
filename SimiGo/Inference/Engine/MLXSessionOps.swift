@@ -11,266 +11,10 @@ import Tokenizers
 import SimiGoRuntimeContract
 import SimiGo2Experimental
 
-/// Session KV-cache persistence, the read-only Execution State projection and
-/// the Branch Fork protocol, moved verbatim from NativeMLX.swift to keep the
-/// generation file navigable. Pure file move; no logic changes.
+/// The read-only Execution State projection and the in-process Branch Fork
+/// protocol, moved out of NativeMLX.swift to keep the generation file
+/// navigable.
 extension NativeMLX {
-    // MARK: - Session KV Cache Persistence (upstream saveCache/loadPromptCacheSnapshot)
-
-    /// Persists the current session's upstream KV cache snapshot for a logical branch
-    /// to disk and writes the message-level transcript sidecar (`<name>.meta.json`).
-    /// Cache format is owned by upstream saveCache; SimiGo must not redefine it.
-    ///
-    /// Holds gate: generation requests for the same Key wait until saving completes.
-    /// Returns cache file URL; sidecar is `<name>.meta.json` in the same directory.
-    @discardableResult
-    public func saveSessionCache(
-        agentId: String? = nil,
-        sessionId: String,
-        logicalBranchId: String = "main",
-        to directory: URL
-    ) async throws -> URL {
-        let key = try AgentExecutionKey.resolve(
-            agentId: agentId,
-            sessionId: sessionId,
-            logicalBranchId: logicalBranchId
-        )
-        // Snapshot the current gate before checking runtime resources. If Stop
-        // races this call, it either closes this captured gate and drains us,
-        // or has already replaced it after clearing the container (so preflight fails).
-        let gate = gateHolder.withLock { $0 }
-        guard let container = state.withLock({ $0.modelContainer }) else {
-            throw RuntError.notLoaded
-        }
-        _ = container
-
-        let generationKey = try generationGateKey(for: key)
-        let operationID = "save-\(UUID().uuidString.lowercased())"
-        return try await gate.withExclusive(generationKey) {
-            let mapKey = resolveSessionMapKey(for: key.storageKey)
-            guard let managed = state.withLock({ $0.sessions[mapKey] }) else {
-                throw RuntError.generationFailed(
-                    "no live session for \(key.storageKey); nothing to save"
-                )
-            }
-            try claimSessionOperation(managed, mapKey: mapKey, operationID: operationID)
-            defer {
-                releaseSessionOperation(managed, mapKey: mapKey, operationID: operationID)
-            }
-            let url = try await performSave(
-                key: key.storageKey, traceKey: key.traceKey, container: container,
-                managed: managed, directory: directory, modelPath: modelPath)
-            managed.checkpointDirty = false
-            return url
-        }
-    }
-
-    /// Checkpoint core without the gate; saveSessionCache wraps it with the gate.
-    /// roll-forward calls it directly under generate's gate so re-entering the
-    /// gate cannot deadlock.
-    @discardableResult
-    func performSave(
-        key: String, traceKey: String, container: ModelContainer,
-        managed: ManagedSession, directory: URL, modelPath: String
-    ) async throws -> URL {
-        guard RuntimeTuning.branchCheckpointsEnabled else {
-            throw RuntError.generationFailed(
-                "branch checkpoints are disabled (SIMIGO_BRANCH_CHECKPOINTS=0)")
-        }
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true)
-
-        let baseName = Self.cacheFileName(for: key)
-        // The suffix must be .safetensors: upstream mlx IO dispatches on pathExtension,
-        // and .cachesnapshot throws unknownExtension.
-        let cacheURL = directory.appendingPathComponent(baseName + ".safetensors")
-        let metaURL = directory.appendingPathComponent(baseName + ".meta.json")
-
-        // No generation means no cache to save; upstream throws noCacheAvailable.
-        try await managed.session.saveCache(to: cacheURL)
-
-        // The vendor cache is written separately from the sidecar. Bind the
-        // pair with a generation id + content hash so any crash/failure between
-        // the two writes becomes an invalid checkpoint instead of a mixed pair.
-        //
-        // Upstream saveCache(to:) writes the file but returns no digest, so this layer
-        // recomputes the digest from the persisted bytes: identical file bytes yield
-        // an identical sha256, preserving checkpoint semantics.
-        let cacheSHA256 = try sha256HexOfFile(at: cacheURL)
-        let checkpointGeneration = UUID().uuidString.lowercased()
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        let metadata = SessionCacheMetadata(
-            storageKey: key,
-            modelId: modelName(from: modelPath),
-            savedAt: Date(),
-            history: managed.historyJSON,
-            kvFingerprint: managed.kvFingerprint,
-            checkpointGeneration: checkpointGeneration,
-            cacheSHA256: cacheSHA256,
-            forkPoint: managed.pendingForkPoint
-        )
-        try encoder.encode(metadata).write(to: metaURL, options: .atomic)
-
-        traceLogger.trace(
-            "[MLX] cacheSave session=\(traceKey) history=\(managed.historyJSON.count)"
-        )
-        return cacheURL
-    }
-
-    /// Restores upstream KV cache snapshot + transcript sidecar from disk, registers it
-    /// as the logical branch's current session (replacing any same-name session); it uses
-    /// fragment-continuation: full client history, delta-only upload, warm first token.
-    ///
-    /// Rejects model mismatch: cache and weights must share the same source.
-    public func loadSessionCache(
-        agentId: String? = nil,
-        sessionId: String,
-        logicalBranchId: String = "main",
-        config: ModelConfig? = nil,
-        from directory: URL
-    ) async throws -> SessionCacheMetadata {
-        let key = try AgentExecutionKey.resolve(
-            agentId: agentId,
-            sessionId: sessionId,
-            logicalBranchId: logicalBranchId
-        )
-        // Keep gate and resource preflight in lifecycle order: an operation
-        // must not pair a pre-Stop container snapshot with the post-Stop gate.
-        let gate = gateHolder.withLock { $0 }
-        guard let container = state.withLock({ $0.modelContainer }) else {
-            throw RuntError.notLoaded
-        }
-
-        let generationKey = try generationGateKey(for: key)
-        let output = try await gate.withExclusive(generationKey) {
-            // Resolve both the client shard and its identity snapshot only
-            // AFTER owning the same gate that excludes generation/fork/delete.
-            let mapKey = resolveSessionMapKey(for: key.storageKey)
-            let existing = state.withLock { $0.sessions[mapKey] }
-
-            let loaded = try await performLoad(
-                key: key.storageKey, traceKey: key.traceKey, container: container,
-                config: config, baseConfig: baseConfig, directory: directory,
-                modelPath: modelPath)
-            try state.withLock {
-                let current = $0.sessions[mapKey]
-                if let existing {
-                    guard current === existing else {
-                        throw RuntError.generationFailed(
-                            "session replaced during checkpoint load: \(key.storageKey)")
-                    }
-                } else {
-                    guard current == nil else {
-                        throw RuntError.generationFailed(
-                            "session appeared during checkpoint load: \(key.storageKey)")
-                    }
-                }
-                loaded.managed.executionKey = key
-                $0.sessions[mapKey] = loaded.managed
-                $0.lastActivity = Date()
-            }
-            return loaded
-        }
-        return output.metadata
-    }
-
-    /// Checkpoint restore core without gate; loadSessionCache wraps it with the gate.
-    /// roll-forward calls it directly under generate's gate; it does not write sessions
-    /// pool; caller picks replacement; roll-forward does identity-guarded atomic swap.
-    /// generateUsingChatSession).
-    func performLoad(
-        key: String, traceKey: String, container: ModelContainer,
-        config: ModelConfig?, baseConfig: ModelConfig, directory: URL,
-        modelPath: String
-    ) async throws -> (managed: ManagedSession, metadata: SessionCacheMetadata) {
-        guard RuntimeTuning.branchCheckpointsEnabled else {
-            throw RuntError.generationFailed(
-                "branch checkpoints are disabled (SIMIGO_BRANCH_CHECKPOINTS=0); "
-                + "restore from persisted KV is unavailable by design")
-        }
-        let expLoadStart = Date() // cacheLoadMs: permanent diagnostic for restore and hedge-load cost
-        let baseName = Self.cacheFileName(for: key)
-        let cacheURL = directory.appendingPathComponent(baseName + ".safetensors")
-        let metaURL = directory.appendingPathComponent(baseName + ".meta.json")
-
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let metadata = try decoder.decode(
-            SessionCacheMetadata.self, from: try Data(contentsOf: metaURL))
-
-        // Fail closed for pre-generation or mixed checkpoints. The generation
-        // id is the sidecar commit identity; the cache hash proves that the
-        // sidecar describes the exact .safetensors bytes on disk.
-        guard let checkpointGeneration = metadata.checkpointGeneration,
-              !checkpointGeneration.isEmpty,
-              let expectedCacheSHA256 = metadata.cacheSHA256,
-              !expectedCacheSHA256.isEmpty else {
-            throw RuntError.generationFailed(
-                "session checkpoint has no generation/hash commit proof"
-            )
-        }
-        let actualCacheSHA256 = try sha256HexOfFile(at: cacheURL)
-        guard actualCacheSHA256 == expectedCacheSHA256 else {
-            throw RuntError.generationFailed(
-                "session checkpoint generation mismatch: generation=\(checkpointGeneration)"
-            )
-        }
-
-        let currentModelId = modelName(from: modelPath)
-        guard metadata.modelId == currentModelId else {
-            throw RuntError.generationFailed(
-                "session cache model mismatch: saved=\(metadata.modelId) current=\(currentModelId)"
-            )
-        }
-
-        let effective = config ?? baseConfig
-        let thinkingDisabled = effective.disableThinking || baseConfig.disableThinking
-        let sessionParams: GenerateParameters = try {
-            var params = GenerateParameters(
-                maxTokens: effective.maxTokens > 0 ? effective.maxTokens : baseConfig.maxTokens,
-                maxKVSize: RuntimeTuning.maxKVSize,
-                temperature: effective.temperature,
-                topP: effective.topP,
-                topK: effective.topK,
-                minP: effective.minP,
-                repetitionPenalty: effective.repeatPenalty,
-                presencePenalty: effective.presencePenalty
-            )
-            params.kvCache = try Self.makeKVCacheConfiguration(effective.kvCache)
-            return params
-        }()
-
-        let snapshot = try loadPromptCacheSnapshot(url: cacheURL, materializeArrays: true)
-        let restoredHistory = Self.makeChatMessages(metadata.history)
-        let session = ChatSession(
-            container,
-            instructions: nil,
-            cache: snapshot.cache,
-            state: snapshot.state,
-            history: restoredHistory,
-            generateParameters: sessionParams,
-            additionalContext: thinkingDisabled ? ["enable_thinking": false] : nil
-        )
-        // Restored sessions must carry checkpoint's KV fingerprint; otherwise next-turn
-        // reuse sees nil ≠ fingerprint, causing reuseMiss and full rebuild.
-        let restored = ManagedSession(
-            session: session,
-            history: restoredHistory,
-            historyJSON: metadata.history,
-            kvFingerprint: metadata.kvFingerprint,
-            isRestoredSnapshot: true,
-            thinkingDisabled: thinkingDisabled
-        )
-        traceLogger.trace(
-            "[MLX] cacheLoad session=\(traceKey) history=\(metadata.history.count)"
-            + " cacheLoadMs=\(Int(Date().timeIntervalSince(expLoadStart) * 1000))"
-        )
-        return (restored, metadata)
-    }
-
     /// Regression witness only. Return a strong reference so ObjectIdentifier
     /// reuse cannot make a removed session look like its replacement.
     func integrationSessionWitness(
@@ -322,8 +66,6 @@ extension NativeMLX {
                             label: EngineExecutionStateSnapshot.label(
                                 mapKey: displayMapKey, executionKey: session.executionKey),
                             historyCount: session.history.count,
-                            isRestoredSnapshot: session.isRestoredSnapshot,
-                            checkpointDirty: session.checkpointDirty,
                             requestScoped: AgentExecutionKey.isRequestScopedSession(
                                 session.executionKey?.storageKey ?? mapKey),
                             lastActivity: session.lastActivity)
@@ -333,115 +75,7 @@ extension NativeMLX {
         }
     }
 
-    private struct QuarantinedCheckpointFile: Sendable {
-        let originalURL: URL
-        let quarantineURL: URL
-    }
-
-    /// Atomically remove checkpoint files from their canonical restore names.
-    /// Same-directory moves avoid copying multi-GiB safetensors files. If a
-    /// later move fails, already-moved files are restored before the caller
-    /// observes failure and before any in-memory branch state is changed.
-    private func quarantineCheckpointFiles(
-        storageKey: String, in store: URL
-    ) throws -> [QuarantinedCheckpointFile] {
-        guard RuntimeTuning.branchCheckpointsEnabled else { return [] }
-        let fileManager = FileManager.default
-        let baseName = Self.cacheFileName(for: storageKey)
-        var moved: [QuarantinedCheckpointFile] = []
-        for suffix in [".safetensors", ".meta.json"] {
-            let original = store.appendingPathComponent(baseName + suffix)
-            guard fileManager.fileExists(atPath: original.path) else { continue }
-            let quarantine = store.appendingPathComponent(
-                ".simigo-quarantine-\(UUID().uuidString.lowercased())-\(baseName)\(suffix).quarantine")
-            do {
-                try fileManager.moveItem(at: original, to: quarantine)
-                moved.append(QuarantinedCheckpointFile(
-                    originalURL: original, quarantineURL: quarantine))
-            } catch {
-                var rollbackFailures: [String] = []
-                for item in moved.reversed() {
-                    do {
-                        try fileManager.moveItem(
-                            at: item.quarantineURL, to: item.originalURL)
-                    } catch {
-                        rollbackFailures.append(
-                            "\(item.originalURL.lastPathComponent): \(error.localizedDescription)")
-                    }
-                }
-                let rollback = rollbackFailures.isEmpty
-                    ? "staged files restored"
-                    : "rollback incomplete: \(rollbackFailures.joined(separator: "; "))"
-                throw RuntError.generationFailed(
-                    "checkpoint quarantine failed for \(storageKey): "
-                        + "\(error.localizedDescription); \(rollback)")
-            }
-        }
-        return moved
-    }
-
-    /// Quarantined names are never considered by branch listing or restore.
-    /// Cleanup failures are explicitly traced rather than silently swallowed;
-    /// they cannot resurrect a stale checkpoint because canonical names are
-    /// already absent.
-    private func discardQuarantinedFiles(
-        _ files: [QuarantinedCheckpointFile], operation: String
-    ) -> Int {
-        var failures = 0
-        for item in files {
-            do {
-                try FileManager.default.removeItem(at: item.quarantineURL)
-            } catch {
-                failures += 1
-                traceLogger.trace(
-                    "[MLX] checkpointQuarantineCleanupFailed operation=\(operation)"
-                        + " file=\(item.quarantineURL.lastPathComponent)"
-                        + " err=\(error.localizedDescription)")
-            }
-        }
-        return failures
-    }
-
-    // MARK: - Branch Fork (production; docs/decisions/BRANCH_FORK_PROTOCOL_DRAFT.md)
-
-    /// Branch checkpoint default storage: ~/.simigo/branch-checkpoints/.
-    /// Disabled in normal operation. When persistence is off
-    /// (`SIMIGO_BRANCH_CHECKPOINTS=0`) the directory must not be created — it
-    /// must not exist at all, not be created and left unused.
-    nonisolated public static func defaultBranchCheckpointStore() -> URL {
-        let directory = RuntimeCachePaths.branchCheckpointsRoot
-        if RuntimeTuning.branchCheckpointsEnabled {
-            try? FileManager.default.createDirectory(
-                at: directory, withIntermediateDirectories: true)
-        }
-        return directory
-    }
-
-    nonisolated static func enforceCheckpointRetention(
-        retaining activeKeys: Set<String>
-    ) {
-        guard RuntimeTuning.branchCheckpointsEnabled else { return }
-        do {
-            let result = try BranchCheckpointRetention.enforce(
-                directory: defaultBranchCheckpointStore(),
-                retainedKeys: activeKeys,
-                byteBudget: RuntimeTuning.branchCheckpointByteBudget)
-            // A routine sweep that evicts no orphan and stays within budget stays
-            // silent; retention lines appear only on actual reclamation
-            // (per-round retainedGiB drift is pure noise); failures still log.
-            if result.removedOrphans > 0 || result.removedForBudget > 0 {
-                RuntimeTraceLogger.shared.trace(
-                    "[STORAGE] branchRetention retained=\(result.retainedReceipts)"
-                        + " retainedGiB=\(String(format: "%.2f", Double(result.retainedBytes) / 1_073_741_824))"
-                        + " orphans=\(result.removedOrphans)"
-                        + " budgetRemoved=\(result.removedForBudget)"
-                        + " freedGiB=\(String(format: "%.2f", Double(result.freedBytes) / 1_073_741_824))")
-            }
-        } catch {
-            RuntimeTraceLogger.shared.trace(
-                "[STORAGE] branchRetentionFailed err=\(error.localizedDescription)")
-        }
-    }
+    // MARK: - Branch Fork (in-process)
 
     /// Fork `source`'s current execution state into logical branch `target`.
     ///
@@ -451,25 +85,22 @@ extension NativeMLX {
     /// Isolation is pinned by `testInMemoryForkCopyOwnership`; the fork carries
     /// conversation and token ledger — the child is a first-class live session.
     ///
-    /// Persistence: fork output is memory-only; the child's durable checkpoint
-    /// comes from its first successful turn's per-turn write (checkpointDirty
-    /// enters the pending-retry path); forkPoint is stamped into meta there.
+    /// Fork output is memory-only. ES/IS are the continuity authority; a fork
+    /// produces a live child in this process, never a disk artifact.
     ///
-    /// Overwrite: an existing `target` is overwritten (matching `loadSessionCache`)
-    /// — the pick-winner promotion flow (pick winner → fork to main → DELETE rest).
+    /// Overwrite: an existing `target` is overwritten — the pick-winner
+    /// promotion flow (pick winner → fork to main → DELETE rest).
     @discardableResult
     public func forkSessionBranch(
         agentId: String? = nil,
         sessionId: String,
         sourceBranch: String,
-        targetBranch: String,
-        in storeDirectory: URL? = nil
+        targetBranch: String
     ) async throws -> SessionCacheMetadata {
         guard sourceBranch != targetBranch else {
             throw RuntError.generationFailed(
                 "fork source and target branch are identical: \(sourceBranch)")
         }
-        let store = storeDirectory ?? Self.defaultBranchCheckpointStore()
         let sourceKey = try AgentExecutionKey(
             agentId: agentId, sessionId: sessionId, logicalBranchId: sourceBranch)
         let targetKey = try AgentExecutionKey(
@@ -528,11 +159,9 @@ extension NativeMLX {
             let forkTokenCount = await childSession.cachedTokenIds().count
             let forkMs = Int(Date().timeIntervalSince(forkStartedAt) * 1000)
 
-            // Overwrite (pick-winner): the old `target` session is cleared
-            // to release its KV, and the stale checkpoint file is removed at once,
-            // keeping "`target` checkpoint ⟺ `target` current lineage" — otherwise a
-            // suspend between fork and first generation loads pre-fork state; the
-            // child's durable pair is rewritten by its first successful turn.
+            // Overwrite (pick-winner): the old `target` session is cleared to
+            // release its KV. A logical branch can own several system-prompt
+            // shards; re-fork replaces the whole logical target.
             let sourceBaseMapKey = Self.baseSessionMapKey(storageKey: sourceKey.storageKey)
             let clientSuffix = sourceMapKey.hasPrefix(sourceBaseMapKey + "#sp-")
                 ? String(sourceMapKey.dropFirst(sourceBaseMapKey.count))
@@ -540,22 +169,8 @@ extension NativeMLX {
             let targetBaseMapKey = Self.baseSessionMapKey(storageKey: targetKey.storageKey)
             let targetMapKey = targetBaseMapKey + clientSuffix
 
-            // Move the old durable pair out of its canonical restore names
-            // before touching the live target. If staging fails, restore any
-            // file already moved and leave the live branch untouched.
-            let quarantinedCheckpointFiles: [QuarantinedCheckpointFile]
-            do {
-                quarantinedCheckpointFiles = try quarantineCheckpointFiles(
-                    storageKey: targetKey.storageKey, in: store)
-            } catch {
-                await childSession.clear()
-                throw error
-            }
-
-            // A logical branch can own several system-prompt shards. Re-fork
-            // replaces the whole logical target, not only the shard inherited
-            // from this particular source request. Encoded base keys make this
-            // prefix exact even when a user branch contains '#sp-' itself.
+            // Encoded base keys make this prefix exact even when a user branch
+            // contains '#sp-' itself.
             let oldTargets = state.withLock { state in
                 let prefix = targetBaseMapKey + "#sp-"
                 let keys = state.sessions.keys.filter {
@@ -573,17 +188,11 @@ extension NativeMLX {
                 history: sourceManaged.history,
                 historyJSON: sourceManaged.historyJSON,
                 kvFingerprint: sourceManaged.kvFingerprint,
-                isRestoredSnapshot: false,
                 thinkingDisabled: sourceManaged.thinkingDisabled)
             child.executionKey = targetKey
             child.inFlightRequestId = operationID
             childLease = child
             childLeaseMapKey = targetMapKey
-            child.pendingForkPoint = BranchForkPoint(
-                sourceStorageKey: sourceKey.storageKey,
-                atMessage: sourceManaged.history.count,
-                atToken: forkTokenCount)
-            child.checkpointDirty = RuntimeTuning.branchCheckpointsEnabled
             state.withLock {
                 $0.sessions[targetMapKey] = child
                 $0.lastActivity = Date()
@@ -625,58 +234,40 @@ extension NativeMLX {
                 + " bindingGen=\(childBinding.generation)"
                 + " refHash=\(String(ref.contentHash, radix: 16))")
             lineage.recordFork(parent: sourceKey.storageKey, child: targetKey.storageKey)
-            let checkpointCleanupFailures = discardQuarantinedFiles(
-                quarantinedCheckpointFiles, operation: "fork:\(targetKey.traceKey)")
-            traceLogger.trace(
-                "[MLX] branchForkCheckpointCleanup pending=\(checkpointCleanupFailures)")
             traceLogger.trace(
                 "[EXEC] fork parent=\(sourceKey.storageKey)"
                 + " child=\(targetKey.storageKey)")
 
             // The return value describes this fork event; it is not a durable
-            // receipt: `checkpointGeneration`/`cacheSHA256` are empty because the
-            // child has no on-disk pair yet — the on-disk meta is written by its
-            // first successful turn and carries `forkPoint`.
+            // receipt.
             return SessionCacheMetadata(
                 storageKey: targetKey.storageKey,
                 modelId: modelName(from: modelPath),
                 savedAt: Date(),
                 history: sourceManaged.historyJSON,
-                kvFingerprint: sourceManaged.kvFingerprint,
-                forkPoint: child.pendingForkPoint)
+                kvFingerprint: sourceManaged.kvFingerprint)
         }
     }
 
     /// Delete a logical branch and all of its system-prompt session shards.
     ///
-    /// Existence check, shard removal, KV cleanup, and checkpoint cleanup share
-    /// one lifecycle gate: under concurrent DELETE only the first request sees
-    /// and deletes the target; the rest get a typed 404, never a no-op success.
+    /// Existence check, shard removal and KV cleanup share one lifecycle gate:
+    /// under concurrent DELETE only the first request sees and deletes the
+    /// target; the rest get a typed 404, never a no-op success.
     @discardableResult
     public func deleteSessionBranch(
         agentId: String? = nil,
         sessionId: String,
-        logicalBranchId: String,
-        in storeDirectory: URL? = nil
+        logicalBranchId: String
     ) async throws -> BranchDeletionOutcome {
         let key = try AgentExecutionKey.resolve(
             agentId: agentId,
             sessionId: sessionId,
             logicalBranchId: logicalBranchId
         )
-        let store = storeDirectory ?? Self.defaultBranchCheckpointStore()
         let generationKey = try generationGateKey(for: key)
         let gate = gateHolder.withLock { $0 }
         return try await gate.withExclusive(generationKey) {
-            let baseName = Self.cacheFileName(for: key.storageKey)
-            let checkpointURLs = [".safetensors", ".meta.json"].map {
-                store.appendingPathComponent(baseName + $0)
-            }
-            let hadCheckpoint = RuntimeTuning.branchCheckpointsEnabled
-                && checkpointURLs.contains {
-                    FileManager.default.fileExists(atPath: $0.path)
-                }
-
             // Encoded base keys make the shard prefix an exact ownership
             // boundary. A different user branch can no longer be mistaken for
             // a child shard merely because its name contains '#sp-'.
@@ -688,16 +279,10 @@ extension NativeMLX {
                 }
             }
             let hadLive = !liveMapKeys.isEmpty
-            guard hadLive || hadCheckpoint else {
+            guard hadLive else {
                 throw BranchLifecycleError.branchUnknown(
                     sessionId: sessionId, branchId: logicalBranchId)
             }
-
-            // Stage the durable pair BEFORE removing live ownership. A file
-            // move failure is observable and leaves the branch/session table
-            // intact; a partially staged pair is rolled back by the helper.
-            let quarantinedCheckpointFiles = try quarantineCheckpointFiles(
-                storageKey: key.storageKey, in: store)
 
             let removedSessions = state.withLock { state in
                 liveMapKeys.compactMap { state.sessions.removeValue(forKey: $0) }
@@ -711,22 +296,16 @@ extension NativeMLX {
             // Memory-prefix ownership is the complete execution storage key,
             // not a branch label such as "main" shared by many sessions.
             let memPoolReleased = PrefixMemoryPool.shared.purge(esStateID: key.storageKey)
-            let checkpointCleanupFailures = discardQuarantinedFiles(
-                quarantinedCheckpointFiles, operation: "delete:\(key.traceKey)")
             traceLogger.trace(
                 "[MLX] branchDelete session=\(key.traceKey)"
                 + " shards=\(removedSessions.count)"
-                + " memPoolReleased=\(memPoolReleased)"
-                + " checkpointCleanupPending=\(checkpointCleanupFailures)")
+                + " memPoolReleased=\(memPoolReleased)")
 
-            let after = listSessionBranches(
-                agentId: agentId, sessionId: sessionId, in: store)
+            let after = listSessionBranches(agentId: agentId, sessionId: sessionId)
             return BranchDeletionOutcome(
                 deletedBranch: logicalBranchId,
                 hadLiveSession: hadLive,
-                hadCheckpointFile: hadCheckpoint,
-                remainingLiveBranches: after.liveBranches,
-                remainingCheckpointBranches: after.checkpointFiles)
+                remainingLiveBranches: after)
         }
     }
 
@@ -745,15 +324,13 @@ extension NativeMLX {
         return String(suffix[..<marker.lowerBound])
     }
 
-    /// List live branches: `live` from memory, `checkpoints` from on-disk files.
+    /// List live branches from process memory.
     public func listSessionBranches(
         agentId: String? = nil,
-        sessionId: String,
-        in storeDirectory: URL? = nil
-    ) -> (liveBranches: [String], checkpointFiles: [String]) {
+        sessionId: String
+    ) -> [String] {
         let identity = try? AgentExecutionKey(
             agentId: agentId, sessionId: sessionId, logicalBranchId: "list")
-        let prefix = identity.map { String($0.storageKey.dropLast("list".count)) } ?? ""
         let live = state.withLock { state in
             let logicalIDs = state.sessions.values.compactMap { managed -> String? in
                 guard let owner = managed.executionKey,
@@ -766,15 +343,7 @@ extension NativeMLX {
             }
             return Array(Set(logicalIDs)).sorted()
         }
-        let store = storeDirectory ?? Self.defaultBranchCheckpointStore()
-        let filePrefix = Self.cacheFileName(for: prefix)
-        let checkpoints: [String] = RuntimeTuning.branchCheckpointsEnabled
-            ? ((try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [])
-                .filter { $0.hasPrefix(filePrefix) && $0.hasSuffix(".safetensors") }
-                .map { String($0.dropFirst(filePrefix.count).dropLast(".safetensors".count)) }
-                .sorted()
-            : []
-        return (live, checkpoints)
+        return live
     }
 
     static nonisolated func makeChatMessages(_ messages: [JSONValue]) -> [Chat.Message] {

@@ -18,10 +18,9 @@ final class BackendInstallKeepsCloudRoutesTests: XCTestCase {
         let delete: HTTPServer.DeleteBranchHandler = { _, _, _, _ in
             BranchDeletionOutcome(
                 deletedBranch: "", hadLiveSession: false,
-                hadCheckpointFile: false, generation: 1,
-                remainingLiveBranches: [], remainingCheckpointBranches: [])
+                remainingLiveBranches: [])
         }
-        let list: HTTPServer.ListBranchesHandler = { _, _ in (live: [], checkpoints: []) }
+        let list: HTTPServer.ListBranchesHandler = { _, _ in [] }
         let health: HTTPServer.CheckHealthHandler = { true }
         let passthrough: (@Sendable (String) -> PassthroughRoute?)?
         let probe: (@Sendable (String) async -> Bool)?

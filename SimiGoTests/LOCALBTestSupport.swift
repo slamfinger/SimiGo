@@ -163,10 +163,8 @@ class LOCALBTestCase: XCTestCase {
             return BranchDeletionOutcome(
                 deletedBranch: branchId,
                 hadLiveSession: true,
-                hadCheckpointFile: false,
                 generation: generation,
                 remainingLiveBranches: remaining.sorted(),
-                remainingCheckpointBranches: []
             )
         }
 
@@ -210,8 +208,7 @@ class LOCALBTestCase: XCTestCase {
                 )
             },
             listBranchesHandler: { [weak self] _, sessionId in
-                (live: self?.branchFixture.listBranches(sessionId: sessionId) ?? [],
-                 checkpoints: [])
+                self?.branchFixture.listBranches(sessionId: sessionId) ?? []
             },
             checkHealthHandler: { true },
             requestLimits: requestLimits

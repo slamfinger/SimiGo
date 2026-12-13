@@ -25,7 +25,7 @@ SimiGo executes models and provides an OpenAI-compatible HTTP service. Priority 
 - HTTP request parsing and streaming responses;
 - listener binding, transport security, and process lifecycle;
 - tool-call validation and external agent handoff;
-- checkpoint, prefix-pool, and state-graph persistence;
+- state-graph persistence;
 - restore/validation paths that must fail closed;
 - external llama-server process invocation;
 - model-directory selection and access to local files.

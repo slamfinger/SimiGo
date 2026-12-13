@@ -175,11 +175,8 @@ nonisolated struct AgentExecutionKey: Hashable, Sendable {
     /// Request-scoped one-shot sessions: HTTPServer.makeRequestScopedSessionId mints
     /// `<ns>-request:<uuid>` (openai-request:…, etc.) when the client supplies no
     /// session; by design they do not participate in cross-request KV reuse
-    /// (HTTPServer Identity Resolution). Their durable checkpoints have no future
-    /// reader, so branch-checkpoint persistence is skipped to narrow retention scope;
-    /// keeping them would consume checkpoint budget without reuse. Prefix-pool export
-    /// is unaffected: shared prefixes are content-addressed assets reusable by other
-    /// sessions.
+    /// (HTTPServer Identity Resolution). Their live session has no future reader,
+    /// so a later request does not adopt it.
     static func isRequestScopedSession(_ storageKey: String) -> Bool {
         storageKey.contains("-request:")
     }

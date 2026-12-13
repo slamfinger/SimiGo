@@ -10,7 +10,7 @@
 
 根因：同会话复用门 `NativeMLX.swift:2050` `Self.isPrefix` 是**消息级**严格前缀（`messagesMatchForReuse` :3964）。替换把第 N-1 轮 frontier 从 raw **retroactive 重写**成 digest → 边界消息不匹配 → `reuseMiss prefix=false`（:2080）→ 每轮 cold。**内存不连续是结构性的（连续性契约粒度），不是调度时机。**
 
-两个目标（owner）：**延迟**（少 cold prefill）+ **内存**（KV/递归态封顶，治本机 swap 压力）。物化证据已完成（#333 量化 KV round-trip + #335 T4 跨进程 bind）；此后 KV 工作只在「增加可复用前缀量」意义上有价值。**磁盘池永久 OFF**（`RuntimeTuning.prefixPoolEnabled` 默认 OFF；#335 持久快照门控其上 → 产品零开销，纯研究装置）。
+两个目标（owner）：**延迟**（少 cold prefill）+ **内存**（KV/递归态封顶，治本机 swap 压力）。物化证据已完成（#333 量化 KV round-trip + #335 T4 跨进程 bind）；此后 KV 工作只在「增加可复用前缀量」意义上有价值。**磁盘池永久 OFF**（当时由 `RuntimeTuning.prefixPoolEnabled` 门控；该开关、持久快照与磁盘池已于 2026-12-13 从产品移除，产品只剩进程内内存池）。
 
 ## 2. 模型可行性裁定（两模型现取，决定性）
 

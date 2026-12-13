@@ -952,8 +952,6 @@ extension HTTPServer {
         // The occurrence the block is rendered into. A nil target appends a new
         // message at the end, so its index is the original message count.
         let contextIndex = target ?? messages.count
-        _ = Self.renderSnapshotStoreInstalled
-
         // The bytes this occurrence already committed, if any. Retrieval still
         // runs: a repeated question must reach generation when the space moved on
         // (ResponsesAnswerReuseHTTPTests pins that). What must NOT happen is this
@@ -3013,19 +3011,6 @@ extension HTTPServer {
     static var contextFreezingEnabled: Bool {
         ProcessInfo.processInfo.environment["SIMIGO_IS_CONTEXT_FREEZE"] != "0"
     }
-
-    /// Durable rendering snapshots back cross-process `poolBind`, gated on the
-    /// disk pool (research mode). The product default (disk pool OFF) installs
-    /// nothing: zero writes, zero behavior change. One dedicated connection
-    /// serves the process; the per-turn db in `prepareInformationTurn` closes
-    /// when its turn ends, so it cannot back the ledger.
-    private static let renderSnapshotStoreInstalled: Void = {
-        guard RuntimeTuning.prefixPoolEnabled,
-            let store = try? ESISDatabase(
-                url: ManagedPaths.databaseURL, createIfNeeded: true)
-        else { return }
-        ISContextLedger.shared.installRenderStore(store)
-    }()
 
     /// Render settled history as the stored digest chain instead of the original
     /// turn text, and schedule a digest for each settled live turn. On by

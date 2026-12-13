@@ -4638,14 +4638,12 @@ try apply(stmt)
         stateID: String,
         identity: SettlementIdentityBinding.Identity,
         childState: ChildExecutionState? = nil,
-        kvRepresentation: SettlementKVBinding.Representation? = nil,
         inputSnapshotObjectID: String? = nil,
         settlementDependencies: [SettlementDependency] = []
     ) throws -> UUID {
         try recordNativeSettleWithIDAndAdv(
             settled, stateID: stateID, identity: identity,
             childState: childState, advancement: nil,
-            kvRepresentation: kvRepresentation,
             inputSnapshotObjectID: inputSnapshotObjectID,
             settlementDependencies: settlementDependencies
         ).settlementID
@@ -4654,10 +4652,6 @@ try apply(stmt)
     /// Atomic settlement + child state + identity bindings + advancement. The
     /// advancement is linked to the settlement row created in this transaction,
     /// so a downstream result can never claim an advancement it does not have.
-    ///
-    /// `kvRepresentation`, when present, is bound in the SAME transaction: a
-    /// settlement can therefore never commit while claiming a prefix
-    /// representation it did not also record. Only digests are stored.
     ///
     /// `sourceIdentity` and `operationKey` are the cross-path idempotency
     /// declarations. Resolution happens inside the same `BEGIN IMMEDIATE`
@@ -4673,7 +4667,6 @@ try apply(stmt)
         identity: SettlementIdentityBinding.Identity,
         childState: ChildExecutionState? = nil,
         advancement: InformationAdvancementPlan?,
-        kvRepresentation: SettlementKVBinding.Representation? = nil,
         inputSnapshotObjectID: String? = nil,
         declaredDependencies: [DeclaredDependency] = [],
         settlementDependencies: [SettlementDependency] = [],
@@ -4791,11 +4784,6 @@ try apply(stmt)
                 inputSnapshotObjectID: inputSnapshotObjectID)
             try insertIdentityBindingRows(
                 settlementID: settlementID, identity: identity)
-            if let kvRepresentation {
-                try insertDerivedBindingRows(
-                    settlementID: settlementID,
-                    rows: SettlementKVBinding.bindings(for: kvRepresentation))
-            }
             // Declared sources commit with the result: a settlement can never
             // become authoritative while silently dropping a source it claims,
             // and a dependency that cannot be recorded rolls the settle back.
@@ -5264,16 +5252,10 @@ try apply(stmt)
     /// a binding written by the producer itself; it is not an attestation.
     public func recordIdentityBindings(
         settlementID: String,
-        identity: SettlementIdentityBinding.Identity,
-        kvRepresentation: SettlementKVBinding.Representation? = nil
+        identity: SettlementIdentityBinding.Identity
     ) throws {
         try transaction {
             try insertIdentityBindingRows(settlementID: settlementID, identity: identity)
-            if let kvRepresentation {
-                try insertDerivedBindingRows(
-                    settlementID: settlementID,
-                    rows: SettlementKVBinding.bindings(for: kvRepresentation))
-            }
         }
     }
 

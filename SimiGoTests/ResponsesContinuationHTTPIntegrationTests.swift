@@ -407,7 +407,6 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
                     settlementID: admitted.settlementID,
                     recoveredValue: admitted.recoveredValue,
                     verifiedBindings: admitted.verifiedBindings,
-                    kvBindings: admitted.kvBindings,
                     producerBindings: admitted.producerBindings,
                     riskNotices: admitted.riskNotices)
             }
@@ -449,11 +448,9 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 BranchDeletionOutcome(
                     deletedBranch: "", hadLiveSession: false,
-                    hadCheckpointFile: false, generation: 1,
-                    remainingLiveBranches: [],
-                    remainingCheckpointBranches: [])
+                    remainingLiveBranches: [])
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true },
             continuationAdmission: admission,
             continuationSettlement: settlement

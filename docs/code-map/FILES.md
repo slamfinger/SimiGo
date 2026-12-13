@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ a18f04e1（2026-12-12 现树；origin/main 为 4c916a16）。
+**快照**：`cleanup/disk-kv-residue`（2026-12-13 现树；基线 `df84f03e`）。
 
-**口径**：产品源码 197 个 Swift 文件 / 103,595 行（排除 `*Tests*`、`tools/` 与 4 个 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 192 个 Swift 文件 / 99,917 行（排除 `*Tests*`、`tools/` 与 4 个 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`SimiGo/` 与 `Packages/*/Sources`；`Packages/SimiGoCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## SimiGoRuntimeContract（38 文件 / 30,381 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## SimiGoRuntimeContract（37 文件 / 30,181 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -25,7 +25,7 @@
 - **EngineRecipe.swift**（241）— 引擎配方描述。
 - **ExecStateContract.swift**（72）— 执行状态后端契约。
 - **ISAdmission.swift**（272）— IS 准入（读端）：缺记录与空值才硬拒；freshness / payload 漂移以 `SettlementRiskNotice` 附着返回，不再走 Refusal（#529）。
-- **ISContextLedger.swift**（382）— IS 上下文台账：冻结渲染块 LRU＋渲染快照持久化（warmLoad/writeThrough，跨进程暖加载）＋已结算摘要内存链（FIFO 64，喂推理不走 IS 读）。
+- **ISContextLedger.swift**（314）— IS 上下文台账：冻结渲染块 LRU（仅进程内存）＋已结算摘要内存链（FIFO 64，喂推理不走 IS 读）。
 - **InformationLoop.swift**（2,073）— 产品侧闭环：ES 定 demand → IS 对已结算索引与 chat store 解析 → 结算绑定 → 执行状态记账；检索按 digest 验证，不新增第二条校验路径。
 - **LibC.swift**（309）— 唯一的平台 C 库门：`open` / `openat` / `close` / `read` / `pread` / `lseek` / `stat` / `lstat` / `fstat` / `realpath` / `dup` 包装＋errno 分类＋`FileStat` 时间戳的 Darwin/Glibc/Windows 分支。
 - **ManagedContinuation.swift**（576）— 受管续接：pinAnchor 依赖闭包校验（TOCTOU 收口）＋sourceDependencies 声明。
@@ -40,7 +40,6 @@
 - **SettleIDBinding.swift**（133）— 生产者身份绑定（model+tokenizer 内容摘要行）。
 - **SettlementAuthority.swift**（98）— 结算权威（payload digest 验证）。
 - **SettlementConsumption.swift**（483）— 零模型消费：单事务内重取来源、复用合同、输入摘要、幂等与消费 ES；payload 漂移与 freshness 记通知，不拒绝（R-42）。
-- **SettlementKVBinding.swift**（141）— KV 绑定表示：poolKey 单格式（contentDigest 无默认）。
 - **SettlementRiskNotice.swift**（72）— 风险通知码（payload_digest_mismatch / invalidated / upstream_invalidated / upstream_missing）：只标注、不删不改结果，与结果一起返回。
 - **SettlementSummaryPolicy.swift**（100）— 摘要策略。
 - **SnapshotContract.swift**（920）— 快照契约：requireCovered 去重校验＋settled 对象契约。
@@ -50,19 +49,18 @@
 - **TurnDigest.swift**（933）— 轮摘要：prompt/parse/sourceSHA256/staleSource 分类。
 - **WindowsFileSystem.swift**（309）— Windows 上的 fd→HANDLE 映射与 POSIX 形状的文件调用（`LibC` 门的非 Apple 实现）。
 
-## SimiGo2Experimental（18 文件 / 3,892 行）— MLX 载体（执行状态、分段引擎、前缀池）
+## SimiGo2Experimental（17 文件 / 2,704 行）— MLX 载体（执行状态、分段引擎、内存前缀身份）
 
 - **ChatTemplateGeneration.swift**（104）— 用 checkpoint 自带 chat 模板（tokenizer_config / chat_template.jinja）构造生成提示。
 - **ContinuityCoordinator.swift**（271）— 续接协调器：E1 生命周期语义＋后端表示绑定。
 - **ExecutionBindingRegistry.swift**（158）— 表示绑定登记：Gate A/B 契约的运行时类型（RepresentationRef＋绑定量具，零 MLX）。
 - **ExecutionState.swift**（40）— 执行状态的工作负载标签（非 ES handle）。
-- **ExecutionStatePrefixPool.swift**（493）— 前缀池：内容级 ==＋registrationID 登记级双层、performIfCurrent 原子租约、onReplace/onEvict 退休回调。
 - **LayerGroup.swift**（85）— 层分组模型。
 - **O6OversizedState.swift**（162）— O6 超大模型执行状态后端：releaseRepresentation 即分段释放，逻辑记录存活。
 - **OversizedSegmentedEngine.swift**（825）— 面向应用的分段引擎：超大上下文推理（常驻/MLX 缓存双 <16 GiB 预算）。
 - **OversizedTokenLedger.swift**（100）— token 台账：逐条核对后端绑定记录与位置序，不存副本。
 - **PhysicalUseRegistry.swift**（54）— 在飞物理操作计数＋计数归零时执行延迟删除。
-- **PrefixSnapshotStore.swift**（752）— 磁盘前缀快照存储：sidecar v4 不可变代次＋rescan 自愈＋单脊源读（production 域）。
+- **PrefixIdentity.swift**（57）— 内存前缀身份：模型/KV 布局命名空间＋token 链哈希与内容摘要（不落盘）。
 - **ResidencyController.swift**（228）— 驻留控制器：只依赖 Runtime Contract，经 ResidencyMaterializer 边界，不含 MLX。
 - **ResidencyPlanner.swift**（51）— 驻留规划（纯函数层，不加载张量、不触 MLX）。
 - **ResidencyStateMachine.swift**（157）— 驻留契约的纯状态/事件模型（仅验证骨架，不执行物化）。
@@ -125,11 +123,11 @@
 
 - **SimiGoHeadlessMain.swift**（12）— `simigo-headless` 的 @main 入口。
 
-## SimiGoServerEntry（1 文件 / 17 行）— simigo-server 入口
+## SimiGoServerEntry（1 文件 / 16 行）— simigo-server 入口
 
 - **SimiGoServerMain.swift**（17）— `simigo-server` 的 @main 入口（调用 `PortableHost.run`）。
 
-## SimiGo/Protocol/Transport（5 文件 / 4,832 行）— 传输接缝：socket 唯一持有层
+## SimiGo/Protocol/Transport（5 文件 / 4,819 行）— 传输接缝：socket 唯一持有层
 
 - **HTTPServer.swift**（4,160）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
 - **HTTPServerWireRelay.swift**（237）— 同线格式转发：WireTurn 描述一轮，上游字节原样回写。
@@ -137,7 +135,7 @@
 - **SocketTransport.swift**（168）— 无 Network 的第二传输：`SocketWireListener` / `SocketWireConnection`，只收 loopback、无 TLS。
 - **WireTransport.swift**（57）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## SimiGo/Protocol/Wire（10 文件 / 15,818 行）— 四个 wire 面＋管理面
+## SimiGo/Protocol/Wire（10 文件 / 15,778 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
 - **ExternalResearch.swift**（121）— 外部信息来源（#389）的产品接线：没有网关配置就不列这个工具。
@@ -160,7 +158,7 @@
 - **TurnLifecycle.swift**（164）— 一轮生成给线适配器的接口：轮记录、字节出口、结算方式。
 - **VolatileElementSessions.swift**（117）— 易失元素会话记忆：首用户指纹＋元素键。
 
-## SimiGo/Protocol/Continuation（9 文件 / 1,610 行）— 准入、结算与分支
+## SimiGo/Protocol/Continuation（9 文件 / 1,583 行）— 准入、结算与分支
 
 - **BranchLifecycle.swift**（56）— 分支生命周期小件。
 - **ContinuationAdmission.swift**（80）— 续接准入小件。
@@ -172,35 +170,32 @@
 - **SettlementEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
 - **SettlementEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettlement`），载体中立。
 
-## SimiGo/Inference/Engine（8 文件 / 7,093 行）— 推理载体（MLX / llama.cpp / 云端）
+## SimiGo/Inference/Engine（8 文件 / 6,198 行）— 推理载体（MLX / llama.cpp / 云端）
 
 - **CloudAPIRuntime.swift**（437）— 云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度。
 - **GGUFEngineClient.swift**（292）— GGUF 引擎客户端（llama-server 交互）。
-- **MLXSessionOps.swift**（890）— 会话操作扩展（D5：会话持久化/ES 投影/分支 fork）。
+- **MLXSessionOps.swift**（459）— 会话操作扩展（ES 投影/内存分支 fork）。
 - **ManagedGGUF+Slot.swift**（182）— GGUF 槽位活动扩展。
 - **ManagedGGUFRuntime.swift**（323）— GGUF 运行时（settlementConsumption 接线；SlotActivity 扩展）。
-- **NativeMLX.swift**（4,258）— MLX 运行时主件（generate 流/池 admit/export/capture；加载期身份种子教义所在；quiescence/lease 消费方）。
+- **NativeMLX.swift**（3,806）— MLX 运行时主件（generate 流/内存池 capture/purge；加载期身份种子教义所在；quiescence/lease 消费方）。
 - **NativeMLXResidency.swift**（312）— MLX 驻留（驻留后端实现）。
 - **OversizedRuntime.swift**（399）— 超大上下文运行时（stopGeneration 单调意图＋双 stall 重检）。
 
-## SimiGo/Inference/Memory（6 文件 / 1,447 行）— 前缀池、检查点、KV 绑定
+## SimiGo/Inference/Memory（3 文件 / 486 行）— 进程内前缀池与会话缓存元数据
 
-- **CheckpointRetention.swift**（136）— 分支 checkpoint 留存。
-- **ISKVBindAuthority.swift**（108）— KV 绑定权威（register/consume 一次性）。
-- **NativeMLXPrefixPool.swift**（649）— 前缀池门（admit/bindVerdict/representationRef 单源；namespace 派生）。
-- **PrefixMemoryPool.swift**（460）— 内存前缀池（boundaryHash 快查＋contentDigest 全验双层）。
-- **RuntimeCachePaths.swift**（25）— KV 载体在磁盘上的根。
-- **SessionCacheMetadata.swift**（69）— KV 快照的转写 sidecar：历史、kvFingerprint、checkpointGeneration、cacheSHA256；跨 wire 边界传值。
+- **NativeMLXPrefixPool.swift**（124）— 内存前缀池协调（进程内捕获；不落盘）。
+- **PrefixMemoryPool.swift**（329）— 内存前缀池（boundaryHash 快查＋contentDigest 全验双层）。
+- **SessionCacheMetadata.swift**（33）— 会话 KV 指纹的转写元数据（进程内，跨 wire 边界传值）。
 
-## SimiGo/Inference/Policy（9 文件 / 3,182 行）— 门、预算、治理与宿主接缝
+## SimiGo/Inference/Policy（9 文件 / 2,855 行）— 门、预算、治理与宿主接缝
 
-- **ExecutionControlling.swift**（142）— 执行控制面。
+- **ExecutionControlling.swift**（100）— 执行控制面。
 - **ExecutionLineage.swift**（94）— 执行谱系。
-- **ExecutionPolicy.swift**（290）— 执行策略。
+- **ExecutionPolicy.swift**（25）— 执行策略（进程内容量仲裁）。
 - **LOCALBHostRuntime.swift**（225）— LOCALB 宿主运行时（双监听器装配）。
 - **LOCALBTransportPolicy.swift**（95）— 传输策略（loopback 明文/LAN TLS 判定）。
 - **LifecycleGates.swift**（676）— 生命周期门（quiescence/operation gate/drain 纯函数＋计数）。
-- **RequestBudget.swift**（769）— 请求预算（预算门）。
+- **RequestBudget.swift**（759）— 请求预算（只读读数，不做准入）。
 - **RuntimeHost.swift**（450）— 宿主接缝：`ServiceError` ＋ `protocol Runtime` ＋ `ProcessRuntime` ＋ 五个子进程 helper；不 import AppKit。
 - **ToolGovernance.swift**（441）— 工具调用治理（状态机＋retention/hard cap＋事件发射）。
 
@@ -208,19 +203,19 @@
 
 - **InformationSpaceRuntime.swift**（220）— IS 运行时装配。
 
-## SimiGo/Inference/Observe（3 文件 / 868 行）— 执行状态投影与进度观测
+## SimiGo/Inference/Observe（3 文件 / 845 行）— 执行状态投影与进度观测
 
 - **ExecutionStateProjection.swift**（88）— 执行状态投影。
-- **NativeMLXObservation.swift**（212）— MLX 观测（observation 结构）。
+- **NativeMLXObservation.swift**（193）— MLX 观测（observation 结构）。
 - **SlotProgressMonitor.swift**（568）— 槽位进度监视。
 
-## SimiGo/App（15 文件 / 7,467 行）— macOS UI 壳
+## SimiGo/App（15 文件 / 7,498 行）— macOS UI 壳
 
 - **BackendSelection.swift**（17）— 后端选择小件。
 - **BootstrapRunner.swift**（70）— 启动引导跑器（loadLegacyGraph 用 lstat 区分 ENOENT 与 I/O 错）。
 - **CollectionLifecycle.swift**（178）— 采集生命周期装配。
-- **Config.swift**（873）— 配置读写与 `ConfigStore`（文件/戳/迁移）＋`Tuning` 校准值＋`APIListenMode` 与 `SourceTimeExport`。
-- **ExecutionStateGraph.swift**（1,372）— 执行状态图（单 SQLite 权威＋JSON 迁移/投影；fork 经 mutate 权威面）。
+- **Config.swift**（884）— 配置读写与 `ConfigStore`（文件/戳/迁移）＋`Tuning` 校准值＋`APIListenMode` 与 `SourceTimeExport`。
+- **ExecutionStateGraph.swift**（1,367）— 执行状态图（单 SQLite 权威＋JSON 迁移/投影；fork 经 mutate 权威面）。
 - **ExternalTurnSink.swift**（106）— 外部轮次汇入。
 - **FirstRunWizard.swift**（479）— 首启向导（不自动弹面板、alreadyInstalled 自动收尾）。
 - **MenuApp.swift**（344）— 菜单栏 App 入口（NSApplication 装配）。
@@ -232,14 +227,14 @@
 - **TopicSemanticsBackfill.swift**（42）— `--backfill-topic-semantics` 一次性回放：给已有摘要但无语义的历史轮补打标；新轮由 `TopicSemanticCoordinator` 在摘要时写。
 - **TurnDigestScheduler.swift**（1,502）— 摘要调度器：repairLoop 共享骨架＋DigestGenerationGate(limit:1)＋durable ledger refill＋重试分类（有界 badFormat 重试×3＋repeat_penalty）。
 
-## SimiGo/Headless（4 文件 / 1,176 行）— Apple 侧无头入口（产品引导与 LOCALB 管理）
+## SimiGo/Headless（4 文件 / 1,188 行）— Apple 侧无头入口（产品引导与 LOCALB 管理）
 
 - **EnvBootstrapEntry.swift**（144）— 环境引导无头入口。
 - **LocalBManagementEntry.swift**（686）— LOCALB 管理无头入口。
 - **PortableHost.swift**（277）— 非 Apple 宿主：socket 监听＋loopback 明文＋可选 llama.cpp 子进程＋云端模型；无路由或无引擎即拒绝，不冒名降级。
 - **PortableLocalEngine.swift**（69）— 无头宿主的 llama.cpp 子进程：loopback、单模型单槽；不做孤进程清扫与健康重启（归 App 壳）。
 
-## SimiGo/System（12 文件 / 4,532 行）— 系统集成、进程与端口共用层
+## SimiGo/System（12 文件 / 4,576 行）— 系统集成、进程与端口共用层
 
 - **BackendConfig.swift**（60）— 本地引擎启动配置（可移植）：可执行文件四级解析（custom/shell/managed bin）＋解析来源，供 `ProcessRuntime` 与引擎身份账本使用。
 - **Detector.swift**（340）— 探测器。
@@ -267,12 +262,12 @@
 - **ProducerIdentity.swift**（421）— 生产者身份（weights/tokenizer identity；digest 与 byteCount 同描述符版本）。
 - **TypesBridge.swift**（237）— 类型桥（JSONValue.messageText/argumentsJSON/CFBoolean 守卫）。
 
-## SimiGo/Lifecycle（2 文件 / 1,371 行）— 运行时生命周期
+## SimiGo/Lifecycle（2 文件 / 1,276 行）— 运行时生命周期
 
 - **RuntimeLifecycle.swift**（520）— 运行时生命周期。
-- **RuntimeTuning.swift**（851）— 运行时调参常量（含 DEBUG override 门）。
+- **RuntimeTuning.swift**（756）— 运行时调参门（配置读取＋DEBUG override）。
 
-## SimiGo/Observability（3 文件 / 479 行）— 运行状态与 trace
+## SimiGo/Observability（3 文件 / 484 行）— 运行状态与 trace
 
 - **RuntimeLog.swift**（45）— 运行时日志行与级别；wire 层经此记录，不必命名 AppKit 的 `Service`。
 - **RuntimeStateReporter.swift**（172）— 运行时状态报告（可判定快照，日志-状态分离）。

@@ -9,8 +9,8 @@
 //   * ENGINE_RUNTIME  — value measured by the mlx runtime for the executed
 //     request (e.g. actual prefilled prompt tokens, actual cache-hit tokens,
 //     actual generation tokens). NOT the caller's requested token count.
-//   * LIFECYCLE_EVENT — an event the runtime itself logs (reuse miss, pool bind,
-//     checkpoint save, resume/suspend).
+//   * LIFECYCLE_EVENT — an event the runtime itself logs (reuse miss,
+//     resume/suspend).
 // Any metric that cannot be directly observed is left absent and reported as
 // NOT_INSTRUMENTED by the consumer; nothing here is inferred or faked.
 import Foundation
@@ -23,7 +23,7 @@ nonisolated public final class NativeMLXObservation: @unchecked Sendable {
     private var _promptTokens: Int? = nil               // engine-reported prompt tokens
     private var _cacheHitTokens: Int? = nil             // engine-reported cached/reused tokens
     private var _generationTokens: Int? = nil           // engine-reported decode tokens
-    private var _cacheReuseMode: String? = nil          // engine-reported reuse mode (cold/restore/…)
+    private var _cacheReuseMode: String? = nil          // engine-reported reuse mode (cold/exact/prefix)
     private var _reusedSession = false
     // Per-pass timing from the same turn: the completion trace line is the
     // human-readable copy; these are the machine-readable ones so acceptance
@@ -37,11 +37,6 @@ nonisolated public final class NativeMLXObservation: @unchecked Sendable {
     // Lifecycle event counters for this process/instance.
     private var reuseMiss = 0
     private var prefixMismatch = 0
-    private var poolBindHit = 0        // prefix-pool snapshot load (cacheLoad)
-    private var poolBindFailed = 0
-    private var isKVBindRejected = 0   // IS admission refused this KV reuse (A-2)
-    private var cacheSave = 0          // branch-checkpoint save
-    private var checkpointFailed = 0
     private var coldRebuild = 0        // new-session cold prefill (no existing session)
     private var sessionAdopt = 0       // #90 A: reused a live shard left by another request-scoped identity
     private var residencyEvicted = 0   // #90 B: sessions released by the live-residency byte ceiling
@@ -109,15 +104,6 @@ nonisolated public final class NativeMLXObservation: @unchecked Sendable {
         lock.withLock { cancelCommitSkip += 1; appendEventLocked("cancel_commit_skip") }
     }
     nonisolated func notePrefixMismatch() { lock.withLock { prefixMismatch += 1; appendEventLocked("prefix_mismatch") } }
-    nonisolated func notePoolBindHit()    { lock.withLock { poolBindHit += 1; appendEventLocked("pool_bind_hit") } }
-    nonisolated func notePoolBindFailed() { lock.withLock { poolBindFailed += 1; appendEventLocked("pool_bind_failed") } }
-    /// A-2 gate fired: IS recorded no settled KV representation for this ES (or
-    /// the digest mismatched), so the pool bind was refused and the turn falls
-    /// back to cold prefill. Counted separately from pool_bind_failed — a refused
-    /// reuse is an authority decision, not an artifact error.
-    nonisolated func noteISKVBindRejected() { lock.withLock { isKVBindRejected += 1; appendEventLocked("is_kv_bind_rejected") } }
-    nonisolated func noteCacheSave()      { lock.withLock { cacheSave += 1; appendEventLocked("cache_save") } }
-    nonisolated func noteCheckpointFailed(){ lock.withLock { checkpointFailed += 1; appendEventLocked("checkpoint_failed") } }
     nonisolated func noteColdRebuild()    { lock.withLock { coldRebuild += 1; appendEventLocked("cold_rebuild") } }
     /// This turn adopted an in-process live session shard left behind by a
     /// DIFFERENT request-scoped identity (strict-prefix transcript, compatible
@@ -176,11 +162,6 @@ nonisolated public final class NativeMLXObservation: @unchecked Sendable {
                 "reuse_miss": reuseMiss,
                 "cancel_commit_skip": cancelCommitSkip,
                 "prefix_mismatch": prefixMismatch,
-                "pool_bind_hit_cacheLoad": poolBindHit,
-                "pool_bind_failed": poolBindFailed,
-                "is_kv_bind_rejected": isKVBindRejected,
-                "cache_save_checkpoint": cacheSave,
-                "checkpoint_failed": checkpointFailed,
                 "cold_rebuild": coldRebuild,
                 "session_adopt": sessionAdopt,
                 "residency_eviction": residencyEvicted,

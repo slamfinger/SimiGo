@@ -9,23 +9,16 @@
 #                               [--cache-write-not-required] [--extra-root PATH]...
 #                               [--gguf-model PATH --gguf-bin PATH]
 #                               [--continuation-model MLX_MODEL_DIR]
-#                               [--prefix-pool]
 #
 # The GGUF pair is forwarded to make_isolated_xctestrun.py. Without it the gated
 # real-engine suites skip, and a run that skips everything still exits 0 unless
 # --expected-cases is given; pass --expected-cases when you mean to prove those
 # suites actually executed.
 #
-# --prefix-pool forwards SIMIGO_PREFIX_POOL=1 to the test process. The pool is
-# OFF by default (owner ruling U2), so a lane whose cases assert a poolExport /
-# poolBind marker must pass it; without it those cases fail on a missing marker
-# rather than on the behaviour under test.
-#
-# Why a runner and not "just add env vars": testF3DeviceAcceptanceBattery is NOT
-# idempotent w.r.t. the prefix pool on disk (its D4 step asserts mode=extend and
-# cacheEff=1.00 only when the pool is cold and this run is the writer). A reused
-# isolation/cache therefore fails that assertion - observed 2026-10-23. The fresh
-# root is part of the procedure, not a convenience. Do not "optimise" it away.
+# Why a runner and not "just add env vars": the suite asserts first-run state
+# (empty IS, no legacy graph, cold in-memory pool). A reused isolation/cache
+# therefore fails those assertions - observed 2026-10-23. The fresh root is part
+# of the procedure, not a convenience. Do not "optimise" it away.
 #
 # Fail-closed: unresolvable layout, an unsafe isolation root, a plist that changed
 # beyond the three roots, a failing suite, a missing test count, or ANY user-state
@@ -63,7 +56,6 @@ CACHE_WRITE_NOT_REQUIRED=0
 GGUF_MODEL=""
 GGUF_BIN=""
 CONTINUATION_MODEL=""
-PREFIX_POOL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) APP="$2"; shift 2 ;;
@@ -100,7 +92,6 @@ while [ $# -gt 0 ]; do
         echo "RUN_ISOLATED: --continuation-model needs a path" >&2; exit 2;
       }
       CONTINUATION_MODEL="$2"; shift 2 ;;
-    --prefix-pool) PREFIX_POOL=1; shift ;;
     # The App under test is the one the operator is using: killing it ends a live
     # session. This flag runs the suite anyway and accepts that the real roots are
     # being written by that instance, so `no_real_user_state_write` cannot be read
@@ -218,9 +209,6 @@ if [ -n "$GGUF_MODEL" ]; then
 fi
 if [ -n "$CONTINUATION_MODEL" ]; then
   GEN+=(--continuation-model "$CONTINUATION_MODEL")
-fi
-if [ "$PREFIX_POOL" = 1 ]; then
-  GEN+=(--prefix-pool)
 fi
 "${GEN[@]}" || exit 4
 XR="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["isolated_xctestrun"])' \

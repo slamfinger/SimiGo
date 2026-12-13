@@ -171,7 +171,7 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     deleteBranchHandler: { _, _, _, _ in
                         throw RuntError.generationFailed("GGUF 后端不提供分支快照")
                     },
-                    listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+                    listBranchesHandler: { _, _ in [] },
                     checkHealthHandler: { [weak engine] in
                         await engine?.checkHealth() ?? false
                     },
@@ -203,12 +203,10 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                             settlementID: admitted.settlementID,
                             recoveredValue: admitted.recoveredValue,
                             verifiedBindings: admitted.verifiedBindings,
-                            kvBindings: admitted.kvBindings,
                             producerBindings: admitted.producerBindings,
                             riskNotices: admitted.riskNotices)
                     },
-                    continuationSettlement: makeContSettleHandler(
-                        modelPath: info.path) { _ in nil },
+                    continuationSettlement: makeContSettleHandler(modelPath: info.path),
                     // Zero-call settlement consumption is the SAME authority as
                     // on MLX: it names no engine and drives the product's single
                     // native consumption transaction. It never touches a KV
@@ -218,12 +216,6 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     // a wiring gap that reads from the outside like a backend
                     // property.
                     settlementConsumption: makeSettleConsumeHandler(),
-                    // llama-server keeps the prefix cells internally and this
-                    // runtime exports no representation, so it declares that
-                    // instead of letting a client discover it by a failed call.
-                    // Continuation above is the value-injection path and never
-                    // reuses this engine's KV.
-                    kvRepresentationAvailable: .unsupported,
                     informationTurnProducer: { producer },
                     requestAdmission: RequestAdmissionScheduler(limit: admissionLimit)
                 )
