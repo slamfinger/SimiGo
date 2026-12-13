@@ -810,6 +810,27 @@ jobs:
           engine="$SIMIGO_HOME/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}"
           test -x "$engine"
           echo "ENGINE|installed|$engine|$(wc -c < "$engine") bytes"
+      # A 135M instruct model: big enough to need a real chat template and a real
+      # decode, small enough (88 MB) to fetch per run. Pinned by digest, so a
+      # re-uploaded file fails here instead of changing what the lane measured.
+      - name: Download the tiny model
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          model="$RUNNER_TEMP/smollm2-135m-q2k.gguf"
+          curl -fsSL -o "$model" \
+            "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q2_K.gguf"
+          echo "741ad12b64088fedc17c33aacb22e48be1972ef36a39f03666dd68bd15614fb9  $model" | sha256sum -c -
+      # The third piece of the port: the shipped binary starts llama.cpp as its
+      # child, loads the GGUF, and returns a completion. The IS is a fresh temp
+      # root, so a 200 cannot be a reused settled answer.
+      - name: Serve a local completion
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          bash tools/portable_local_inference_smoke.sh \
+            "$RUNNER_TEMP/simigo-engine-home/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}" \
+            "$RUNNER_TEMP/smollm2-135m-q2k.gguf"
       # The suite runs in slices, not one command. Windows buffers the test
       # bundle's stdout until it exits, so one slow or stuck test left a log with
       # no test output at all and no way to name it. A slice's output appears when
