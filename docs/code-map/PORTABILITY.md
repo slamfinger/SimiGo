@@ -212,6 +212,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    接缝本身（`Inference/Policy/RuntimeHost.swift`：`Runtime` + `ProcessRuntime`）已经不含 AppKit，
    并可脱离 MLX 与 wire 层单独编译；外壳相关的三件事已改为注入（见 §3）。剩下的 macOS 路径在
    `EnvManager` 的安装/构建流程，不在接缝里。
+
+   非 Apple 的引擎来源已单独落地：`simigo-server --install-engine` 按钉住的官方预编译资产安装
+   （`Headless/EngineInstaller.swift`，b13171；linux-x64 `.tar.gz`、win-x64 `.zip`，各带 sha256，
+   摘要不符即拒绝）。解包在 `staging/engine/attempt-<uuid>/`，只把含 `llama-server` 的那个目录摊平进
+   `bin/`，因此 `libllama-server-impl.so` / `llama-server-impl.dll` 这类旁挂库跟着到位——这是
+   `llama-server` 本身只有 30 KB / 10 KB 的原因。**临时目录（`SIMIGO_HOME`）里的实跑证据**：
+   ubuntu-24.04 与本机 macOS 均为 `bin/llama-server`，windows-latest 为 `bin/llama-server.exe`，
+   三条车道 run 49148186945。macOS 不走这条路：它按钉住的源码自建。
 3. **凭据保管**：`Security`（Keychain）→ DPAPI / libsecret。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
