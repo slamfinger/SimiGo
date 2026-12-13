@@ -786,6 +786,16 @@ jobs:
       - name: Build the portable server target
         timeout-minutes: 30
         run: swift build --package-path . --target SimiGoHTTPServer ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      # The library target above compiles; this links the product executable and
+      # runs it on this OS. `/v1/models` is answered from the declared upstream
+      # table, so the run needs no network, no model file and no key — the only
+      # thing under test is that this platform can serve on its socket backend.
+      - name: Build the portable host executable
+        timeout-minutes: 30
+        run: swift build --package-path . --product simigo-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      - name: Run the portable host
+        timeout-minutes: 5
+        run: bash tools/portable_host_smoke.sh
       # The suite runs in slices, not one command. Windows buffers the test
       # bundle's stdout until it exits, so one slow or stuck test left a log with
       # no test output at all and no way to name it. A slice's output appears when
