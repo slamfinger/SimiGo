@@ -280,9 +280,11 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。
 2. **SimiGoCollection**：Linux 已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` / `CollectionLease` /
    `CollectionCandidateInbox`）的 POSIX 调用改走 `canImport(Darwin)` / `canImport(Glibc)` 门，
-   `collection-package (ubuntu-24.04)` 车道真跑 227 例。**Windows 仍缺**：`O_DIRECTORY` / `O_NOFOLLOW`
-   在 Windows 没有对应常量，`open` 只会开文件；写入（`O_CREAT|O_EXCL`）、目录句柄与
-   `fchmod`/`flock`/`ftruncate` 的替代（ACL / `LockFileEx`）都要先在文件层落地。
+   `collection-package (ubuntu-24.04)` 车道真跑 227 例（0 跳过）。两处 Darwin 专有语义按 POSIX 落地：
+   没有 `renameatx_np(RENAME_EXCL)` 就 link 再 unlink（拒绝覆盖不变，崩溃时留两个名字，恰是本文件的
+   拒绝条件），没有出生时间就用 mtime 兜底（调用方本来就有这条链）。**Windows 仍缺**：
+   `O_DIRECTORY` / `O_NOFOLLOW` 在 Windows 没有对应常量，`open` 只会开文件；写入（`O_CREAT|O_EXCL`）、
+   目录句柄与 `fchmod`/`flock`/`ftruncate` 的替代（ACL / `LockFileEx`）都要先在文件层落地。
 3. **SimiGo2Experimental**：不是缺口。该 target 链接 MLX（`mlx-swift` / `mlx-swift-lm`），只有 Apple 载体；
    `PrefixSnapshotStore.swift` 的未守卫 Darwin 只在 Apple 编译，off-Apple 根本不构建这个 target。
 4. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
