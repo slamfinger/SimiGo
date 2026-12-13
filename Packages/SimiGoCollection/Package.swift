@@ -19,6 +19,10 @@ let package = Package(
         .executable(name: "simigo-qoder-turns", targets: ["QoderTurns"]),
     ],
     dependencies: [
+        // The same sqlite3 module map the runtime contract uses. Apple's
+        // `SQLite3` module does not exist off Apple, and a second shim here
+        // would be a second header to keep in step.
+        .package(path: "../CSQLite"),
         // CryptoKit does not exist off Apple. swift-crypto's `Crypto` module is
         // the same API (and on Apple it is backed by CryptoKit).
         .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
@@ -26,12 +30,24 @@ let package = Package(
     targets: [
         .target(
             name: "SimiGoCollection",
-            dependencies: [.product(name: "Crypto", package: "swift-crypto")]
+            dependencies: [
+                .product(name: "CSQLite", package: "CSQLite"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ],
+            // The module map only names the C API; the library is linked here,
+            // as the runtime contract does.
+            linkerSettings: [
+                .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
+                .linkedLibrary("winsqlite3", .when(platforms: [.windows])),
+            ]
         ),
         .executableTarget(name: "QoderTurns", dependencies: ["SimiGoCollection"]),
         .testTarget(
             name: "SimiGoCollectionTests",
-            dependencies: ["SimiGoCollection"]
+            dependencies: [
+                "SimiGoCollection",
+                .product(name: "CSQLite", package: "CSQLite"),
+            ]
         ),
     ]
 )

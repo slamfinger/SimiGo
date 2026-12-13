@@ -4,7 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
-import SQLite3
+import CSQLite
 
 /// Why the collector's durable state cannot be used. The cases stay distinct
 /// on purpose: a missing state directory is a first start, while a damaged one

@@ -21,6 +21,7 @@ let package = Package(
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
     ],
     dependencies: [
+        .package(path: "../CSQLite"),
         .package(url: "https://github.com/slamfinger/mlx-swift", revision: "7cfb117f4dbda72f5b8c97a9e1393b729657030c"),
         .package(
             url: "https://github.com/slamfinger/mlx-swift-lm.git",
@@ -30,13 +31,8 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "CSQLite",
-            path: "Sources/CSQLite",
-            publicHeadersPath: "."
-        ),
-        .target(
             name: "SimiGoRuntimeContract",
-            dependencies: ["CSQLite"],
+            dependencies: [.product(name: "CSQLite", package: "CSQLite")],
             // The segmentation word lists are data, not code: replacing them
             // must not require a rebuild of the algorithm.
             resources: [.copy("Resources/segmentation")],
@@ -62,7 +58,10 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",
-            dependencies: ["SimiGoRuntimeContract", "CSQLite"]
+            dependencies: [
+                "SimiGoRuntimeContract",
+                .product(name: "CSQLite", package: "CSQLite"),
+            ]
         ),
         .testTarget(
             name: "ExternalBrainTests",

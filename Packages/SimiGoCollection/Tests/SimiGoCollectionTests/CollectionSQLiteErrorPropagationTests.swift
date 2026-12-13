@@ -4,7 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
-import SQLite3
+import CSQLite
 
 private func collectionDenyRollbackForTesting(
     _ userData: UnsafeMutableRawPointer?,

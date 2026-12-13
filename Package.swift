@@ -13,17 +13,13 @@ let package = Package(
         .executable(name: "simigo-server", targets: ["SimiGoServerEntry"])
     ],
     dependencies: [
-        .package(path: "Packages/LOCALBCore")
+        .package(path: "Packages/LOCALBCore"),
+        .package(path: "Packages/CSQLite")
     ],
     targets: [
         .target(
-            name: "CSQLite",
-            path: "Packages/SimiGoRuntime/Sources/CSQLite",
-            publicHeadersPath: "."
-        ),
-        .target(
             name: "SimiGoRuntimeContract",
-            dependencies: ["CSQLite"],
+            dependencies: [.product(name: "CSQLite", package: "CSQLite")],
             path: "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract",
             resources: [.copy("Resources/segmentation")],
             linkerSettings: [
@@ -220,7 +216,10 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoRuntimeContractTests",
-            dependencies: ["SimiGoRuntimeContract", "CSQLite"],
+            dependencies: [
+                "SimiGoRuntimeContract",
+                .product(name: "CSQLite", package: "CSQLite"),
+            ],
             path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests"
         ),
         .testTarget(

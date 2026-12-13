@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import CSQLite
 
 /// opencode's local store (`~/.local/share/opencode/opencode.db`): a SQLite
 /// database whose `session_message` table holds one row per message, keyed by

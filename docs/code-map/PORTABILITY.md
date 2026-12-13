@@ -63,8 +63,8 @@ Inference / Policy 的现状（2026-12-13 复核）：
 `Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift` 是 ES/IS 核心唯一
 import `Darwin`/`Glibc` 的地方：系统调用包装、错误分类和 `FileStat` 时间戳字段的平台差异。
 Windows 的 `WindowsFileSystem.swift` 把合成描述符映射到真实 `HANDLE`，保留逐组件禁重解析点、
-句柄身份校验、位置独立读取和跨线程安全。SQLite 经 `Sources/CSQLite` 模块映射到
-macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
+句柄身份校验、位置独立读取和跨线程安全。SQLite 经 `Packages/CSQLite`（独立包，契约与采集桥共用）
+模块映射到 macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
 
 根目录 `Package.swift` 是独立的 Contract 包，同时纳入零依赖的 `ExternalBrain` 网关客户端、
 进程三件套（`SimiGoProcessSupport`）、`PlatformSockets` loopback 层、`SimiGoSocketTransport`、

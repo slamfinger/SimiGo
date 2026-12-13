@@ -722,7 +722,7 @@ jobs:
           mkdir -p "$package/Sources/SimiGoRuntimeContract"
           mkdir -p "$package/Sources/CSQLite"
           mkdir -p "$package/Tests/SimiGoRuntimeContractTests"
-          cp -R Packages/SimiGoRuntime/Sources/CSQLite/. "$package/Sources/CSQLite/"
+          cp -R Packages/CSQLite/Sources/CSQLite/. "$package/Sources/CSQLite/"
           cp -R Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/. \
             "$package/Sources/SimiGoRuntimeContract/"
           cp -R Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/. \
