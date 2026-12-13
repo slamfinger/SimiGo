@@ -422,10 +422,6 @@ public struct Tuning: Codable, Equatable, Sendable {
     public var prefillStepChunks: [Int] = [2048, 1024, 512]
     /// Upper bound of tiers 0 and 1, in tokens this turn actually prefills.
     public var prefillStepTierBounds: [Int] = [64_000, 96_000]
-    /// Checkpoint restore instead of a full rebuild when the delta is small.
-    public var conditionalRestoreEnabled: Bool = true
-    /// Above this delta (rough tokens), hand back to extend instead of restore.
-    public var conditionalRestoreMaxDeltaTokens: Int = 8192
     /// Cadence of the turn-digest room-assignment retry sweep.
     public var digestRetryMonitorSeconds: Double = 30
     /// How long a budget observation stays usable (covers the 0.2 s retry cadence).
@@ -493,12 +489,6 @@ public struct Tuning: Codable, Equatable, Sendable {
         prefillStepTierBounds =
             try container.decodeIfPresent([Int].self, forKey: .prefillStepTierBounds)
             ?? base.prefillStepTierBounds
-        conditionalRestoreEnabled =
-            try container.decodeIfPresent(Bool.self, forKey: .conditionalRestoreEnabled)
-            ?? base.conditionalRestoreEnabled
-        conditionalRestoreMaxDeltaTokens =
-            try container.decodeIfPresent(Int.self, forKey: .conditionalRestoreMaxDeltaTokens)
-            ?? base.conditionalRestoreMaxDeltaTokens
         digestRetryMonitorSeconds =
             try container.decodeIfPresent(Double.self, forKey: .digestRetryMonitorSeconds)
             ?? base.digestRetryMonitorSeconds

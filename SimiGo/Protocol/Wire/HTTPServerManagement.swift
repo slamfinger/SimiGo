@@ -1251,9 +1251,6 @@ extension HTTPServer {
         let carrier: [String: Any] = [
             "kv_cache": [
                 "mode": "memory",
-                "disk_persistence":
-                    RuntimeTuning.prefixPoolEnabled
-                    || RuntimeTuning.branchCheckpointsEnabled,
             ] as [String: Any],
             "information_space": [
                 "mode": "content_addressed_object_store",
@@ -1646,7 +1643,7 @@ extension HTTPServer {
                 switch error {
                 case .branchUnknown(let unknownSession, let unknownBranch):
                     sendError(
-                        "branch_unknown: no live session or checkpoint for "
+                        "branch_unknown: no live session for "
                             + "\(unknownSession)/\(unknownBranch)",
                         status: 404,
                         on: context.connection,
@@ -1673,7 +1670,6 @@ extension HTTPServer {
                 "session_id": sessionId,
                 "deleted_branch": outcome.deletedBranch,
                 "remaining_live": outcome.remainingLiveBranches,
-                "remaining_checkpoints": outcome.remainingCheckpointBranches,
             ]
             if let generation = outcome.generation {
                 body["generation"] = generation
@@ -1719,8 +1715,7 @@ extension HTTPServer {
                 [
                     "ok": true,
                     "session_id": sessionId,
-                    "live_branches": branches.live,
-                    "checkpoint_branches": branches.checkpoints,
+                    "live_branches": branches,
                 ],
                 status: 200,
                 on: context.connection,

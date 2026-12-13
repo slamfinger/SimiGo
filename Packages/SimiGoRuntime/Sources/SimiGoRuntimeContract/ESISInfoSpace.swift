@@ -5,7 +5,7 @@ import CSQLite
 /// turns, the MCP turn ledger and project notes, moved verbatim from
 /// ESISDatabase.swift to keep the carrier file navigable. Pure file move;
 /// no logic changes.
-extension ESISDatabase: ISRenderingSnapshotStore {
+extension ESISDatabase {
     // MARK: - Conversation Persistence (Information Space: a conversation is information)
 
     /// Semantic standing of a chat turn. `ordinary` is the user's conversation;

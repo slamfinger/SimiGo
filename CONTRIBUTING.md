@@ -35,8 +35,8 @@ tools/run_isolated_tests.sh --tag contributor-check
 
 App-hosted tests load the test bundle into the real app process (`TEST_HOST`) and
 may write user state. The full `SimiGoTests` suite has been measured to write
-the real `~/.simigo` (IS WAL/SHM, prefix pool, branch checkpoints,
-`logs/native_mlx_trace.log`) unless roots are overridden. Targeted runs are not
+the real `~/.simigo` (IS WAL/SHM, `logs/native_mlx_trace.log`) unless roots are
+overridden. Targeted runs are not
 assumed safe unless isolated.
 
 The in-repo runner creates a fresh isolation root, rewrites the build's

@@ -680,11 +680,9 @@ final class RequestBudgetGateHTTPTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 BranchDeletionOutcome(
                     deletedBranch: "", hadLiveSession: false,
-                    hadCheckpointFile: false, generation: 1,
-                    remainingLiveBranches: [],
-                    remainingCheckpointBranches: [])
+                    remainingLiveBranches: [])
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true },
             informationTurnProducer: {
                 InformationTurnProducer(
@@ -990,61 +988,6 @@ final class RequestBudgetGateHTTPTests: XCTestCase {
             XCTAssertEqual(outcome.generate, 1, "the turn is admitted")
             XCTAssertNotEqual(
                 outcome.error["code"] as? String, "prefill_budget_exceeded")
-        }
-    }
-
-    // MARK: Refusal write boundary
-
-    /// Owner's write-boundary table predates the withdrawal of the
-    /// admission-rejection exit (ADR 2026-10-30): with the gate in observe-only
-    /// mode no turn can be refused, so this instrument only applies to a
-    /// pre-ADR binary and is retired by default.
-    @MainActor
-    func testRejectAddsNoAnswerSideState() async throws {
-        guard ProcessInfo.processInfo.environment["W4_MEASURE_ENFORCEMENT"] == "1" else {
-            throw XCTSkip(
-                "refusal write boundary retired: W4 admission rejection is offline "
-                    + "(gate=withdrawn); set W4_MEASURE_ENFORCEMENT=1 only to replay "
-                    + "this instrument against a pre-ADR binary")
-        }
-        try await withServer {
-            let before = await ESISSweep.stable()
-            let outcome = try await dispatch(
-                path: "/v1/chat/completions",
-                body: chatBody(
-                    session: "budget-write-\(UUID().uuidString)",
-                    input: "被拒绝的任务", stream: true))
-            XCTAssertEqual(outcome.status, 503)
-            let after = await ESISSweep.stable()
-
-            XCTAssertEqual(
-                ESISSweep.newAnswerSettlementIDs(before: before, after: after), [],
-                "a refused turn settles nothing")
-            XCTAssertEqual(
-                ESISSweep.newAnswerBindingIDs(before: before, after: after), [],
-                "a refused turn binds nothing")
-            XCTAssertEqual(
-                ESISSweep.newChatStateIDs(before: before, after: after), [],
-                "a refused turn advances no chat state")
-            XCTAssertTrue(
-                ESISSweep.added("information_advancements", before: before, after: after)
-                    .isEmpty,
-                "a refused turn records no successful advancement")
-            XCTAssertEqual(outcome.generate, 0)
-
-            // Prepare-stage writes are allowed and recorded, not asserted away.
-            let demands = ESISSweep.added(
-                "information_demands", before: before, after: after)
-            let rows = ESISSweep.added(
-                "chat_messages", before: before, after: after)
-            let removals = ESISSweep.removed(
-                "information_demands", before: before, after: after)
-            print(
-                "[BUDGET-WRITE] prepare_demands=\(demands.count) "
-                + "chat_messages=\(rows.count) demand_removals=\(removals.count)")
-            XCTAssertTrue(
-                removals.isEmpty,
-                "a refusal never removes a demand prepare already wrote")
         }
     }
 }

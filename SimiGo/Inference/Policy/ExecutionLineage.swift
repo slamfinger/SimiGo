@@ -21,8 +21,6 @@ public struct ExecutionRecord: Sendable {
     public var status: ExecutionStatus
     public let startedAt: Date
     public var completedAt: Date?
-    /// Storage key of the persisted checkpoint; set only after performSave succeeds.
-    public var checkpointKey: String?
 }
 
 /// Branch fork event: parent and child are addressed at the storageKey level,
@@ -63,14 +61,6 @@ nonisolated public final class ExecutionLineage: Sendable {
             guard let idx = storage.records.firstIndex(where: { $0.executionId == executionId }) else { return }
             storage.records[idx].status = status
             storage.records[idx].completedAt = Date()
-        }
-    }
-
-    public func attachCheckpoint(executionId: String, checkpointKey: String) {
-        lock.withLock { storage in
-            if let idx = storage.records.firstIndex(where: { $0.executionId == executionId }) {
-                storage.records[idx].checkpointKey = checkpointKey
-            }
         }
     }
 

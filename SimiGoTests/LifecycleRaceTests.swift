@@ -58,23 +58,12 @@ final class LifecycleRaceTests: XCTestCase {
 
     // MARK: - headless regression (no weights needed)
 
-    /// With no model loaded, loadSessionCache must refuse before touching the state pool, and
-    /// suspendIfIdle returns false for a non-running instance — no half-initialised state.
-    func testLoadSessionCacheWithoutModelDoesNotPoisonState() async throws {
+    /// With no model loaded, suspendIfIdle returns false for a non-running
+    /// instance — no half-initialised state.
+    func testSuspendWithoutModelDoesNotPoisonState() async throws {
         let runtime = NativeMLX(
             info: ModelInfo(path: "/nonexistent-model", kind: .mlx),
             config: ModelConfig())
-        do {
-            _ = try await runtime.loadSessionCache(
-                sessionId: "nope",
-                from: URL(fileURLWithPath: "/nonexistent-checkpoint-dir"))
-            XCTFail("未加载模型时 loadSessionCache 应抛错")
-        } catch RuntError.notLoaded {
-            // Expected exact error: the notLoaded guard fires first, zero state-pool touches
-            // (error-type assertion tightened, review round four P2)
-        } catch {
-            XCTFail("意外错误类型: \(error)")
-        }
         XCTAssertFalse(runtime.isGenerating)
         let suspended = await runtime.suspendIfIdle()
         XCTAssertFalse(suspended, "未运行实例不可被挂起")

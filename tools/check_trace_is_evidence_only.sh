@@ -36,9 +36,7 @@ SimiGoTests/CancelPathSupport.swift
 SimiGoTests/RealModelStreamingCancelRetryE2ETests.swift
 SimiGoTests/BranchFork/BranchForkTests.swift
 SimiGoTests/GenerationCompletionRealModelE2ETests.swift
-SimiGoTests/GovernedContinuationKVRestoreRealModelE2ETests.swift
 SimiGoTests/LiveSessionCeilingEvictionRealModelTests.swift
-SimiGoTests/SessionAdoptionE2ETests.swift
 SimiGoTests/ToolEchoContinuationRealModelE2ETests.swift
 "
 # 只看真正读文件/解析文本的用法；`CancelTrace.shortID` 是纯字符串工具。

@@ -17,13 +17,8 @@ public struct ContinuationAdmissionOutcome: Sendable {
     public let settlementID: String
     public let recoveredValue: String
     public let verifiedBindings: [String: NativeContractValue]
-    /// The `kv.*` binding digests the admitted settlement recorded, if any.
-    /// Empty means the settlement claimed no prefix representation, so the
-    /// continuation has no authority to reuse KV state.
-    public let kvBindings: [String: String]
-    /// The `producer.*` identity digests the admitted settlement recorded. Carried
-    /// to the KV bind site, where they gate PHYSICAL prefix restore on an exact
-    /// model + tokenizer match; they remain provenance-only for semantic reuse.
+    /// The `producer.*` identity digests the admitted settlement recorded.
+    /// Provenance-only for semantic reuse.
     public let producerBindings: [String: String]
     /// Freshness/lineage risks explicitly accepted by this admission.
     /// Integrity failures never produce an outcome or notices.
@@ -33,7 +28,6 @@ public struct ContinuationAdmissionOutcome: Sendable {
         settlementID: String,
         recoveredValue: String,
         verifiedBindings: [String: NativeContractValue],
-        kvBindings: [String: String] = [:],
         producerBindings: [String: String] = [:],
         riskNotices: [SettlementRiskNotice] = []
     ) {
@@ -41,7 +35,6 @@ public struct ContinuationAdmissionOutcome: Sendable {
         self.settlementID = settlementID
         self.recoveredValue = recoveredValue
         self.verifiedBindings = verifiedBindings
-        self.kvBindings = kvBindings
         self.producerBindings = producerBindings
         self.riskNotices = riskNotices
     }

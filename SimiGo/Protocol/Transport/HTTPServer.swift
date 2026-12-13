@@ -138,7 +138,7 @@ public final class HTTPServer: @unchecked Sendable {
     public typealias ListBranchesHandler = @Sendable (
         _ agentId: String?,
         _ sessionId: String
-    ) -> (live: [String], checkpoints: [String])
+    ) -> [String]
 
     /// Pre-generation budget gate. Called AFTER the information turn is prepared
     /// (IS injection applied) and BEFORE any SSE head or model work. Returns the
@@ -577,13 +577,6 @@ public final class HTTPServer: @unchecked Sendable {
         /// Unified termination: defer cannot await, so a Task feeds the idempotent
         /// coordinator. Failures must classify a reason; else connection state.
         func finishLifecycle(success: Bool, failureReason: String? = nil) {
-            // A-2 grant lifetime is this request, not a table size. Every
-            // endpoint funnels its completion, failure and cancellation here,
-            // so the KV bind authority registered on admission is dropped at
-            // the only moment nothing can bind it any more.
-            if let child = continuationBinding?.childESStateID {
-                ISKVBindAuthority.shared.release(esStateID: child)
-            }
             Task {
                 let reason = success
                     ? "completed"
@@ -886,7 +879,6 @@ public final class HTTPServer: @unchecked Sendable {
         var requestBudget: RequestBudgetHandler?
         /// Route 04 bounded request admission.
         var requestAdmission: RequestAdmissionScheduler
-        var kvRepresentationAvailable: CapabilityStatus
         /// Resolves a model to a provider whose upstream speaks a protocol SimiGo
         /// can forward verbatim. Nil means this backend has no such upstream (a
         /// local engine), so the request keeps the translating path.
@@ -903,7 +895,7 @@ public final class HTTPServer: @unchecked Sendable {
                 continuationAdmission: continuationAdmission == nil ? .unsupported : .supported,
                 continuationSettlement: continuationSettlement == nil
                     ? .unsupported : .supported,
-                kvRepresentation: kvRepresentationAvailable,
+                kvRepresentation: .unsupported,
                 settlementConsumption: settlementConsumption == nil
                     ? .unsupported : .supported,
                 managedContinuation: managedContinuation == nil
@@ -975,9 +967,6 @@ public final class HTTPServer: @unchecked Sendable {
     var requestAdmission: RequestAdmissionScheduler { backendBox.get().requestAdmission }
     /// Which reuse gate the serving backend has. Only `.supported` (native MLX)
     /// compares the entire array, so only it must be sent the same bytes twice.
-    var kvRepresentationAvailable: CapabilityStatus {
-        backendBox.get().kvRepresentationAvailable
-    }
     var authorityStatus: RuntimeAuthorityStatus { backendBox.get().authorityStatus }
 
     /// Replaces backend wholesale. Listener and accepted connections are unaffected;
@@ -1165,7 +1154,6 @@ public final class HTTPServer: @unchecked Sendable {
         continuationSettlement: ContinuationSettlementHandler? = nil,
         settlementConsumption: SettlementConsumptionHandler? = nil,
         managedContinuation: ManagedContinuationHandler? = nil,
-        kvRepresentationAvailable: CapabilityStatus = .unverified,
         informationTurnProducer: InformationTurnProducerProvider? = nil,
         requestBudget: RequestBudgetHandler? = nil,
         requestAdmission: RequestAdmissionScheduler? = nil,
@@ -1215,7 +1203,6 @@ public final class HTTPServer: @unchecked Sendable {
                 digestCompactionDefaultKeep: digestCompactionDefaultKeep,
                 requestBudget: requestBudget,
                 requestAdmission: admission,
-                kvRepresentationAvailable: kvRepresentationAvailable,
                 passthroughProfileProvider: passthroughProfileProvider,
                 unknownModelProbe: unknownModelProbe))
     }
@@ -3454,8 +3441,8 @@ public final class HTTPServer: @unchecked Sendable {
     /// No budget gate: it imposes no useful constraint on this path.
     /// answer "will this prefill fit the wall-clock budget" and write a 503
     /// `prefill_budget_exceeded` when it estimated it would not. Two things
-    /// retired it: the estimate cannot see a proven prefix-pool credit or a
-    /// restored checkpoint (so a rejection would kill a warm turn), and under
+    /// retired it: the estimate cannot see a proven memory-pool credit (so a
+    /// rejection would kill a warm turn), and under
     /// a client that retries on timeout a rejection is just a slower timeout.
     /// What remains is the `[BUDGET]` reading in the trace — an estimate next
     /// to the next turn's real ttft, for whoever wants the number. Nothing

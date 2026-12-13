@@ -8,12 +8,7 @@ import Foundation
 /// execute    → NativeMLX.generate (new execution)
 /// continue   → NativeMLX.generate (same lineage; the reuse decision lives
 ///              inside generate; this surface does not distinguish lineage)
-/// checkpoint → NativeMLX.saveSessionCache (BranchFork storage semantics)
-/// restore    → NativeMLX.loadSessionCache (raw-cache restore semantics)
-/// fork       → NativeMLX.forkSessionBranch (on-disk checkpoint fork;
-///              fork point persisted + registry entry). True shared-fork
-///              economy lives in the admission layer (poolBind); the
-///              upstream primitive route stays closed.
+/// fork       → NativeMLX.forkSessionBranch (in-process live fork).
 /// ```
 
 /// Execution identity is a direct mapping of the existing AgentExecutionKey triple.
@@ -28,20 +23,6 @@ public struct ExecutionID: Equatable, Sendable {
         self.agentId = agentId
         self.sessionId = sessionId
         self.logicalBranchId = logicalBranchId
-    }
-}
-
-/// Checkpoint identity is execution identity plus the store directory (BranchFork).
-/// checkpoint/restore take ExecutionID + an explicit store URL, which keeps the
-/// stable save/loadSessionCache API unchanged; CheckpointID is reserved for the
-/// lineage checkpoint-association model and is not a protocol parameter type.
-public struct CheckpointID: Equatable, Sendable {
-    public var identity: ExecutionID
-    public var store: URL
-
-    public init(identity: ExecutionID, store: URL) {
-        self.identity = identity
-        self.store = store
     }
 }
 
@@ -80,15 +61,10 @@ public protocol ExecutionControlling: Sendable {
     /// Same-lineage continuation: same mapping as execute; the reuse decision stays
     /// inside the lower layer, and this surface adds no lineage distinction.
     func `continue`(_ request: ExecutionRequest) async throws -> GenerationResult
-    /// Persist: direct mapping of saveSessionCache (BranchFork checkpoint semantics).
-    func checkpoint(_ id: ExecutionID, to store: URL?) async throws -> URL
-    /// Restore: maps loadSessionCache (raw cache + fragment continuation).
-    func restore(_ id: ExecutionID, from store: URL?) async throws -> SessionCacheMetadata
-    /// Fork: maps forkSessionBranch (on-disk checkpoint fork; one parent
+    /// Fork: maps forkSessionBranch (in-process live fork; one parent
     /// → one child, never a merge).
     func fork(
-        _ id: ExecutionID, sourceBranch: String, targetBranch: String,
-        in store: URL?
+        _ id: ExecutionID, sourceBranch: String, targetBranch: String
     ) async throws -> SessionCacheMetadata
 }
 
@@ -107,36 +83,18 @@ extension NativeMLX: ExecutionControlling {
     }
 
     public func `continue`(_ request: ExecutionRequest) async throws -> GenerationResult {
-        // Same mapping as execute: reuse/restore/extend dispatch is lower-layer execution
+        // Same mapping as execute: reuse/extend dispatch is lower-layer execution
         // semantics; this surface only provides a single entry point.
         try await execute(request)
     }
 
-    public func checkpoint(_ id: ExecutionID, to store: URL?) async throws -> URL {
-        try await saveSessionCache(
-            agentId: id.agentId,
-            sessionId: id.sessionId,
-            logicalBranchId: id.logicalBranchId,
-            to: store ?? Self.defaultBranchCheckpointStore())
-    }
-
-    public func restore(_ id: ExecutionID, from store: URL?) async throws -> SessionCacheMetadata {
-        try await loadSessionCache(
-            agentId: id.agentId,
-            sessionId: id.sessionId,
-            logicalBranchId: id.logicalBranchId,
-            from: store ?? Self.defaultBranchCheckpointStore())
-    }
-
     public func fork(
-        _ id: ExecutionID, sourceBranch: String, targetBranch: String,
-        in store: URL?
+        _ id: ExecutionID, sourceBranch: String, targetBranch: String
     ) async throws -> SessionCacheMetadata {
         try await forkSessionBranch(
             agentId: id.agentId,
             sessionId: id.sessionId,
             sourceBranch: sourceBranch,
-            targetBranch: targetBranch,
-            in: store)
+            targetBranch: targetBranch)
     }
 }

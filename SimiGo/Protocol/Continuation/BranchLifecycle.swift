@@ -16,37 +16,31 @@ import Foundation
 public struct BranchDeletionOutcome: Equatable, Sendable {
     public let deletedBranch: String
     public let hadLiveSession: Bool
-    public let hadCheckpointFile: Bool
     /// The runtime-tracked generation of the deleted branch, when the
     /// runtime tracks one (the llama.cpp ES integration will supply it).
     /// `nil` means this runtime does not carry a generation source; the
     /// response omits the field rather than inventing a number.
     public let generation: UInt64?
     public let remainingLiveBranches: [String]
-    public let remainingCheckpointBranches: [String]
 
     public init(
         deletedBranch: String,
         hadLiveSession: Bool,
-        hadCheckpointFile: Bool,
         generation: UInt64? = nil,
-        remainingLiveBranches: [String],
-        remainingCheckpointBranches: [String]
+        remainingLiveBranches: [String]
     ) {
         self.deletedBranch = deletedBranch
         self.hadLiveSession = hadLiveSession
-        self.hadCheckpointFile = hadCheckpointFile
         self.generation = generation
         self.remainingLiveBranches = remainingLiveBranches
-        self.remainingCheckpointBranches = remainingCheckpointBranches
     }
 }
 
 /// Typed failures for branch lifecycle operations. They map to explicit
 /// HTTP outcomes (404 / 409) — never to an `ok:true` body.
 public enum BranchLifecycleError: Error, Equatable, Sendable {
-    /// Neither a live session nor a checkpoint exists under this session's
-    /// namespace. Covers nonexistent branches and cross-session targets by
+    /// No live session exists under this session's namespace. Covers
+    /// nonexistent branches and cross-session targets by
     /// construction: the execution key namespace is agent/session-scoped,
     /// so a branch of another session is unknown here by design.
     case branchUnknown(sessionId: String, branchId: String)

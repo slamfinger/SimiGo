@@ -39,33 +39,21 @@ import SimiGoRuntimeContract
 func makeMLXContSettleHandler(
     modelPath: String
 ) -> ContinuationSettlementHandler {
-    // A-2 write side: the engine exported this branch's prefix representation at
-    // the end of the turn that generated THIS text (the export is awaited before
-    // generation returns), and it is looked up by THIS request's child ES id —
-    // never taken from the request body or from another execution.
-    return makeContSettleHandler(modelPath: modelPath) { childESStateID in
-        NativeMLXPrefixPool.shared.representation(forBranch: childESStateID)
-    }
+    makeContSettleHandler(modelPath: modelPath)
 }
 
-/// Carrier-neutral builder for the same authority. Only the KV lookup is
-/// carrier-specific: a runtime that exports a prefix representation supplies it,
-/// and a runtime that holds none (llama.cpp keeps its own prefix cells) supplies
-/// `nil`. A nil representation records no KV claim, so the settlement stays fully
-/// authoritative at the value level and the next admission simply has no KV
-/// authority to grant — it still verifies the payload, validity and closure.
+/// Carrier-neutral builder for the same authority. The KV artifact carrier was
+/// retired, so settlement records no physical representation claim; it still
+/// verifies the payload, validity and closure.
 func makeContSettleHandler(
-    modelPath: String,
-    kvRepresentationProvider: @escaping @Sendable (String) -> SettlementKVBinding.Representation?
+    modelPath: String
 ) -> ContinuationSettlementHandler {
     return { request in
-        let kvRepresentation = kvRepresentationProvider(request.childESStateID)
         return try await MainActor.run {
             try settleForNativeMLXContinuation(
                 store: ExecutionStateGraphStore(),
                 request: request,
-                modelPath: modelPath,
-                kvRepresentation: kvRepresentation
+                modelPath: modelPath
             )
         }
     }
@@ -78,8 +66,7 @@ func makeContSettleHandler(
 func settleForNativeMLXContinuation(
     store: ExecutionStateGraphStore,
     request: ContinuationSettlementRequest,
-    modelPath: String,
-    kvRepresentation: SettlementKVBinding.Representation? = nil
+    modelPath: String
 ) throws -> ContinuationSettlementOutcome {
     // The anchor must name a live state in the authoritative graph; an
     // unknown anchor is an authority/infrastructure fault, never a
@@ -99,8 +86,7 @@ func settleForNativeMLXContinuation(
         verifiedBindings: request.verifiedBindings,
         contractJSON: request.contractJSON
             ?? ExecutionStateGraphStore.referenceResultContractJSON,
-        producerIdentity: producer,
-        kvRepresentation: kvRepresentation
+        producerIdentity: producer
     )
     // The atomic database method returns only after the child state row, the
     // settlement rows and both producer identity rows commit as one unit.

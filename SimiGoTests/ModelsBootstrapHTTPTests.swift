@@ -43,11 +43,9 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             deleteBranchHandler: { _, _, _, _ in
                 BranchDeletionOutcome(
                     deletedBranch: "", hadLiveSession: false,
-                    hadCheckpointFile: false, generation: 1,
-                    remainingLiveBranches: [],
-                    remainingCheckpointBranches: [])
+                    remainingLiveBranches: [])
             },
-            listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+            listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { health.healthy },
             additionalModelEntriesProvider: additionalModels
         )
@@ -252,8 +250,8 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
                 "unsupported")
             XCTAssertEqual(
                 (continuation["kv_representation"] as? [String: Any])?["state"] as? String,
-                "unverified",
-                "an undeclared KV carrier is unverified, not silently supported")
+                "unsupported",
+                "disk KV artifacts are retired; the carrier is process memory only")
             let isCapability = try XCTUnwrap(capabilities["is"] as? [String: Any])
             let search = try XCTUnwrap(isCapability["search"] as? [String: Any])
             XCTAssertEqual(search["path"] as? String, "/v1/simigo/search")
@@ -316,9 +314,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
             let carrier = try XCTUnwrap(simigo["carrier"] as? [String: Any])
             let kv = try XCTUnwrap(carrier["kv_cache"] as? [String: Any])
             XCTAssertEqual(kv["mode"] as? String, "memory")
-            XCTAssertNotNil(
-                kv["disk_persistence"] as? Bool,
-                "persistence is declared, not implied")
+            XCTAssertNil(kv["disk_persistence"], "KV is process memory only")
             let information = try XCTUnwrap(carrier["information_space"] as? [String: Any])
             XCTAssertEqual(information["durability"] as? String, "disk")
 
@@ -414,9 +410,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
     /// before a call fails instead of treating "route exists" as "authority
     /// available".
     func testAuthorityStatusIsDerivedFromWiring() {
-        func make(
-            wire: Bool, kv: CapabilityStatus = .unverified
-        ) -> HTTPServer {
+        func make(wire: Bool) -> HTTPServer {
             HTTPServer(
                 port: 1, modelId: "authority-test", bonjourEnabled: false,
                 generateHandler: { _, _, _, _, _, _, _, _, _, _ in
@@ -430,10 +424,9 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
                 deleteBranchHandler: { _, _, _, _ in
                     BranchDeletionOutcome(
                         deletedBranch: "", hadLiveSession: false,
-                        hadCheckpointFile: false, generation: 1,
-                        remainingLiveBranches: [], remainingCheckpointBranches: [])
+                        remainingLiveBranches: [])
                 },
-                listBranchesHandler: { _, _ in (live: [], checkpoints: []) },
+                listBranchesHandler: { _, _ in [] },
                 checkHealthHandler: { true },
                 continuationAdmission: wire
                     ? { _ in throw ContinuationAdmissionFailure.unavailable } : nil,
@@ -442,8 +435,7 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
                 settlementConsumption: wire
                     ? { _ in throw RuntError.notLoaded } : nil,
                 managedContinuation: wire
-                    ? { _ in throw RuntError.notLoaded } : nil,
-                kvRepresentationAvailable: kv)
+                    ? { _ in throw RuntError.notLoaded } : nil)
         }
 
         let base = make(wire: false)
@@ -451,14 +443,14 @@ final class ModelsBootstrapHTTPTests: XCTestCase {
         XCTAssertEqual(base.authorityStatus.continuationSettlement, .unsupported)
         XCTAssertEqual(base.authorityStatus.settlementConsumption, .unsupported)
         XCTAssertEqual(base.authorityStatus.managedContinuation, .unsupported)
-        XCTAssertEqual(base.authorityStatus.kvRepresentation, .unverified)
+        XCTAssertEqual(base.authorityStatus.kvRepresentation, .unsupported)
 
-        let wired = make(wire: true, kv: .supported)
+        let wired = make(wire: true)
         XCTAssertEqual(wired.authorityStatus.continuationAdmission, .supported)
         XCTAssertEqual(wired.authorityStatus.continuationSettlement, .supported)
         XCTAssertEqual(wired.authorityStatus.settlementConsumption, .supported)
         XCTAssertEqual(wired.authorityStatus.managedContinuation, .supported)
-        XCTAssertEqual(wired.authorityStatus.kvRepresentation, .supported)
+        XCTAssertEqual(wired.authorityStatus.kvRepresentation, .unsupported)
     }
 
     /// The backend difference the audit named: GGUF exports no KV representation

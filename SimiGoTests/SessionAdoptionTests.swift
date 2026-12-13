@@ -221,9 +221,9 @@ final class SessionAdoptionTests: XCTestCase {
 
     /// Use the real production model's (qwen3_5_moe, 40 layers = 10 full + 30 linear) geometry to
     /// assert the formula: attention 20 480 B/token, state 64 389 120 B/session. Cross-checked
-    /// against a real cache array — one production snapshot of the same shape and T
-    /// (`~/.simigo/prefix-pool/44eaa202ce92e06d/e4890e3f1b45e353-12.safetensors`, tensor
-    /// section measured 271 278 080 B), byte-identical to the reading below.
+    /// against a real cache array of the same shape and T (tensor section measured
+    /// 271 278 080 B; the 2026-11 artifact is archived in ES-IS-research),
+    /// byte-identical to the reading below.
     func testResidencyMatchesProductionGeometry() throws {
         let modelDir = try makeModelDirectory(config: [
             "model_type": "qwen3_5_moe_text",

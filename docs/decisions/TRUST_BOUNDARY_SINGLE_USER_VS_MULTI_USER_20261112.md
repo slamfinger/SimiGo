@@ -48,16 +48,18 @@
   不再只是设计。
 - 落库的是 id 与 digest，不是验收规则正文——与 §1 第 1 条「契约正文不入库」一致。
 - 准入不比较消费者身份：`ISAdmission.admit` 第 150 行是 `_ = consumer`，注释写明签名留给既有调用方、
-  语义准入不比较消费者身份与生产者出身；身份仍在第 6 步读出作为溯源。真正的身份比较留在物理侧，
+  语义准入不比较消费者身份与生产者出身；身份仍在第 6 步读出作为溯源。当时真正的身份比较留在物理侧，
   `ISKVBindAuthority` 与 `NativeMLXPrefixPool` 调用 `SettlementIdentityBinding.evaluate` 判断某个
-  KV 表示能否被当前引擎恢复。
+  KV 表示能否被当前引擎恢复。（`ISKVBindAuthority` 已于 2026-12-13 随磁盘 KV 退役；现行只有进程内
+  `PrefixMemoryPool`。）
 - 因此 `SimiGoTests/ExecutionStateGraphAdmissionTests` 里断言「不同模型产出即拒绝」的用例属于
   2026-11-12 之前的语义，已改写为 `testStoreAdmitsValueProducedByDifferentModelAsProvenance`
   （断言可准入、`recoveredValue` 与 `verifiedBindings` 正确）；旧名 `testStoreRefuses…` 不再存在。
 
 边界（这段没有证明的）：
 
-- 同族断言其余仍成立且未改：`GovernedContinuationKVRestoreRealModelE2ETests` 的 A12（身份不匹配
+- （该套件已于 2026-12-13 随磁盘 KV 退役迁入 `ES-IS-research`；以下是对当时断言的记录。）
+- 同族断言其余在当时成立且未改：`GovernedContinuationKVRestoreRealModelE2ETests` 的 A12（身份不匹配
   期望 422）、A13（依赖变更期望拒绝）与池声明篡改用例断言的都是**物理 KV 恢复**前的拒绝，属于上面
   说的物理侧，不是准入门。
 - 18 行都来自本机同一进程的写入，没有跨模型 A→B 的受控读数；「换模型后旧结算仍可准入」本轮只在

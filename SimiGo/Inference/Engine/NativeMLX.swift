@@ -120,22 +120,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         /// Nil means the cache's tool-template prefix is unknown (e.g. restored
         /// checkpoint or a generation interrupted before completion).
         var toolSchemaFingerprint: String?
-        /// Restored from checkpoint snapshot via performLoad: vendor side lacks a
-        /// conversation ledger (ChatSession "raw cache without transcript" mode),
-        /// so delta-only prefix continuation is used and the info attribution block
-        /// is skipped entirely. End-of-turn telemetry credits cacheTokensBefore
-        /// back into cacheHit attribution, avoiding misinterpretation of cacheEff=0.00.
-        let isRestoredSnapshot: Bool
         /// The gate identity of the live execution. It is assigned when a
-        /// generation uses the session; restored sessions acquire it lazily.
+        /// generation uses the session.
         var executionKey: AgentExecutionKey?
-        /// A successful generation makes the live execution newer than its
-        /// durable checkpoint until the automatic checkpoint completes.
-        var checkpointDirty = false
-        /// Fork point provenance set by forkSessionBranch. Stamped into checkpoint
-        /// metadata on every child performSave because fork provenance is a permanent
-        /// lineage attribute of the branch, not just of the first persist.
-        var pendingForkPoint: BranchForkPoint? = nil
         /// Thinking configuration at creation. nil means not recorded; cross-request
         /// adoption must reject because unknown is not compatible. Same-key reuse
         /// uses the existing kvFingerprint gate; this field adds a criterion for
@@ -150,16 +137,13 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             history: [Chat.Message],
             historyJSON: [JSONValue] = [],
             kvFingerprint: String? = nil,
-            isRestoredSnapshot: Bool = false,
             thinkingDisabled: Bool? = nil
         ) {
             self.session = session
             self.history = history
             self.historyJSON = historyJSON
             self.kvFingerprint = kvFingerprint
-            self.isRestoredSnapshot = isRestoredSnapshot
             self.thinkingDisabled = thinkingDisabled
-            self.checkpointDirty = false
         }
     }
 
@@ -731,11 +715,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 }
                 return InferenceNodeConfiguration.shared.snapshot()
             }
-            Self.enforceCheckpointRetention(
-                retaining: self.state.withLock {
-                    Set($0.sessions.values.compactMap { $0.executionKey?.storageKey })
-                })
-
             // Resolved once at load time (not per request): the IS producer
             // identity is a pure re-derivation from the snapshot on disk. One
             // resolution feeds both values, so they cannot describe different
@@ -837,12 +816,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         )
                     },
                     listBranchesHandler: { [weak self] agentId, sessionId in
-                        guard let self else { return (live: [], checkpoints: []) }
-                        let branches = self.listSessionBranches(
+                        guard let self else { return [] }
+                        return self.listSessionBranches(
                             agentId: agentId,
                             sessionId: sessionId
                         )
-                        return (live: branches.liveBranches, checkpoints: branches.checkpointFiles)
                     },
                     checkHealthHandler: { [weak self] in
                         await self?.checkHealth() ?? false
@@ -875,7 +853,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                             settlementID: admitted.settlementID,
                             recoveredValue: admitted.recoveredValue,
                             verifiedBindings: admitted.verifiedBindings,
-                            kvBindings: admitted.kvBindings,
                             producerBindings: admitted.producerBindings,
                             riskNotices: admitted.riskNotices)
                     },
@@ -900,10 +877,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                             )
                         }
                     ),
-                    // This runtime owns the KV representation in-process and
-                    // can export/restore it, so the declaration is verified by
-                    // the handlers above being present.
-                    kvRepresentationAvailable: .supported,
                     informationTurnProducer: { informationProducer },
                     requestBudget: { [weak self] requestId, agentId, sessionId,
                         branchId, messages, tools, config, budgetHeaderMs in
@@ -1211,61 +1184,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                             return false
                         }
 
-                        // Retry checkpoint persistence once. Failed writes do not
-                        // keep the model resident; ES/IS settled anchors remain the
-                        // only continuity authority and this path claims no recovery.
-                        var kvPersist = RuntimeTuning.branchCheckpointsEnabled
-                            ? "not_attempted" : "disabled"
-                        if RuntimeTuning.rollforwardEnabled || RuntimeTuning.conditionalRestoreEnabled {
-                            let dirty = self.state.withLock { state in
-                                state.sessions.compactMap {
-                                    _, managed -> (AgentExecutionKey, ManagedSession)? in
-                                    guard managed.checkpointDirty,
-                                          let executionKey = managed.executionKey else {
-                                        return nil
-                                    }
-                                    return (executionKey, managed)
-                                }
-                            }
-                            if RuntimeTuning.branchCheckpointsEnabled, !dirty.isEmpty {
-                                var unreleased: [String] = []
-                                if let container = self.state.withLock({ $0.modelContainer }) {
-                                    kvPersist = "attempted"
-                                    // Every gate-managed operation (including prompt
-                                    // preparation) has drained. Don't re-enter the
-                                    // closed gate; save directly in this exclusive window.
-                                    for (executionKey, managed) in dirty {
-                                        do {
-                                            _ = try await self.performSave(
-                                                key: executionKey.storageKey,
-                                                traceKey: executionKey.traceKey,
-                                                container: container,
-                                                managed: managed,
-                                                directory: Self.defaultBranchCheckpointStore(),
-                                                modelPath: self.modelPath)
-                                            managed.checkpointDirty = false
-                                        } catch {
-                                            unreleased.append(executionKey.traceKey)
-                                            self.traceLogger.trace(
-                                                "[LIFECYCLE] checkpoint_write_failed key=\(executionKey.traceKey)"
-                                                    + " err=\(error.localizedDescription)")
-                                        }
-                                    }
-                                } else {
-                                    kvPersist = "skipped_container_unavailable"
-                                    unreleased = dirty.map { executionKey, _ in executionKey.traceKey }
-                                    self.traceLogger.trace(
-                                        "[LIFECYCLE] checkpoint_write_skipped reason=container_unavailable"
-                                            + " count=\(dirty.count)")
-                                }
-                                if !unreleased.isEmpty {
-                                    self.traceLogger.trace(
-                                        "[LIFECYCLE] suspend_releases_unsettled count=\(unreleased.count)"
-                                            + " settled=false authority=es_is_anchor")
-                                }
-                            }
-                        }
-
                         // Admission remains closed while old model/session
                         // references are removed, preventing concurrent republish.
                         var sessionsBefore = 0
@@ -1294,7 +1212,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         malloc_zone_pressure_relief(nil, 0)
                         self.traceLogger.trace(
                             "[LIFECYCLE] suspend_done released_sessions=\(releasedCount)"
-                                + " kv_persist=\(kvPersist)"
                                 + " idle=\(Int(Self.idleUnloadSeconds))s")
                         self.observation.noteSuspend()
                         // The allocator still holds the pages the weights were
@@ -1424,12 +1341,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             model: cached.model, tokenizer: cached.tokenizer)
     }
 
-    /// The fork-site namespace guard reports through the poolBindFailed path
-    /// instead of force-unwrapping: unreachable while admit runs the same
-    /// identity check first, but a runtime bomb if that precondition moves.
-    private struct PoolNamespaceUnspecified: Error {}
-    private struct PoolMessageBoundaryUnspecified: Error {}
-
     private func budgetIdentity(thinkingDisabled: Bool) -> RequestBudgetIdentity? {
         let identity = currentEngineIdentity()
         // Template identity: tokenizer fingerprint covers tokenizer_config.json (including raw chat_template)
@@ -1529,17 +1440,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         let maxTokens = config.maxTokens > 0 ? config.maxTokens : baseConfig.maxTokens
         RequestBudgetController.shared.prepare()
 
-        // Research mode: prefix pool hits provide a warm representation that the gate cannot model (when a token-boundary
-        // hit in the pool means no full prefill this turn). Product default is off; enabling is experimental:
-        // the gate truthfully declares non-effectiveness and must not report a pass as a block.
-        let restorePolicy = ExecutionPolicy.ConditionalRestoreConfiguration.current()
-        if RuntimeTuning.prefixPoolEnabled {
-            let verdict = Self.budgetInactiveVerdict(
-                .poolActive, bucket: "unknown", budgetMs: budgetMs, maxTokens: maxTokens)
-            traceLogger.trace(
-                "[BUDGET] r=\(RuntimeTraceLogger.short(requestId)) verdict=pool_active gate=inactive reason=prefix_pool_enabled")
-            return verdict
-        }
         guard budgetMs > 0 else {
             let verdict = Self.budgetInactiveVerdict(
                 .disabled, bucket: "unknown", budgetMs: budgetMs, maxTokens: maxTokens)
@@ -1642,26 +1542,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // Conditional Restore skips full prefill only when it genuinely takes over the turn, then the gate yields.
-        // It requires all conditions: checkpoint persistence enabled, a live session hit,
-        // the ledger's last assistant has tool_calls, and the delta size gate approves.
-        // `conditionalRestoreEnabled` is true by default, but that flag alone does not mean the
-        // gate is active: checkpoint persistence must also be enabled.
-        if bucket == "hot", let existing,
-            RuntimeTuning.branchCheckpointsEnabled,
-            ExecutionPolicy.rollforwardRisk(lastJSON: existing.historyJSON.last),
-            ExecutionPolicy.conditionalRestoreGate(
-                configuration: restorePolicy,
-                incoming: gateMessages,
-                ledgerCount: existing.historyJSON.count) == .allowed {
-            let verdict = Self.budgetInactiveVerdict(
-                .restoreActive, bucket: bucket,
-                budgetMs: budgetMs, maxTokens: maxTokens)
-            traceLogger.trace(
-                "[BUDGET] r=\(RuntimeTraceLogger.short(requestId)) verdict=restore_active gate=inactive reason=conditional_restore_would_take_over")
-            return verdict
-        }
-
         guard
             let fullTokens = await Self.budgetRenderedTokens(
                 chat: incoming,
@@ -1686,8 +1566,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             promptTokens: fullTokens,
             kvFingerprint: kvFingerprint,
             thinkingDisabled: thinkingDisabled,
-            executionIdentity: executionKey.storageKey,
-            authorityESStateID: executionKey.logicalBranchId)
+            executionIdentity: executionKey.storageKey)
         // Counting: cold = full rendered tokens, hot = delta not covered by live session. Memory pool deduction
         // is performed by the decision itself (the only subtraction in `decide`); here only the base is reported,
         // preventing mismatches where one estimate uses post-deduction and another pre-deduction.
@@ -1724,18 +1603,14 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         return verdict
     }
 
-    /// Read-only pre-probe of the memory prefix pool, using the same adoption gate implementation
-    /// (`PrefixMemoryPool.provenMatchTokenCount`): namespace, ES identity word-for-word equality, chain hash
-    /// reconciliation, and `bindVerdict` authority must all pass. It does not clone, refresh `lastUsedAt`,
-    /// or deauthorise: it reads authority with `peekBindAuthority`, so the consume point at the
-    /// bind site is unchanged. Returns 0 if nothing found, and the gate estimates a full cold prefill
-    /// and must never allow an attempt doomed to timeout just because a similar entry exists in the pool.
+    /// Read-only pre-probe of the memory prefix pool: namespace, ES identity
+    /// word-for-word equality and chain-hash reconciliation must all pass. It does
+    /// not clone or refresh `lastUsedAt`. Returns 0 if nothing found.
     private func memoryPoolCreditTokens(
         promptTokens: [Int],
         kvFingerprint: String?,
         thinkingDisabled: Bool,
-        executionIdentity: String,
-        authorityESStateID: String?
+        executionIdentity: String
     ) -> Int {
         guard RuntimeTuning.prefixMemoryPoolEnabled, promptTokens.count > 1 else { return 0 }
         guard let namespace = NativeMLXPrefixPool.namespace(
@@ -1744,17 +1619,10 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             thinkingDisabled: thinkingDisabled,
             engineIdentity: currentEngineIdentity())
         else { return 0 }
-        let authority: ISKVBindAuthority.Lookup
-        if let authorityESStateID {
-            authority = NativeMLXPrefixPool.shared.peekBindAuthority(esStateID: authorityESStateID)
-        } else {
-            authority = .notGoverned
-        }
         return PrefixMemoryPool.shared.provenMatchTokenCount(
             promptTokenIds: promptTokens,
             namespace: namespace,
-            esStateID: executionIdentity,
-            authority: authority
+            esStateID: executionIdentity
         ) ?? 0
     }
 
@@ -2027,15 +1895,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         guard let container = state.withLock({ $0.modelContainer }) else {
             throw RuntError.notLoaded
         }
-        // Configuration snapshot taken once per request; gate determination
-        // and checkpoint save gate consume only the snapshot, preventing cross-timestamp mixing.
-        let restorePolicy = ExecutionPolicy.ConditionalRestoreConfiguration.current()
-        // The ES authority reads the value once within the function scope. Disk admission unbinds
-        // it at the station; memory adoption (during engine prefill) must consume the same snapshot,
-        // otherwise the second query gets `.notGoverned`—effectively self-admitting. Daily rounds without
-        // registration yield `.notGoverned`.
-        let bindLookup = NativeMLXPrefixPool.shared.peekBindAuthority(
-            esStateID: executionKey.logicalBranchId)
         let toolChoice = config.toolChoice ?? ToolChoiceSelection(mode: .auto)
 
         // Inbound transcript normalization may rewrite the return shape; after that, it flows as var.
@@ -2152,7 +2011,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         var reusedSession = false
         // Route B prefix pool hit round: this session's representation comes from the shared pool snapshot (already reconciled),
         // so roll-forward does not need to perform conditional restore on it.
-        var poolRestoredTurn = false
         /// Ownership transfer: this round took over a live shard from another request-level identity key (transfer, not shared alias).
         /// On cancel, evict this round's shard together with same-origin aliases.
         var adoptedForeignShard = false
@@ -2234,116 +2092,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 )
                 observation.notePrefixMismatch()
             }
-            // Route B prefix pool: before cold rebuild, first check the cross-session shared pool.
-            // A hit restores via cacheLoad the same shape (snapshot KV + delta contract),
-            // paying only for its own tail—47.6s cold tax becomes snapshot load + delta prefill.
-            var poolRestored: ManagedSession?
-            let engineIdentity = currentEngineIdentity()
-            var poolAdmission = NativeMLXPrefixPool.shared.admit(
-                modelID: modelName(from: modelPath),
-                kvFingerprint: kvFingerprint,
-                thinkingDisabled: thinkingDisabled,
-                engineIdentity: engineIdentity,
-                incoming: incoming.map { (role: $0.role.rawValue, content: $0.content) }
-            )
-            // Pre-authority: this edge is only gated when continuation admission occurs.
-            // The ungoverned (daily) path preserves byte-identical behavior before pre-authority;
-            // rejection means IS has not settled this prefix boundary for this ES, so fall back to cold prefill—
-            // the representation existing on disk does not grant reuse permission.
-            if let candidate = poolAdmission {
-                let bindGate = NativeMLXPrefixPool.shared.checkBindAuthority(
-                    esStateID: executionKey.logicalBranchId,
-                    modelID: modelName(from: modelPath),
-                    kvFingerprint: kvFingerprint,
-                    thinkingDisabled: thinkingDisabled,
-                    entry: candidate.entry,
-                    engineIdentity: engineIdentity
-                )
-                if !bindGate.permitsBind {
-                    traceLogger.trace(
-                        "[MLX] isKvBindRejected reason=\(bindGate.rejectionReason ?? "kv_binding_blocked")"
-                            + " messages=\(candidate.entry.tokenCount / PrefixMessageChain.wordsPerMessage)"
-                            + " key=\(executionKey.traceKey)"
-                    )
-                    observation.noteISKVBindRejected()
-                    poolAdmission = nil
-                }
-            }
-            if let poolAdmission {
-                do {
-                    let snapshot = try await NativeMLXPrefixPool.shared.load(poolAdmission)
-                    guard let coveredMessages = PrefixMessageChain.messageCount(
-                        forWordCount: poolAdmission.entry.tokenCount
-                    ) else { throw PoolMessageBoundaryUnspecified() }
-                    let session = ChatSession(
-                        container,
-                        cache: snapshot.cache,
-                        state: snapshot.state,
-                        generateParameters: params,
-                        additionalContext: additionalContext
-                    )
-                    let restored = ManagedSession(
-                        session: session,
-                        history: Array(incoming.prefix(coveredMessages)),
-                        historyJSON: Array(messages.prefix(coveredMessages)),
-                        kvFingerprint: kvFingerprint,
-                        isRestoredSnapshot: true,
-                        thinkingDisabled: thinkingDisabled
-                    )
-                    restored.executionKey = executionKey
-                    restored.inFlightRequestId = requestId
-                    state.withLock { $0.sessions[mapKey] = restored }
-                    poolRestored = restored
-                    // FORK-3 step-9: the child binds the SAME RepresentationRef
-                    // the exporting parent bound — zero re-materialization is
-                    // structural (the registry has no store parameter).
-                    guard let poolNamespace = NativeMLXPrefixPool.namespace(
-                        modelID: modelName(from: modelPath),
-                        kvFingerprint: kvFingerprint,
-                        thinkingDisabled: thinkingDisabled,
-                        engineIdentity: engineIdentity)
-                    else {
-                        // namespace is nil means engineIdentity was not specified—should never reach here
-                        // (admit already rejected with the same guard). Sibling paths all use guard/return,
-                        // so here must not be an explosion either: take the same failure accounting
-                        // as poolBindFailed.
-                        throw PoolNamespaceUnspecified()
-                    }
-                    let boundRef = NativeMLXPrefixPool.representationRef(
-                        namespace: poolNamespace,
-                        boundaryHash: poolAdmission.entry.boundaryHash,
-                        boundLength: poolAdmission.entry.tokenCount,
-                        contentDigest: poolAdmission.entry.contentDigest)
-                    let childBinding = NativeMLXPrefixPool.shared.bindings.bind(
-                        executionID: executionKey.storageKey,
-                        runtimeAddress: "live:\(executionKey.storageKey)",
-                        ref: boundRef)
-                    traceLogger.trace(
-                        "[MLX] poolBind messages=\(coveredMessages) delta=\(incoming.count - coveredMessages)"
-                            + " bindingGen=\(childBinding.generation)"
-                            + " refHash=\(String(poolAdmission.entry.boundaryHash, radix: 16))"
-                    )
-                    NativeMLXPrefixPool.shared.note(
-                        .bind, session: executionKey.storageKey,
-                        tokens: poolAdmission.entry.tokenCount,
-                        messages: coveredMessages)
-                    observation.notePoolBindHit()
-                } catch {
-                    // Loud failure already self-healed in the adapter (entry removed);
-                    // this round falls back to cold path, never silently continuing on an unreconciled representation.
-                    NativeMLXPrefixPool.shared.note(
-                        .bindFailed, session: executionKey.storageKey,
-                        detail: error.localizedDescription)
-                    traceLogger.trace(
-                        "[MLX] poolBindFailed err=\(error.localizedDescription)")
-                    observation.notePoolBindFailed()
-                }
-            }
-            if let restored = poolRestored {
-                managed = restored
-                reusedSession = true
-                poolRestoredTurn = true
-            } else if existing == nil,
+            if existing == nil,
                       AgentExecutionKey.isRequestScopedSession(executionKey.storageKey),
                       let adopted = adoptLiveSession(
                         incoming: incoming,
@@ -2447,120 +2196,18 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // Phase B roll-forward: when the ledger tail assistant contains multi-key tool_calls,
-        // the next round's full template re-render may cause key-order divergence (TodoWrite family),
-        // so same-key checkpoint restore enters fragment-continuation (raw-cache lacks a ledger,
-        // so no comparison, thus no divergence). False-positive cost = loadSessionCache 0.01s;
-        // false-negative cost = divergence tax 300-490s. Restore failure/incompatible falls back
-        // to live session continuation. Conditional Restore adds a delta-size gate before triggering:
-        // only small-delta rounds (based on fork sample: divergence always at tail, rebuild 170-248 vs
-        // restored state 94-139 tok/s, so delta < 0.8×full always wins; large delta falls back to extend).
-        var rolledForward = false
-        // Hedge‑skip is only evaluated on turns that would trigger a restore
-        // (reused session + tool tail). When the env flag is off, the check
-        // is constant false, preserving byte‑identical behavior.
-        let restoreRiskFires = RuntimeTuning.branchCheckpointsEnabled
-            && reusedSession && !poolRestoredTurn
-            && ExecutionPolicy.rollforwardRisk(lastJSON: managed.historyJSON.last)
-        if restoreRiskFires {
-            switch ExecutionPolicy.conditionalRestoreGate(
-                configuration: restorePolicy,
-                incoming: messages,
-                ledgerCount: managed.historyJSON.count) {
-            case .skipDisabled:
-                break
-            case .skipDeltaTooLarge(let estimate):
-                traceLogger.trace(
-                    "[MLX] action=rollforwardSkip key=\(executionKey.traceKey)"
-                    + " reason=deltaTooLarge deltaTokensEst=\(estimate)")
-            case .allowed:
-                rollforward: do {
-                let (restored, meta) = try await performLoad(
-                    key: executionKey.storageKey, traceKey: executionKey.traceKey,
-                    container: container, config: config, baseConfig: baseConfig,
-                    directory: Self.defaultBranchCheckpointStore(), modelPath: modelPath)
-                restored.executionKey = executionKey
-                restored.inFlightRequestId = requestId
-                // KV configuration fingerprint verification: checkpointed KV
-                // state belongs to the configuration at save time. Fingerprint
-                // mismatch means the restored state is stale for the current
-                // configuration and must be discarded.
-                guard restored.kvFingerprint == kvFingerprint else {
-                    traceLogger.trace(
-                        "[MLX] action=rollforwardSkip key=\(executionKey.traceKey)"
-                        + " reason=kvFingerprintMismatch")
-                    break rollforward
-                }
-                guard ExecutionPolicy.rollforwardCompatible(incoming: messages,
-                                                 restoredHistory: meta.history) else {
-                    // Production telemetry carries only the first divergence summary
-                    // for field attribution; full diff lines (rollforwardDiffLine)
-                    // stay in the research harness to avoid per‑turn trace bloat.
-                    traceLogger.trace(
-                        "[MLX] action=rollforwardSkip key=\(executionKey.traceKey)"
-                            + " reason=checkpointStale "
-                            + ExecutionPolicy.rollforwardFirstDiffSummary(
-                                incoming: messages, restoredHistory: meta.history))
-                    break rollforward
-                }
-                // Atomic replacement with identity guard: the restored session
-                // may proceed only if it was successfully placed into the pool;
-                // if the pool has replaced it with a different object, the
-                // restore must be discarded. Otherwise generation runs on a
-                // detached session, and writeback plus checkpoint would land
-                // on an out‑of‑pool object.
-                var replaced = false
-                state.withLock {
-                    if let live = $0.sessions[mapKey],
-                       live === managed,
-                       live.inFlightRequestId == requestId {
-                        $0.sessions[mapKey] = restored
-                        replaced = true
-                    }
-                }
-                guard replaced else {
-                    traceLogger.trace(
-                        "[MLX] action=rollforwardSkip key=\(executionKey.traceKey)"
-                        + " reason=sessionReplaced")
-                    break rollforward
-                }
-                managed = restored
-                rolledForward = true
-                // Trace records dual estimates (log‑only, for gate calibration):
-                // chars ÷ 4 underestimates CJK; a CJK‑aware metric is
-                // recorded in parallel. Once enough real samples accumulate,
-                // the gate and threshold are recalibrated together.
-                let estAscii = ExecutionPolicy.estimateDeltaTokens(
-                    incoming: messages, ledgerCount: managed.historyJSON.count)
-                let estCJK = ExecutionPolicy.estimateDeltaTokensCJK(
-                    incoming: messages, ledgerCount: managed.historyJSON.count)
-                traceLogger.trace(
-                    "[MLX] action=rollforward key=\(executionKey.traceKey)"
-                    + " history=\(meta.history.count)"
-                    + " deltaTokensEst=\(estAscii) deltaTokensCJK=\(estCJK)")
-            } catch {
-                traceLogger.trace(
-                    "[MLX] action=rollforwardFailed key=\(executionKey.traceKey)"
-                    + " err=\(error.localizedDescription)")
-            }
-            }
-        }
-
         // Session LRU eviction on count and memory dimensions, followed by
         // warm‑session snapshot recording (calibration observation for
         // warmTokenBudget). Production noise reduction: admission rows are
-        // emitted only on eviction or rollforward turns—the `rf=` field is
-        // the payload for prefill_stats.py no‑mode detection; rollforward
-        // and eviction turns retain the full row unchanged.
+        // emitted only on eviction turns.
         let admission = await evictSessionsIfNeeded(keeping: mapKey)
-        if admission.evicted > 0 || rolledForward {
+        if admission.evicted > 0 {
             traceLogger.trace(
                 "[MLX] admission warmSessions=\(admission.warmSessions)" +
                 " warmTokens=\(admission.warmTokens)" +
                 " swap=" + (RuntimeTuning.swapUsedBytes()
                     .map { String(format: "%.1fGB", Double($0) / Double(RuntimeTuning.gibibyte)) } ?? "n/a") +
                 " evicted=\(admission.evicted) freedTokens=\(admission.evictedTokens)"
-                + " rf=\(rolledForward ? 1 : 0)"
             )
         }
 
@@ -2635,8 +2282,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         if MessageSignatureDiagnostics.enabled,
            MessageSignatureDiagnostics.isCurrentChatRequest(requestId) {
             diagnosticReachedB5 = true
-            let route = poolRestoredTurn ? "prefix_pool"
-                : adoptedForeignShard ? "session_adopt"
+            let route = adoptedForeignShard ? "session_adopt"
                 : reusedSession ? "prefix_extend" : "cold_rebuild"
             let mismatchIndex = existing.flatMap {
                 Self.firstPrefixMismatch($0.history, of: incoming)
@@ -2740,16 +2386,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // partial answer cut by budget would be declared complete.
         var stopReason: GenerateStopReason?
 
-        // ES continuation authorization context: identity of the memory
-        // prefix representation adopted this turn. The hook inside the
-        // engine's `.prefillAll` strategy reads it; the entry is adopted
-        // only when the ES identity matches exactly—no memory‑pool bypass
-        // of permission checks. `bindLookup` is the same IS authority read
-        // at function entry (the disk bind site may have retired it; it
-        // must not be re‑queried here). Under managed continuation, memory
-        // adoption and disk admission compare against the same digest.
-        PrefixMemoryPool.shared.setAdoptionContext(
-            executionKey.storageKey, authority: bindLookup)
+        // ES continuation identity for the memory prefix representation adopted
+        // this turn. The entry is adopted only when the ES identity matches exactly.
+        PrefixMemoryPool.shared.setAdoptionContext(executionKey.storageKey)
 
         // The stream can mutate the vendor KV before it completes. Invalidate
         // the prior schema proof before entering it; cancellation/error paths may
@@ -2881,14 +2520,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 cachedPromptTokens = info.cachedPromptTokenCount
                 cacheEfficiency = info.cacheEfficiency
                 // The upstream reports neither reuse mode strings nor fork
-                // divergence points, so the same categories are derived from the
-                // official readings: restore (snapshot restore with actual reuse),
-                // cold, exact, prefix. fork-common and fork-ledger have no upstream
-                // equivalent; those two fields stay nil — an observation gap that is
-                // never fabricated.
-                if managed.isRestoredSnapshot, info.cachedPromptTokenCount > 0 {
-                    cacheReuseMode = "restore"
-                } else if info.cachedPromptTokenCount <= 0 {
+                // divergence points, so the categories are derived from the
+                // official readings: cold, exact, prefix. fork-common and
+                // fork-ledger have no upstream equivalent; those two fields stay
+                // nil — an observation gap that is never fabricated.
+                if info.cachedPromptTokenCount <= 0 {
                     cacheReuseMode = "cold"
                 } else if info.cachedPromptTokenCount >= info.totalPromptTokenCount {
                     cacheReuseMode = "exact"
@@ -3074,95 +2710,12 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             state.lastActivity = Date()
         }
 
-        // Route B prefix pool end-of-turn export: register this turn's processed message stream +
-        // fresh KV as shared boundary (best-effort, await inline — no race with next turn's use
-        // of that session; serialization volume comparable to performSave above).
-        if RuntimeTuning.prefixPoolEnabled {
-            let poolHistory = completedHistory.map {
-                (role: $0.role.rawValue, content: $0.content)
-            }
-            let poolSession = managed.session
-            _ = await NativeMLXPrefixPool.shared.export(
-                modelID: modelName(from: modelPath),
-                kvFingerprint: kvFingerprint,
-                thinkingDisabled: thinkingDisabled,
-                engineIdentity: currentEngineIdentity(),
-                executionID: executionKey.storageKey,
-                branchID: executionKey.logicalBranchId,
-                history: poolHistory
-            ) { url in
-                _ = try await poolSession.saveCache(to: url)
-            }
-            // B-6 token boundary: only exported from sessions based on kvSettings
-            // (cross-plan class mis-installation cannot enter the pool — registered beta boundary).
-            if kvFingerprint == baseConfig.kvCache.map({ String(describing: $0) }) {
-                let tokenIds = await poolSession.cachedTokenIds()
-                if !tokenIds.isEmpty {
-                    await NativeMLXPrefixPool.shared.exportTokenBoundaries(
-                        modelID: modelName(from: modelPath),
-                        kvFingerprint: kvFingerprint,
-                        thinkingDisabled: thinkingDisabled,
-                        engineIdentity: currentEngineIdentity(),
-                        tokenIds: tokenIds, session: poolSession
-                    )
-                }
-            }
-        }
-
-        // Phase B: save checkpoint after each successful turn (roll-forward last known good;
-        // Phase A cost ~0.15s @58k, negligible). Conditional Restore depends on fresh
-        // ledger-end checkpoint; a stale checkpoint would cause over-rendering,
-        // so always checkpoint when either flag is on.
-        // One-shot request-scoped sessions (suffix *-request:UUID) do not participate
-        // in cross-request KV reuse; durable receipt is never re-visited — skip
-        // checkpoint.
-        if RuntimeTuning.branchCheckpointsEnabled,
-            (restorePolicy.legacyRollforwardEnabled || restorePolicy.conditionalRestoreEnabled),
-            !AgentExecutionKey.isRequestScopedSession(executionKey.storageKey) {
-            managed.checkpointDirty = true
-            do {
-                _ = try await performSave(
-                    key: executionKey.storageKey, traceKey: executionKey.traceKey,
-                    container: container, managed: managed,
-                    directory: Self.defaultBranchCheckpointStore(), modelPath: modelPath)
-                managed.checkpointDirty = false
-                observation.noteCacheSave()
-                Self.enforceCheckpointRetention(
-                    retaining: state.withLock { state in
-                        Set(state.sessions.values.compactMap { $0.executionKey?.storageKey })
-                    })
-                lineage.attachCheckpoint(
-                    executionId: String(executionId),
-                    checkpointKey: executionKey.storageKey)
-            } catch {
-                // Do not discard the live execution on checkpoint failure.
-                // suspendIfIdle will retry; until then the session remains the
-                // authoritative newer state and is explicitly marked dirty.
-                traceLogger.trace(
-                    "[MLX] action=checkpointFailed key=\(executionKey.traceKey)"
-                    + " err=\(error.localizedDescription)")
-                observation.noteCheckpointFailed()
-            }
-        }
-
         // P1 session LRU scan: drive eviction after completion to reclaim memory.
         await evictSessionsIfNeeded(keeping: mapKey)
 
-        // Restore path attribution fill-in: restored sessions lack vendor conversation ledger,
-        // so the attribution block is skipped and info always shows cacheHit=0 / no mode
-        // — but physically the optimal path reuses the N=cacheTokens prefix and only
-        // pre-fills d=promptTokens. N and d are measured counts (from vendor cacheStatus + info);
-        // cacheEff=N/(N+d) is provable, not hard-coded to 1 (delta is indeed pre-filled).
-        // When vendor provides mode, use vendor's.
         var reportedCacheHit = cachedPromptTokens
         var reportedCacheEff = cacheEfficiency
         var reportedMode = cacheReuseMode
-        if cacheReuseMode == nil, managed.isRestoredSnapshot,
-           let n = cacheTokensBefore, n > 0, let d = promptTokens {
-            reportedCacheHit = n
-            reportedCacheEff = Double(n) / Double(n + d)
-            reportedMode = "restore"
-        }
         // The only place both halves of a real ratio exist at once: the bytes
         // this turn counted and the tokens the engine says it read. Warm turns
         // measure their own delta, which is the same set the next estimate
@@ -3205,8 +2758,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         if MessageSignatureDiagnostics.enabled,
            MessageSignatureDiagnostics.isCurrentChatRequest(requestId) {
             diagnosticRecordedB6 = true
-            let diagnosticRoute = poolRestoredTurn ? "prefix_pool"
-                : adoptedForeignShard ? "session_adopt"
+            let diagnosticRoute = adoptedForeignShard ? "session_adopt"
                 : reusedSession ? "prefix_extend" : "cold_rebuild"
             MessageSignatureDiagnostics.recordMetrics(
                 requestID: requestId,
@@ -3282,18 +2834,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             " maxTokens=\(params.maxTokens.map(String.init) ?? "-")"
 
         // Real prefill samples (cold/warm bucketing) plus same-payload completion
-        // observations. info.promptTokenCount is the actual delta prefill for this turn
-        // (separate from restore attribution's N=cacheHitTokens), promptTime is engine prefill
-        // wall time. Restored snapshot turns have ledger determined by restore semantics; they are not part of this turn's rendering scope and are not sampled.
+        // observations. info.promptTokenCount is the actual delta prefill for this turn,
+        // promptTime is engine prefill wall time.
         //
         // The first completion turn after load pays kernel first-compile and weight
         // residency cost; its timing is not steady-state throughput. It only consumes
         // the warmup marker: not added to P10 rate window (otherwise cold-start floor
         // would persistently low-ball estimates), and not create a "completed" observation
         // for the same payload (otherwise retry would be rejected by this underestimated rate).
-        // Only turns that actually ran prefill may consume the warmup marker; restore/pool-recovery turns did not pay compile/residency cost—if they consume it, the next real cold prefill would be mistaken as steady-state.
-        let prefillRecordable = !managed.isRestoredSnapshot && !poolRestoredTurn
-            && (promptTokens ?? 0) > 0 && (promptSeconds ?? 0) > 0
+        // Only turns that actually ran prefill may consume the warmup marker.
+        let prefillRecordable = (promptTokens ?? 0) > 0 && (promptSeconds ?? 0) > 0
         let postLoadWarmupTurn = prefillRecordable
             ? state.withLock { $0.postLoadWarmup.consumeCompletedPrefill() }
             : false
@@ -3573,8 +3123,8 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
     @discardableResult
     private func evictSessionsIfNeeded(keeping currentKey: String) async -> SessionEvictionReport {
         // Only snapshots are taken inside the lock; token counting runs outside the lock. Between the snapshot
-        // and removal, the dictionary may be mutated by deleteSessionBranch (which does not go through the gate)
-        // or loadSessionCache, so final removals perform identity confirmation under the lock
+        // and removal, the dictionary may be mutated by deleteSessionBranch (which does not go through the gate),
+        // so final removals perform identity confirmation under the lock
         // (see the atomic removal section below).
         let snapshot: [(key: String, session: ChatSession, inFlight: Bool, protected: Bool)] = state.withLock { state in
             // Active protection: see SessionEvictionSelection.activeProtectedKey. When over limit, first evict other
@@ -3680,7 +3230,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             }
         }
 
-        // Prefix snapshots are optional cancelled-turn accelerators, not live
+        // Memory-pool prefixes are optional cancelled-turn accelerators, not live
         // session state. Release them as soon as measured memory pressure is
         // present, before deciding whether any live session can be evicted.
         // This keeps the two independent residency pools from competing for
@@ -3720,7 +3270,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
         // Atomic removal: under the lock, confirm identity for each entry (?.session === victim.session) before
         // removing from the pool; only successfully removed entries are allowed to proceed to the clear() phase.
-        // Between the snapshot and removal, the dictionary may be mutated by deleteSessionBranch or loadSessionCache —
+        // Between the snapshot and removal, the dictionary may be mutated by deleteSessionBranch —
         // clearing without removal would leave a session with emptied KV in the pool for reuse, and the count dimension
         // would repeatedly select the same victims on every request, causing clear-thrashing.
         var removed: [(key: String, session: ChatSession, tokens: Int)] = []
@@ -4168,11 +3718,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             object["tool_calls"] = .array(calls)
         }
         return .object(object)
-    }
-
-    /// storageKey may contain `/`; flatten before using as a filename.
-    static nonisolated func cacheFileName(for storageKey: String) -> String {
-        storageKey.replacingOccurrences(of: "/", with: "_")
     }
 
     /// Continuity signature: role + text + tool presence.

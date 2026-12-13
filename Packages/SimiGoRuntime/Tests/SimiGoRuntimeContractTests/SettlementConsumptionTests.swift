@@ -540,8 +540,7 @@ final class SettlementConsumptionTests: XCTestCase {
         XCTAssertEqual(try second.db.upstreamDependencyClosure(
             ofSettlement: resultB.consumerSettlementID), [sourceB])
 
-        // Consumption writes rows only: neither directory gained a file, let
-        // alone a prefix-pool or branch-checkpoint artifact.
+        // Consumption writes rows only: neither directory gained a file.
         let filesAfter = directoryFiles(first.directory)
             .union(directoryFiles(second.directory))
         XCTAssertEqual(filesAfter, filesBefore)
@@ -650,8 +649,8 @@ final class SettlementConsumptionTests: XCTestCase {
     }
 }
 
-/// Mirrors `SettlementKVBinding` key names without depending on its
-/// internals: a derived consumption must carry no representation binding at all.
+/// The retired KV-binding key names, used only to assert a derived consumption
+/// carries no representation binding at all.
 private enum KVBindingKey {
     static let poolKey = "kv.pool_key"
     static let fingerprintKey = "kv.cache_fingerprint"
