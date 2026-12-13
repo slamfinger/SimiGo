@@ -557,7 +557,9 @@ public struct Tuning: Codable, Equatable, Sendable {
 }
 
 /// Read side of the `tuning` block. Re-read when the file changes, so an edit
-/// applies to the next turn rather than the next launch.
+/// applies to the next turn rather than the next launch. The one exception is
+/// the digest render budgets: they are captured once at launch because a change
+/// re-renders the folded prefix mid-conversation.
 public enum RuntimeConfig {
     public static var tuning: Tuning { ConfigStore.shared.tuning }
 }
