@@ -33,6 +33,9 @@ cleanup() {
     kill -9 "$pid" 2>/dev/null || true
   fi
   rm -f "$log" 2>/dev/null || true
+  if [ -n "${iso:-}" ]; then
+    rm -rf "$iso" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -77,5 +80,47 @@ esac
 case $body in
   *'"id":"smoke-second"'*) echo "SMOKE|models|smoke-second" ;;
   *) echo "SMOKE|models|FAIL declared second model missing: $body" >&2; exit 1 ;;
+esac
+
+kill -9 "$pid" 2>/dev/null || true
+pid=
+
+# Phase 2: no engine, no upstream. The information space needs no model, so
+# this must start the same way. A fresh SIMIGO_HOME keeps the turn out of any
+# real database: the round below is written to a throwaway one.
+iso=$(mktemp -d)
+port=$(( (RANDOM % 20000) + 20000 ))
+SIMIGO_HOME=$iso SIMIGO_HTTP_PORT=$port "$binary" >"$log" 2>&1 &
+pid=$!
+disown "$pid" 2>/dev/null || true
+
+body=
+deadline=$((SECONDS + 30))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if body=$(curl -sS -m 5 "http://127.0.0.1:$port/v1/models" 2>/dev/null) \
+     && [ -n "$body" ]; then
+    break
+  fi
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "SMOKE|is-only|FAIL host exited before answering" >&2
+    sed -n '1,20p' "$log" >&2
+    exit 1
+  fi
+  body=
+  sleep 1
+done
+
+case $body in
+  *'"id":"local"'*) echo "SMOKE|is-only|local" ;;
+  *) echo "SMOKE|is-only|FAIL local alias missing: $body" >&2; exit 1 ;;
+esac
+
+search=$(curl -sS -m 10 -X POST \
+  -H 'content-type: application/json' \
+  -d "{\"query\":\"smoke $port\",\"limit\":1}" \
+  "http://127.0.0.1:$port/v1/simigo/search" 2>/dev/null || true)
+case $search in
+  *'"status":"settled"'*) echo "SMOKE|is-only|search" ;;
+  *) echo "SMOKE|is-only|FAIL search did not settle: $search" >&2; exit 1 ;;
 esac
 echo "SMOKE|verdict|PASS"

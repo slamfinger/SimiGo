@@ -114,6 +114,20 @@ final class PortableHostConfigTests: XCTestCase {
         }
     }
 
+    /// No engine and no upstream is a host, not a misconfiguration. The
+    /// information space routes need no model, and the app's own listener runs
+    /// the same way when nothing is loaded.
+    func testNoModelIsAnInformationSpaceHost() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let configuration = try PortableHost.Configuration(
+            environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertNil(configuration.engine)
+        XCTAssertTrue(configuration.upstreams.isEmpty)
+    }
+
     // MARK: - Fixtures
 
     private func makeRoot() throws -> URL {

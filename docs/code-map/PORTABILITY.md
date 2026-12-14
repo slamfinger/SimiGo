@@ -101,6 +101,11 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   这个文件：它归 App 所有，宿主若在 App 首启前建出一个空文件，App 的一次性 plist 迁移就无处可落。
   文件存在但解析失败即拒绝启动（不静默退回默认值）。密文类不入此文件：上游 `api_key` 仍只在环境里。
 - 监听：`SIMIGO_HTTP_PORT`，缺省取 `APIPort`，再缺省 `8000`；只绑 `127.0.0.1`，明文（loopback 兼容模式）。
+- 无模型模式（2026-12-15）：既不声明引擎也不声明上游时照样启动，只服务信息空间路由——与 App 在没有
+  加载模型时用信息空间宿主占住端口同形。模型请求在入口按 `backendNotAvailable` 拒绝，不会落到别家
+  上游；`/v1/models` 仍只公布 `local`。轮次写入与机械摘要不需要模型调用，`/v1/simigo/*` 在这条
+  路径上可用。`tools/portable_host_smoke.sh` 第二段跑的就是它：临时 `SIMIGO_HOME`、无引擎无上游、
+  `/v1/simigo/search` 必须返回 settled。
 - 本地引擎：`SIMIGO_ENGINE_GGUF`（或 `LLaMAModelPath`）指向 `.gguf`；`SIMIGO_ENGINE_BIN`
   （或 `LlamaServerBin`，两者都没有时）默认
   `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，

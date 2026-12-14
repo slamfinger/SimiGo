@@ -5,6 +5,7 @@ import FoundationNetworking
 import XCTest
 import SimiGoInferenceHost
 import SimiGoPlatformSockets
+import SimiGoRuntimeContract
 @testable import SimiGoHTTPServer
 
 /// One request through the wire layer as a non-Apple host runs it: the socket
@@ -132,6 +133,33 @@ final class PortableHostRequestTests: XCTestCase {
         XCTAssertTrue(
             String(decoding: replyData, as: UTF8.self).contains("portable reply text"),
             String(decoding: replyData, as: UTF8.self))
+    }
+
+    /// Neither an engine nor an upstream: the host still starts as the
+    /// information-space listener. Nothing here touches the database — the
+    /// `/v1/simigo/*` routes open it at request time, and their writes belong
+    /// to the product, not to a unit test.
+    func testNoModelHostStartsAsTheInformationSpaceListener() async throws {
+        let port = try reservePort()
+        let built = try PortableHost.make(environment: try isolatedEnvironment([
+            "SIMIGO_HTTP_PORT": "\(port)",
+        ]))
+        XCTAssertNil(built.engine)
+        XCTAssertTrue(
+            built.summary.contains("no model; information space only"),
+            built.summary)
+        try built.server.start()
+        defer { built.server.stop() }
+
+        let baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        let (modelsData, _) = try await URLSession.shared.data(
+            from: baseURL.appendingPathComponent("v1/models"))
+        let models = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: modelsData) as? [String: Any])
+        let identifiers = (models["data"] as? [[String: Any]])?
+            .compactMap { $0["id"] as? String }
+        // The same name the app publishes when nothing is loaded: `local`.
+        XCTAssertEqual(identifiers, [ModelRouteID.localAlias], "\(identifiers ?? [])")
     }
 
     /// The local lane: a real llama.cpp child, a real model, one completion.

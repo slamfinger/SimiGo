@@ -9,7 +9,9 @@ import SimiGoProcessSupport
 
 /// The off-Apple host: the wire layer on the socket listener, plaintext on
 /// loopback, one optional llama.cpp child and the cloud models the operator
-/// declared.
+/// declared. With neither an engine nor an upstream it is still a host: the
+/// information space routes work without a model, the way the app's own
+/// information-space listener does.
 ///
 /// A model this host cannot serve is refused instead of answered under another
 /// model's name: no route and no engine is a refusal, not a degradation.
@@ -83,9 +85,14 @@ public enum PortableHost {
                 contextSize: engine.contextSize,
                 gpuLayers: engine.gpuLayers)
         }
-        let primary = engine == nil
-            ? configuration.upstreams.first?.model ?? PortableLocalEngine.alias
-            : PortableLocalEngine.alias
+        let primary: String
+        if engine != nil {
+            primary = PortableLocalEngine.alias
+        } else if let first = configuration.upstreams.first {
+            primary = first.model
+        } else {
+            primary = ModelRouteID.informationSpace
+        }
         let extraModels = configuration.upstreams
             .map(\.model)
             .filter { $0 != primary }
@@ -97,8 +104,11 @@ public enum PortableHost {
                               onChunk, onToolCall, onReasoning in
                 guard let engine else {
                     throw ServiceError.backendNotAvailable(
-                        "\(primary) is not served by a local engine; relayed models are listed "
-                            + "by their own upstream")
+                        configuration.upstreams.isEmpty
+                            ? "this host serves no model; only the information space routes "
+                                + "are available"
+                            : "\(primary) is not served by a local engine; relayed models "
+                                + "are listed by their own upstream")
                 }
                 return try await engine.client.generate(
                     requestId: requestId, messages: messages, tools: tools,
@@ -122,8 +132,11 @@ public enum PortableHost {
         let cloud = configuration.upstreams
             .map { "\($0.model) via \($0.route.profile.baseURL)" }
         let local = engine == nil ? [] : ["\(PortableLocalEngine.alias) via llama.cpp"]
+        let served = local + cloud
         let summary = "simigo-server listening on http://127.0.0.1:\(configuration.port) "
-            + "(" + (local + cloud).joined(separator: ", ") + ")"
+            + (served.isEmpty
+                ? "(no model; information space only)"
+                : "(" + served.joined(separator: ", ") + ")")
         return (server, engine, summary)
     }
 
@@ -196,12 +209,9 @@ public enum PortableHost {
                     apiKey: value("SIMIGO_UPSTREAM_API_KEY"),
                     wire: value("SIMIGO_UPSTREAM_WIRE"))]
             }
-            guard !upstreams.isEmpty || self.engine != nil else {
-                throw ServiceError.backendNotAvailable(
-                    "declare SIMIGO_UPSTREAMS (or SIMIGO_UPSTREAM_BASE_URL and "
-                        + "SIMIGO_UPSTREAM_MODEL), and/or SIMIGO_ENGINE_GGUF, and/or "
-                        + "LLaMAModelPath in \(ManagedPaths.configFile.path)")
-            }
+            // Neither declared is a valid host, not a misconfiguration: the
+            // information space does not need a model. Model routes refuse at
+            // request time instead.
             var seen: Set<String> = []
             for upstream in upstreams {
                 guard seen.insert(upstream.model).inserted else {
