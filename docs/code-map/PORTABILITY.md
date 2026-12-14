@@ -41,7 +41,7 @@
 | Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
 | SimiGoCollection | 22 | 8,035 | **可移植** | `PlatformFile.swift` 是唯一文件门：POSIX 走 `openat` / `O_NOFOLLOW` / `flock`，Windows 走 `CreateFileW` / `LockFileEx` / `MoveFileExW`；`collection-package` 三行车道各真跑 227 例 |
-| LOCALBCore | 7 | 6,127 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
+| LOCALBCore | 8 | 6,127 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
 | Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS / LAN 身份未实现（fail-closed） |
