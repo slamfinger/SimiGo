@@ -115,6 +115,17 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   `SIMIGO_UPSTREAM_API_KEY`（`SIMIGO_UPSTREAM_WIRE` 可选），等价于表里一项。
 - 拒绝而不是降级：上游重名、上游占用 `local` 别名（有引擎时）、未知 `wire`、非 loopback 的明文
   `base_url` 都在启动时报错。分支 fork / delete 仍拒绝：它们需要本地分支存储。
+- 凭据：非 Apple 没有 Keychain，`CloudAPIKeychainStore` 落到 `FileSecretStore`——
+  `<托管根>/secrets/<credentialID>`，一个凭据一个文件，POSIX 目录 `0700` / 文件 `0600`、
+  属主为当前用户、链接数为 1，每次读写都 `lstat` 复核；目录可被组/其他用户进入、文件是链接或
+  硬链接、名字越界或撞 Windows 设备名（`CON`/`NUL`/`COM1`…）一律拒绝，而不是 `chmod` 修复。
+  写入走"同目录临时文件（创建即 0600）→ fsync → 改名"，不用截断写：崩溃时留下的是旧文件或
+  没有文件，不会留下读起来像凭据的半截 key。名字统一小写：Windows 与常见 macOS 卷不区分大小写。
+  命令行入口 `simigo-server --set-credential <id>`（值从 stdin 读，不进 argv）／
+  `--delete-credential <id>`／`--list-credentials`（只列名，不列值）。
+  边界就是 LOCALB 记录签名密钥已在用的那一条：同一用户的其他进程与管理员可读，与
+  `~/.aws/credentials`、`gh` 的 `hosts.yml` 同级；DPAPI / libsecret 将来替换的是后端，
+  不是调用方。
 
 ### socket：`Transport` 与 `PlatformSockets`
 
@@ -231,7 +242,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
    ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
    llama.cpp 子进程出字"，不是吞吐数字：车道显式 `SIMIGO_ENGINE_NGL=0`。
-3. **凭据保管**：`Security`（Keychain）→ 托管根下的私有文件（非 Apple）。记录签名密钥是 32 字节，信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核。Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。
+3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有），以及 LOCALB 的 TLS 传输身份——后者随局域网 TLS 一起做，见 §4 第 1 项。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
 5. **外壳**：托盘（Windows）/ 无头 + CLI（Linux）。

@@ -162,6 +162,7 @@ let package = Package(
                 "Lifecycle/RuntimeTuning.swift",
                 "Model/CloudAPIKeychainStore.swift",
                 "Model/CloudAPIProfile.swift",
+                "Model/FileSecretStore.swift",
                 "Model/ModelContextWindow.swift",
                 "Model/ModelHubCatalog.swift",
                 "Model/ProducerIdentity.swift",
