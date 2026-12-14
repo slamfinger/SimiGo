@@ -26,9 +26,6 @@ private func withWidePath<T>(
     return try wide.withUnsafeBufferPointer { try body($0.baseAddress!) }
 }
 
-/// WinSDK constants such as `GENERIC_READ` are `Int32` with the top bit set;
-/// `UInt32(_:)` would trap on the sign, `bitPattern` is the same bits.
-private func dw(_ value: Int32) -> DWORD { DWORD(bitPattern: value) }
 #endif
 
 /// One shape for the descriptor work this package does on either platform.
@@ -83,7 +80,7 @@ enum PlatformFile {
         #if os(Windows)
         let handle = withWidePath(path) { widePath in
             CreateFileW(
-                widePath, dw(GENERIC_READ),
+                widePath, DWORD(GENERIC_READ),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
                 nil, DWORD(OPEN_EXISTING),
                 DWORD(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT), nil)
@@ -119,8 +116,9 @@ enum PlatformFile {
         #if os(Windows)
         let child = (directory.path as NSString).appendingPathComponent(name)
         let access = writable
-            ? dw(GENERIC_READ) | dw(GENERIC_WRITE) : dw(GENERIC_READ)
-        let disposition = dw(exclusive ? CREATE_NEW : (create ? OPEN_ALWAYS : OPEN_EXISTING))
+            ? DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE) : DWORD(GENERIC_READ)
+        let disposition = exclusive
+            ? DWORD(CREATE_NEW) : (create ? DWORD(OPEN_ALWAYS) : DWORD(OPEN_EXISTING))
         let handle = withWidePath(child) { widePath in
             CreateFileW(
                 widePath, access, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
