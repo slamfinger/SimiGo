@@ -1,9 +1,7 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import Foundation
+#if os(Windows)
+import WinSDK
+#endif
 
 /// Process-level exclusive ownership of one collection state directory.
 ///
@@ -17,121 +15,137 @@ final class CollectionLease {
     static let lockFileName = "collector.lock"
 
     let fileURL: URL
-    private let descriptor: Int32
+    private let descriptor: PlatformDescriptor
 
-    private init(fileURL: URL, descriptor: Int32) {
+    private init(fileURL: URL, descriptor: PlatformDescriptor) {
         self.fileURL = fileURL
         self.descriptor = descriptor
     }
 
     static func acquire(directoryURL: URL) throws -> CollectionLease {
+        let path = directoryURL.path
         // Refuse a state-directory entry that is itself a symlink. The lock
         // is then opened relative to a verified directory descriptor, so a
         // parent-path substitution cannot redirect this child open.
-        var rootInfo = stat()
-        if lstat(directoryURL.path, &rootInfo) == 0 {
-            guard (rootInfo.st_mode & S_IFMT) == S_IFDIR else {
-                throw CollectionStateFailure.unreadableState(
-                    path: directoryURL.path, detail: "state directory must not be a symlink")
-            }
-        } else {
-            let code = errno
-            guard code == ENOENT else {
-                throw CollectionStateFailure.unreadableState(
-                    path: directoryURL.path, detail: String(cString: strerror(code)))
-            }
+        var rootInfo = try identityOrUnreadable(path)
+        if rootInfo == nil {
             do {
                 try FileManager.default.createDirectory(
                     at: directoryURL, withIntermediateDirectories: true,
                     attributes: [.posixPermissions: 0o700])
             } catch {
-                throw CollectionStateFailure.unreadableState(
-                    path: directoryURL.path, detail: String(describing: error))
+                throw unreadable(path, String(describing: error))
             }
-            guard lstat(directoryURL.path, &rootInfo) == 0,
-                  (rootInfo.st_mode & S_IFMT) == S_IFDIR else {
-                throw CollectionStateFailure.unreadableState(
-                    path: directoryURL.path, detail: "state directory is not a real directory")
-            }
+            rootInfo = try identityOrUnreadable(path)
         }
-        let directoryFD = open(
-            directoryURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-        guard directoryFD >= 0 else {
-            throw CollectionStateFailure.unreadableState(
-                path: directoryURL.path, detail: String(cString: strerror(errno)))
+        guard let rootIdentity = rootInfo,
+              rootIdentity.isDirectory, !rootIdentity.isSymlink else {
+            throw unreadable(path, "state directory must be a real directory")
         }
-        defer { close(directoryFD) }
-        var openedRootInfo = stat()
-        guard fstat(directoryFD, &openedRootInfo) == 0,
-              (openedRootInfo.st_mode & S_IFMT) == S_IFDIR,
-              openedRootInfo.st_dev == rootInfo.st_dev,
-              openedRootInfo.st_ino == rootInfo.st_ino,
-              openedRootInfo.st_uid == geteuid(),
-              (openedRootInfo.st_mode & (S_IWGRP | S_IWOTH)) == 0,
-              fchmod(directoryFD, 0o700) == 0 else {
-            throw CollectionStateFailure.unreadableState(
-                path: directoryURL.path,
-                detail: "state directory changed or could not be secured while opening its descriptor")
+        let directory: PlatformDescriptor
+        do {
+            directory = try PlatformFile.openDirectory(path)
+        } catch {
+            throw unreadable(path, String(describing: error))
+        }
+        defer { PlatformFile.close(directory) }
+        guard let openedIdentity = try? PlatformFile.identity(of: directory),
+              openedIdentity.isDirectory, !openedIdentity.isSymlink,
+              openedIdentity.device == rootIdentity.device,
+              openedIdentity.inode == rootIdentity.inode,
+              PlatformFile.isOwnedByCurrentUser(openedIdentity),
+              openedIdentity.mode & 0o022 == 0 else {
+            throw unreadable(
+                path,
+                "state directory changed or could not be secured while opening its descriptor")
+        }
+        do {
+            try PlatformFile.secureDirectory(directory)
+        } catch {
+            throw unreadable(path, String(describing: error))
         }
 
         let fileURL = directoryURL.appendingPathComponent(lockFileName)
         // O_NONBLOCK matters only for a non-regular entry planted at the lock
         // name: a FIFO must fail the post-open type check, never block.
-        let descriptor = openat(
-            directoryFD, lockFileName,
-            O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
-        guard descriptor >= 0 else {
-            throw CollectionStateFailure.unreadableState(
-                path: fileURL.path, detail: String(cString: strerror(errno)))
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: lockFileName, in: directory,
+                create: true, exclusive: false, writable: true)
+        } catch {
+            throw unreadable(fileURL.path, String(describing: error))
         }
-        guard let fileInfo = RootFileIdentity.privateRegularFileInfo(
-            fd: descriptor, expectedOwner: geteuid()),
-              (fileInfo.st_mode & (S_IWGRP | S_IWOTH)) == 0 else {
-            close(descriptor)
-            throw CollectionStateFailure.unreadableState(
-                path: fileURL.path, detail: "lease must be a regular, non-symlink file")
+        guard let fileInfo = try? PlatformFile.identity(of: descriptor),
+              fileInfo.isRegular,
+              PlatformFile.isOwnedByCurrentUser(fileInfo),
+              fileInfo.linkCount == 1,
+              fileInfo.mode & 0o022 == 0 else {
+            PlatformFile.close(descriptor)
+            throw unreadable(fileURL.path, "lease must be a regular, non-symlink file")
         }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            let code = errno
+        let locked: Bool
+        do {
+            locked = try PlatformFile.tryLockExclusive(descriptor)
+        } catch {
+            PlatformFile.close(descriptor)
+            throw unreadable(fileURL.path, String(describing: error))
+        }
+        guard locked else {
             // Read the diagnostic PID from the exact inode whose lock attempt
             // failed. Re-opening fileURL after closing this descriptor would
             // re-resolve a mutable path and could follow a swapped symlink.
-            let holderPID = code == EWOULDBLOCK ? holder(of: descriptor) : nil
-            close(descriptor)
-            guard code == EWOULDBLOCK else {
-                throw CollectionStateFailure.unreadableState(
-                    path: fileURL.path, detail: String(cString: strerror(code)))
-            }
+            let holderPID = holder(of: descriptor)
+            PlatformFile.close(descriptor)
             throw CollectionStateFailure.stateAlreadyOwned(
                 path: fileURL.path,
                 detail: holderPID.map { "held by pid \($0)" }
                     ?? "held by another runner")
         }
-        let pid = Data("\(getpid())\n".utf8)
-        _ = ftruncate(descriptor, 0)
-        pid.withUnsafeBytes { buffer in
-            _ = write(descriptor, buffer.baseAddress, buffer.count)
+        do {
+            try PlatformFile.truncate(descriptor)
+            try PlatformFile.write(Data("\(processID)\n".utf8), to: descriptor)
+        } catch {
+            PlatformFile.close(descriptor)
+            throw unreadable(fileURL.path, String(describing: error))
         }
         return CollectionLease(fileURL: fileURL, descriptor: descriptor)
+    }
+
+    private static var processID: Int32 {
+        #if os(Windows)
+        return Int32(GetCurrentProcessId())
+        #else
+        return getpid()
+        #endif
+    }
+
+    private static func unreadable(_ path: String, _ detail: String) -> CollectionStateFailure {
+        .unreadableState(path: path, detail: detail)
+    }
+
+    private static func identityOrUnreadable(_ path: String) throws -> FileIdentity? {
+        do {
+            return try PlatformFile.identityOfPath(path)
+        } catch {
+            throw unreadable(path, String(describing: error))
+        }
     }
 
     /// Best-effort diagnostic only; the lock, not the contents, is the truth.
     /// Read through the already-validated descriptor so diagnostics cannot
     /// follow a path substitution after the lock attempt.
-    private static func holder(of descriptor: Int32) -> String? {
-        var bytes = [UInt8](repeating: 0, count: 64)
-        let count = bytes.withUnsafeMutableBytes { raw -> Int in
-            guard let base = raw.baseAddress else { return -1 }
-            return pread(descriptor, base, raw.count, 0)
+    private static func holder(of descriptor: PlatformDescriptor) -> String? {
+        guard let data = try? PlatformFile.read(descriptor, offset: 0, limit: 64) else {
+            return nil
         }
-        guard count > 0,
-              let text = String(bytes: bytes.prefix(count), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-              !text.isEmpty else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
         return text
     }
 
     deinit {
-        close(descriptor)
+        PlatformFile.close(descriptor)
     }
 }
