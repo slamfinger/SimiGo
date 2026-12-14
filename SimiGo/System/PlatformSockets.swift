@@ -74,19 +74,15 @@ public enum PlatformSockets: Sendable {
         let literal = ["localhost", "::1"].contains(where: {
             $0.caseInsensitiveCompare(host) == .orderedSame
         }) ? "127.0.0.1" : host
-        var parsed = in_addr()
-        let dotted: Int32 = literal.withCString { text in
-            #if os(Windows)
-            return InetPtonA(AF_INET, text, &parsed)
-            #else
-            return inet_pton(AF_INET, text, &parsed)
-            #endif
-        }
-        guard dotted == 1 else {
+        guard let parsed = Self.ipv4Literal(literal) else {
             Self.close(descriptor)
             throw SocketError(message: "bind host is not an IPv4 literal: \(host)")
         }
-        address.sin_addr = parsed
+        #if os(Windows)
+        address.sin_addr.S_un.S_addr = parsed.bigEndian
+        #else
+        address.sin_addr.s_addr = in_addr_t(parsed.bigEndian)
+        #endif
         address.sin_port = port.bigEndian
         #if os(Windows)
         let addressLength = Int32(MemoryLayout<sockaddr_in>.size)
@@ -139,7 +135,40 @@ public enum PlatformSockets: Sendable {
         guard result == 0 else { return false }
         // 127.0.0.0/8 is loopback; a connection from any other address is not,
         // including one that arrived over a tunnel by design.
-        return (UInt32(bigEndian: address.sin_addr.s_addr) >> 24) == 127
+        return (Self.ipv4(of: address) >> 24) == 127
+    }
+
+    /// A strict dotted-quad IPv4 literal, in host order (first octet in the
+    /// high byte).
+    ///
+    /// Written out instead of `inet_pton` because the Windows Swift overlay has
+    /// no `ws2tcpip` binding for it, and because a bind address is not a place
+    /// to depend on two platforms' libc agreeing. Anything that is not four
+    /// decimal octets in 0...255 with no leading zero (the same strictness
+    /// `inet_pton` has) is refused; `listen` turns that into an error rather
+    /// than resolving a name.
+    static func ipv4Literal(_ text: String) -> UInt32? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var value: UInt32 = 0
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3,
+                  part.count == 1 || part.first != "0",
+                  part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let octet = UInt32(part), octet <= 255 else { return nil }
+            value = (value << 8) | octet
+        }
+        return value
+    }
+
+    /// The IPv4 address in a `sockaddr_in`, host order. The union member that
+    /// holds it is named differently on Windows (`S_un.S_addr`) than on POSIX.
+    static func ipv4(of address: sockaddr_in) -> UInt32 {
+        #if os(Windows)
+        return UInt32(bigEndian: address.sin_addr.S_un.S_addr)
+        #else
+        return UInt32(bigEndian: address.sin_addr.s_addr)
+        #endif
     }
 
     public static func port(of descriptor: Socket) -> UInt16? {

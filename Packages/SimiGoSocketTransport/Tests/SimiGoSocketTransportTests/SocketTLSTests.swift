@@ -135,7 +135,7 @@ final class SocketTLSTests: XCTestCase {
         guard X509_set_pubkey(certificate, pkey) == 1 else { throw ClientError.context }
         guard let name = X509_get_subject_name(certificate) else { throw ClientError.context }
         let mbstringASC: Int32 = 0x1000 | 1  // MBSTRING_FLAG | 1
-        "SimiGo socket TLS test".withCString { text in
+        _ = "SimiGo socket TLS test".withCString { text in
             X509_NAME_add_entry_by_txt(
                 name, "CN", mbstringASC,
                 UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self), -1, -1, 0)
