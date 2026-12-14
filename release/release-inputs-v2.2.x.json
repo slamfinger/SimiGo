@@ -41,6 +41,18 @@
       "output": "Package.swift"
     },
     {
+      "path": "Packages/COpenSSL/Package.swift",
+      "output": "Packages/COpenSSL/Package.swift"
+    },
+    {
+      "path": "Packages/COpenSSL/Sources/COpenSSL/module.modulemap",
+      "output": "Packages/COpenSSL/Sources/COpenSSL/module.modulemap"
+    },
+    {
+      "path": "Packages/COpenSSL/Sources/COpenSSL/shim.h",
+      "output": "Packages/COpenSSL/Sources/COpenSSL/shim.h"
+    },
+    {
       "path": "Packages/CSQLite/Package.swift",
       "output": "Packages/CSQLite/Package.swift"
     },
@@ -97,6 +109,10 @@
       "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBSigningKeyFile.swift"
     },
     {
+      "path": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBTransportIdentityFile.swift",
+      "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBTransportIdentityFile.swift"
+    },
+    {
       "path": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBTransportIdentityStore.swift",
       "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBTransportIdentityStore.swift"
     },
@@ -123,6 +139,10 @@
     {
       "path": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTLSTransportIntegrationTests.swift",
       "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTLSTransportIntegrationTests.swift"
+    },
+    {
+      "path": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTransportIdentityFileTests.swift",
+      "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTransportIdentityFileTests.swift"
     },
     {
       "path": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTransportIdentityStoreTests.swift",
@@ -901,6 +921,10 @@
       "output": "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry/SimiGoServerMain.swift"
     },
     {
+      "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTLSTests.swift",
+      "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTLSTests.swift"
+    },
+    {
       "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift",
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
     },
@@ -1263,6 +1287,10 @@
     {
       "path": "SimiGo/Protocol/Transport/NetworkTransport.swift",
       "output": "SimiGo/Protocol/Transport/NetworkTransport.swift"
+    },
+    {
+      "path": "SimiGo/Protocol/Transport/PlatformTLS.swift",
+      "output": "SimiGo/Protocol/Transport/PlatformTLS.swift"
     },
     {
       "path": "SimiGo/Protocol/Transport/SocketTransport.swift",

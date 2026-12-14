@@ -14,7 +14,8 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "Packages/LOCALBCore"),
-        .package(path: "Packages/CSQLite")
+        .package(path: "Packages/CSQLite"),
+        .package(path: "Packages/COpenSSL")
     ],
     targets: [
         .target(
@@ -49,11 +50,21 @@ let package = Package(
             // reaches it on Apple platforms, so this slice is what makes the
             // Windows and Linux lanes compile it.
             name: "SimiGoSocketTransport",
-            dependencies: ["SimiGoPlatformSockets"],
+            dependencies: [
+                "SimiGoPlatformSockets",
+                // The OS's TLS, and only where the socket listener is the
+                // backend that terminates it: Linux. Apple keeps Network.framework
+                // TLS (never linked here, so the macOS app carries no OpenSSL);
+                // Windows stays fail-closed until SChannel.
+                .product(
+                    name: "COpenSSL", package: "COpenSSL",
+                    condition: .when(platforms: [.linux]))
+            ],
             path: "SimiGo",
             sources: [
                 "Protocol/Transport/WireTransport.swift",
                 "Protocol/Transport/SocketTransport.swift",
+                "Protocol/Transport/PlatformTLS.swift",
             ]
         ),
         .testTarget(

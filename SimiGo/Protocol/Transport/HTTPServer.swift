@@ -1431,9 +1431,13 @@ public final class HTTPServer: @unchecked Sendable {
         guard let endpointPort = Self.endpointPort(for: port) else {
             throw ListenerConfigurationError.invalidPort(port)
         }
+        #if !canImport(COpenSSL)
+        // Without a TLS implementation the socket backend cannot serve a LAN
+        // port, and it must not fall back to plaintext there.
         if case .socket = listenerBackend, case .secure = localbSecurityMode {
             throw SocketTransportError.tlsUnsupported
         }
+        #endif
 
         let isLoopback = InferenceNodeDefaults.isLoopbackBindHost(bindHost)
 
@@ -1535,17 +1539,73 @@ public final class HTTPServer: @unchecked Sendable {
             throw error
         }
         #else
-        // ponytail: off Apple there is no Network.framework listener, so the
-        // socket listener is the only backend and it is plaintext loopback
-        // only — the same listener-boundary invariant the legacy plaintext
-        // branch enforces above. A LAN bind fails closed here instead of
-        // serving plaintext on a LAN-facing port; the secure mode already
-        // threw at the top of start().
+        #if canImport(COpenSSL)
+        // Off Apple the socket listener is the only backend. TLS is terminated
+        // by the platform's OpenSSL, with the same boundary the Network
+        // listener offers: the LOCALB self-signed identity, its SPKI pin, and
+        // client authentication left to the LOCALB challenge.
+        if case .secure = localbSecurityMode {
+            if let failure = localbTransportDecisionFailure {
+                if plaintextCompatListener != nil {
+                    print(
+                        "⚠️ [HTTPServer] LAN TLS unavailable (\(failure)); " +
+                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort ?? 0)"
+                    )
+                    return
+                }
+                throw failure
+            }
+            guard let identity = localbTransportIdentity else {
+                if plaintextCompatListener != nil {
+                    print(
+                        "⚠️ [HTTPServer] LAN TLS identity missing; " +
+                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort ?? 0)"
+                    )
+                    return
+                }
+                throw LOCALBStatus.transportIdentityMissing
+            }
+            let context: PlatformTLSContext
+            do {
+                context = try PlatformTLSContext(
+                    certificateDER: identity.certificateDER,
+                    keyDER: identity.privateKeyPKCS8DER)
+            } catch {
+                // A stored identity that cannot build a context is the same
+                // class of failure as an unusable SecIdentity: keep the local
+                // endpoint if one was asked for, otherwise refuse to start.
+                if plaintextCompatListener != nil {
+                    print(
+                        "⚠️ [HTTPServer] LAN TLS identity unusable; " +
+                        "loopback API/MCP remains on 127.0.0.1:\(localbPlaintextCompatibilityPort ?? 0)"
+                    )
+                    return
+                }
+                throw error
+            }
+            acceptSecurity = .tls(spkiSHA256Hex: identity.spkiSHA256Hex)
+            newListener = try SocketWireListener(
+                bindHost: bindHost, port: endpointPort, tls: context)
+        } else {
+            // The listener-boundary invariant the legacy plaintext branch
+            // enforces above: plaintext is loopback only.
+            guard isLoopback else {
+                throw LOCALBStatus.plaintextNotAllowedOnLAN
+            }
+            acceptSecurity = .plainHTTP
+            newListener = try SocketWireListener(bindHost: bindHost, port: endpointPort)
+        }
+        #else
+        // ponytail: no Network.framework and no OpenSSL, so the socket listener
+        // is plaintext loopback only. A LAN bind fails closed here instead of
+        // serving plaintext on a LAN-facing port; the secure mode already threw
+        // at the top of start().
         guard isLoopback else {
             throw LOCALBStatus.plaintextNotAllowedOnLAN
         }
         acceptSecurity = .plainHTTP
         newListener = try SocketWireListener(bindHost: bindHost, port: endpointPort)
+        #endif
         #endif
 
         newListener.setNewConnectionHandler { [weak self] connection in
