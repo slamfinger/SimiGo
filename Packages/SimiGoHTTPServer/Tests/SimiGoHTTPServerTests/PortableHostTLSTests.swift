@@ -20,7 +20,7 @@ import SimiGoPlatformSockets
 /// is the SPKI of what came back on the wire, and `/v1/models` is served
 /// through the same handler the plaintext lane already covers.
 final class PortableHostTLSTests: XCTestCase {
-    func testSecureListenerServesModelsOverTLSAndPresentsTheStoredIdentity() throws {
+    func testSecureListenerAnswersOverTLSAndPresentsTheStoredIdentity() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("tls-identity-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -53,16 +53,25 @@ final class PortableHostTLSTests: XCTestCase {
         try server.start()
         defer { server.stop() }
 
-        let exchange = try Self.httpGet(port: UInt16(port), path: "/v1/models")
+        // `/health` is the one route the API/MCP identity boundary leaves open,
+        // so a 200 here means the request really travelled: TLS accepted, HTTP
+        // parsed, route dispatched, handler answered.
+        let health = try Self.httpGet(port: UInt16(port), path: "/health")
+        XCTAssertTrue(health.response.hasPrefix("HTTP/1.1 200"), health.response)
+        XCTAssertTrue(health.body.contains("\"status\":\"ok\""), health.body)
 
-        // 1. It is HTTP over TLS, and it is the route we asked for.
-        XCTAssertTrue(exchange.response.hasPrefix("HTTP/1.1 200"), exchange.response)
-        XCTAssertTrue(exchange.body.contains("\"local\""), exchange.body)
+        // The certificate on the wire is the one the store made — not a
+        // self-signed pair invented at start(). This is the property a pairing
+        // credential's pin depends on.
+        XCTAssertEqual(health.spkiSHA256Hex.lowercased(), identity.spkiSHA256Hex.lowercased())
 
-        // 2. The certificate on the wire is the one the store made — not a
-        //    self-signed pair invented at start(). This is the property a
-        //    pairing credential's pin depends on.
-        XCTAssertEqual(exchange.spkiSHA256Hex.lowercased(), identity.spkiSHA256Hex.lowercased())
+        // And the protected route is still refused: secure mode without a
+        // configured pairing authority fails closed, over TLS as over plaintext.
+        let models = try Self.httpGet(port: UInt16(port), path: "/v1/models")
+        XCTAssertTrue(models.response.hasPrefix("HTTP/1.1 503"), models.response)
+        XCTAssertTrue(
+            models.body.contains("LOCALB request authorization is not configured"),
+            models.body)
     }
 
     /// The other half of the matrix: secure mode with no identity refuses to
