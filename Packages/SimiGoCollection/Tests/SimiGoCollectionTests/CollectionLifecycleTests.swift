@@ -386,19 +386,27 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: external), original)
     }
 
-    /// A FIFO planted at the lock name must be rejected by the nonblocking
-    /// open plus the post-open regular-file check — never block the runner,
-    /// never write a pid line into it.
-    func testLeaseRejectsFIFOWithoutBlockingOrWriting() throws {
-        let state = root.appendingPathComponent("fifo-state", isDirectory: true)
+    /// A non-regular entry planted at the lock name must be rejected by the
+    /// no-follow open plus the post-open regular-file check — never block the
+    /// runner, never write a pid line into it.
+    ///
+    /// A directory, not a FIFO: `mkfifo` does not exist on Windows, and the
+    /// property under test (an entry that is not a regular file) is the same
+    /// shape on every platform.
+    func testLeaseRejectsANonRegularEntryWithoutWritingToIt() throws {
+        let state = root.appendingPathComponent("nonregular-state", isDirectory: true)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
         let lock = state.appendingPathComponent(CollectionLease.lockFileName)
-        let result = lock.path.withCString { mkfifo($0, mode_t(0o600)) }
-        XCTAssertEqual(result, 0, "mkfifo failed: \(String(cString: strerror(errno)))")
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        let before = try FileManager.default.contentsOfDirectory(atPath: lock.path)
 
         XCTAssertThrowsError(
             try CollectionLease.acquire(directoryURL: state),
-            "a FIFO must be rejected after a nonblocking open and fstat")
+            "a directory at the lock name must be rejected after the open")
+
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: lock.path), before,
+            "nothing may be written into the entry that was refused")
     }
 
     func testCollectionReadsAStaticCopyAndWritesOnlyInsideItsOwnStateDirectory()
