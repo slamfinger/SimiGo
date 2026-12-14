@@ -96,8 +96,13 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
 `Packages/SimiGoServerEntry` 把 `HTTPServer` 和 Wire 层放到 socket 监听上，是 off-Apple 的完整宿主；
 它读环境变量，不读 `~/.simigo/config.json`。
 
-- 监听：`SIMIGO_HTTP_PORT` 默认 `8000`，只绑 `127.0.0.1`，明文（loopback 兼容模式）。
-- 本地引擎：`SIMIGO_ENGINE_GGUF` 指向 `.gguf`；`SIMIGO_ENGINE_BIN` 默认
+- 配置来源两处，环境变量优先：先读 `<托管根>/config.json` 的 `settings`，键名与 App 相同
+  ——`APIPort`、`LLaMAModelPath`、`LlamaServerBin`；同名环境变量存在时用环境变量。宿主**只读**
+  这个文件：它归 App 所有，宿主若在 App 首启前建出一个空文件，App 的一次性 plist 迁移就无处可落。
+  文件存在但解析失败即拒绝启动（不静默退回默认值）。密文类不入此文件：上游 `api_key` 仍只在环境里。
+- 监听：`SIMIGO_HTTP_PORT`，缺省取 `APIPort`，再缺省 `8000`；只绑 `127.0.0.1`，明文（loopback 兼容模式）。
+- 本地引擎：`SIMIGO_ENGINE_GGUF`（或 `LLaMAModelPath`）指向 `.gguf`；`SIMIGO_ENGINE_BIN`
+  （或 `LlamaServerBin`，两者都没有时）默认
   `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，
   `SIMIGO_ENGINE_NGL` 默认 99。子进程用 `--alias local` 起在随机 loopback 端口，`/v1/models`
   只公布 `local`。Darwin / Linux 上 `SIGINT` / `SIGTERM` 先停子进程再退出；Windows 依赖控制台把

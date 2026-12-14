@@ -1,0 +1,141 @@
+import Foundation
+import XCTest
+@testable import SimiGoHTTPServer
+
+/// The portable host reads the same `config.json` the app writes, and the
+/// environment still wins. Both halves matter: without the first, an operator on
+/// Windows or Linux has to learn a second vocabulary for settings the file
+/// already holds; without the second, a CI lane cannot pin a port.
+final class PortableHostConfigTests: XCTestCase {
+
+    func testConfigFileSuppliesPortModelAndBinary() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try makeModel(in: root)
+        let port = 8111
+        try writeConfig(in: root, settings: [
+            "APIPort": "\(port)",
+            "LLaMAModelPath": model.path,
+            "LlamaServerBin": CommandLine.arguments[0],
+        ])
+
+        let configuration = try PortableHost.Configuration(
+            environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(configuration.port, port)
+        let engine = try XCTUnwrap(configuration.engine)
+        XCTAssertEqual(engine.modelPath, model.path)
+        // The test runner itself: an executable on every lane, so the check is
+        // about the value coming from the file, not about a real llama.cpp.
+        XCTAssertEqual(engine.binary, CommandLine.arguments[0])
+        XCTAssertEqual(engine.contextSize, 8192)
+        XCTAssertEqual(engine.gpuLayers, 99)
+    }
+
+    func testEnvironmentOverridesTheFile() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fromFile = try makeModel(in: root)
+        let fromEnvironment = try makeModel(in: root)
+        try writeConfig(in: root, settings: [
+            "APIPort": "8111",
+            "LLaMAModelPath": fromFile.path,
+            "LlamaServerBin": CommandLine.arguments[0],
+        ])
+
+        let configuration = try PortableHost.Configuration(environment: [
+            "SIMIGO_HOME": root.path,
+            "SIMIGO_HTTP_PORT": "8222",
+            "SIMIGO_ENGINE_GGUF": fromEnvironment.path,
+        ])
+
+        XCTAssertEqual(configuration.port, 8222)
+        XCTAssertEqual(configuration.engine?.modelPath, fromEnvironment.path)
+    }
+
+    /// A number where the app writes a string is a plausible hand edit. The
+    /// app's own migration stringifies numbers, so the host must too — otherwise
+    /// the port silently falls back to 8000.
+    func testNumericSettingIsReadAsItsText() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try makeModel(in: root)
+        let document: [String: Any] = [
+            "version": 3,
+            "settings": [
+                "APIPort": 8333,
+                "LLaMAModelPath": model.path,
+                "LlamaServerBin": CommandLine.arguments[0],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: document)
+            .write(to: root.appendingPathComponent("config.json"))
+
+        let configuration = try PortableHost.Configuration(
+            environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(configuration.port, 8333)
+    }
+
+    /// Read-only is the contract, not an implementation detail: the app owns
+    /// that file. A host that created an empty one on first run would leave the
+    /// app's one-time plist migration nowhere to put the operator's settings.
+    func testAbsentConfigFileIsNotCreated() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let configFile = root.appendingPathComponent("config.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: configFile.path))
+
+        _ = try PortableHost.make(environment: [
+            "SIMIGO_HOME": root.path,
+            "SIMIGO_UPSTREAMS": """
+            [{"base_url":"http://127.0.0.1:9/v1","model":"stub","api_key":"k"}]
+            """,
+        ])
+
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: configFile.path),
+            "the host wrote config.json; that file belongs to the app")
+    }
+
+    /// An unreadable file is refused, not ignored: starting with the defaults
+    /// while the operator's real settings sit in a file that does not parse is
+    /// silent degradation.
+    func testUnparsableConfigFileIsRefused() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("{ not json".utf8)
+            .write(to: root.appendingPathComponent("config.json"))
+
+        XCTAssertThrowsError(
+            try PortableHost.Configuration(environment: ["SIMIGO_HOME": root.path])
+        ) { error in
+            XCTAssertTrue("\(error)".contains("does not parse"), "\(error)")
+        }
+    }
+
+    // MARK: - Fixtures
+
+    private func makeRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("portable-config-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    /// The host only checks that the file exists; no weights are read here.
+    private func makeModel(in root: URL) throws -> URL {
+        let name = "model-\(UUID().uuidString).gguf"
+        let url = root.appendingPathComponent(name)
+        try Data().write(to: url)
+        return url
+    }
+
+    private func writeConfig(in root: URL, settings: [String: String]) throws {
+        let document: [String: Any] = ["version": 3, "settings": settings]
+        try JSONSerialization.data(
+            withJSONObject: document, options: [.prettyPrinted]
+        ).write(to: root.appendingPathComponent("config.json"))
+    }
+}
