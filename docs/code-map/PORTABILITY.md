@@ -254,7 +254,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    OpenSSL 在进程内终止 TLS（`Protocol/Transport/PlatformTLS.swift`，`SSL_CTX` 由上面那份身份
    的证书 DER 与 PKCS#8 私钥构建；TLS 1.2 起、关重协商、不要求客户端证书——peer 的身份是 LOCALB
    的 challenge，与 Apple 侧同一条边界）。明文仍只许 loopback；Windows 在 SChannel 落地前保持
-   fail-closed。证据两层：`SocketTLSTests.testHandshakeAndEchoOverTLS` 是传输层的真握手 + 真回显；
+   fail-closed。**为什么 Windows 不是"还没写"，而是"不可直接调用"**（2026-12-15 核对
+   `swiftlang/swift` 的 `stdlib/public/Platform/um.modulemap`）：WinSDK 只导出 `um/winsock.h`
+   与 `um/wincrypt.h`，**没有 `sspi.h`、`schannel.h`、`ws2tcpip.h`**。所以 SChannel 只能是
+   "手写 64 位结构体偏移 + 运行时加载 `secur32.dll`"的一整套 ABI 层（社区同类实现约 700 行），
+   而这条链没有任何一台自有机器能真跑，编译通过对握手正确性毫无证明力。因此本轮不做，错误文案
+   直说缺的是什么（"SChannel needs SSPI bindings the Swift WinSDK does not ship"），
+   而不是笼统的 "does not support TLS"。要做就按独立 PR + Windows 侧运行时测试开。
+   证据两层：`SocketTLSTests.testHandshakeAndEchoOverTLS` 是传输层的真握手 + 真回显；
    `PortableHostTLSTests` 是产品层——真 `HTTPServer`、secure 模式、经 TLS 取 `/v1/models`，
    并把线上证书的 SPKI 与 LOCALB 存的 pin 逐字节比一次（配对凭据靠的就是这个等号）。
    另有反例：secure 模式没有身份时 `start()` 直接抛，不会把端口当明文开出来。

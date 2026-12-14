@@ -51,7 +51,16 @@ public enum SocketTransportError: LocalizedError {
         switch self {
         case .listenFailed(let reason): return reason
         case .closed: return "Socket transport is closed"
-        case .tlsUnsupported: return "Socket transport does not support TLS"
+        case .tlsUnsupported:
+            #if os(Windows)
+            // Not a gap in this file: Swift's WinSDK module has no sspi.h or
+            // schannel.h (see the umbrella modulemap), so SChannel cannot be
+            // called with types and would need hand-written ABI bindings.
+            return "Socket transport has no TLS on Windows: SChannel needs SSPI "
+                + "bindings the Swift WinSDK does not ship (docs/code-map/PORTABILITY.md §4)"
+            #else
+            return "Socket transport does not support TLS"
+            #endif
         }
     }
 }

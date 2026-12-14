@@ -929,6 +929,10 @@
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTLSTests.swift"
     },
     {
+      "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportErrorTests.swift",
+      "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportErrorTests.swift"
+    },
+    {
       "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift",
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
     },
