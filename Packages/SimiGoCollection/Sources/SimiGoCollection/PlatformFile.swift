@@ -109,6 +109,11 @@ enum PlatformFile {
     /// child path is rebuilt from the parent's path while the parent handle is
     /// held open (share mode excludes delete), and the leaf is opened with
     /// `FILE_FLAG_OPEN_REPARSE_POINT` so a link is refused, not followed.
+    ///
+    /// The leaf itself is shared for delete, the way POSIX poses no sharing
+    /// rule at all: the atomic publish pattern writes a temporary file and
+    /// renames it while this descriptor is still open, and Windows will not
+    /// rename a file whose only open handle refuses delete.
     static func openFile(
         named name: String, in directory: PlatformDescriptor,
         create: Bool, exclusive: Bool, writable: Bool
@@ -121,7 +126,8 @@ enum PlatformFile {
             ? DWORD(CREATE_NEW) : (create ? DWORD(OPEN_ALWAYS) : DWORD(OPEN_EXISTING))
         let handle = withWidePath(child) { widePath in
             CreateFileW(
-                widePath, access, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
+                widePath, access,
+                DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
                 nil, disposition, DWORD(FILE_FLAG_OPEN_REPARSE_POINT), nil)
         }
         guard let handle, handle != INVALID_HANDLE_VALUE else { throw windowsError() }
@@ -343,14 +349,23 @@ enum PlatformFile {
         #endif
     }
 
+    /// Offset of the single byte the lease lock covers. Windows byte-range
+    /// locks are mandatory: another handle, in this process included, cannot
+    /// read a locked byte. The file's contents are the holder's pid, read as a
+    /// diagnostic while the lock is held, so the lock sits far past anything
+    /// this file holds. POSIX `flock` has no offsets.
+    private static let leaseLockOffset: UInt64 = 1 << 20
+
     /// Non-blocking exclusive lock. `false` means another runner holds it.
     static func tryLockExclusive(_ descriptor: PlatformDescriptor) throws -> Bool {
         #if os(Windows)
         var overlapped = OVERLAPPED()
+        overlapped.Offset = DWORD(truncatingIfNeeded: leaseLockOffset)
+        overlapped.OffsetHigh = DWORD(truncatingIfNeeded: leaseLockOffset >> 32)
         let locked = LockFileEx(
             descriptor.handle,
             DWORD(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY),
-            0, DWORD.max, DWORD.max, &overlapped)
+            0, 1, 0, &overlapped)
         if locked { return true }
         let error = GetLastError()
         if error == DWORD(ERROR_LOCK_VIOLATION) { return false }
