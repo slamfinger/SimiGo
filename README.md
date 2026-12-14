@@ -118,6 +118,7 @@ SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具
 - Wire 层与便携宿主 `simigo-server` 已在 Windows / Ubuntu 车道真编译并跑通 `/v1/models`、chat completion、本地引擎与上游路由；桌面外壳仍只有 macOS 一种形态。逐项现状见 [可移植性底账](docs/code-map/PORTABILITY.md)。
 - 测试中的零模型调用复用，不等于已经释放旧模型进程和 KV Cache 后，再从全新执行状态完成真实模型续接。
 - Digest 的来源保真与替换正确性，不等于已证明物理 KV 命中或推理成本下降。
+- 安装形态走过真实使用：每次打包后都装入 `/Applications` 启动并服务真实请求（当前实例 2.2.8 (36)）；未覆盖的是全新机器上的零配置首启与第三方环境。
 - 不同 Agent、API wire、云端路由和安装版本的能力，以各自的实际接入与验收范围为准。
 
 ### 已测量的读数
