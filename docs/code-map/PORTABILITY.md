@@ -295,33 +295,30 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    `Headless/EnvBootstrapEntry`、`LocalBManagementEntry`、`Inference/Host/InformationSpaceRuntime`、
    `Inference/Policy/ExecutionPolicy|ExecutionControlling|ExecutionLineage`、`Model/InferenceNodeCfg`、
    `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。
-2. **SimiGoCollection**：Linux 已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` / `CollectionLease` /
-   `CollectionCandidateInbox`）的 POSIX 调用改走 `canImport(Darwin)` / `canImport(Glibc)` 门，
-   `collection-package (ubuntu-24.04)` 车道真跑 227 例（0 跳过）。两处 Darwin 专有语义按 POSIX 落地：
+2. **SimiGoCollection**：Linux 与 Windows 都已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` /
+   `CollectionLease` / `CollectionCandidateInbox`）的 POSIX 调用改走 `canImport(Darwin)` /
+   `canImport(Glibc)` / `canImport(WinSDK)` 门，三行车道各真跑 227 例（0 跳过）：`macos-26`、
+   `ubuntu-24.04`、`windows-latest`。两处 Darwin 专有语义按 POSIX 落地：
    没有 `renameatx_np(RENAME_EXCL)` 就 link 再 unlink（拒绝覆盖不变，崩溃时留两个名字，恰是本文件的
-   拒绝条件），没有出生时间就用 mtime 兜底（调用方本来就有这条链）。**Windows 仍缺**：
-   `O_DIRECTORY` / `O_NOFOLLOW` 在 Windows 没有对应常量，`open` 只会开文件；写入（`O_CREAT|O_EXCL`）、
-   目录句柄与 `fchmod`/`flock`/`ftruncate` 的替代（ACL / `LockFileEx`）都要先在文件层落地。
+   拒绝条件），没有出生时间就用 mtime 兜底（调用方本来就有这条链）。
    **测试口径已定（2026-12-14）**：`mkfifo` 两处夹具改成"在受保护名字上放一个目录"——非普通文件在
    三个平台同形、不需提权（#541，227 例在 macOS 与 ubuntu 车道仍全绿）；符号链接用例在 Windows 行
    按提权跑。`CreateSymbolicLinkW` 要 `SeCreateSymbolicLinkPrivilege`，该特权默认由 Administrators
    持有，所以**提权就够**；开发者模式（Win10 1703+）只是让非管理员也能建链接的另一条路。GitHub 的
    Windows runner 本身以管理员运行。junction（`mklink /J`）不需要任何特权，但只覆盖目录型重解析点。
-   **文件层要补的对应关系**（下一单元，400–600 行，只能在 Windows 车道上验证）：句柄取代 `Int32` fd
-   （`CreateFileW` + `FILE_FLAG_BACKUP_SEMANTICS` 开目录、`FILE_FLAG_OPEN_REPARSE_POINT` 逐段拒绝
-   重解析点、开着的目录句柄共享模式不含 `FILE_SHARE_DELETE` 以钉住路径）；`stat` 换成
-   `FileIdentity`（卷序列号 + 文件索引、owner SID、`nNumberOfLinks`）；`flock` → `LockFileEx`
-   （`LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`）；`O_CREAT|O_EXCL` → `CREATE_NEW`；
-   `renameatx_np(RENAME_EXCL)` → `MoveFileExW` 不带 `MOVEFILE_REPLACE_EXISTING`；`fchmod 0600` →
-   用户 profile 下继承的 ACL（不重建 DACL）。
    **文件层已落地（2026-12-14）**：`PlatformFile.swift` 是采集包里唯一的文件门。`CollectionLease`
    （锁）、`TranscriptTailer`（逐段目录打开、列表、游标读写）、`CollectionCandidateInbox`
    （排他重命名、`fsync`、排他创建、隔离目录）都改走它；`RootFileIdentity` 失去唯一调用方并删除。
    映射关系：`openat(O_DIRECTORY|O_NOFOLLOW)` → `CreateFileW(BACKUP_SEMANTICS|OPEN_REPARSE_POINT)`、
    `readdir` → `FindFirstFileW`、`renameatx_np(RENAME_EXCL)`/link+unlink → `MoveFileExW`（不带
    `MOVEFILE_REPLACE_EXISTING`）、`flock` → `LockFileEx`、`fchmod` → 继承 ACL（不重建 DACL）、
-   `fsync` 目录在 Windows 上没有对应物，直接返回。`collection-package` 矩阵因此加上了
-   `windows-latest` 行——它是证据，不是编译占位。
+   `fsync` 目录在 Windows 上没有对应物，直接返回。`stat` 换成 `FileIdentity`（卷序列号 + 文件索引、
+   `nNumberOfLinks`），`O_CREAT|O_EXCL` → `CREATE_NEW`。
+   **Windows 行跑通后补上的两处（2026-12-14）**：叶子文件句柄要共享 `FILE_SHARE_DELETE`——原子发布
+   是"写临时文件、开着句柄改名"，Windows 不给句柄未共享删除的文件改名，否则意图文件发不出去、
+   游标替换也会失败；租约锁锁在固定偏移的一个字节上而不是整个文件——Windows 字节锁是**强制**的，
+   锁住 0 号字节会让任何其它句柄（包括同进程）读不到写在 0 号字节的 pid。
+   `collection-package` 矩阵因此加上了 `windows-latest` 行——它是证据，不是编译占位。
 3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
    车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
 
