@@ -851,9 +851,10 @@ jobs:
             "$RUNNER_TEMP/localb-core-off-apple.log"
           # The Windows row has a case the POSIX rows cannot run. Requiring it
           # by name is what keeps a lane that silently skipped the Windows
-          # store from reading as green.
+          # store from reading as green. corelibs XCTest prints
+          # `Test Case 'Class.method' passed`; the Darwin bundle brackets it.
           if [ "${{ runner.os }}" = "Windows" ]; then
-            grep -q "testRegistryRejectsDirectoryPlantedAtLockOrJournalName]' passed" \
+            grep -q "testRegistryRejectsDirectoryPlantedAtLockOrJournalName' passed" \
               "$RUNNER_TEMP/localb-core-off-apple.log"
           fi
       # Every Apple-only door inside the portable HTTP/Wire server target (TLS
