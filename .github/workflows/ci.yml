@@ -231,6 +231,18 @@ jobs:
           echo "SCOPE|this lane covers Packages/SimiGoCollection only"
           echo "SCOPE|collection-only mode: candidates stay in the inbox; no sink, no IS/ES writes"
 
+  # Branch protection still requires the pre-matrix name of the lane above, and
+  # a matrix job can only report suffixed names (`… (macos-26)`). This job is
+  # that name: it runs only when every collection row passed, so the required
+  # context means what it says instead of staying permanently pending.
+  collection-package-gate:
+    name: Transcript collection package
+    needs: collection-package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every collection row passed
+        run: echo "GATE|collection-package rows all ${{ needs.collection-package.result }}"
+
   # Blocking remote coverage for P0/P1 answer-demand behavior and the
   # P2 detached-completion DB assertions. These remain separate from the
   # ExecutionStateGraph witness lane: a green graph test cannot stand in for
