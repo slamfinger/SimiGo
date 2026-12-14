@@ -367,14 +367,17 @@ enum PlatformFile {
     #else
     private static func identity(from info: stat) -> FileIdentity {
         let mode = info.st_mode & S_IFMT
+        #if canImport(Darwin)
         let modified = Date(
             timeIntervalSince1970: Double(info.st_mtimespec.tv_sec)
                 + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000)
-        #if canImport(Darwin)
         let created = Date(
             timeIntervalSince1970: Double(info.st_birthtimespec.tv_sec)
                 + Double(info.st_birthtimespec.tv_nsec) / 1_000_000_000)
         #else
+        let modified = Date(
+            timeIntervalSince1970: Double(info.st_mtim.tv_sec)
+                + Double(info.st_mtim.tv_nsec) / 1_000_000_000)
         let created: Date? = nil
         #endif
         return FileIdentity(
