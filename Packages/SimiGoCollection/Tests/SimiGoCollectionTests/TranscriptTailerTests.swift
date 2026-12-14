@@ -975,8 +975,14 @@ final class TranscriptTailerTests: XCTestCase {
         var missingScanner = TranscriptScanner(root: missing)
         XCTAssertEqual(missingScanner.scan(), .absent)
 
-        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         let protected = root.appendingPathComponent("protected", isDirectory: true)
+        #if os(Windows)
+        // Windows has no mode bits to take away; a plain file at the root name
+        // is the same obstacle for the walk: the open fails, and that is a
+        // partial scan, not an absent root.
+        try Data("not a directory".utf8).write(to: protected)
+        #else
+        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         try FileManager.default.createDirectory(
             at: protected, withIntermediateDirectories: true)
         try FileManager.default.setAttributes(
@@ -985,6 +991,7 @@ final class TranscriptTailerTests: XCTestCase {
             try? FileManager.default.setAttributes(
                 [.posixPermissions: 0o755], ofItemAtPath: protected.path)
         }
+        #endif
 
         var scanner = TranscriptScanner(root: protected)
         let result = scanner.scan()
@@ -996,15 +1003,22 @@ final class TranscriptTailerTests: XCTestCase {
     }
 
     func testScannerReportsPartialWhenAProjectCannotBeListed() throws {
-        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
+        #if os(Windows)
+        // A file where the project directory belongs cannot be listed either,
+        // and the walk must call that partial, not complete.
+        try FileManager.default.removeItem(at: project)
+        try Data("not a directory".utf8).write(to: project)
+        #else
+        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o000], ofItemAtPath: project.path)
         defer {
             try? FileManager.default.setAttributes(
                 [.posixPermissions: 0o755], ofItemAtPath: project.path)
         }
+        #endif
 
         var scanner = TranscriptScanner(root: root)
         let result = scanner.scan()
@@ -1028,7 +1042,6 @@ final class TranscriptTailerTests: XCTestCase {
     }
 
     func testPartialScanKeepsCursorsAndReportsTheFailure() throws {
-        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
         let tailer = TranscriptTailer(scanRoot: root, state: pastState())
@@ -1036,12 +1049,18 @@ final class TranscriptTailerTests: XCTestCase {
         let saved = tailer.cursorState
         XCTAssertEqual(saved.cursors.count, 1)
 
+        #if os(Windows)
+        try FileManager.default.removeItem(at: project)
+        try Data("not a directory".utf8).write(to: project)
+        #else
+        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o000], ofItemAtPath: project.path)
         defer {
             try? FileManager.default.setAttributes(
                 [.posixPermissions: 0o755], ofItemAtPath: project.path)
         }
+        #endif
 
         let failed = poll(tailer)
         XCTAssertTrue(failed.events.isEmpty)
