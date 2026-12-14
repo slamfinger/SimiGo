@@ -117,7 +117,7 @@ final class PortableHostTLSTests: XCTestCase {
         let fd = socket(AF_INET, streamType, 0)
         guard fd >= 0 else { throw ClientError.socket }
         defer { close(fd) }
-        var timeout = timeval(tv_sec: 15, tv_usec: 0)
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
         _ = setsockopt(
             fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
             socklen_t(MemoryLayout<timeval>.size))
@@ -175,10 +175,32 @@ final class PortableHostTLSTests: XCTestCase {
             }
             if read <= 0 { break }
             received.append(contentsOf: chunk.prefix(Int(read)))
+            // The socket listener keeps the connection for the next request, so
+            // "read until close" would sit in the receive timeout. Stop as soon
+            // as a `Content-Length` body is complete; the timeout is the backstop.
+            if Self.hasCompleteResponse(received) { break }
         }
         let text = String(decoding: received, as: UTF8.self)
         let body = text.components(separatedBy: "\r\n\r\n").dropFirst().joined(separator: "\r\n\r\n")
         return Exchange(response: text, body: body, spkiSHA256Hex: spki)
+    }
+
+    /// Whether `received` already holds a whole `Content-Length` response.
+    private static func hasCompleteResponse(_ received: [UInt8]) -> Bool {
+        let text = String(decoding: received, as: UTF8.self)
+        guard let headerEnd = text.range(of: "\r\n\r\n") else { return false }
+        let headers = text[text.startIndex..<headerEnd.lowerBound]
+        for line in headers.components(separatedBy: "\r\n") {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2,
+                  parts[0].lowercased() == "content-length",
+                  let length = Int(parts[1].trimmingCharacters(in: .whitespaces)) else {
+                continue
+            }
+            let bodyStart = text.distance(from: text.startIndex, to: headerEnd.upperBound)
+            return text.count >= bodyStart + length
+        }
+        return false
     }
 
     private static func spkiSHA256Hex(of session: OpaquePointer) throws -> String {
