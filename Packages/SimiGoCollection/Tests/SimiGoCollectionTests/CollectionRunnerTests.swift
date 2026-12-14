@@ -139,6 +139,19 @@ final class CollectionRunnerTests: XCTestCase {
             pollInterval: 30)
     }
 
+    /// A collector that has been initialized before the transcript appears.
+    /// Left to its own first poll, the runner stamps "now", and a file written
+    /// in that same tick is indistinguishable from one that was already there
+    /// on Linux, where a file has no birth time. Seeding the instant an hour
+    /// back is what "a transcript appears while the collector runs" means.
+    private func seedPastInitialization(
+        _ configuration: CollectionConfiguration
+    ) throws {
+        _ = try CandidateInbox(directoryURL: configuration.stateDirectory).commit(
+            events: [],
+            cursorState: CursorState(initializedAt: Date(timeIntervalSinceNow: -3600)))
+    }
+
     /// Cursors are keyed by the scanner's canonical path; the temporary
     /// directory is reached through `/var` while enumeration yields
     /// `/private/var`, so look the single cursor up by value, not by `file.path`.
@@ -558,14 +571,15 @@ final class CollectionRunnerTests: XCTestCase {
     func testCollectionOnlyRunnerRetainsCandidatesWithoutPretendingTheyWereDelivered() throws {
         let configuration = configuration()
         let runner = CollectionRunner(configuration: configuration)
+        try seedPastInitialization(configuration)
         _ = runner.pollOnce()
 
         try Fixture.writeLines(Fixture.turnLines(), to: mainFile())
         let report = runner.pollOnce()
         XCTAssertTrue(report.errors.isEmpty)
-        XCTAssertEqual(report.persistedCandidates, 2)
+        XCTAssertEqual(report.persistedCandidates, 2, "\(report)")
         let status = runner.statusSnapshot
-        XCTAssertEqual(status.pendingCount, 2)
+        XCTAssertEqual(status.pendingCount, 2, "\(report)")
         XCTAssertNil(status.lastDeliveryAt)
         XCTAssertNil(status.unavailableReason)
     }
@@ -576,10 +590,11 @@ final class CollectionRunnerTests: XCTestCase {
         let first = CollectionRunner(configuration: configuration) {
             try box.receive($0)
         }
+        try seedPastInitialization(configuration)
         _ = first.pollOnce()
         try Fixture.writeLines(Fixture.turnLines(), to: mainFile())
         let delivered = first.pollOnce()
-        XCTAssertEqual(delivered.deliveredCandidates, 2)
+        XCTAssertEqual(delivered.deliveredCandidates, 2, "\(delivered)")
         let acceptedKeys = box.keys
         XCTAssertEqual(acceptedKeys.count, 2)
         XCTAssertEqual(first.statusSnapshot.pendingCount, 0)
