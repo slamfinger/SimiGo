@@ -15,6 +15,22 @@ private typealias DirectoryStream = UnsafeMutablePointer<DIR>
 private typealias DirectoryStream = OpaquePointer
 #endif
 
+#if os(Windows)
+/// `CreateFileW` and friends take UTF-16 paths; `withCString` hands out C
+/// characters, which they refuse.
+private func withWidePath<T>(
+    _ path: String, _ body: (UnsafePointer<WCHAR>) throws -> T
+) rethrows -> T {
+    var wide = Array(path.utf16)
+    wide.append(0)
+    return try wide.withUnsafeBufferPointer { try body($0.baseAddress!) }
+}
+
+/// WinSDK constants such as `GENERIC_READ` are `Int32` with the top bit set;
+/// `UInt32(_:)` would trap on the sign, `bitPattern` is the same bits.
+private func dw(_ value: Int32) -> DWORD { DWORD(bitPattern: value) }
+#endif
+
 /// One shape for the descriptor work this package does on either platform.
 ///
 /// POSIX has descriptor-relative opens (`openat`) and a `stat` that names the
@@ -65,9 +81,9 @@ enum PlatformFile {
     /// owned by the caller.
     static func openDirectory(_ path: String) throws -> PlatformDescriptor {
         #if os(Windows)
-        let handle = path.withCString { widePath in
+        let handle = withWidePath(path) { widePath in
             CreateFileW(
-                widePath, DWORD(GENERIC_READ),
+                widePath, dw(GENERIC_READ),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
                 nil, DWORD(OPEN_EXISTING),
                 DWORD(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT), nil)
@@ -102,9 +118,10 @@ enum PlatformFile {
     ) throws -> PlatformDescriptor {
         #if os(Windows)
         let child = (directory.path as NSString).appendingPathComponent(name)
-        let access = DWORD(writable ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ)
-        let disposition = DWORD(exclusive ? CREATE_NEW : (create ? OPEN_ALWAYS : OPEN_EXISTING))
-        let handle = child.withCString { widePath in
+        let access = writable
+            ? dw(GENERIC_READ) | dw(GENERIC_WRITE) : dw(GENERIC_READ)
+        let disposition = dw(exclusive ? CREATE_NEW : (create ? OPEN_ALWAYS : OPEN_EXISTING))
+        let handle = withWidePath(child) { widePath in
             CreateFileW(
                 widePath, access, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
                 nil, disposition, DWORD(FILE_FLAG_OPEN_REPARSE_POINT), nil)
@@ -144,7 +161,7 @@ enum PlatformFile {
     ) throws -> PlatformDescriptor {
         #if os(Windows)
         let child = (parent.path as NSString).appendingPathComponent(name)
-        let handle = child.withCString { widePath in
+        let handle = withWidePath(child) { widePath in
             CreateFileW(
                 widePath, DWORD(GENERIC_READ),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
@@ -187,7 +204,7 @@ enum PlatformFile {
             #if os(Windows)
             var data = WIN32_FIND_DATAW()
             let pattern = (directory.path as NSString).appendingPathComponent("*")
-            let handle = pattern.withCString { FindFirstFileW($0, &data) }
+            let handle = withWidePath(pattern) { FindFirstFileW($0, &data) }
             guard let handle, handle != INVALID_HANDLE_VALUE else {
                 let error = windowsError()
                 close(directory)
@@ -286,7 +303,7 @@ enum PlatformFile {
         // index are what the caller compares an opened handle against, and
         // attributes alone carry neither. OPEN_REPARSE_POINT keeps this an
         // lstat: the entry itself, not what a link points at.
-        let handle = path.withCString { widePath in
+        let handle = withWidePath(path) { widePath in
             CreateFileW(
                 widePath, DWORD(FILE_READ_ATTRIBUTES),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
@@ -383,7 +400,7 @@ enum PlatformFile {
     static func createDirectory(named name: String, in parent: PlatformDescriptor) throws {
         #if os(Windows)
         let child = (parent.path as NSString).appendingPathComponent(name)
-        guard child.withCString({ CreateDirectoryW($0, nil) }) else {
+        guard withWidePath(child, { CreateDirectoryW($0, nil) }) else {
             throw windowsError()
         }
         #else
@@ -397,7 +414,7 @@ enum PlatformFile {
     static func removeFile(named name: String, in parent: PlatformDescriptor) throws {
         #if os(Windows)
         let child = (parent.path as NSString).appendingPathComponent(name)
-        guard child.withCString({ DeleteFileW($0) }) else { throw windowsError() }
+        guard withWidePath(child, { DeleteFileW($0) }) else { throw windowsError() }
         #else
         let status = name.withCString { unlinkat(parent.fd, $0, 0) }
         guard status == 0 else { throw posixError() }
@@ -418,8 +435,8 @@ enum PlatformFile {
         #if os(Windows)
         let from = (sourceDirectory.path as NSString).appendingPathComponent(source)
         let to = (destinationDirectory.path as NSString).appendingPathComponent(destination)
-        guard from.withCString({ fromPath in
-            to.withCString { toPath in
+        guard withWidePath(from, { fromPath in
+            withWidePath(to) { toPath in
                 MoveFileExW(fromPath, toPath, 0)
             }
         }) else {
