@@ -94,7 +94,7 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
 ### 便携宿主：`simigo-server`
 
 `Packages/SimiGoServerEntry` 把 `HTTPServer` 和 Wire 层放到 socket 监听上，是 off-Apple 的完整宿主；
-它读环境变量，不读 `~/.simigo/config.json`。
+它读环境变量与 `<托管根>/config.json`，环境变量优先（见下）。
 
 - 配置来源两处，环境变量优先：先读 `<托管根>/config.json` 的 `settings`，键名与 App 相同
   ——`APIPort`、`LLaMAModelPath`、`LlamaServerBin`；同名环境变量存在时用环境变量。宿主**只读**
@@ -111,6 +111,12 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
 - 上游表：`SIMIGO_UPSTREAMS` 是 JSON 数组或 `@path`。每项
   `{base_url, model, api_key, wire}`，`wire` 取 `chat` / `responses` / `anthropic`，缺省 `chat`；
   写错直接拒绝启动。每个 `model` 出现在 `/v1/models` 并按自己的上游转发。
+- 无模型也是合法宿主：既没有引擎、也没有上游时照常启动，监听 id 是信息空间伪路由
+  `simigo-information-space`，`/v1/models` 仍只公布 `local`，推理入口一律以
+  `backendNotAvailable` 拒绝（`this host serves no model: the information space needs none`），
+  `/v1/simigo/*` 与轮次写入照常工作——它们不需要模型调用。启动摘要写
+  `(no model; information space only)`。这条正是全新 Windows / Linux 安装的第一种形态：
+  信息空间先起来，权重后补。
 - 单上游旧形式：`SIMIGO_UPSTREAM_BASE_URL` + `SIMIGO_UPSTREAM_MODEL` +
   `SIMIGO_UPSTREAM_API_KEY`（`SIMIGO_UPSTREAM_WIRE` 可选），等价于表里一项。
 - 拒绝而不是降级：上游重名、上游占用 `local` 别名（有引擎时）、未知 `wire`、非 loopback 的明文
