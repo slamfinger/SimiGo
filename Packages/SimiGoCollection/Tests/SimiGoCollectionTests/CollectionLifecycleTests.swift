@@ -73,9 +73,42 @@ final class CollectionLifecycleTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if predicate() { return true }
-            usleep(20_000)
+            Thread.sleep(forTimeInterval: 0.02)
         }
         return predicate()
+    }
+
+    /// A kill with no cleanup of any kind, which is the point of the test: the
+    /// operating system, not the holder, must release the lock.
+    private static func hardKill(_ process: Process) {
+        #if os(Windows)
+        process.terminate()
+        #else
+        _ = kill(process.processIdentifier, SIGKILL)
+        #endif
+    }
+
+    private static var currentProcessID: Int32 {
+        #if os(Windows)
+        return Int32(ProcessInfo.processInfo.processIdentifier)
+        #else
+        return getpid()
+        #endif
+    }
+
+    private static func pythonExecutable() -> String? {
+        #if os(Windows)
+        // The Windows runner image ships python on PATH as `python.exe`.
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        for directory in path.split(separator: ";") {
+            let candidate = String(directory) + "\\python.exe"
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+        #else
+        return FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")
+            ? "/usr/bin/python3" : nil
+        #endif
     }
 
     /// (bytes, mtime, content hash) keyed by path, for every regular file under
@@ -126,9 +159,8 @@ final class CollectionLifecycleTests: XCTestCase {
         let target = root.appendingPathComponent("lease-target")
         let sentinel = Data("do-not-truncate".utf8)
         try sentinel.write(to: target)
-        try FileManager.default.linkItem(
-            at: target,
-            to: state.appendingPathComponent(CollectionLease.lockFileName))
+        try PlatformFixture.hardLink(
+            target, to: state.appendingPathComponent(CollectionLease.lockFileName))
 
         XCTAssertThrowsError(try CollectionLease.acquire(directoryURL: state))
         XCTAssertEqual(try Data(contentsOf: target), sentinel)
@@ -140,20 +172,32 @@ final class CollectionLifecycleTests: XCTestCase {
             at: state, withIntermediateDirectories: true)
         let lock = state.appendingPathComponent(CollectionLease.lockFileName)
         try Data("pid".utf8).write(to: lock)
+        #if os(Windows)
+        // Windows has no mode bits to widen. The file inherits the profile ACL,
+        // which is already owner-only, so the lease must accept this entry.
+        XCTAssertNoThrow(try CollectionLease.acquire(directoryURL: state))
+        #else
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o666], ofItemAtPath: lock.path)
 
         XCTAssertThrowsError(try CollectionLease.acquire(directoryURL: state))
+        #endif
     }
 
     func testLeaseRejectsGroupOrWorldWritableStateDirectory() throws {
         let state = root.appendingPathComponent("writable-state", isDirectory: true)
         try FileManager.default.createDirectory(
             at: state, withIntermediateDirectories: true)
+        #if os(Windows)
+        // Same platform difference as the lock above: the inherited profile ACL
+        // is the guarantee, so there is no wider mode to refuse.
+        XCTAssertNoThrow(try CollectionLease.acquire(directoryURL: state))
+        #else
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o777], ofItemAtPath: state.path)
 
         XCTAssertThrowsError(try CollectionLease.acquire(directoryURL: state))
+        #endif
     }
 
     func testLeaseRejectsSymlinkedStateDirectory() throws {
@@ -186,7 +230,11 @@ final class CollectionLifecycleTests: XCTestCase {
         // A synchronous poll on the runner's serial queue joins that first scan.
         let initial = first.pollOnce()
         XCTAssertTrue(initial.errors.isEmpty, "\(initial.errors)")
-        XCTAssertEqual(try leaseHolderPID(configuration), getpid())
+        // A lease that could not be taken is reported here, not in `errors`:
+        // without this line the next failure is only "no lease file".
+        XCTAssertNil(
+            first.unavailableReason, "\(first.unavailableReason ?? "nil")")
+        XCTAssertEqual(try leaseHolderPID(configuration), Self.currentProcessID)
 
         // While that instance is alive, a second one must be refused rather than
         // sharing - or overwriting - the state directory.
@@ -218,7 +266,7 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertEqual(report.persistedCandidates, 1)
         XCTAssertEqual(
             Fixture.turns(fromNext.map(\.event)).map(\.answerText), ["answer two"])
-        XCTAssertEqual(try leaseHolderPID(configuration), getpid())
+        XCTAssertEqual(try leaseHolderPID(configuration), Self.currentProcessID)
         XCTAssertNotNil(next.statusSnapshot.pendingCount)
         next.stop()
     }
@@ -226,8 +274,8 @@ final class CollectionLifecycleTests: XCTestCase {
     // MARK: - SIGKILL of the holder -> kernel releases the flock -> recovery
 
     func testSIGKILLOfTheLeaseHolderReleasesTheLockAndCollectionResumes() throws {
-        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else {
-            throw XCTSkip("the cross-process holder needs /usr/bin/python3 fcntl.flock")
+        guard let python = Self.pythonExecutable() else {
+            throw XCTSkip("the cross-process holder needs a python interpreter")
         }
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
@@ -250,9 +298,18 @@ final class CollectionLifecycleTests: XCTestCase {
         let state = configuration.stateDirectory.path
         let lock = lockFile(configuration).path
         let script = """
-            import fcntl, os, sys, time
+            import os, sys, time
             fd = os.open(sys.argv[2], os.O_CREAT | os.O_RDWR, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            if os.name == "nt":
+                import msvcrt
+                # One byte at the same offset the collector locks (see
+                # PlatformFile.leaseLockOffset), so either side refuses the
+                # other. The pid at offset 0 stays readable meanwhile.
+                os.lseek(fd, 1 << 20, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
             report = os.path.join(sys.argv[1], "holder.pid")
             staging = report + ".tmp"
             with open(staging, "w") as handle:
@@ -263,15 +320,14 @@ final class CollectionLifecycleTests: XCTestCase {
             time.sleep(120)
             """
         let holder = Process()
-        holder.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        holder.executableURL = URL(fileURLWithPath: python)
         holder.arguments = ["-c", script, state, lock]
         holder.standardOutput = Pipe()
         holder.standardError = Pipe()
         try holder.run()
         defer {
             if holder.isRunning {
-                _ = kill(holder.processIdentifier, SIGKILL)
-                holder.waitUntilExit()
+                Self.hardKill(holder)
             }
         }
         let pidFile = configuration.stateDirectory.appendingPathComponent("holder.pid")
@@ -282,7 +338,7 @@ final class CollectionLifecycleTests: XCTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let holderPID = try XCTUnwrap(
             Int32(holderText), "the helper reported no pid: \(holderText)")
-        XCTAssertNotEqual(holderPID, getpid())
+        XCTAssertNotEqual(holderPID, Self.currentProcessID)
 
         let refused = CollectionRunner(configuration: configuration) { _ in }
         let refusedReport = refused.pollOnce()
@@ -295,7 +351,7 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertFalse(refused.isRunning)
 
         // SIGKILL: no unlock call, no deinit, no cleanup of any kind.
-        XCTAssertEqual(kill(holder.processIdentifier, SIGKILL), 0)
+        Self.hardKill(holder)
         holder.waitUntilExit()
 
         // A new instance recovers, and recovers *at the stored position*: nothing
@@ -311,7 +367,7 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertEqual(report.duplicateCandidates, 0)
         XCTAssertTrue(afterRecovery.isEmpty)
         let owner = try leaseHolderPID(configuration)
-        XCTAssertEqual(owner, getpid())
+        XCTAssertEqual(owner, Self.currentProcessID)
         XCTAssertNotEqual(owner, holderPID)
         XCTAssertEqual(recovered.statusSnapshot.pendingCount, 0)
         recovered.stop()
@@ -569,14 +625,24 @@ final class CollectionLifecycleTests: XCTestCase {
         }
 
         let first = CandidateInbox(directoryURL: state)
-        XCTAssertThrowsError(try first.quarantine(afterMove: { name in
-            if name == CandidateInbox.databaseFileName {
-                throw NSError(
-                    domain: "CollectionLifecycleTests",
-                    code: 91,
-                    userInfo: [NSLocalizedDescriptionKey: "injected interruption after first move"])
-            }
-        }))
+        do {
+            try first.quarantine(afterMove: { name in
+                if name == CandidateInbox.databaseFileName {
+                    throw NSError(
+                        domain: "CollectionLifecycleTests",
+                        code: 91,
+                        userInfo: [NSLocalizedDescriptionKey: "injected interruption after first move"])
+                }
+            })
+            XCTFail("the injected interruption must abort the quarantine")
+        } catch {
+            // The failure has to be the injected one: any other error means the
+            // quarantine stopped before its first rename, and the assertions
+            // below would then be reading a state the test never produced.
+            XCTAssertEqual(
+                (error as NSError).code, 91,
+                "quarantine stopped before the injected interruption: \(error)")
+        }
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: state.appendingPathComponent(CandidateInbox.databaseFileName).path))
         XCTAssertTrue(FileManager.default.fileExists(

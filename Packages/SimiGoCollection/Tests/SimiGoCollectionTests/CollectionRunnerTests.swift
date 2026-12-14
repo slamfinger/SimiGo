@@ -11,6 +11,12 @@ import XCTest
 /// existing parent aliases (e.g. the platform temp-directory alias) while
 /// preserving the final database component for the no-follow open.
 private func canonicalParentFixturePath(_ url: URL) throws -> String {
+    #if os(Windows)
+    // No `realpath`; Foundation's link resolution is the same answer here
+    // because the Windows temp directory has no alias to peel.
+    return url.deletingLastPathComponent().resolvingSymlinksInPath()
+        .appendingPathComponent(url.lastPathComponent).path
+    #else
     var resolvedParent = [CChar](repeating: 0, count: Int(PATH_MAX))
     let success = url.deletingLastPathComponent().path.withCString { source in
         resolvedParent.withUnsafeMutableBufferPointer { target in
@@ -25,6 +31,7 @@ private func canonicalParentFixturePath(_ url: URL) throws -> String {
     }
     return URL(fileURLWithPath: String(cString: resolvedParent))
         .appendingPathComponent(url.lastPathComponent).path
+    #endif
 }
 
 final class CollectionIdentityTests: XCTestCase {
@@ -130,6 +137,19 @@ final class CollectionRunnerTests: XCTestCase {
             scanRoot: root,
             stateDirectory: root.appendingPathComponent("state", isDirectory: true),
             pollInterval: 30)
+    }
+
+    /// A collector that has been initialized before the transcript appears.
+    /// Left to its own first poll, the runner stamps "now", and a file written
+    /// in that same tick is indistinguishable from one that was already there
+    /// on Linux, where a file has no birth time. Seeding the instant an hour
+    /// back is what "a transcript appears while the collector runs" means.
+    private func seedPastInitialization(
+        _ configuration: CollectionConfiguration
+    ) throws {
+        _ = try CandidateInbox(directoryURL: configuration.stateDirectory).commit(
+            events: [],
+            cursorState: CursorState(initializedAt: Date(timeIntervalSinceNow: -3600)))
     }
 
     /// Cursors are keyed by the scanner's canonical path; the temporary
@@ -331,6 +351,13 @@ final class CollectionRunnerTests: XCTestCase {
         try CandidateInbox(directoryURL: stateDirectory).pendingCount()
         let database = stateDirectory.appendingPathComponent(
             CandidateInbox.databaseFileName)
+        #if os(Windows)
+        // Windows has no group or world bits to widen: the database inherits
+        // the profile ACL, which is already owner-only, so there is no entry
+        // state that this refusal is meant to catch.
+        XCTAssertEqual(
+            try CandidateInbox(directoryURL: stateDirectory).pendingCount(), 0)
+        #else
         let original = try Data(contentsOf: database)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o666], ofItemAtPath: database.path)
@@ -338,12 +365,19 @@ final class CollectionRunnerTests: XCTestCase {
         XCTAssertThrowsError(
             try CandidateInbox(directoryURL: stateDirectory).pendingCount())
         XCTAssertEqual(try Data(contentsOf: database), original)
+        #endif
     }
 
     func testInboxRejectsGroupOrWorldWritableStateDirectory() throws {
         let stateDirectory = configuration().stateDirectory
         try FileManager.default.createDirectory(
             at: stateDirectory, withIntermediateDirectories: true)
+        #if os(Windows)
+        // Same platform difference as the database above: the inherited ACL is
+        // the guarantee, so an accepted directory is the expected outcome.
+        XCTAssertEqual(
+            try CandidateInbox(directoryURL: stateDirectory).pendingCount(), 0)
+        #else
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o777], ofItemAtPath: stateDirectory.path)
         let database = stateDirectory.appendingPathComponent(
@@ -354,6 +388,7 @@ final class CollectionRunnerTests: XCTestCase {
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: database.path),
             "an unsafe state directory must be refused before SQLite creates the inbox")
+        #endif
     }
 
     func testInboxRefusesSymlinkedStateDirectory() throws {
@@ -536,14 +571,15 @@ final class CollectionRunnerTests: XCTestCase {
     func testCollectionOnlyRunnerRetainsCandidatesWithoutPretendingTheyWereDelivered() throws {
         let configuration = configuration()
         let runner = CollectionRunner(configuration: configuration)
+        try seedPastInitialization(configuration)
         _ = runner.pollOnce()
 
         try Fixture.writeLines(Fixture.turnLines(), to: mainFile())
         let report = runner.pollOnce()
         XCTAssertTrue(report.errors.isEmpty)
-        XCTAssertEqual(report.persistedCandidates, 2)
+        XCTAssertEqual(report.persistedCandidates, 2, "\(report)")
         let status = runner.statusSnapshot
-        XCTAssertEqual(status.pendingCount, 2)
+        XCTAssertEqual(status.pendingCount, 2, "\(report)")
         XCTAssertNil(status.lastDeliveryAt)
         XCTAssertNil(status.unavailableReason)
     }
@@ -554,10 +590,11 @@ final class CollectionRunnerTests: XCTestCase {
         let first = CollectionRunner(configuration: configuration) {
             try box.receive($0)
         }
+        try seedPastInitialization(configuration)
         _ = first.pollOnce()
         try Fixture.writeLines(Fixture.turnLines(), to: mainFile())
         let delivered = first.pollOnce()
-        XCTAssertEqual(delivered.deliveredCandidates, 2)
+        XCTAssertEqual(delivered.deliveredCandidates, 2, "\(delivered)")
         let acceptedKeys = box.keys
         XCTAssertEqual(acceptedKeys.count, 2)
         XCTAssertEqual(first.statusSnapshot.pendingCount, 0)

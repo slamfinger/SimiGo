@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WinSDK)
+import WinSDK
+#endif
 @testable import SimiGoCollection
 
 enum Fixture {
@@ -426,3 +429,66 @@ enum SnapshotFixture {
         return conversation
     }
 }
+
+struct FixtureError: Error {
+    let detail: String
+}
+
+/// Filesystem shapes the two platforms do not share, said once so each test
+/// asks for the effect it needs instead of branching on the platform itself.
+enum PlatformFixture {
+    /// Two directory entries for one file. `FileManager.linkItem` is not a
+    /// hardlink on Windows: the entry it makes carries the reparse attribute,
+    /// which the product refuses as a symlink before it ever counts links, so
+    /// the kernel is asked directly.
+    static func hardLink(_ source: URL, to destination: URL) throws {
+        #if os(Windows)
+        let created = withWidePath(source.path) { existing in
+            withWidePath(destination.path) { link in
+                CreateHardLinkW(link, existing, nil)
+            }
+        }
+        guard created else {
+            throw FixtureError(detail: "cannot hardlink \(source.path)")
+        }
+        #else
+        try FileManager.default.linkItem(at: source, to: destination)
+        #endif
+    }
+
+    /// Makes `url` unlistable the way `chmod 000` does on POSIX. Windows has
+    /// no mode bit that hides a directory from its owner, but an open handle
+    /// with no sharing turns every later open into a sharing violation. The
+    /// returned closure lifts the wall.
+    static func wallOff(_ url: URL) throws -> () -> Void {
+        #if os(Windows)
+        let handle = withWidePath(url.path) {
+            CreateFileW(
+                $0, DWORD(GENERIC_READ), 0, nil, DWORD(OPEN_EXISTING),
+                DWORD(FILE_FLAG_BACKUP_SEMANTICS), nil)
+        }
+        guard let handle, handle != INVALID_HANDLE_VALUE else {
+            throw FixtureError(detail: "cannot wall off \(url.path)")
+        }
+        return { _ = CloseHandle(handle) }
+        #else
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o000], ofItemAtPath: url.path)
+        return {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        #endif
+    }
+}
+
+#if os(Windows)
+/// `CreateFileW` and friends take UTF-16 paths.
+private func withWidePath<T>(
+    _ path: String, _ body: (UnsafePointer<WCHAR>) throws -> T
+) rethrows -> T {
+    var wide = Array(path.utf16)
+    wide.append(0)
+    return try wide.withUnsafeBufferPointer { try body($0.baseAddress!) }
+}
+#endif

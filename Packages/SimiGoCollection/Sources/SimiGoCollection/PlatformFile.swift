@@ -15,6 +15,19 @@ private typealias DirectoryStream = UnsafeMutablePointer<DIR>
 private typealias DirectoryStream = OpaquePointer
 #endif
 
+#if os(Windows)
+/// `CreateFileW` and friends take UTF-16 paths; `withCString` hands out C
+/// characters, which they refuse.
+private func withWidePath<T>(
+    _ path: String, _ body: (UnsafePointer<WCHAR>) throws -> T
+) rethrows -> T {
+    var wide = Array(path.utf16)
+    wide.append(0)
+    return try wide.withUnsafeBufferPointer { try body($0.baseAddress!) }
+}
+
+#endif
+
 /// One shape for the descriptor work this package does on either platform.
 ///
 /// POSIX has descriptor-relative opens (`openat`) and a `stat` that names the
@@ -65,7 +78,7 @@ enum PlatformFile {
     /// owned by the caller.
     static func openDirectory(_ path: String) throws -> PlatformDescriptor {
         #if os(Windows)
-        let handle = path.withCString { widePath in
+        let handle = withWidePath(path) { widePath in
             CreateFileW(
                 widePath, DWORD(GENERIC_READ),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
@@ -96,17 +109,25 @@ enum PlatformFile {
     /// child path is rebuilt from the parent's path while the parent handle is
     /// held open (share mode excludes delete), and the leaf is opened with
     /// `FILE_FLAG_OPEN_REPARSE_POINT` so a link is refused, not followed.
+    ///
+    /// The leaf itself is shared for delete, the way POSIX poses no sharing
+    /// rule at all: the atomic publish pattern writes a temporary file and
+    /// renames it while this descriptor is still open, and Windows will not
+    /// rename a file whose only open handle refuses delete.
     static func openFile(
         named name: String, in directory: PlatformDescriptor,
         create: Bool, exclusive: Bool, writable: Bool
     ) throws -> PlatformDescriptor {
         #if os(Windows)
         let child = (directory.path as NSString).appendingPathComponent(name)
-        let access = DWORD(writable ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ)
-        let disposition = DWORD(exclusive ? CREATE_NEW : (create ? OPEN_ALWAYS : OPEN_EXISTING))
-        let handle = child.withCString { widePath in
+        let access = writable
+            ? DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE) : DWORD(GENERIC_READ)
+        let disposition = exclusive
+            ? DWORD(CREATE_NEW) : (create ? DWORD(OPEN_ALWAYS) : DWORD(OPEN_EXISTING))
+        let handle = withWidePath(child) { widePath in
             CreateFileW(
-                widePath, access, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
+                widePath, access,
+                DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
                 nil, disposition, DWORD(FILE_FLAG_OPEN_REPARSE_POINT), nil)
         }
         guard let handle, handle != INVALID_HANDLE_VALUE else { throw windowsError() }
@@ -144,7 +165,7 @@ enum PlatformFile {
     ) throws -> PlatformDescriptor {
         #if os(Windows)
         let child = (parent.path as NSString).appendingPathComponent(name)
-        let handle = child.withCString { widePath in
+        let handle = withWidePath(child) { widePath in
             CreateFileW(
                 widePath, DWORD(GENERIC_READ),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
@@ -187,7 +208,7 @@ enum PlatformFile {
             #if os(Windows)
             var data = WIN32_FIND_DATAW()
             let pattern = (directory.path as NSString).appendingPathComponent("*")
-            let handle = pattern.withCString { FindFirstFileW($0, &data) }
+            let handle = withWidePath(pattern) { FindFirstFileW($0, &data) }
             guard let handle, handle != INVALID_HANDLE_VALUE else {
                 let error = windowsError()
                 close(directory)
@@ -286,7 +307,7 @@ enum PlatformFile {
         // index are what the caller compares an opened handle against, and
         // attributes alone carry neither. OPEN_REPARSE_POINT keeps this an
         // lstat: the entry itself, not what a link points at.
-        let handle = path.withCString { widePath in
+        let handle = withWidePath(path) { widePath in
             CreateFileW(
                 widePath, DWORD(FILE_READ_ATTRIBUTES),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
@@ -328,14 +349,23 @@ enum PlatformFile {
         #endif
     }
 
+    /// Offset of the single byte the lease lock covers. Windows byte-range
+    /// locks are mandatory: another handle, in this process included, cannot
+    /// read a locked byte. The file's contents are the holder's pid, read as a
+    /// diagnostic while the lock is held, so the lock sits far past anything
+    /// this file holds. POSIX `flock` has no offsets.
+    private static let leaseLockOffset: UInt64 = 1 << 20
+
     /// Non-blocking exclusive lock. `false` means another runner holds it.
     static func tryLockExclusive(_ descriptor: PlatformDescriptor) throws -> Bool {
         #if os(Windows)
         var overlapped = OVERLAPPED()
+        overlapped.Offset = DWORD(truncatingIfNeeded: leaseLockOffset)
+        overlapped.OffsetHigh = DWORD(truncatingIfNeeded: leaseLockOffset >> 32)
         let locked = LockFileEx(
             descriptor.handle,
             DWORD(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY),
-            0, DWORD.max, DWORD.max, &overlapped)
+            0, 1, 0, &overlapped)
         if locked { return true }
         let error = GetLastError()
         if error == DWORD(ERROR_LOCK_VIOLATION) { return false }
@@ -357,6 +387,116 @@ enum PlatformFile {
         guard SetEndOfFile(descriptor.handle) else { throw windowsError() }
         #else
         guard ftruncate(descriptor.fd, 0) == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Identity of the entry `name` inside `parent`, never of what a link there
+    /// points at: POSIX `fstatat(AT_SYMLINK_NOFOLLOW)`, Windows the child path
+    /// opened with `OPEN_REPARSE_POINT`. `nil` means the entry does not exist.
+    static func identityOfEntry(
+        named name: String, in parent: PlatformDescriptor
+    ) throws -> FileIdentity? {
+        #if os(Windows)
+        return try identityOfPath(
+            (parent.path as NSString).appendingPathComponent(name))
+        #else
+        var info = stat()
+        let status = name.withCString {
+            fstatat(parent.fd, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }
+        if status == 0 { return identity(from: info) }
+        if errno == ENOENT { return nil }
+        throw posixError()
+        #endif
+    }
+
+    static func createDirectory(named name: String, in parent: PlatformDescriptor) throws {
+        #if os(Windows)
+        let child = (parent.path as NSString).appendingPathComponent(name)
+        guard withWidePath(child, { CreateDirectoryW($0, nil) }) else {
+            throw windowsError()
+        }
+        #else
+        let status = name.withCString { mkdirat(parent.fd, $0, mode_t(0o700)) }
+        guard status == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Remove a non-directory entry. POSIX `unlinkat(…, 0)`, Windows
+    /// `DeleteFileW`; neither follows a link at the name.
+    static func removeFile(named name: String, in parent: PlatformDescriptor) throws {
+        #if os(Windows)
+        let child = (parent.path as NSString).appendingPathComponent(name)
+        guard withWidePath(child, { DeleteFileW($0) }) else { throw windowsError() }
+        #else
+        let status = name.withCString { unlinkat(parent.fd, $0, 0) }
+        guard status == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Move `source` under `destination` and refuse an existing name there.
+    ///
+    /// Darwin has `renameatx_np(RENAME_EXCL)`. Linux has no `renameat2` in the
+    /// Swift Glibc module, so it links first (which refuses an existing name)
+    /// and unlinks the source; a crash between the two leaves both names, and
+    /// every caller here already treats "both exist" as refuse-and-report.
+    /// Windows `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`.
+    static func renameExclusive(
+        _ source: String, in sourceDirectory: PlatformDescriptor,
+        to destination: String, in destinationDirectory: PlatformDescriptor
+    ) throws {
+        #if os(Windows)
+        let from = (sourceDirectory.path as NSString).appendingPathComponent(source)
+        let to = (destinationDirectory.path as NSString).appendingPathComponent(destination)
+        guard withWidePath(from, { fromPath in
+            withWidePath(to) { toPath in
+                MoveFileExW(fromPath, toPath, 0)
+            }
+        }) else {
+            throw windowsError()
+        }
+        #else
+        let status: Int32
+        #if canImport(Darwin)
+        status = source.withCString { sourceName in
+            destination.withCString { destinationName in
+                renameatx_np(
+                    sourceDirectory.fd, sourceName,
+                    destinationDirectory.fd, destinationName, UInt32(RENAME_EXCL))
+            }
+        }
+        #else
+        let linked = source.withCString { sourceName in
+            destination.withCString { destinationName in
+                linkat(sourceDirectory.fd, sourceName,
+                       destinationDirectory.fd, destinationName, 0)
+            }
+        }
+        guard linked == 0 else { throw posixError() }
+        status = source.withCString {
+            unlinkat(sourceDirectory.fd, $0, 0)
+        }
+        #endif
+        guard status == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Flush one entry's bytes to the volume. A directory on Windows cannot be
+    /// opened for flushing, so `syncDirectory` there answers without work —
+    /// the rename/create that preceded it is already ordered by the file system.
+    static func sync(_ descriptor: PlatformDescriptor) throws {
+        #if os(Windows)
+        guard FlushFileBuffers(descriptor.handle) else { throw windowsError() }
+        #else
+        guard fsync(descriptor.fd) == 0 else { throw posixError() }
+        #endif
+    }
+
+    static func syncDirectory(_ descriptor: PlatformDescriptor) throws {
+        #if os(Windows)
+        _ = descriptor
+        #else
+        guard fsync(descriptor.fd) == 0 else { throw posixError() }
         #endif
     }
 

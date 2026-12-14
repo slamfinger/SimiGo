@@ -121,7 +121,7 @@ final class TranscriptTailerTests: XCTestCase {
         try original.write(to: external)
 
         let cursorURL = stateDirectory.appendingPathComponent("cursor.json")
-        try FileManager.default.linkItem(at: external, to: cursorURL)
+        try PlatformFixture.hardLink(external, to: cursorURL)
         let store = FileCursorStore(directoryURL: stateDirectory)
         XCTAssertThrowsError(try store.load()) { error in
             XCTAssertTrue(
@@ -975,8 +975,14 @@ final class TranscriptTailerTests: XCTestCase {
         var missingScanner = TranscriptScanner(root: missing)
         XCTAssertEqual(missingScanner.scan(), .absent)
 
-        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         let protected = root.appendingPathComponent("protected", isDirectory: true)
+        #if os(Windows)
+        // Windows has no mode bits to take away; a plain file at the root name
+        // is the same obstacle for the walk: the open fails, and that is a
+        // partial scan, not an absent root.
+        try Data("not a directory".utf8).write(to: protected)
+        #else
+        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         try FileManager.default.createDirectory(
             at: protected, withIntermediateDirectories: true)
         try FileManager.default.setAttributes(
@@ -985,6 +991,7 @@ final class TranscriptTailerTests: XCTestCase {
             try? FileManager.default.setAttributes(
                 [.posixPermissions: 0o755], ofItemAtPath: protected.path)
         }
+        #endif
 
         var scanner = TranscriptScanner(root: protected)
         let result = scanner.scan()
@@ -996,15 +1003,13 @@ final class TranscriptTailerTests: XCTestCase {
     }
 
     func testScannerReportsPartialWhenAProjectCannotBeListed() throws {
-        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o000], ofItemAtPath: project.path)
-        defer {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o755], ofItemAtPath: project.path)
-        }
+        #if !os(Windows)
+        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
+        #endif
+        let lift = try PlatformFixture.wallOff(project)
+        defer { lift() }
 
         var scanner = TranscriptScanner(root: root)
         let result = scanner.scan()
@@ -1028,7 +1033,6 @@ final class TranscriptTailerTests: XCTestCase {
     }
 
     func testPartialScanKeepsCursorsAndReportsTheFailure() throws {
-        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
         let tailer = TranscriptTailer(scanRoot: root, state: pastState())
@@ -1036,12 +1040,11 @@ final class TranscriptTailerTests: XCTestCase {
         let saved = tailer.cursorState
         XCTAssertEqual(saved.cursors.count, 1)
 
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o000], ofItemAtPath: project.path)
-        defer {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o755], ofItemAtPath: project.path)
-        }
+        #if !os(Windows)
+        try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
+        #endif
+        let lift = try PlatformFixture.wallOff(project)
+        defer { lift() }
 
         let failed = poll(tailer)
         XCTAssertTrue(failed.events.isEmpty)
@@ -1899,8 +1902,15 @@ final class TranscriptTailerTests: XCTestCase {
                 latePoll = pollIndex
             }
             if result.report.scanComplete {
-                completePoll = pollIndex
-                break
+                // The first complete walk may still be skipping the entries
+                // its watermark had already passed, and a directory lists in
+                // whatever order the file system keeps; the documented bound
+                // is the poll after that one, so one more walk is always made.
+                if completePoll == 0 {
+                    completePoll = pollIndex
+                } else {
+                    break
+                }
             }
         }
         XCTAssertGreaterThan(completePoll, 0, "the walk must reach a complete scan")
