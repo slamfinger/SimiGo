@@ -305,6 +305,10 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/EngineInstallerTests.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/FileSecretStoreTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/FileSecretStoreTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift",
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift"
     },
@@ -1135,6 +1139,10 @@
     {
       "path": "SimiGo/Model/CloudAPIProfile.swift",
       "output": "SimiGo/Model/CloudAPIProfile.swift"
+    },
+    {
+      "path": "SimiGo/Model/FileSecretStore.swift",
+      "output": "SimiGo/Model/FileSecretStore.swift"
     },
     {
       "path": "SimiGo/Model/GGUFModelIdentity.swift",

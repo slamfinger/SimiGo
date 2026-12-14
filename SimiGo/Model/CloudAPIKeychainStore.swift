@@ -95,37 +95,99 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
             throw StoreError.keychainStatus(status)
         }
     }
+
+    /// Names only, sorted. `simigo-server --list-credentials` prints these; a
+    /// diagnostic that could print a stored key would be its own leak.
+    func credentialNames() throws -> [String] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else {
+            throw StoreError.keychainStatus(status)
+        }
+        let items = result as? [[String: Any]] ?? []
+        return items
+            .compactMap { $0[kSecAttrAccount as String] as? String }
+            .sorted()
+    }
 }
 
 #else
 
-/// ponytail: off Apple there is no Keychain, so a provider API key cannot be
-/// stored or read and every operation fails closed — a non-Apple host has no
-/// cloud credential to send, and no secret is ever written anywhere else.
-/// Stage 4 gives this a real secret store (DPAPI on Windows, libsecret on
-/// Linux).
+/// Off Apple there is no Keychain, so the same three calls go to
+/// `FileSecretStore`: one file per `credentialID` under `<managed root>/secrets`,
+/// mode `0600` where modes exist, never cached in memory. The boundary is the
+/// one the LOCALB record-signing key already uses on these platforms.
+///
+/// This store is reachable without the app, which is the point: a Windows or
+/// Linux box has no settings window, so `simigo-server --set-credential <id>`
+/// (value on stdin) is the way a key gets in.
+///
+/// The upgrade path is a different backend, not a different caller: DPAPI on
+/// Windows / libsecret on Linux would sit behind these same methods.
 nonisolated final class CloudAPIKeychainStore: Sendable {
     static let shared = CloudAPIKeychainStore()
 
     enum StoreError: LocalizedError, Sendable {
-        case keychainUnavailable
+        case invalidCredentialData
 
         var errorDescription: String? {
-            "当前平台没有可用的凭据存储（Stage 4 提供）"
+            "凭据文件不是有效的 UTF-8 文本"
         }
     }
 
+    private let store: FileSecretStore
+
+    init(store: FileSecretStore = .defaultStore()) {
+        self.store = store
+    }
+
     func save(_ apiKey: String, credentialID: String) throws {
-        throw StoreError.keychainUnavailable
+        let value = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty,
+              !credentialID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw CloudAPIProfileError.missingRequiredField
+        }
+        try store.save(value, as: credentialID)
     }
 
     func read(credentialID: String) throws -> String? {
-        throw StoreError.keychainUnavailable
+        try store.read(credentialID)
     }
 
     func delete(credentialID: String) throws {
-        throw StoreError.keychainUnavailable
+        try store.delete(credentialID)
+    }
+
+    func credentialNames() throws -> [String] {
+        try store.names()
     }
 }
 
 #endif
+
+/// The store as the portable host's command line sees it. The platform split
+/// (Keychain on macOS, `FileSecretStore` elsewhere) stays inside
+/// `CloudAPIKeychainStore`; this is only the public face, because
+/// `simigo-server` is a separate module.
+public enum HostCredentialAdmin {
+    public static func save(_ apiKey: String, credentialID: String) throws {
+        try CloudAPIKeychainStore.shared.save(apiKey, credentialID: credentialID)
+    }
+
+    public static func delete(credentialID: String) throws {
+        try CloudAPIKeychainStore.shared.delete(credentialID: credentialID)
+    }
+
+    /// Names only. Never values.
+    public static func names() throws -> [String] {
+        try CloudAPIKeychainStore.shared.credentialNames()
+    }
+}

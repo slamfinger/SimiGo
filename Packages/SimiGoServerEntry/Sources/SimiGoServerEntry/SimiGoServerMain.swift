@@ -6,6 +6,20 @@ import WinSDK
 
 @main
 struct SimiGoServerMain {
+    enum CLIError: LocalizedError {
+        case missingValue(String)
+        case emptySecret
+
+        var errorDescription: String? {
+            switch self {
+            case .missingValue(let flag):
+                return "\(flag) needs a credential name"
+            case .emptySecret:
+                return "no secret on stdin"
+            }
+        }
+    }
+
     static func main() async {
         do {
             // Explicit, not on launch: a host that silently downloads tens of
@@ -15,10 +29,65 @@ struct SimiGoServerMain {
                 print("simigo-server: engine installed at \(binary.path)")
                 return
             }
+            if try await runCredentialCommand() { return }
             try await PortableHost.run()
         } catch {
             fputs("simigo-server: \(error.localizedDescription)\n", stderr)
             exit(1)
         }
+    }
+
+    /// Credential upkeep, because off Apple there is no settings window and a
+    /// provider key has to get into the store somehow.
+    ///
+    /// The value is read from stdin, never from an argument: a process's argv is
+    /// visible to every other process of the same user (`ps`), and on Windows it
+    /// is in the command line of the process object.
+    private static func runCredentialCommand() async throws -> Bool {
+        let arguments = CommandLine.arguments
+
+        if let index = arguments.firstIndex(of: "--set-credential") {
+            guard index + 1 < arguments.count else {
+                throw CLIError.missingValue("--set-credential")
+            }
+            let credentialID = arguments[index + 1]
+            #if canImport(Darwin) || canImport(Glibc)
+            if isatty(STDIN_FILENO) == 1 {
+                // A pasted key is echoed by the terminal, which puts it in a
+                // screen recording or the scrollback. Say so instead of
+                // pretending the stdin path is private.
+                fputs("simigo-server: note: stdin is a terminal — pipe the key "
+                    + "(printf %s \"$KEY\" | simigo-server --set-credential <name>) "
+                    + "so it is not echoed\n", stderr)
+            }
+            #endif
+            let input = FileHandle.standardInput.readDataToEndOfFile()
+            guard let text = String(data: input, encoding: .utf8),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { throw CLIError.emptySecret }
+            try HostCredentialAdmin.save(text, credentialID: credentialID)
+            print("simigo-server: credential \(credentialID) stored")
+            return true
+        }
+
+        if let index = arguments.firstIndex(of: "--delete-credential") {
+            guard index + 1 < arguments.count else {
+                throw CLIError.missingValue("--delete-credential")
+            }
+            try HostCredentialAdmin.delete(credentialID: arguments[index + 1])
+            print("simigo-server: credential \(arguments[index + 1]) removed")
+            return true
+        }
+
+        if arguments.contains("--list-credentials") {
+            // Names only. A diagnostic that could print a stored key would be a
+            // worse leak than the one it is meant to help diagnose.
+            for name in try HostCredentialAdmin.names() {
+                print(name)
+            }
+            return true
+        }
+
+        return false
     }
 }

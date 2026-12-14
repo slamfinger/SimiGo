@@ -257,7 +257,9 @@ public enum LibC {
         #endif
     }
 
-    static func lstat(
+    /// Does not follow a final symlink: the caller that must not be led
+    /// somewhere else asks this one, not `stat`.
+    public static func lstat(
         _ path: UnsafePointer<CChar>, _ info: UnsafeMutablePointer<FileStat>
     ) -> Int32 {
         #if canImport(Darwin)
