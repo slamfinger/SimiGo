@@ -1,0 +1,37 @@
+# 研究裁定 → 产品仓落点表
+#
+# 研究仓（ES-IS-research）拥有实验证据与过程；约束产品行为的结论必须落在本仓——
+# 或者落在文档里，或者落在实现它的源码里。引用一个 R-ID 等于承诺本仓有一处落点。
+#
+# 列：ruling_id <TAB> anchor <TAB> symbol <TAB> note
+#   anchor  相对仓根的路径（文档或源码）
+#   symbol  该文件中必须仍然存在的字面标记（可空）
+#
+# 本表由 tools/ruling_landings.py 校验：锚点消失、标记消失、或本文档引用了
+# 本表没有的裁定，都会判失败。研究账本不可达时跳过交叉核对，不判失败。
+
+R-14	docs/MIGRATION_2026-12-06_RESEARCH_SPLIT.md	R-14	两仓归仓分工：研究件进研究仓，产品代码与工具进产品仓
+R-16	SimiGoTests/GGUFManagedEntryHTTPTests.swift	R-16	GGUF 载体的结算消费入口与载体中立 handler
+R-25	docs/decisions/ADR_TOKEN_PREFIX_REUSE_20261122.md	该门的证据基础已失效	L3 九格线闭合为不可用：27/29 门提法随之失效
+R-25	docs/knowledge/open-problems/README.md	Digest 的来源充分性无自动检查	充分性无自动检查，扩样预注册作废
+R-33	docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md	易失层不落表	易失表退役：工具腿不落表，渲染是纯函数，IS 只落问答全文
+R-34	docs/AGENT-ACCESS.md	冻结块的刷新边界	冻结块只在提问边界刷新，工具循环中途不刷新
+R-34	SimiGo/Protocol/Wire/HTTPServerChat.swift	held != nil, retained == nil	实现锚点：中途唯一刷新理由
+R-35	docs/knowledge/open-problems/README.md	R-35	语义结果复用不以 demand identity 为门
+R-35	docs/AGENT-ACCESS.md	语义复用也**不以本轮 resolve 的 demand identity 为门**	对外合同口径
+R-36	docs/AGENT-ACCESS.md	旁路请求只读不落账	旁路只读不落账；冻结槽按 occurrence 计
+R-36	SimiGo/Protocol/Wire/HTTPServerChat.swift	isSideCall	实现锚点
+R-37	README.md	**完整性**是硬条件	完整性是硬条件：记录缺失、迁移旧数据、内容为空都不复用
+R-37	docs/AGENT-ACCESS.md	两个硬拒 + 一组风险提示	对外合同口径
+R-38	docs/decisions/ADR_CONTRACT_OWNERSHIP_20261212.md	不按客户端适配	契约归属与技能条款：唯一副本在 contract@owner，产品只读不改写
+R-39	Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementConsumption.swift	R-39	消费不设 demand 门；授权依据是复用契约与来源归属
+R-39	docs/AGENT-ACCESS.md	语义复用也**不以本轮 resolve 的 demand identity 为门**	对外合同口径
+R-40	docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md	会话级压实的标尺是渲染串	检查点标尺是渲染串、默认 200K 字符、不按窗口推导
+R-40	docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md	锚定顺序只对重复提问生效	晚结算轮次按哈希就地锚定，重复提问才做顺序校验
+R-42	README.md	**新鲜度**是风险状态	只认「无此条」与「内容为空」两个不可用，其余一律可复用并注明风险；不设开关
+R-42	docs/AGENT-ACCESS.md	两个硬拒 + 一组风险提示	对外合同口径
+R-43	docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md	腿是操作，不是文本	折叠的第一判据是操作类，不是行形状
+R-44	docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md	折与不折是比较，不是尺寸门	折与不折是结果比较；预算只决定折后形状
+R-44	部署指南.md	digest*Chars	预算位置与信任边界夹取（启动时读一次，下限 200/60/400/40）
+R-45	docs/decisions/ADR_TOKEN_PREFIX_REUSE_20261122.md	已整体退役	磁盘 KV 研究残留整体退役；产品只留进程内内存前缀池与 IS 语义复用
+R-46	docs/decisions/ADR_DIGEST_METRICS_20261214.md	## 不宣称	读数只宣称渲染层的量，不宣称 KV 命中、TTFT、速度或成本

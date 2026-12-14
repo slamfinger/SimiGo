@@ -1729,8 +1729,8 @@ extension HTTPServer {
                    let rewritten = Self.substitutingElementText(out[index], with: computed) {
                     out[index] = rewritten
                     replaced += 1
-                    bytesIn += text.count
-                    bytesOut += computed.count
+                    bytesIn += text.utf8.count
+                    bytesOut += computed.utf8.count
                 }
             }
             guard case .array(let calls)? = array[index].object?["tool_calls"],
@@ -1752,8 +1752,8 @@ extension HTTPServer {
                 if let computed {
                     changed = true
                     legsReplaced += 1
-                    bytesIn += arguments.count
-                    bytesOut += computed.count
+                    bytesIn += arguments.utf8.count
+                    bytesOut += computed.utf8.count
                 }
                 digests.append(computed ?? "")
             }
@@ -1767,11 +1767,19 @@ extension HTTPServer {
         // the prompt. These two totals are the whole array either side of the
         // fold, so a reader can see what the request actually costs after the
         // decision and the element fold have both been applied.
+        //
+        // The unit is UTF-8 bytes, and the field names say so. The earlier
+        // build counted Swift Characters under these names, which understated
+        // the magnitude by the ratio between the two units -- and the digests
+        // are Chinese, so that ratio is not near one. The trace line carries
+        // an explicit `unit=` marker so a reader never has to infer it, and
+        // readers of lines written before this change must treat them as
+        // characters, not bytes.
         let totalIn = array.reduce(0) {
-            $0 + ($1.object?["content"]?.messageText ?? "").count
+            $0 + ($1.object?["content"]?.messageText ?? "").utf8.count
         }
         let totalOut = out.reduce(0) {
-            $0 + ($1.object?["content"]?.messageText ?? "").count
+            $0 + ($1.object?["content"]?.messageText ?? "").utf8.count
         }
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
@@ -1779,6 +1787,7 @@ extension HTTPServer {
                 + " legs=\(legs) legs_replaced=\(legsReplaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)"
                 + " total_in=\(totalIn) total_out=\(totalOut)"
+                + " unit=bytes"
                 + " rule=v\(MechanicalDigest.version)")
         if recordShape, needIndex > 0, needIndex <= out.count {
             let kinds = Self.userBlockKinds(in: original)

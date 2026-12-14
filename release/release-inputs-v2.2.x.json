@@ -1841,6 +1841,10 @@
       "output": "docs/decisions/ADR_ANCHORED_SUBSTITUTION_GATE_20261123.md"
     },
     {
+      "path": "docs/decisions/ADR_CONTRACT_OWNERSHIP_20261212.md",
+      "output": "docs/decisions/ADR_CONTRACT_OWNERSHIP_20261212.md"
+    },
+    {
       "path": "docs/decisions/ADR_DIGEST_METRICS_20261214.md",
       "output": "docs/decisions/ADR_DIGEST_METRICS_20261214.md"
     },
@@ -1961,6 +1965,10 @@
       "output": "docs/knowledge/invariants/INVARIANT_LOGICAL_PHYSICAL_STATE_SEPARATION.md"
     },
     {
+      "path": "docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md",
+      "output": "docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md"
+    },
+    {
       "path": "docs/knowledge/invariants/INVARIANT_SESSION_READINESS_BEFORE_REUSE.md",
       "output": "docs/knowledge/invariants/INVARIANT_SESSION_READINESS_BEFORE_REUSE.md"
     },
@@ -1983,6 +1991,10 @@
     {
       "path": "docs/knowledge/principles/README.md",
       "output": "docs/knowledge/principles/README.md"
+    },
+    {
+      "path": "docs/knowledge/ruling-landings.tsv",
+      "output": "docs/knowledge/ruling-landings.tsv"
     },
     {
       "path": "docs/lessons/AUDIT_SIMPLIFY_MIGRATION_LESSONS_2026-09-12.md",
@@ -2213,6 +2225,10 @@
       "output": "tools/release_staging_audit.py"
     },
     {
+      "path": "tools/ruling_landings.py",
+      "output": "tools/ruling_landings.py"
+    },
+    {
       "path": "tools/run_isolated_tests.sh",
       "output": "tools/run_isolated_tests.sh"
     },
@@ -2231,6 +2247,10 @@
     {
       "path": "tools/test_repository_png_controls.py",
       "output": "tools/test_repository_png_controls.py"
+    },
+    {
+      "path": "tools/test_ruling_landings.py",
+      "output": "tools/test_ruling_landings.py"
     },
     {
       "path": "部署指南.md",

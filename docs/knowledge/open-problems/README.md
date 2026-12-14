@@ -15,6 +15,7 @@
 | 4 | 本地路径缺少 `request_id` / `source_provider` | 未关闭 / 待裁定 | 同合同 §10；字段当前仅由历史外部数据合同路径使用 |
 | 5 | Agent 类别（后台 rollout、内部记账等）的 `thread_source` 取证与检索资格 | 未关闭 | 同合同 §9；类别值及资格规则尚未完整取证 |
 | 6 | W4 校准样本污染 | 独立问题未关闭 | prefill 时间门控路线已撤销；撤销不是修复，样本污染仍需独立处理 |
+| 15 | Digest 的来源充分性无自动检查 | 未关闭 | 研究仓 R-25（2026-12-10）：L3 九格线闭合为**不可用**——digest 臂的 L3 source carrier 逐字回灌了被评分字段（`source_id / version / status / supersedes / value`），主判据由构造保证；判据脚本哈希锁在自身 9 个 case 上；`runs/` 无一份 `execution_valid=true`。因此「9/9」不得读作 digest 充分性的证据，扩样预注册作废、不执行。充分性目前**无自动检查**，也不再以该线为唯一实测路径。本仓读数只宣称渲染层字节（`tools/digest_metrics.py`），不宣称充分性。 |
 | 7 | 断连→重试的前缀保留 / 冷 prefill 不匹配 | 未关闭，待安装版验收 | [取消与 prefill ADR](../../decisions/ADR_LOCAL_OFFLINE_PREFILL_AND_CANCEL_20261030.md)：build 31 detach / bounded orphan 实现已落地；真机前缀保留路径未成立 |
 
 ## 使用规则
