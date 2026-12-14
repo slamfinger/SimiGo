@@ -789,17 +789,7 @@ public struct LOCALBKeychainScope {
         fileName: String,
         env: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
-        let root: URL
-        if let home = env["SIMIGO_HOME"], !home.isEmpty {
-            root = URL(fileURLWithPath: (home as NSString).standardizingPath, isDirectory: true)
-        } else {
-            root = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".simigo", isDirectory: true)
-        }
-        return root
-            .appendingPathComponent("localb", isDirectory: true)
-            .appendingPathComponent(fileName, isDirectory: false)
-            .path
+        LOCALBManagedRoot.file(fileName, env: env)
     }
 
     /// Legacy name; defaults are now always a scoped file keychain.

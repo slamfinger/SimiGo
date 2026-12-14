@@ -1,3 +1,4 @@
+#if canImport(Security)
 import Crypto
 import Foundation
 import Security
@@ -388,3 +389,4 @@ final class LOCALBTransportIdentityStoreTests: XCTestCase {
         ]
     }
 }
+#endif

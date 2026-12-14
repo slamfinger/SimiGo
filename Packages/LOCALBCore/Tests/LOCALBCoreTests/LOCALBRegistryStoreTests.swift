@@ -1,5 +1,11 @@
+#if canImport(Darwin) || canImport(Glibc)
+
 import Crypto
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import XCTest
 
@@ -19,7 +25,7 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         let root = makeRoot()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let lock = root.appendingPathComponent(".localb-registry.lock")
-        let lockResult = lock.path.withCString { Darwin.mkfifo($0, mode_t(0o600)) }
+        let lockResult = localbTestMakeFIFO(lock.path)
         XCTAssertEqual(lockResult, 0, "mkfifo lock failed: \(String(cString: strerror(errno)))")
         XCTAssertThrowsError(try LOCALBRegistryStore(rootURL: root).initializeNewLineage())
 
@@ -28,7 +34,7 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         let checkpoint = try store.initializeNewLineage()
         let journal = root.appendingPathComponent(".localb-registry.events")
         try FileManager.default.removeItem(at: journal)
-        let journalResult = journal.path.withCString { Darwin.mkfifo($0, mode_t(0o600)) }
+        let journalResult = localbTestMakeFIFO(journal.path)
         XCTAssertEqual(journalResult, 0, "mkfifo journal failed: \(String(cString: strerror(errno)))")
 
         XCTAssertThrowsError(
@@ -298,3 +304,15 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         XCTAssertEqual(dataAfterFailure.last, 0xAA)
     }
 }
+
+#if canImport(Darwin)
+private func localbTestMakeFIFO(_ path: String) -> Int32 {
+    path.withCString { Darwin.mkfifo($0, mode_t(0o600)) }
+}
+#else
+private func localbTestMakeFIFO(_ path: String) -> Int32 {
+    path.withCString { Glibc.mkfifo($0, mode_t(0o600)) }
+}
+#endif
+
+#endif

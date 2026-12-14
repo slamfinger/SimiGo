@@ -915,11 +915,72 @@ public struct LOCALBKeychainSignerStore {
     }
 }
 
+#elseif canImport(Darwin) || canImport(Glibc)
+
+/// The record-signing key where there is no Keychain: the same 32 bytes in a
+/// private file under the managed root, held to the trust boundary the Apple
+/// branch documents for its own keychain file. `service` and `account` are kept
+/// so a caller written against the Apple store compiles unchanged; they name
+/// nothing on disk.
+public struct LOCALBKeychainSignerStore {
+    public let service: String
+    public let account: String
+    /// Optional override for the key file, which is what keeps a test or a
+    /// second lineage out of the managed root. `nil` is the production path.
+    public let keychainPath: String?
+
+    public init(service: String = "com.simigo.localb-production-signer",
+                account: String = "signing-key-v1",
+                keychainPath: String? = nil) {
+        self.service = service
+        self.account = account
+        self.keychainPath = keychainPath
+    }
+
+    private var fileURL: URL {
+        if let keychainPath { return URL(fileURLWithPath: keychainPath) }
+        return URL(
+            fileURLWithPath: LOCALBManagedRoot.file("production-signer.key"))
+    }
+
+    /// Ordinary startup must never silently replace a missing identity.
+    public func loadExisting() throws -> Curve25519.Signing.PrivateKey {
+        guard let data = try LOCALBSigningKeyFile.load(fileURL) else {
+            throw LOCALBStatus.keychainItemMissing
+        }
+        return try Self.key(from: data)
+    }
+
+    /// Creates the key once. A concurrent first use resolves by reading the
+    /// file the other writer created; no key rotation occurs.
+    public func loadOrCreate() throws -> Curve25519.Signing.PrivateKey {
+        if let data = try LOCALBSigningKeyFile.load(fileURL) {
+            return try Self.key(from: data)
+        }
+        let generated = Curve25519.Signing.PrivateKey()
+        let created = try LOCALBSigningKeyFile.create(
+            fileURL, bytes: generated.rawRepresentation)
+        if case .created = created { return generated }
+        guard let winner = try LOCALBSigningKeyFile.load(fileURL) else {
+            throw LOCALBStatus.keychainUnavailable
+        }
+        return try Self.key(from: winner)
+    }
+
+    private static func key(from data: Data) throws -> Curve25519.Signing.PrivateKey {
+        guard let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: data) else {
+            throw LOCALBStatus.keychainItemCorrupt
+        }
+        return key
+    }
+}
+
 #else
 
-/// ponytail: off Apple there is no Keychain for the record-signing key, so
-/// both entry points fail closed and a non-Apple host never signs a record.
-/// Stage 4 replaces this with a real secret store (DPAPI / libsecret).
+/// ponytail: Windows has no Keychain and this package has no DPAPI wrapper yet,
+/// so both entry points fail closed and a Windows host never signs a record.
+/// The file, lock and ownership layer it needs is the same one the registry
+/// journal is waiting on.
 public struct LOCALBKeychainSignerStore {
     public let service: String
     public let account: String

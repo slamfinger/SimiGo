@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Network
 import XCTest
@@ -161,3 +162,4 @@ final class LOCALBTLSTransportIntegrationTests: XCTestCase {
         XCTAssertFalse(becameReady, "client must never become ready with a wrong pin")
     }
 }
+#endif
