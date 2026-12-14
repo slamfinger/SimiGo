@@ -7,6 +7,14 @@ import WinSDK
 #endif
 import Foundation
 
+#if canImport(Darwin)
+/// `DIR` is nameable on Darwin; the Linux Glibc module imports it as an opaque
+/// pointer, which is what `fdopendir` / `readdir` / `closedir` accept there.
+private typealias DirectoryStream = UnsafeMutablePointer<DIR>
+#else
+private typealias DirectoryStream = OpaquePointer
+#endif
+
 /// One shape for the descriptor work this package does on either platform.
 ///
 /// POSIX has descriptor-relative opens (`openat`) and a `stat` that names the
@@ -170,7 +178,7 @@ enum PlatformFile {
         private var handle: HANDLE?
         private var pending: WIN32_FIND_DATAW?
         #else
-        private var stream: UnsafeMutablePointer<DIR>?
+        private var stream: DirectoryStream?
         #endif
         private let directory: PlatformDescriptor
 
