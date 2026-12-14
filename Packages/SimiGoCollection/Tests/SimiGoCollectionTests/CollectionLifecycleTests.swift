@@ -73,9 +73,42 @@ final class CollectionLifecycleTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if predicate() { return true }
-            usleep(20_000)
+            Thread.sleep(forTimeInterval: 0.02)
         }
         return predicate()
+    }
+
+    /// A kill with no cleanup of any kind, which is the point of the test: the
+    /// operating system, not the holder, must release the lock.
+    private static func hardKill(_ process: Process) {
+        #if os(Windows)
+        process.terminate()
+        #else
+        _ = kill(process.processIdentifier, SIGKILL)
+        #endif
+    }
+
+    private static var currentProcessID: Int32 {
+        #if os(Windows)
+        return Int32(ProcessInfo.processInfo.processIdentifier)
+        #else
+        return getpid()
+        #endif
+    }
+
+    private static func pythonExecutable() -> String? {
+        #if os(Windows)
+        // The Windows runner image ships python on PATH as `python.exe`.
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        for directory in path.split(separator: ";") {
+            let candidate = String(directory) + "\\python.exe"
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+        #else
+        return FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")
+            ? "/usr/bin/python3" : nil
+        #endif
     }
 
     /// (bytes, mtime, content hash) keyed by path, for every regular file under
@@ -186,7 +219,7 @@ final class CollectionLifecycleTests: XCTestCase {
         // A synchronous poll on the runner's serial queue joins that first scan.
         let initial = first.pollOnce()
         XCTAssertTrue(initial.errors.isEmpty, "\(initial.errors)")
-        XCTAssertEqual(try leaseHolderPID(configuration), getpid())
+        XCTAssertEqual(try leaseHolderPID(configuration), Self.currentProcessID)
 
         // While that instance is alive, a second one must be refused rather than
         // sharing - or overwriting - the state directory.
@@ -218,7 +251,7 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertEqual(report.persistedCandidates, 1)
         XCTAssertEqual(
             Fixture.turns(fromNext.map(\.event)).map(\.answerText), ["answer two"])
-        XCTAssertEqual(try leaseHolderPID(configuration), getpid())
+        XCTAssertEqual(try leaseHolderPID(configuration), Self.currentProcessID)
         XCTAssertNotNil(next.statusSnapshot.pendingCount)
         next.stop()
     }
@@ -226,8 +259,8 @@ final class CollectionLifecycleTests: XCTestCase {
     // MARK: - SIGKILL of the holder -> kernel releases the flock -> recovery
 
     func testSIGKILLOfTheLeaseHolderReleasesTheLockAndCollectionResumes() throws {
-        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else {
-            throw XCTSkip("the cross-process holder needs /usr/bin/python3 fcntl.flock")
+        guard let python = Self.pythonExecutable() else {
+            throw XCTSkip("the cross-process holder needs a python interpreter")
         }
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
@@ -250,9 +283,16 @@ final class CollectionLifecycleTests: XCTestCase {
         let state = configuration.stateDirectory.path
         let lock = lockFile(configuration).path
         let script = """
-            import fcntl, os, sys, time
+            import os, sys, time
             fd = os.open(sys.argv[2], os.O_CREAT | os.O_RDWR, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            if os.name == "nt":
+                import msvcrt
+                # One byte at offset 0 overlaps the whole-file LockFileEx the
+                # collector takes, so either side refuses the other.
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
             report = os.path.join(sys.argv[1], "holder.pid")
             staging = report + ".tmp"
             with open(staging, "w") as handle:
@@ -263,15 +303,14 @@ final class CollectionLifecycleTests: XCTestCase {
             time.sleep(120)
             """
         let holder = Process()
-        holder.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        holder.executableURL = URL(fileURLWithPath: python)
         holder.arguments = ["-c", script, state, lock]
         holder.standardOutput = Pipe()
         holder.standardError = Pipe()
         try holder.run()
         defer {
             if holder.isRunning {
-                _ = kill(holder.processIdentifier, SIGKILL)
-                holder.waitUntilExit()
+                Self.hardKill(holder)
             }
         }
         let pidFile = configuration.stateDirectory.appendingPathComponent("holder.pid")
@@ -282,7 +321,7 @@ final class CollectionLifecycleTests: XCTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let holderPID = try XCTUnwrap(
             Int32(holderText), "the helper reported no pid: \(holderText)")
-        XCTAssertNotEqual(holderPID, getpid())
+        XCTAssertNotEqual(holderPID, Self.currentProcessID)
 
         let refused = CollectionRunner(configuration: configuration) { _ in }
         let refusedReport = refused.pollOnce()
@@ -295,7 +334,7 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertFalse(refused.isRunning)
 
         // SIGKILL: no unlock call, no deinit, no cleanup of any kind.
-        XCTAssertEqual(kill(holder.processIdentifier, SIGKILL), 0)
+        Self.hardKill(holder)
         holder.waitUntilExit()
 
         // A new instance recovers, and recovers *at the stored position*: nothing
@@ -311,7 +350,7 @@ final class CollectionLifecycleTests: XCTestCase {
         XCTAssertEqual(report.duplicateCandidates, 0)
         XCTAssertTrue(afterRecovery.isEmpty)
         let owner = try leaseHolderPID(configuration)
-        XCTAssertEqual(owner, getpid())
+        XCTAssertEqual(owner, Self.currentProcessID)
         XCTAssertNotEqual(owner, holderPID)
         XCTAssertEqual(recovered.statusSnapshot.pendingCount, 0)
         recovered.stop()
