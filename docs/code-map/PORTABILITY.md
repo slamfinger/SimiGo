@@ -314,6 +314,9 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （`LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`）；`O_CREAT|O_EXCL` → `CREATE_NEW`；
    `renameatx_np(RENAME_EXCL)` → `MoveFileExW` 不带 `MOVEFILE_REPLACE_EXISTING`；`fchmod 0600` →
    用户 profile 下继承的 ACL（不重建 DACL）。
+   **文件层已落地一半（2026-12-14）**：`PlatformFile.swift` 存在并编译通过两个 POSIX 平台，
+   `CollectionLease` 已改走它（227 例在 macOS 全绿）；`TranscriptTailer`、`CollectionCandidateInbox`
+   仍直接调 POSIX，Windows 分支尚未拿到编译器读数，所以矩阵里还没有 Windows 行。
 3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
    车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
 

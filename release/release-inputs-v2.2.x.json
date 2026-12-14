@@ -197,6 +197,10 @@
       "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/TranscriptSource.swift"
     },
     {
+      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/PlatformFile.swift",
+      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/PlatformFile.swift"
+    },
+    {
       "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/RootFileIdentity.swift",
       "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/RootFileIdentity.swift"
     },
