@@ -36,6 +36,17 @@ public enum PlatformSockets: Sendable {
     #endif
 
     public static func listen(port: UInt16) throws -> Socket {
+        try listen(host: "127.0.0.1", port: port)
+    }
+
+    /// Binds `host:port`. `host` is an IPv4 literal (or `localhost`); a name
+    /// that needs DNS is refused rather than resolved, because a listener's
+    /// identity must not depend on what a resolver answered this second.
+    ///
+    /// Only the LAN path passes anything other than loopback, and only when the
+    /// listener is about to terminate TLS — `SocketWireListener` keeps that
+    /// rule; this function only knows how to bind what it is told.
+    public static func listen(host: String, port: UInt16) throws -> Socket {
         #if os(Windows)
         try initializeWindows()
         let descriptor = WinSDK.socket(AF_INET, Int32(SOCK_STREAM), 0)
@@ -55,10 +66,22 @@ public enum PlatformSockets: Sendable {
         var address = sockaddr_in()
         #if os(Windows)
         address.sin_family = u_short(AF_INET)
-        address.sin_addr.S_un.S_addr = 0x0100007f
         #else
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = 0x0100007f
+        #endif
+        // `::1` is loopback too; this listener is IPv4, so it maps to the same
+        // address the plaintext path has always bound.
+        let literal = ["localhost", "::1"].contains(where: {
+            $0.caseInsensitiveCompare(host) == .orderedSame
+        }) ? "127.0.0.1" : host
+        guard let parsed = Self.ipv4Literal(literal) else {
+            Self.close(descriptor)
+            throw SocketError(message: "bind host is not an IPv4 literal: \(host)")
+        }
+        #if os(Windows)
+        address.sin_addr.S_un.S_addr = parsed.bigEndian
+        #else
+        address.sin_addr.s_addr = in_addr_t(parsed.bigEndian)
         #endif
         address.sin_port = port.bigEndian
         #if os(Windows)
@@ -93,6 +116,59 @@ public enum PlatformSockets: Sendable {
         _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSIGPIPE, socklen_t(MemoryLayout<Int32>.size))
         #endif
         return descriptor
+    }
+
+    /// Whether the accepted peer is on this machine. Used once per connection,
+    /// at accept time, so the rule "loopback peer" has exactly one source.
+    public static func peerIsLoopback(_ descriptor: Socket) -> Bool {
+        var address = sockaddr_in()
+        #if os(Windows)
+        var length: Int32 = Int32(MemoryLayout<sockaddr_in>.size)
+        #else
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        #endif
+        let result = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getpeername(descriptor, $0, &length)
+            }
+        }
+        guard result == 0 else { return false }
+        // 127.0.0.0/8 is loopback; a connection from any other address is not,
+        // including one that arrived over a tunnel by design.
+        return (Self.ipv4(of: address) >> 24) == 127
+    }
+
+    /// A strict dotted-quad IPv4 literal, in host order (first octet in the
+    /// high byte).
+    ///
+    /// Written out instead of `inet_pton` because the Windows Swift overlay has
+    /// no `ws2tcpip` binding for it, and because a bind address is not a place
+    /// to depend on two platforms' libc agreeing. Anything that is not four
+    /// decimal octets in 0...255 with no leading zero (the same strictness
+    /// `inet_pton` has) is refused; `listen` turns that into an error rather
+    /// than resolving a name.
+    static func ipv4Literal(_ text: String) -> UInt32? {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var value: UInt32 = 0
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3,
+                  part.count == 1 || part.first != "0",
+                  part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let octet = UInt32(part), octet <= 255 else { return nil }
+            value = (value << 8) | octet
+        }
+        return value
+    }
+
+    /// The IPv4 address in a `sockaddr_in`, host order. The union member that
+    /// holds it is named differently on Windows (`S_un.S_addr`) than on POSIX.
+    static func ipv4(of address: sockaddr_in) -> UInt32 {
+        #if os(Windows)
+        return UInt32(bigEndian: address.sin_addr.S_un.S_addr)
+        #else
+        return UInt32(bigEndian: address.sin_addr.s_addr)
+        #endif
     }
 
     public static func port(of descriptor: Socket) -> UInt16? {

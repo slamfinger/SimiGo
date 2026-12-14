@@ -853,18 +853,28 @@ public struct LOCALBKeychainScope {
 
 #else
 
-/// A loaded LOCALB transport (TLS) identity off Apple: the certificate DER and
-/// the SPKI fingerprint only. There is no `SecIdentity` to hand to
-/// `NWProtocolTLS`, because no platform TLS identity store exists yet.
+/// A loaded LOCALB transport (TLS) identity off Apple: the certificate DER, the
+/// SPKI fingerprint and the private key the handshake needs.
+///
+/// The Keychain is absent, so the identity lives in a private file (see
+/// `LOCALBTransportIdentityFile`) and the handle carries the key material
+/// directly — there is no `SecIdentity` for a platform API to synthesize.
 public struct LOCALBTransportIdentityHandle {
     public let certificateDER: [UInt8]
     public let spkiSHA256Hex: String
+    /// PKCS#8 DER of the P-256 key belonging to `certificateDER`.
+    public let privateKeyPKCS8DER: [UInt8]
 }
 
-/// ponytail: off Apple there is no Keychain, so the transport identity cannot
-/// be loaded or created and both entry points fail closed — a non-Apple host
-/// serves plaintext loopback only, which never reaches this identity. Stage 4
-/// gives this a real store (DPAPI on Windows, libsecret on Linux).
+/// Off Apple there is no Keychain, so the transport identity is one private
+/// file in the managed root's `localb/` directory — the same boundary the
+/// record-signing key already uses. Nothing is created until someone asks
+/// (`loadOrCreate`); `loadExisting` never writes.
+///
+/// Scoping: on Apple a store instance is scoped by its keychain FILE. The same
+/// rule holds here — a caller that passes `keychainPath` gets an identity file
+/// derived from it, so two stores with different paths are two identities and
+/// a reload with the same path reads the same bytes.
 public struct LOCALBTransportIdentityStore {
     public let service: String
     public let account: String
@@ -878,13 +888,40 @@ public struct LOCALBTransportIdentityStore {
         self.keychainPath = keychainPath
     }
 
+    /// One file per (service, account, scope). The default store keeps the
+    /// plain name; a scoped store cannot collide with it.
+    var identityFile: URL {
+        let scope: String
+        if let keychainPath, !keychainPath.isEmpty {
+            scope = LOCALBBinary.hexLower(
+                Array(SHA256.hash(data: Data("\(service)\u{0}\(account)\u{0}\(keychainPath)".utf8)).prefix(8)))
+        } else {
+            scope = "default"
+        }
+        return URL(fileURLWithPath: LOCALBManagedRoot.file("transport-identity-\(scope).json"))
+    }
+
     public func loadExisting() throws -> LOCALBTransportIdentityHandle {
-        throw LOCALBStatus.transportIdentityMissing
+        guard let record = try LOCALBTransportIdentityFile.load(identityFile) else {
+            throw LOCALBStatus.transportIdentityMissing
+        }
+        return try Self.handle(record)
     }
 
     public func loadOrCreate() throws -> LOCALBTransportIdentityHandle {
-        throw LOCALBStatus.transportIdentityMissing
+        try Self.handle(try LOCALBTransportIdentityFile.loadOrCreate(identityFile, generation: 1))
+    }
+
+    private static func handle(
+        _ record: LOCALBTransportIdentityFile.Record
+    ) throws -> LOCALBTransportIdentityHandle {
+        LOCALBTransportIdentityHandle(
+            certificateDER: record.certificateDER,
+            spkiSHA256Hex: try LOCALBTransportIdentityFile
+                .spkiSHA256Hex(ofCertificateDER: record.certificateDER),
+            privateKeyPKCS8DER: record.keyDER)
     }
 }
+
 
 #endif

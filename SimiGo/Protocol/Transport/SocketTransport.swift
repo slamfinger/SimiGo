@@ -7,6 +7,11 @@ import SimiGoPlatformSockets
 
 public final class SocketWireListener: WireListener, @unchecked Sendable {
     private let descriptor: Socket
+    /// Set only when this listener terminates TLS. `nil` keeps the plaintext
+    /// behaviour unchanged, loopback only.
+    private let tlsContext: OpaquePointerBox?
+    private let handshakeQueue = DispatchQueue(
+        label: "com.simigo.socket.listener.handshake", attributes: .concurrent)
     private let acceptQueue = DispatchQueue(label: "com.simigo.socket.listener.accept")
     private let lock = NSLock()
     private var currentState: WireListenerState = .setup
@@ -15,14 +20,31 @@ public final class SocketWireListener: WireListener, @unchecked Sendable {
     private var running = false
     private var closed = false
 
-    public init(bindHost: String, port: UInt16) throws {
+    public convenience init(bindHost: String, port: UInt16) throws {
         guard ["127.0.0.1", "localhost", "::1"].contains(where: {
             $0.caseInsensitiveCompare(bindHost) == .orderedSame
         }) else {
             throw SocketTransportError.listenFailed("Socket listener only permits loopback hosts")
         }
+        try self.init(bindHost: bindHost, port: port, tlsContext: nil)
+    }
+
+    #if canImport(COpenSSL)
+    /// A TLS listener. Any bind host is allowed because the transport below is
+    /// encrypted; the identity and the client authentication are the caller's
+    /// (`HTTPServer` builds the context from the LOCALB transport identity and
+    /// leaves the challenge to LOCALB).
+    public convenience init(
+        bindHost: String, port: UInt16, tls: PlatformTLSContext
+    ) throws {
+        try self.init(bindHost: bindHost, port: port, tlsContext: OpaquePointerBox(tls))
+    }
+    #endif
+
+    private init(bindHost: String, port: UInt16, tlsContext: OpaquePointerBox?) throws {
+        self.tlsContext = tlsContext
         do {
-            descriptor = try PlatformSockets.listen(port: port)
+            descriptor = try PlatformSockets.listen(host: bindHost, port: port)
         } catch {
             throw SocketTransportError.listenFailed(error.localizedDescription)
         }
@@ -52,8 +74,33 @@ public final class SocketWireListener: WireListener, @unchecked Sendable {
                 switch PlatformSockets.accept(descriptor, waitingMilliseconds: 200) {
                 case .connection(let client):
                     let handler = lock.withLock { connectionHandler }
-                    if let handler { handler(SocketWireConnection(client)) }
-                    else { PlatformSockets.close(client) }
+                    guard let handler else {
+                        PlatformSockets.close(client)
+                        continue
+                    }
+                    #if canImport(COpenSSL)
+                    if tlsContext != nil {
+                        // The handshake runs here, not in the accept loop: one
+                        // stalled client must not stop the listener from
+                        // accepting the next one.
+                        handshakeQueue.async { [self] in
+                            guard let context = tlsContext?.value as? PlatformTLSContext else {
+                                PlatformSockets.close(client)
+                                return
+                            }
+                            let loopback = PlatformSockets.peerIsLoopback(client)
+                            do {
+                                let session = try context.makeSession(fd: client)
+                                handler(SocketWireConnection(
+                                    session: session, isLoopbackPeer: loopback))
+                            } catch {
+                                PlatformSockets.close(client)
+                            }
+                        }
+                        continue
+                    }
+                    #endif
+                    handler(SocketWireConnection(client))
                 case .timedOut:
                     continue
                 case .failed:
@@ -92,16 +139,44 @@ public final class SocketWireListener: WireListener, @unchecked Sendable {
     }
 }
 
+/// Carries the TLS context across files without making the plaintext path
+/// depend on the OpenSSL module: only `#if canImport(COpenSSL)` code unwraps it.
+final class OpaquePointerBox: @unchecked Sendable {
+    let value: AnyObject
+    init(_ value: AnyObject) { self.value = value }
+}
+
 final class SocketWireConnection: WireConnection, @unchecked Sendable {
-    private let descriptor: Socket
+    private enum Stream {
+        case plain(Socket)
+        #if canImport(COpenSSL)
+        case tls(PlatformTLSSession)
+        #endif
+    }
+
+    private let stream: Stream
     private let sendQueue = DispatchQueue(label: "com.simigo.socket.connection.send")
     private let receiveQueue = DispatchQueue(label: "com.simigo.socket.connection.receive")
     private let lock = NSLock()
     private var closed = false
+    private let loopbackPeer: Bool
 
-    init(_ descriptor: Socket) { self.descriptor = descriptor }
+    init(_ descriptor: Socket) {
+        stream = .plain(descriptor)
+        loopbackPeer = true
+    }
 
-    var isLoopbackPeer: Bool { true }
+    #if canImport(COpenSSL)
+    /// A connection whose bytes arrive after a completed TLS handshake. The
+    /// loopback judgement comes from the peer address the listener saw, not
+    /// from the listener's bind host.
+    init(session: PlatformTLSSession, isLoopbackPeer: Bool) {
+        stream = .tls(session)
+        loopbackPeer = isLoopbackPeer
+    }
+    #endif
+
+    var isLoopbackPeer: Bool { loopbackPeer }
     func setWireStateUpdateHandler(_ handler: (@Sendable (WireConnectionState) -> Void)?) {
         handler?(.ready)
     }
@@ -114,8 +189,15 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
             return true
         }
         if shouldClose {
-            PlatformSockets.shutdown(descriptor)
-            PlatformSockets.close(descriptor)
+            switch stream {
+            case .plain(let descriptor):
+                PlatformSockets.shutdown(descriptor)
+                PlatformSockets.close(descriptor)
+            #if canImport(COpenSSL)
+            case .tls(let session):
+                session.close()
+            #endif
+            }
         }
     }
 
@@ -123,14 +205,27 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
         sendQueue.async { [self] in
             guard !isClosed else { completion(SocketTransportError.closed); return }
             let result: Result<Void, Error> = data.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return .success(()) }
-                var offset = 0
-                while offset < raw.count {
-                    let sent = PlatformSockets.send(descriptor, bytes: base.advanced(by: offset), count: raw.count - offset)
-                    if sent <= 0 { return .failure(SocketTransportError.closed) }
-                    offset += sent
+                switch stream {
+                case .plain(let descriptor):
+                    guard let base = raw.baseAddress else { return .success(()) }
+                    var offset = 0
+                    while offset < raw.count {
+                        let sent = PlatformSockets.send(
+                            descriptor,
+                            bytes: base.advanced(by: offset), count: raw.count - offset)
+                        if sent <= 0 { return .failure(SocketTransportError.closed) }
+                        offset += sent
+                    }
+                    return .success(())
+                #if canImport(COpenSSL)
+                case .tls(let session):
+                    // `SSL_write` reports a whole record written or not; the
+                    // loop inside the session covers short writes.
+                    return session.write(raw)
+                        ? .success(())
+                        : .failure(SocketTransportError.closed)
+                #endif
                 }
-                return .success(())
             }
             switch result {
             case .success:
@@ -149,16 +244,33 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
             bytes.reserveCapacity(limit)
             while bytes.count < minimum {
                 if isClosed { completion(bytes.isEmpty ? nil : Data(bytes), true, nil); return }
-                var buffer = [UInt8](repeating: 0, count: min(32 * 1024, limit - bytes.count))
-                guard let count = PlatformSockets.receive(descriptor, maximum: buffer.count, into: &buffer) else {
-                    completion(bytes.isEmpty ? nil : Data(bytes), false, SocketTransportError.closed)
-                    return
+                switch stream {
+                case .plain(let descriptor):
+                    var buffer = [UInt8](
+                        repeating: 0, count: min(32 * 1024, limit - bytes.count))
+                    guard let count = PlatformSockets.receive(
+                        descriptor, maximum: buffer.count, into: &buffer) else {
+                        completion(bytes.isEmpty ? nil : Data(bytes), false,
+                                   SocketTransportError.closed)
+                        return
+                    }
+                    if count == 0 {
+                        completion(bytes.isEmpty ? nil : Data(bytes), true, nil)
+                        return
+                    }
+                    bytes.append(contentsOf: buffer.prefix(count))
+                #if canImport(COpenSSL)
+                case .tls(let session):
+                    let before = bytes.count
+                    guard session.read(
+                        into: &bytes,
+                        maximum: min(32 * 1024, max(1, limit - bytes.count))) != nil,
+                          bytes.count > before else {
+                        completion(bytes.isEmpty ? nil : Data(bytes), true, nil)
+                        return
+                    }
+                #endif
                 }
-                if count == 0 {
-                    completion(bytes.isEmpty ? nil : Data(bytes), true, nil)
-                    return
-                }
-                bytes.append(contentsOf: buffer.prefix(count))
             }
             completion(Data(bytes), false, nil)
         }

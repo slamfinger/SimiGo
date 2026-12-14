@@ -36,7 +36,7 @@
 | ProcessTermination | 1 | — | **可移植** | 单进程与进程树终止共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | ProcessInspection | 1 | — | **可移植** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | PlatformSockets | 1 | — | **可移植** | loopback socket 共用层；Windows Winsock / POSIX 分支在两条车道原生执行 |
-| Protocol / Transport（socket 切片） | 2 | 225 | **可移植** | `WireTransport.swift` + `SocketTransport.swift`，根包 `SimiGoSocketTransport` 目标；3 例在两条车道原生执行。只收 loopback、无 TLS |
+| Protocol / Transport（socket 切片） | 3 | 524 | **可移植（Linux 有 TLS）** | `WireTransport.swift` + `SocketTransport.swift` + `PlatformTLS.swift`，根包 `SimiGoSocketTransport` 目标；3 例在两条车道原生执行。明文只收 loopback；Linux 用系统 OpenSSL 在进程内终止 TLS（§4 第 1 项），Windows 在 SChannel 落地前仍 fail-closed |
 | Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
 | Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
@@ -44,7 +44,7 @@
 | LOCALBCore | 8 | 6,127 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
-| Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS / LAN 身份未实现（fail-closed） |
+| Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS 在 Linux 由系统 OpenSSL 进程内终止，Windows 到 SChannel 前仍 fail-closed |
 | Protocol / Wire | 10 | 15,818 | **已随 `SimiGoHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行 |
 | Inference / Policy | 9 | 3,182 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `SimiGoInferenceHost` 与 `SimiGoHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
 | Inference / Memory · Engine | 14 | 8,540 | 不可移植 | MLX / llama.cpp 载体 |
@@ -242,7 +242,20 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
    ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
    llama.cpp 子进程出字"，不是吞吐数字：车道显式 `SIMIGO_ENGINE_NGL=0`。
-3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有），以及 LOCALB 的 TLS 传输身份——后者随局域网 TLS 一起做，见 §4 第 1 项。
+3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有）。
+
+   **LOCALB 的 TLS 传输身份**（2026-12-15）：非 Apple 上不再 fail-closed，改为一份私有文件
+   `localb/transport-identity-<scope>.json`，内容是自签 P-256 证书（ECDSA-SHA256，与 Apple 侧
+   `createVerifiedIdentity` 同形：CN `SimiGo LOCALB Transport g<n> …`，十年有效）加它的 PKCS#8 私钥。
+   边界沿用记录签名密钥那条：私有目录、创建即 `0600`、每次读复核（普通文件、链接数为 1、无组/其他写位；
+   Windows 复核重解析点与链接数），证书与私钥不配对、文件被改、被他人可写都按 corrupt 拒绝，绝不原地修复。
+   作用域与 Apple 的 keychain 文件一致：给了 `keychainPath` 就派生独立的身份文件，两个不同的路径是两份身份。
+   **握手**（2026-12-15 同日）：Linux 上 `secure` 模式不再抛 `tlsUnsupported`，改为用系统的
+   OpenSSL 在进程内终止 TLS（`Protocol/Transport/PlatformTLS.swift`，`SSL_CTX` 由上面那份身份
+   的证书 DER 与 PKCS#8 私钥构建；TLS 1.2 起、关重协商、不要求客户端证书——peer 的身份是 LOCALB
+   的 challenge，与 Apple 侧同一条边界）。明文仍只许 loopback；Windows 在 SChannel 落地前保持
+   fail-closed。证据：`SocketTLSTests.testHandshakeAndEchoOverTLS` 做真握手 + 真回显，
+   本机已过（同一份代码打 OpenSSL 3.6 头），Ubuntu 车道用 3.0 再跑一次。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
 5. **外壳**：托盘（Windows）/ 无头 + CLI（Linux）。
@@ -258,8 +271,8 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   ubuntu-24.04 车道编译，并通过 `SimiGoHTTPServerTests` 端到端**。2026-12-12 列为"进车道前还差"的依赖，
   现已全部收编或守卫（2026-12-13 复核）：
   - 传输：`start()` / `startPlaintextCompatListener()` 对 `NetworkTransport.SecurityMode` / `Configuration` /
-    `Failure` 的命名都在 `#if canImport(Network)` 守卫内；非 Apple 平台走 `.socket` 明文
-    （TLS / LAN 身份未实现，fail-closed）。
+    `Failure` 的命名都在 `#if canImport(Network)` 守卫内；非 Apple 平台走 `.socket`：Linux 明文（loopback）
+    或进程内 OpenSSL TLS（secure 模式，LAN 绑定），Windows 仍 fail-closed 到 SChannel。
   - 外壳配置：`RuntimeConfig.tuning.*` 与 `RuntimeTuning` 随 `App/Config.swift` / `Lifecycle/RuntimeTuning.swift`
     进了 `SimiGoHTTPServer`，只依赖 Foundation。
   - 类型：`InferenceNodeDefaults` 已在 `Model/InferenceNodeCore.swift`（`SimiGoInferenceHost`）；
