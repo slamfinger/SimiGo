@@ -5,6 +5,8 @@ import Crypto
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(WinSDK)
+import WinSDK
 #endif
 import Foundation
 import XCTest
@@ -161,7 +163,16 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         let journal = root.appendingPathComponent(".localb-registry.events")
         let externalLink = root.deletingLastPathComponent()
             .appendingPathComponent("registry-journal-hardlink-\(UUID().uuidString)")
+        #if os(Windows)
+        // Foundation's `linkItem` hands the kernel two URLs; the Windows call
+        // takes two paths, and a copy would pass this test while proving
+        // nothing about the link count.
+        XCTAssertTrue(
+            localbTestHardLink(existing: journal.path, link: externalLink.path),
+            "CreateHardLinkW failed: \(GetLastError())")
+        #else
         try FileManager.default.linkItem(at: journal, to: externalLink)
+        #endif
         defer { try? FileManager.default.removeItem(at: externalLink) }
         let original = try Data(contentsOf: journal)
 
@@ -344,6 +355,20 @@ private func localbTestMakeFIFO(_ path: String) -> Int32 {
 #elseif canImport(Glibc)
 private func localbTestMakeFIFO(_ path: String) -> Int32 {
     path.withCString { Glibc.mkfifo($0, mode_t(0o600)) }
+}
+#endif
+
+#if os(Windows)
+private func localbTestHardLink(existing: String, link: String) -> Bool {
+    var wideExisting = Array(existing.utf16)
+    wideExisting.append(0)
+    var wideLink = Array(link.utf16)
+    wideLink.append(0)
+    return wideExisting.withUnsafeBufferPointer { existingBuffer in
+        wideLink.withUnsafeBufferPointer { linkBuffer in
+            CreateHardLinkW(linkBuffer.baseAddress, existingBuffer.baseAddress, nil)
+        }
+    }
 }
 #endif
 
