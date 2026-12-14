@@ -6,4 +6,5 @@
 #include <openssl/x509.h>
 #include <openssl/bio.h>
 #include <openssl/ec.h>
+#include <openssl/sha.h>
 #include <openssl/obj_mac.h>
