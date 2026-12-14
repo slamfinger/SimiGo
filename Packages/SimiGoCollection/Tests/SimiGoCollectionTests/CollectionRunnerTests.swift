@@ -11,6 +11,12 @@ import XCTest
 /// existing parent aliases (e.g. the platform temp-directory alias) while
 /// preserving the final database component for the no-follow open.
 private func canonicalParentFixturePath(_ url: URL) throws -> String {
+    #if os(Windows)
+    // No `realpath`; Foundation's link resolution is the same answer here
+    // because the Windows temp directory has no alias to peel.
+    return url.deletingLastPathComponent().resolvingSymlinksInPath()
+        .appendingPathComponent(url.lastPathComponent).path
+    #else
     var resolvedParent = [CChar](repeating: 0, count: Int(PATH_MAX))
     let success = url.deletingLastPathComponent().path.withCString { source in
         resolvedParent.withUnsafeMutableBufferPointer { target in
@@ -25,6 +31,7 @@ private func canonicalParentFixturePath(_ url: URL) throws -> String {
     }
     return URL(fileURLWithPath: String(cString: resolvedParent))
         .appendingPathComponent(url.lastPathComponent).path
+    #endif
 }
 
 final class CollectionIdentityTests: XCTestCase {
