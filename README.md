@@ -1,10 +1,12 @@
 # SimiGo
 
-> **A persistent information runtime for AI Agents.**
+> **做完的工作结算成信息，下一轮接着用，不重算。**
 >
-> **让 Agent 已完成的工作，活过一次模型调用。**
+> Settle completed work into information the next run can reuse — without recomputing it.
 
-一次模型调用会结束，一个会话可以关闭，模型进程和它的 KV Cache 也可以被释放。但已经完成、仍然有效的工作，不应该因此消失。
+> 信息保留来源、版本与依赖；Digest 替换冗长历史和工具调用上下文，后续只追加增量。
+
+一次模型调用会结束，一个会话可以关闭，模型进程和它的 KV Cache 也可以被释放。但已经完成、已经结算的工作，不应该因此消失。
 
 SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性运行时：把结果连同来源、版本、依赖与有效性依据结算保存，让后续执行重新检索、核验并消费，而不必把全部历史重新塞进上下文。**它不是推理引擎，也不是 Agent Planner**；模型负责推理，Agent 负责规划和工具调用，SimiGo 管理它们周围的信息与执行生命周期。
 
@@ -16,9 +18,9 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 
 **Backend / 载体**：MLX、llama.cpp、模型进程与 KV Cache 承担实际计算和物理状态；它们可以替换，但不替代 ES 的执行权威或 IS 的信息有效性判断。物理前缀 / KV 复用仍受模型、tokenizer、KV 布局、命名空间与前缀内容约束。
 
-**Digest 替换 + 增量** 把 ES 与 IS 闭合在同一份字节上：已结算轮次先变成带来源的机械摘要，替换历史消息与工具腿；重建只追加新结算轮、块首固定，已提交前缀不因语义增长而重写。冻结块在进程内 `ISContextLedger`，进程重启后重建一次；磁盘表 `is_render_snapshots` 只服务压缩摘要文本重建，不是 KV（[已废止 ADR](docs/decisions/ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122.md)）。块长达到 8,000 字符时整体 rebase，块首之后字节会变，边界未取证（Open Problems 第 16 条）。Digest 改变的是送入模型的上下文呈现，IS 决定信息是否仍可消费，KV 层决定物理表示是否可复用——三者配合，但不是同一项能力。
+**Digest 替换 + 增量** 把 ES 与 IS 闭合在同一份字节上：已结算轮次先变成带来源的机械摘要，替换历史消息与工具调用内容；重建只追加新结算轮、块首固定，已提交前缀不因语义增长而重写。冻结块在进程内 `ISContextLedger`，进程重启后重建一次；磁盘表 `is_render_snapshots` 只服务压缩摘要文本重建，不是 KV（[已废止 ADR](docs/decisions/ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122.md)）。块长达到 8,000 字符时整体 rebase，块首之后字节会变，边界未取证（Open Problems 第 16 条）。Digest 改变的是送入模型的上下文呈现，IS 决定信息是否仍可消费，KV 层决定物理表示是否可复用——三者配合，但不是同一项能力。
 
-一句话：**完成 → 结算（ES/IS）→ 机械摘要 → 替换历史与工具腿 → 增量追加 → 下次执行检索/核验/复用。**
+一句话：**完成 → 结算（ES/IS）→ 机械摘要 → 替换历史与工具调用内容 → 增量追加 → 下次执行检索/核验/复用。**
 
 ## 能力
 
@@ -29,7 +31,7 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 | 模型 | 内置 MLX；llama.cpp / GGUF 受管路径；也可接 Ollama、LM Studio、SGLang；支持云端上游路由 |
 | 信息空间 | SQLite 持久化内容寻址对象、结算、来源与依赖、有效性与检索；轮次写入时生成机械摘要与关键词并按内容归入房间 |
 | 会话采集 | Markdown、Codex 日志、ChatGPT 导出、Google AI Studio、DeepSeek `conversations.json` |
-| Digest 替换 | 按内容折叠历史消息与工具腿；覆盖校验不足时有界回退原文 |
+| Digest 替换 | 按内容折叠历史消息与工具调用内容；覆盖校验不足时有界回退原文 |
 | 配置与安全 | `~/.simigo/config.json` 统一管理 `settings` / `models` / `tuning`，密钥在 macOS Keychain；默认只监听回环，局域网需 TLS 与客户端凭证 |
 
 ## 证据边界
@@ -49,7 +51,7 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 | 读数 | 数值（2026-12-14 22:11 快照，字符口径） | 口径 |
 |---|---|---|
 | Digest 折叠 | 19.0 亿 → 9.6 亿字符（−49.5%） | 元素折叠前后；不含轮级替换自身节省与 `tool_calls.arguments` |
-| 被替换元素 | 16.0 亿 → 5.6 亿字符（−64.4%） | 含工具腿参数 |
+| 被替换元素 | 16.0 亿 → 5.6 亿字符（−64.4%） | 含工具调用参数 |
 | 单请求节省 | 中位 −48.1%；p10 −19.0%；p90 −61.1% | 只统计发生折叠的行 |
 | 增量重建 | `prefix_sha` 三次不变；`kept` 595 → 598 → 600 | 只证明块首未重写，不证明追加段全部命中物理前缀 |
 
