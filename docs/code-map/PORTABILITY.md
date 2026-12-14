@@ -302,6 +302,18 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    拒绝条件），没有出生时间就用 mtime 兜底（调用方本来就有这条链）。**Windows 仍缺**：
    `O_DIRECTORY` / `O_NOFOLLOW` 在 Windows 没有对应常量，`open` 只会开文件；写入（`O_CREAT|O_EXCL`）、
    目录句柄与 `fchmod`/`flock`/`ftruncate` 的替代（ACL / `LockFileEx`）都要先在文件层落地。
+   **测试口径已定（2026-12-14）**：`mkfifo` 两处夹具改成"在受保护名字上放一个目录"——非普通文件在
+   三个平台同形、不需提权（#541，227 例在 macOS 与 ubuntu 车道仍全绿）；符号链接用例在 Windows 行
+   按提权跑。`CreateSymbolicLinkW` 要 `SeCreateSymbolicLinkPrivilege`，该特权默认由 Administrators
+   持有，所以**提权就够**；开发者模式（Win10 1703+）只是让非管理员也能建链接的另一条路。GitHub 的
+   Windows runner 本身以管理员运行。junction（`mklink /J`）不需要任何特权，但只覆盖目录型重解析点。
+   **文件层要补的对应关系**（下一单元，400–600 行，只能在 Windows 车道上验证）：句柄取代 `Int32` fd
+   （`CreateFileW` + `FILE_FLAG_BACKUP_SEMANTICS` 开目录、`FILE_FLAG_OPEN_REPARSE_POINT` 逐段拒绝
+   重解析点、开着的目录句柄共享模式不含 `FILE_SHARE_DELETE` 以钉住路径）；`stat` 换成
+   `FileIdentity`（卷序列号 + 文件索引、owner SID、`nNumberOfLinks`）；`flock` → `LockFileEx`
+   （`LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`）；`O_CREAT|O_EXCL` → `CREATE_NEW`；
+   `renameatx_np(RENAME_EXCL)` → `MoveFileExW` 不带 `MOVEFILE_REPLACE_EXISTING`；`fchmod 0600` →
+   用户 profile 下继承的 ACL（不重建 DACL）。
 3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
    车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
 
