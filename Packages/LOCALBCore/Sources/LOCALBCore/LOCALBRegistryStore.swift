@@ -2,6 +2,32 @@ import Crypto
 import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+#if canImport(Darwin)
+private func localbSystemWrite(
+    _ fd: Int32, _ base: UnsafeRawPointer, _ count: Int
+) -> Int {
+    Darwin.write(fd, base, count)
+}
+private func localbSystemRead(
+    _ fd: Int32, _ base: UnsafeMutableRawPointer, _ count: Int
+) -> Int {
+    Darwin.read(fd, base, count)
+}
+#elseif canImport(Glibc)
+private func localbSystemWrite(
+    _ fd: Int32, _ base: UnsafeRawPointer, _ count: Int
+) -> Int {
+    Glibc.write(fd, base, count)
+}
+private func localbSystemRead(
+    _ fd: Int32, _ base: UnsafeMutableRawPointer, _ count: Int
+) -> Int {
+    Glibc.read(fd, base, count)
+}
 #endif
 
 private enum LOCALBRegistryEventKind: String {
@@ -73,11 +99,15 @@ public struct LOCALBRegistryCheckpoint: Equatable, Sendable {
     }
 }
 
-#if canImport(Darwin)
+#if canImport(Darwin) || canImport(Glibc)
 
 /// Append-only LOCALB key registry. The caller-supplied checkpoint is the
 /// operator's trusted external head; the local journal never creates its own
 /// trust anchor. No automatic truncation or repair occurs on corruption.
+///
+/// The POSIX branch runs on Darwin and on Linux: `flock`, `openat`,
+/// `O_NOFOLLOW` and `geteuid` say the same thing on both. Windows has none of
+/// them yet and keeps the fail-closed branch below.
 public struct LOCALBRegistryStore {
     private let rootURL: URL
     private let journalURL: URL
@@ -641,7 +671,7 @@ public struct LOCALBRegistryStore {
         while writtenTotal < bytes.count {
             let written = bytes.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return Darwin.write(fd, base.advanced(by: writtenTotal), bytes.count - writtenTotal)
+                return localbSystemWrite(fd, base.advanced(by: writtenTotal), bytes.count - writtenTotal)
             }
             guard written > 0 else { throw LOCALBStatus.registryPersistenceFailure }
             writtenTotal += written
@@ -704,7 +734,7 @@ public struct LOCALBRegistryStore {
             var offset = 0
             while offset < byteCount {
                 guard let base = raw.baseAddress else { return false }
-                let amount = Darwin.read(fd, base.advanced(by: offset), byteCount - offset)
+                let amount = localbSystemRead(fd, base.advanced(by: offset), byteCount - offset)
                 if amount < 0 && errno == EINTR { continue }
                 guard amount > 0 else { return false }
                 offset += amount
@@ -713,7 +743,7 @@ public struct LOCALBRegistryStore {
         }
         guard readComplete else { throw LOCALBStatus.registryCorrupt }
         var extraByte: UInt8 = 0
-        guard Darwin.read(fd, &extraByte, 1) == 0 else {
+        guard localbSystemRead(fd, &extraByte, 1) == 0 else {
             throw LOCALBStatus.registryCorrupt
         }
         let bytes = Array(data)
@@ -1063,11 +1093,11 @@ public struct LOCALBRegistryStore {
 
 #else
 
-/// ponytail: the journal is anchored to POSIX semantics this package does not
-/// abstract yet — flock, O_NOFOLLOW and geteuid ownership — so off Apple every
-/// operation fails closed instead of guessing at a lock. Stage 4 supplies the
-/// platform store (DPAPI/libsecret plus a real lock and ownership model). The
-/// checkpoint value type above stays real, so offline records still parse.
+/// ponytail: Windows only. The journal is anchored to `flock`, `O_NOFOLLOW`
+/// and `geteuid` ownership, and this package has no Win32 file layer yet
+/// (`LockFileEx`, `FILE_FLAG_OPEN_REPARSE_POINT`, profile ACL), so every
+/// operation fails closed rather than guessing at a lock. The checkpoint value
+/// types above stay real, so offline records still parse.
 public struct LOCALBRegistryStore {
     public init(rootURL: URL) {}
 

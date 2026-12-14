@@ -1,6 +1,8 @@
 import Crypto
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 import XCTest
 
 @testable import LOCALBCore
@@ -258,6 +260,7 @@ final class LOCALBProductionSignerTests: XCTestCase {
     /// The signer store is scoped by the same rule as the transport identity
     /// store: under an isolated managed root its item lives in a keychain file
     /// inside that root, never in the real login Keychain.
+    #if canImport(Security)
     func testKeychainSignerStoreScopeKeepsItemOutOfDefaultSearchList() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("signer-scope-\(UUID().uuidString)", isDirectory: true)
@@ -279,4 +282,5 @@ final class LOCALBProductionSignerTests: XCTestCase {
             kSecReturnData as String: true
         ] as CFDictionary, &defaultRef), errSecItemNotFound)
     }
+    #endif
 }

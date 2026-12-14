@@ -75,14 +75,37 @@ jobs:
           python3 - >> "$GITHUB_ENV" <<'PY'
           from pathlib import Path
           import re
+          # A case inside `#if !canImport(Framework)` cannot run here, so it
+          # must not count towards the expectation; everything else does.
+          def visible_count(text):
+              count = 0
+              excluded = []
+              for line in text.splitlines():
+                  if re.match(r"\s*#if\b", line):
+                      excluded.append("!canImport" in line)
+                      continue
+                  if re.match(r"\s*#elseif\b", line):
+                      if excluded:
+                          excluded[-1] = False
+                      continue
+                  if re.match(r"\s*#else\b", line):
+                      if excluded:
+                          excluded[-1] = not excluded[-1]
+                      continue
+                  if re.match(r"\s*#endif\b", line):
+                      if excluded:
+                          excluded.pop()
+                      continue
+                  if any(excluded):
+                      continue
+                  if re.match(r"\s*func test\w+", line):
+                      count += 1
+              return count
           root = Path("Packages/LOCALBCore/Tests/LOCALBCoreTests")
           files = sorted(root.glob("*.swift"))
           if not files:
               raise SystemExit("LOCALBCore test source directory is missing or empty")
-          count = sum(
-              len(re.findall(r"^\s*func test\w+", p.read_text(), re.M))
-              for p in files
-          )
+          count = sum(visible_count(p.read_text()) for p in files)
           if count <= 0:
               raise SystemExit("no LOCALBCore XCTest methods discovered")
           print(f"EXPECTED_CASES={count}")
@@ -793,9 +816,9 @@ jobs:
           swift-build: 6.1.3-RELEASE
       - name: Show toolchain
         run: swift --version
-      # LOCALBCore has no off-Apple lane of its own. Its Keychain and POSIX
-      # paths are guarded and the non-Apple implementations fail closed, so a
-      # compile here is the only evidence the guards hold. It runs before the
+      # LOCALBCore has no off-Apple lane of its own. The Keychain paths are
+      # guarded, Linux runs the package tests below, and Windows still fails
+      # closed, so a compile here is what covers the Windows guards. It runs before the
       # slices because swift-crypto's BoringSSL build is slow and a guard break
       # should fail in minutes, not after the 60-minute suite.
       # MSVC's STL in the Windows image gates on Clang 22 and the Swift 6.1.3
@@ -805,6 +828,20 @@ jobs:
       - name: Build LOCALBCore
         timeout-minutes: 30
         run: swift build --package-path Packages/LOCALBCore ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      # The POSIX non-Apple store is real now: the registry journal runs over
+      # glibc and the record-signing key is a 0600 file under the managed root.
+      # The Apple-only cases are guarded out of this lane, so the run also
+      # asserts that at least one case survived the guards - a lane that
+      # silently executed nothing would otherwise look green.
+      - name: Run LOCALBCore tests
+        if: runner.os != 'Windows'
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/LOCALBCore \
+            2>&1 | tee "$RUNNER_TEMP/localb-core-linux.log"
+          grep -Eq "Executed [1-9][0-9]* tests, with 0 failures" \
+            "$RUNNER_TEMP/localb-core-linux.log"
       # Every Apple-only door inside the portable HTTP/Wire server target (TLS
       # listener, Keychain, settlement authority) is guarded and fails closed
       # off Apple. Its test slice further down only exercises the socket

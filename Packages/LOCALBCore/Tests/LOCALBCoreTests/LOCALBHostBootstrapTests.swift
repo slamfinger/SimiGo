@@ -1,3 +1,4 @@
+#if canImport(Security)
 import Crypto
 import Foundation
 import XCTest
@@ -235,3 +236,4 @@ final class LOCALBHostBootstrapTests: XCTestCase {
         }
     }
 }
+#endif
