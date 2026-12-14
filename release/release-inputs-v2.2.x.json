@@ -1841,6 +1841,10 @@
       "output": "docs/decisions/ADR_ANCHORED_SUBSTITUTION_GATE_20261123.md"
     },
     {
+      "path": "docs/decisions/ADR_DIGEST_METRICS_20261214.md",
+      "output": "docs/decisions/ADR_DIGEST_METRICS_20261214.md"
+    },
+    {
       "path": "docs/decisions/ADR_FOLDED_DIGEST_COPY_SETTLE_REBIND_20261123.md",
       "output": "docs/decisions/ADR_FOLDED_DIGEST_COPY_SETTLE_REBIND_20261123.md"
     },
@@ -2135,6 +2139,10 @@
     {
       "path": "tools/dev_install.sh",
       "output": "tools/dev_install.sh"
+    },
+    {
+      "path": "tools/digest_metrics.py",
+      "output": "tools/digest_metrics.py"
     },
     {
       "path": "tools/install_dmg.sh",

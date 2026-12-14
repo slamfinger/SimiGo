@@ -79,7 +79,10 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 - **流式失败轮的顺序修复没有本地复现**：原竞态在本机 5 次运行都没有出现，证据是 CI 上该 job 由红转绿。
   这是「按代码路径改对了」，不是「抓到了现场」。
-- 没有做安装版端到端：这个 DMG 没有装进 `/Applications` 跑首启向导与真实请求。
+- **安装版复验已做（本机）**：每次打包后都装进 `/Applications` 启动并跑真实请求，不是只在
+  构建目录里跑。当前安装实例为 2.2.8 (36)（备份 35），进程自 2026-12-14 00:31 起服务，
+  `~/.simigo/logs/native_mlx_trace.log` 里是该实例写下的 `[DIGEST_*]`／`[ELEMENT_PREFIX]` 行。
+  仍未做的是全新机器上的零配置首启与第三方用户环境。
 - ad-hoc 签名、未公证；换机器首次打开要放行。
 - Real MLX governed KV restore 在本版按预注册跳过，未在本版执行。
 - `config.json` 的迁移只在开发机上验证：从旧 plist 读到的值与写入 `config.json` 的值一致，

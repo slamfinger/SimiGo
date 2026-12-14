@@ -2853,6 +2853,10 @@ public final class ESISDatabase {
                 //
                 // Only the digest is stored; source text remains in chat_messages and
                 // client array. Dropping table rolls back all and leaves ES/IS intact.
+                //
+                // Retired at v69: the fold is a pure function of the request array,
+                // so nothing reads or writes this table any more. This block stays
+                // as migration history only; do not add writers back.
                 try rawExec( """
                 CREATE TABLE IF NOT EXISTS element_digests(
                     session_id TEXT NOT NULL,
