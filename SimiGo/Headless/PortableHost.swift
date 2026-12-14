@@ -149,11 +149,22 @@ public enum PortableHost {
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             }
 
-            let engineModel = value("SIMIGO_ENGINE_GGUF")
+            // The same file the app writes: a host that made the operator learn
+            // a second vocabulary would be a second owner of the same setting.
+            // Environment still wins, so a CI lane (temporary `SIMIGO_HOME` plus
+            // explicit variables) reads exactly what it read before.
+            let file = try Self.fileSettings(environment: environment)
+            func setting(_ variable: String, _ configKey: String) -> String {
+                let fromEnvironment = value(variable)
+                if !fromEnvironment.isEmpty { return fromEnvironment }
+                return (file[configKey] ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            let engineModel = setting("SIMIGO_ENGINE_GGUF", "LLaMAModelPath")
             if !engineModel.isEmpty {
-                let binary = value("SIMIGO_ENGINE_BIN").isEmpty
-                    ? Self.defaultEngineBinary
-                    : value("SIMIGO_ENGINE_BIN")
+                let declared = setting("SIMIGO_ENGINE_BIN", "LlamaServerBin")
+                let binary = declared.isEmpty ? Self.defaultEngineBinary : declared
                 guard FileManager.default.isExecutableFile(atPath: binary) else {
                     throw ServiceError.backendNotAvailable(
                         "the local engine binary is not executable: \(binary) "
@@ -188,7 +199,8 @@ public enum PortableHost {
             guard !upstreams.isEmpty || self.engine != nil else {
                 throw ServiceError.backendNotAvailable(
                     "declare SIMIGO_UPSTREAMS (or SIMIGO_UPSTREAM_BASE_URL and "
-                        + "SIMIGO_UPSTREAM_MODEL) and/or SIMIGO_ENGINE_GGUF")
+                        + "SIMIGO_UPSTREAM_MODEL), and/or SIMIGO_ENGINE_GGUF, and/or "
+                        + "LLaMAModelPath in \(ManagedPaths.configFile.path)")
             }
             var seen: Set<String> = []
             for upstream in upstreams {
@@ -207,12 +219,53 @@ public enum PortableHost {
             }
             self.upstreams = upstreams
 
-            let rawPort = value("SIMIGO_HTTP_PORT")
+            let rawPort = setting("SIMIGO_HTTP_PORT", "APIPort")
             let port = rawPort.isEmpty ? InferenceNodeDefaults.apiPort : Int(rawPort) ?? 0
             guard (1...65535).contains(port) else {
                 throw ServiceError.backendNotAvailable("SIMIGO_HTTP_PORT must be in 1...65535")
             }
             self.port = port
+        }
+
+        /// The non-secret half of `config.json`, read and never written.
+        ///
+        /// Read-only is not an optimisation: the app owns that file, and a host
+        /// that created an empty one before the app's first launch would leave
+        /// nothing for the app's one-time plist migration to move into, so the
+        /// operator's settings would be stranded in the retired store.
+        ///
+        /// The root comes from this host's own environment, never from the
+        /// process's: a caller that hands in a table (a test, an embedding) must
+        /// not read the invoking user's settings by accident.
+        private static func fileSettings(environment: [String: String]) throws -> [String: String] {
+            let url = ManagedPaths.managedRoot(env: environment)
+                .appendingPathComponent("config.json")
+            // Absent is the normal state of a host that is configured by
+            // environment alone; it is not an error.
+            guard let data = FileManager.default.contents(atPath: url.path) else { return [:] }
+            let parsed: Any
+            do {
+                parsed = try JSONSerialization.jsonObject(with: data)
+            } catch {
+                throw ServiceError.backendNotAvailable(
+                    "\(url.path) does not parse: \(error.localizedDescription)")
+            }
+            guard let document = parsed as? [String: Any] else {
+                throw ServiceError.backendNotAvailable(
+                    "\(url.path) is not a JSON object")
+            }
+            guard let settings = document["settings"] as? [String: Any] else { return [:] }
+            var values: [String: String] = [:]
+            for (key, value) in settings {
+                if let text = value as? String {
+                    values[key] = text
+                } else if let number = value as? NSNumber {
+                    // The app's own migration accepts numbers; a port typed as
+                    // `8000` instead of `"8000"` must not be silently ignored.
+                    values[key] = number.stringValue
+                }
+            }
+            return values
         }
 
         /// `SIMIGO_UPSTREAMS` is a JSON array, or `@/path/to/table.json`. Each

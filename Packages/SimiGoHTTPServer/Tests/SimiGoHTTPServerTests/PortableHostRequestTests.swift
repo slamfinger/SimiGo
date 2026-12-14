@@ -20,13 +20,13 @@ final class PortableHostRequestTests: XCTestCase {
         defer { b.server.stop() }
 
         let hostPort = try reservePort()
-        let built = try PortableHost.make(environment: [
+        let built = try PortableHost.make(environment: try isolatedEnvironment([
             "SIMIGO_HTTP_PORT": "\(hostPort)",
             "SIMIGO_UPSTREAMS": """
             [{"base_url":"http://127.0.0.1:\(a.port)/v1","model":"stub-a","api_key":"k-a"},
              {"base_url":"http://127.0.0.1:\(b.port)/v1","model":"stub-b","api_key":"k-b"}]
             """,
-        ])
+        ]))
         try built.server.start()
         defer { built.server.stop() }
 
@@ -142,12 +142,12 @@ final class PortableHostRequestTests: XCTestCase {
             throw XCTSkip("set SIMIGO_ENGINE_GGUF_TEST to a .gguf path to run the engine")
         }
         let port = try reservePort()
-        let built = try PortableHost.make(environment: [
+        let built = try PortableHost.make(environment: try isolatedEnvironment([
             "SIMIGO_HTTP_PORT": "\(port)",
             "SIMIGO_ENGINE_GGUF": model,
             "SIMIGO_ENGINE_CTX": "4096",
             "SIMIGO_ENGINE_NGL": "99",
-        ])
+        ]))
         let engine = try XCTUnwrap(built.engine)
         try await engine.start()
         addTeardownBlock { await engine.stop() }
@@ -182,12 +182,12 @@ final class PortableHostRequestTests: XCTestCase {
     /// provider that cannot read it.
     func testUnknownUpstreamWireIsRefused() throws {
         XCTAssertThrowsError(
-            try PortableHost.make(environment: [
+            try PortableHost.make(environment: try isolatedEnvironment([
                 "SIMIGO_UPSTREAMS": """
                 [{"base_url":"http://127.0.0.1:9/v1","model":"stub",
                   "api_key":"k","wire":"respons"}]
                 """,
-            ])
+            ]))
         ) { error in
             XCTAssertTrue("\(error)".contains("unknown upstream wire"), "\(error)")
         }
@@ -203,14 +203,14 @@ final class PortableHostRequestTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: model) }
 
         XCTAssertThrowsError(
-            try PortableHost.make(environment: [
+            try PortableHost.make(environment: try isolatedEnvironment([
                 "SIMIGO_ENGINE_GGUF": model.path,
                 // The test runner itself: an executable on every lane.
                 "SIMIGO_ENGINE_BIN": CommandLine.arguments[0],
                 "SIMIGO_UPSTREAMS": """
                 [{"base_url":"http://127.0.0.1:9/v1","model":"local","api_key":"k"}]
                 """,
-            ])
+            ]))
         ) { error in
             XCTAssertTrue("\(error)".contains("cannot be named local"), "\(error)")
         }
@@ -224,6 +224,20 @@ final class PortableHostRequestTests: XCTestCase {
         }
         PlatformSockets.close(reservation)
         return Int(port)
+    }
+
+    /// A host built in-process must not read the invoking user's `~/.simigo`.
+    /// The config file and the default engine path both hang off the managed
+    /// root, so a test that omits `SIMIGO_HOME` would be shaped by whatever the
+    /// developer happens to have installed.
+    private func isolatedEnvironment(_ entries: [String: String]) throws -> [String: String] {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("portable-host-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        var environment = entries
+        environment["SIMIGO_HOME"] = root.path
+        return environment
     }
 
     private func startStub(
