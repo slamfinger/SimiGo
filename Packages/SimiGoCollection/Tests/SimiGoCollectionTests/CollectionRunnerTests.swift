@@ -338,6 +338,13 @@ final class CollectionRunnerTests: XCTestCase {
         try CandidateInbox(directoryURL: stateDirectory).pendingCount()
         let database = stateDirectory.appendingPathComponent(
             CandidateInbox.databaseFileName)
+        #if os(Windows)
+        // Windows has no group or world bits to widen: the database inherits
+        // the profile ACL, which is already owner-only, so there is no entry
+        // state that this refusal is meant to catch.
+        XCTAssertEqual(
+            try CandidateInbox(directoryURL: stateDirectory).pendingCount(), 0)
+        #else
         let original = try Data(contentsOf: database)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o666], ofItemAtPath: database.path)
@@ -345,12 +352,19 @@ final class CollectionRunnerTests: XCTestCase {
         XCTAssertThrowsError(
             try CandidateInbox(directoryURL: stateDirectory).pendingCount())
         XCTAssertEqual(try Data(contentsOf: database), original)
+        #endif
     }
 
     func testInboxRejectsGroupOrWorldWritableStateDirectory() throws {
         let stateDirectory = configuration().stateDirectory
         try FileManager.default.createDirectory(
             at: stateDirectory, withIntermediateDirectories: true)
+        #if os(Windows)
+        // Same platform difference as the database above: the inherited ACL is
+        // the guarantee, so an accepted directory is the expected outcome.
+        XCTAssertEqual(
+            try CandidateInbox(directoryURL: stateDirectory).pendingCount(), 0)
+        #else
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o777], ofItemAtPath: stateDirectory.path)
         let database = stateDirectory.appendingPathComponent(
@@ -361,6 +375,7 @@ final class CollectionRunnerTests: XCTestCase {
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: database.path),
             "an unsafe state directory must be refused before SQLite creates the inbox")
+        #endif
     }
 
     func testInboxRefusesSymlinkedStateDirectory() throws {

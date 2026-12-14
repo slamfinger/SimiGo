@@ -159,9 +159,8 @@ final class CollectionLifecycleTests: XCTestCase {
         let target = root.appendingPathComponent("lease-target")
         let sentinel = Data("do-not-truncate".utf8)
         try sentinel.write(to: target)
-        try FileManager.default.linkItem(
-            at: target,
-            to: state.appendingPathComponent(CollectionLease.lockFileName))
+        try PlatformFixture.hardLink(
+            target, to: state.appendingPathComponent(CollectionLease.lockFileName))
 
         XCTAssertThrowsError(try CollectionLease.acquire(directoryURL: state))
         XCTAssertEqual(try Data(contentsOf: target), sentinel)
@@ -173,20 +172,32 @@ final class CollectionLifecycleTests: XCTestCase {
             at: state, withIntermediateDirectories: true)
         let lock = state.appendingPathComponent(CollectionLease.lockFileName)
         try Data("pid".utf8).write(to: lock)
+        #if os(Windows)
+        // Windows has no mode bits to widen. The file inherits the profile ACL,
+        // which is already owner-only, so the lease must accept this entry.
+        XCTAssertNoThrow(try CollectionLease.acquire(directoryURL: state))
+        #else
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o666], ofItemAtPath: lock.path)
 
         XCTAssertThrowsError(try CollectionLease.acquire(directoryURL: state))
+        #endif
     }
 
     func testLeaseRejectsGroupOrWorldWritableStateDirectory() throws {
         let state = root.appendingPathComponent("writable-state", isDirectory: true)
         try FileManager.default.createDirectory(
             at: state, withIntermediateDirectories: true)
+        #if os(Windows)
+        // Same platform difference as the lock above: the inherited profile ACL
+        // is the guarantee, so there is no wider mode to refuse.
+        XCTAssertNoThrow(try CollectionLease.acquire(directoryURL: state))
+        #else
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o777], ofItemAtPath: state.path)
 
         XCTAssertThrowsError(try CollectionLease.acquire(directoryURL: state))
+        #endif
     }
 
     func testLeaseRejectsSymlinkedStateDirectory() throws {
@@ -219,6 +230,10 @@ final class CollectionLifecycleTests: XCTestCase {
         // A synchronous poll on the runner's serial queue joins that first scan.
         let initial = first.pollOnce()
         XCTAssertTrue(initial.errors.isEmpty, "\(initial.errors)")
+        // A lease that could not be taken is reported here, not in `errors`:
+        // without this line the next failure is only "no lease file".
+        XCTAssertNil(
+            first.unavailableReason, "\(first.unavailableReason ?? "nil")")
         XCTAssertEqual(try leaseHolderPID(configuration), Self.currentProcessID)
 
         // While that instance is alive, a second one must be refused rather than
@@ -287,8 +302,10 @@ final class CollectionLifecycleTests: XCTestCase {
             fd = os.open(sys.argv[2], os.O_CREAT | os.O_RDWR, 0o600)
             if os.name == "nt":
                 import msvcrt
-                # One byte at offset 0 overlaps the whole-file LockFileEx the
-                # collector takes, so either side refuses the other.
+                # One byte at the same offset the collector locks (see
+                # PlatformFile.leaseLockOffset), so either side refuses the
+                # other. The pid at offset 0 stays readable meanwhile.
+                os.lseek(fd, 1 << 20, os.SEEK_SET)
                 msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
@@ -608,14 +625,24 @@ final class CollectionLifecycleTests: XCTestCase {
         }
 
         let first = CandidateInbox(directoryURL: state)
-        XCTAssertThrowsError(try first.quarantine(afterMove: { name in
-            if name == CandidateInbox.databaseFileName {
-                throw NSError(
-                    domain: "CollectionLifecycleTests",
-                    code: 91,
-                    userInfo: [NSLocalizedDescriptionKey: "injected interruption after first move"])
-            }
-        }))
+        do {
+            try first.quarantine(afterMove: { name in
+                if name == CandidateInbox.databaseFileName {
+                    throw NSError(
+                        domain: "CollectionLifecycleTests",
+                        code: 91,
+                        userInfo: [NSLocalizedDescriptionKey: "injected interruption after first move"])
+                }
+            })
+            XCTFail("the injected interruption must abort the quarantine")
+        } catch {
+            // The failure has to be the injected one: any other error means the
+            // quarantine stopped before its first rename, and the assertions
+            // below would then be reading a state the test never produced.
+            XCTAssertEqual(
+                (error as NSError).code, 91,
+                "quarantine stopped before the injected interruption: \(error)")
+        }
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: state.appendingPathComponent(CandidateInbox.databaseFileName).path))
         XCTAssertTrue(FileManager.default.fileExists(

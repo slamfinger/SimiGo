@@ -121,7 +121,7 @@ final class TranscriptTailerTests: XCTestCase {
         try original.write(to: external)
 
         let cursorURL = stateDirectory.appendingPathComponent("cursor.json")
-        try FileManager.default.linkItem(at: external, to: cursorURL)
+        try PlatformFixture.hardLink(external, to: cursorURL)
         let store = FileCursorStore(directoryURL: stateDirectory)
         XCTAssertThrowsError(try store.load()) { error in
             XCTAssertTrue(
@@ -1005,20 +1005,11 @@ final class TranscriptTailerTests: XCTestCase {
     func testScannerReportsPartialWhenAProjectCannotBeListed() throws {
         let file = mainFile()
         try Fixture.writeLines(Fixture.turnLines(), to: file)
-        #if os(Windows)
-        // A file where the project directory belongs cannot be listed either,
-        // and the walk must call that partial, not complete.
-        try FileManager.default.removeItem(at: project)
-        try Data("not a directory".utf8).write(to: project)
-        #else
+        #if !os(Windows)
         try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o000], ofItemAtPath: project.path)
-        defer {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o755], ofItemAtPath: project.path)
-        }
         #endif
+        let lift = try PlatformFixture.wallOff(project)
+        defer { lift() }
 
         var scanner = TranscriptScanner(root: root)
         let result = scanner.scan()
@@ -1049,18 +1040,11 @@ final class TranscriptTailerTests: XCTestCase {
         let saved = tailer.cursorState
         XCTAssertEqual(saved.cursors.count, 1)
 
-        #if os(Windows)
-        try FileManager.default.removeItem(at: project)
-        try Data("not a directory".utf8).write(to: project)
-        #else
+        #if !os(Windows)
         try XCTSkipIf(getuid() == 0, "root ignores directory permissions")
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o000], ofItemAtPath: project.path)
-        defer {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o755], ofItemAtPath: project.path)
-        }
         #endif
+        let lift = try PlatformFixture.wallOff(project)
+        defer { lift() }
 
         let failed = poll(tailer)
         XCTAssertTrue(failed.events.isEmpty)
@@ -1918,8 +1902,15 @@ final class TranscriptTailerTests: XCTestCase {
                 latePoll = pollIndex
             }
             if result.report.scanComplete {
-                completePoll = pollIndex
-                break
+                // The first complete walk may still be skipping the entries
+                // its watermark had already passed, and a directory lists in
+                // whatever order the file system keeps; the documented bound
+                // is the poll after that one, so one more walk is always made.
+                if completePoll == 0 {
+                    completePoll = pollIndex
+                } else {
+                    break
+                }
             }
         }
         XCTAssertGreaterThan(completePoll, 0, "the walk must reach a complete scan")
