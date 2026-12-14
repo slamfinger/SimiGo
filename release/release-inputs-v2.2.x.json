@@ -89,6 +89,10 @@
       "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBRegistryStore.swift"
     },
     {
+      "path": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBSigningKeyFile.swift",
+      "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBSigningKeyFile.swift"
+    },
+    {
       "path": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBTransportIdentityStore.swift",
       "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBTransportIdentityStore.swift"
     },
@@ -107,6 +111,10 @@
     {
       "path": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBRegistryStoreTests.swift",
       "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBRegistryStoreTests.swift"
+    },
+    {
+      "path": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBSigningKeyFileTests.swift",
+      "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBSigningKeyFileTests.swift"
     },
     {
       "path": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTLSTransportIntegrationTests.swift",
