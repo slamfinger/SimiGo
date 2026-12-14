@@ -223,7 +223,15 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoHTTPServerTests",
-            dependencies: ["SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoPlatformSockets"],
+            dependencies: [
+                "SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoPlatformSockets",
+                .product(name: "LOCALBCore", package: "LOCALBCore"),
+                // The secure-mode test speaks TLS to the listener with the same
+                // OpenSSL the listener terminates it with; Linux only.
+                .product(
+                    name: "COpenSSL", package: "COpenSSL",
+                    condition: .when(platforms: [.linux]))
+            ],
             path: "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests"
         ),
         .testTarget(

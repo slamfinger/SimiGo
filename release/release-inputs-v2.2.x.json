@@ -337,6 +337,10 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostTLSTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostTLSTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift"
     },

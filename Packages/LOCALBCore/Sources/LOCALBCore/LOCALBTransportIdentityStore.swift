@@ -879,13 +879,19 @@ public struct LOCALBTransportIdentityStore {
     public let service: String
     public let account: String
     public let keychainPath: String?
+    /// Where the file lives. `nil` is the managed root (`SIMIGO_HOME` or
+    /// `~/.simigo`); a caller that names a directory gets a store confined to
+    /// it, which is what keeps an in-process test off the user's real identity.
+    public let rootDirectory: URL?
 
     public init(service: String = "com.simigo.localb-transport-identity",
                 account: String = "tls-identity-v1",
-                keychainPath: String? = nil) {
+                keychainPath: String? = nil,
+                rootDirectory: URL? = nil) {
         self.service = service
         self.account = account
         self.keychainPath = keychainPath
+        self.rootDirectory = rootDirectory
     }
 
     /// One file per (service, account, scope). The default store keeps the
@@ -898,7 +904,13 @@ public struct LOCALBTransportIdentityStore {
         } else {
             scope = "default"
         }
-        return URL(fileURLWithPath: LOCALBManagedRoot.file("transport-identity-\(scope).json"))
+        let name = "transport-identity-\(scope).json"
+        if let rootDirectory {
+            return rootDirectory
+                .appendingPathComponent("localb", isDirectory: true)
+                .appendingPathComponent(name, isDirectory: false)
+        }
+        return URL(fileURLWithPath: LOCALBManagedRoot.file(name))
     }
 
     public func loadExisting() throws -> LOCALBTransportIdentityHandle {

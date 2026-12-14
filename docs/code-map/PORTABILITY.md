@@ -254,8 +254,10 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    OpenSSL 在进程内终止 TLS（`Protocol/Transport/PlatformTLS.swift`，`SSL_CTX` 由上面那份身份
    的证书 DER 与 PKCS#8 私钥构建；TLS 1.2 起、关重协商、不要求客户端证书——peer 的身份是 LOCALB
    的 challenge，与 Apple 侧同一条边界）。明文仍只许 loopback；Windows 在 SChannel 落地前保持
-   fail-closed。证据：`SocketTLSTests.testHandshakeAndEchoOverTLS` 做真握手 + 真回显，
-   本机已过（同一份代码打 OpenSSL 3.6 头），Ubuntu 车道用 3.0 再跑一次。
+   fail-closed。证据两层：`SocketTLSTests.testHandshakeAndEchoOverTLS` 是传输层的真握手 + 真回显；
+   `PortableHostTLSTests` 是产品层——真 `HTTPServer`、secure 模式、经 TLS 取 `/v1/models`，
+   并把线上证书的 SPKI 与 LOCALB 存的 pin 逐字节比一次（配对凭据靠的就是这个等号）。
+   另有反例：secure 模式没有身份时 `start()` 直接抛，不会把端口当明文开出来。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
 5. **外壳**：托盘（Windows）/ 无头 + CLI（Linux）。
