@@ -443,8 +443,8 @@ enum PlatformFixture {
     /// the kernel is asked directly.
     static func hardLink(_ source: URL, to destination: URL) throws {
         #if os(Windows)
-        let created = withWidePath(source) { existing in
-            withWidePath(destination) { link in
+        let created = withWidePath(source.path) { existing in
+            withWidePath(destination.path) { link in
                 CreateHardLinkW(link, existing, nil)
             }
         }
