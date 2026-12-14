@@ -101,6 +101,11 @@ public struct FileSecretStore: Sendable {
     /// either the old file or the new one, never a fragment. Not a plain atomic
     /// replace either: that hands the file a fresh inode with the process umask,
     /// which would silently publish a `0600` secret as `0644`.
+    ///
+    /// Two processes saving the same name race on the rename and the last one
+    /// wins. No lock file: rotating one credential from two terminals at once is
+    /// an operator mistake, and a lock would be a second owner of this file's
+    /// lifecycle for a case that does not happen.
     public func save(_ value: String, as name: String) throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw StoreError.emptyValue }
