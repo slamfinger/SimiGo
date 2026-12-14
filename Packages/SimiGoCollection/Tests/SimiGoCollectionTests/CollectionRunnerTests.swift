@@ -264,19 +264,20 @@ final class CollectionRunnerTests: XCTestCase {
         XCTAssertEqual(try pendingCount(configuration), 0)
     }
 
-    /// A planted FIFO is invalid durable state and must be rejected.
-    func testInboxRejectsFIFOInsteadOfBlockingDuringHeaderValidation() throws {
+    /// A planted non-regular entry is invalid durable state and must be
+    /// rejected. A directory rather than a FIFO: `mkfifo` does not exist on
+    /// Windows, and "not a regular file" is the property under test.
+    func testInboxRejectsANonRegularEntryInsteadOfBlocking() throws {
         let stateDirectory = configuration().stateDirectory
         try FileManager.default.createDirectory(
             at: stateDirectory, withIntermediateDirectories: true)
         let database = stateDirectory.appendingPathComponent(
             CandidateInbox.databaseFileName)
-        let result = database.path.withCString { mkfifo($0, mode_t(0o600)) }
-        XCTAssertEqual(result, 0, "mkfifo failed: \(String(cString: strerror(errno)))")
+        try FileManager.default.createDirectory(at: database, withIntermediateDirectories: false)
 
         XCTAssertThrowsError(
             try CandidateInbox(directoryURL: stateDirectory).pendingCount(),
-            "a FIFO is not a valid or fresh SQLite database")
+            "a directory is not a valid or fresh SQLite database")
     }
 
     func testInboxRefusesSymlinkedSQLiteDatabase() throws {
