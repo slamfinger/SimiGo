@@ -114,6 +114,7 @@ SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具
 
 - 产品代码已有 ES 推进、IS 结算与检索、受管 Chat / Responses 路径、Digest 替换和条件复用机制。
 - MLX 与 llama.cpp / GGUF 各有其执行和载体实现；一个后端的结果不自动证明另一个后端符合相同合同。
+- Wire 层与便携宿主 `simigo-server` 已在 Windows / Ubuntu 车道真编译并跑通 `/v1/models`、chat completion、本地引擎与上游路由；桌面外壳仍只有 macOS 一种形态。逐项现状见 [可移植性底账](docs/code-map/PORTABILITY.md)。
 - 测试中的零模型调用复用，不等于已经释放旧模型进程和 KV Cache 后，再从全新执行状态完成真实模型续接。
 - Digest 的来源保真与替换正确性，不等于已证明物理 KV 命中或推理成本下降。
 - 不同 Agent、API wire、云端路由和安装版本的能力，以各自的实际接入与验收范围为准。
@@ -152,6 +153,7 @@ xcodebuild build \
 - [Agent API 接入合同](docs/AGENT-ACCESS.md)
 - [架构决策索引](docs/decisions/README.md)
 - [代码地图](docs/code-map/README.md)
+- [可移植性底账](docs/code-map/PORTABILITY.md)
 - [当前未关闭问题](docs/knowledge/open-problems/README.md)
 - [部署与源码构建](部署指南.md)
 - [当前发布记录](RELEASE.md) · [发布历史](docs/releases/README.md)
