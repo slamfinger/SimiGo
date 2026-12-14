@@ -127,6 +127,122 @@ enum PlatformFile {
         #endif
     }
 
+    /// Open a child *directory* by name under an already-pinned directory, with
+    /// the same no-follow rule at that one component. Callers walk a path
+    /// component by component with this, which is what replaces `openat(O_DIRECTORY)`
+    /// on Windows.
+    static func openSubdirectory(
+        _ name: String, in parent: PlatformDescriptor
+    ) throws -> PlatformDescriptor {
+        #if os(Windows)
+        let child = (parent.path as NSString).appendingPathComponent(name)
+        let handle = child.withCString { widePath in
+            CreateFileW(
+                widePath, DWORD(GENERIC_READ),
+                DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
+                nil, DWORD(OPEN_EXISTING),
+                DWORD(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT), nil)
+        }
+        guard let handle, handle != INVALID_HANDLE_VALUE else { throw windowsError() }
+        let descriptor = PlatformDescriptor(handle: handle, path: child, directory: true)
+        guard let identity = try? identity(of: descriptor),
+              identity.isDirectory, !identity.isSymlink else {
+            close(descriptor)
+            throw PlatformFileError.notDirectory
+        }
+        return descriptor
+        #else
+        let descriptor = name.withCString {
+            openat(parent.fd, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        }
+        guard descriptor >= 0 else { throw posixError() }
+        return PlatformDescriptor(fd: descriptor)
+        #endif
+    }
+
+    /// One-shot listing of an open directory. Takes ownership of the
+    /// descriptor, the way `fdopendir` does on POSIX.
+    ///
+    /// An iterator, not an array: the scan budget has to stop the read itself,
+    /// so the next name is fetched only when it is asked for.
+    final class DirectoryList {
+        #if os(Windows)
+        private var handle: HANDLE?
+        private var pending: WIN32_FIND_DATAW?
+        #else
+        private var stream: UnsafeMutablePointer<DIR>?
+        #endif
+        private let directory: PlatformDescriptor
+
+        init(_ directory: PlatformDescriptor) throws {
+            self.directory = directory
+            #if os(Windows)
+            var data = WIN32_FIND_DATAW()
+            let pattern = (directory.path as NSString).appendingPathComponent("*")
+            let handle = pattern.withCString { FindFirstFileW($0, &data) }
+            guard let handle, handle != INVALID_HANDLE_VALUE else {
+                let error = windowsError()
+                close(directory)
+                throw error
+            }
+            self.handle = handle
+            self.pending = data
+            #else
+            guard let stream = fdopendir(directory.fd) else {
+                let error = posixError()
+                close(directory)
+                throw error
+            }
+            self.stream = stream
+            #endif
+        }
+
+        /// The next entry name, `.` and `..` included. `nil` means the listing
+        /// ended; a failure mid-stream throws instead of ending.
+        func next() throws -> String? {
+            #if os(Windows)
+            guard var current = pending, let handle else { return nil }
+            pending = nil
+            var following = WIN32_FIND_DATAW()
+            if FindNextFileW(handle, &following) {
+                pending = following
+            } else {
+                let code = GetLastError()
+                if code != DWORD(ERROR_NO_MORE_FILES) { throw windowsError(code) }
+            }
+            return withUnsafePointer(to: &current.cFileName) { name in
+                name.withMemoryRebound(to: WCHAR.self, capacity: 260) {
+                    String(decodingCString: $0, as: UTF16.self)
+                }
+            }
+            #else
+            guard let stream else { return nil }
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw posixError() }
+                return nil
+            }
+            var record = entry.pointee
+            return withUnsafeBytes(of: &record.d_name) { buffer in
+                String(cString: buffer.baseAddress!.assumingMemoryBound(to: CChar.self))
+            }
+            #endif
+        }
+
+        deinit {
+            #if os(Windows)
+            if let handle { _ = FindClose(handle) }
+            close(directory)
+            #else
+            if let stream {
+                closedir(stream)
+            } else {
+                close(directory)
+            }
+            #endif
+        }
+    }
+
     static func identity(of descriptor: PlatformDescriptor) throws -> FileIdentity {
         #if os(Windows)
         var info = BY_HANDLE_FILE_INFORMATION()
