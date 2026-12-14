@@ -103,13 +103,15 @@
 
 - **main.swift**（164）— 一次性轮次重建：读单个 Qoder 转写文件到 EOF，flush 未闭合轮并输出采集器会发出的 JSON 事件（含轮内 `simigo_chat_round` 调用的行区间归属）。
 
-## LOCALBCore（6 文件 / 5,636 行）— 局域网信任域（vendored，swift-crypto）
+## LOCALBCore（8 文件 / 6,127 行）— 局域网信任域（vendored，swift-crypto）
 
+- **LOCALBFileHost.swift**（410）— 唯一的文件门：POSIX `flock` / `openat(O_NOFOLLOW)` / 模式位，Windows `LockFileEx` / `CreateFileW(OPEN_REPARSE_POINT)` / `CREATE_NEW`；所有权在 Windows 上是配置文件 ACL。
 - **LOCALBHostBootstrap.swift**（208）— 局域网主机侧引导：配对所需的本机身份与端点装配入口。
 - **LOCALBI0Support.swift**（1,094）— I0 冻结支持层：SRS 表示/信封编解码（RFC 8785 JCS numeric-free 闭模型），自 frozen blob verbatim 提取、测试强制字节 parity，禁重构。
 - **LOCALBPairingCoordinator.swift**（1,348）— 配对协议状态机：challenge 防重放（ledger）＋Proof V1/V2＋一次性 secret＋字段/事件编解码＋HTTP 请求帧，24 类型。
-- **LOCALBProductionSigner.swift**（945）— 生产签名器：请求签名/证明生成，`#if canImport(Security)` 守卫的跨平台密钥访问。
-- **LOCALBRegistryStore.swift**（1,141）— append-only 事件日志：hash 链（headHash/sequence/lineage fail-closed）＋durable append＋loadVerified；含 lstat 根身份复核。
+- **LOCALBProductionSigner.swift**（978）— 生产签名器：请求签名/证明生成；无 `Security` 时密钥存取落在托管根下的私有文件。
+- **LOCALBRegistryStore.swift**（1,058）— append-only 事件日志：hash 链（headHash/sequence/lineage fail-closed）＋durable append＋loadVerified；根身份复核经 `LOCALBFileHost`。
+- **LOCALBSigningKeyFile.swift**（141）— 无 Keychain 时的记录签名密钥文件：32 字节、单独创建（并发首用只有一个赢家）、每次读复核。
 - **LOCALBTransportIdentityStore.swift**（900）— 传输身份存取：Keychain 作用域（scoped query/add/delete）＋isolatedDefault 兼容别名。
 
 ## SimiGoHeadless（4 文件 / 400 行）— 无头 OpenAI 兼容中继（loopback，零第三方依赖）

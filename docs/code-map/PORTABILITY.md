@@ -40,8 +40,8 @@
 | Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
 | Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
-| SimiGoCollection | 22 | 8,035 | **Linux 可移植** | 文件访问是 POSIX（`openat` / `O_NOFOLLOW` / `flock`），Darwin 在 `canImport` 守卫内走 Glibc；`collection-package (ubuntu-24.04)` 车道真跑 227 例。Windows 待文件层（写、目录句柄、锁） |
-| LOCALBCore | 6 | 5,636 | 近可移植 | `Security` 与 `Darwin` 导入都在守卫内；非 Apple 平台仍缺 Keychain / flock 的替代实现（未在本机验证） |
+| SimiGoCollection | 22 | 8,035 | **可移植** | `PlatformFile.swift` 是唯一文件门：POSIX 走 `openat` / `O_NOFOLLOW` / `flock`，Windows 走 `CreateFileW` / `LockFileEx` / `MoveFileExW`；`collection-package` 三行车道各真跑 227 例 |
+| LOCALBCore | 7 | 6,127 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
 | Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS / LAN 身份未实现（fail-closed） |
@@ -226,7 +226,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
    ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
    llama.cpp 子进程出字"，不是吞吐数字：车道显式 `SIMIGO_ENGINE_NGL=0`。
-3. **凭据保管**：`Security`（Keychain）→ DPAPI / libsecret。
+3. **凭据保管**：`Security`（Keychain）→ 托管根下的私有文件（非 Apple）。记录签名密钥是 32 字节，信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核。Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
 5. **外壳**：托盘（Windows）/ 无头 + CLI（Linux）。
@@ -252,7 +252,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
     都在 `SimiGoHTTPServer` 的 sources 内。
   - 观测与目录：`RuntimeLifecycleCoordinator`、`RuntimeStateReporter`、`ModelHubCatalog` 也在 sources 内。
   - `HTTPServer` 的 `route` / `resolveThreadId` / `corsHeaders` / relay 辅助都在 `SimiGoHTTPServer` 一起编译。
-  - `LOCALBCore`：独立包，`swift build --package-path Packages/LOCALBCore` 在两条车道编译；运行时替代见 §4。
+  - `LOCALBCore`：独立包，`swift test --package-path Packages/LOCALBCore` 在 macOS、ubuntu、windows 三行车道各自跑；非 Apple 运行时见 §4 第 3 项。
 - Wire 层读请求靠一个此前只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
   类型 ID 的 `NSNumber`。`JSONValue.any` 有 19 处调用靠它区分 `true` / `false` 与 `0` / `1`，另有 6 处
   直接写 `CFGetTypeID` 判断。`TypesBridge.swift` 因此进根包（`SimiGoInferenceHost`），`JSONValueTests`
@@ -285,7 +285,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`SimiGoHTTPServerTests` 端到端、
   推理宿主接缝都在覆盖内；`SimiGoCollection` 的 Linux 行另由 `collection-package (ubuntu-24.04)` 真跑。
   **仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、GUI 外壳、
-  `SimiGo2Experimental`（MLX-only）、`LOCALBCore` 的非 Apple 运行时、`SimiGoCollection` 的 Windows 行。
+  `SimiGo2Experimental`（MLX-only）。`LOCALBCore` 的非 Apple 运行时与 `SimiGoCollection` 的 Windows 行都已进车道。
 
 ### 尚未进跨平台 target 的三项（2026-12-13 逐文件复核）
 
@@ -319,8 +319,15 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    游标替换也会失败；租约锁锁在固定偏移的一个字节上而不是整个文件——Windows 字节锁是**强制**的，
    锁住 0 号字节会让任何其它句柄（包括同进程）读不到写在 0 号字节的 pid。
    `collection-package` 矩阵因此加上了 `windows-latest` 行——它是证据，不是编译占位。
-3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
-   车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
+3. **LOCALBCore 非 Apple 运行时**：已落地（2026-12-14）。`LOCALBFileHost` 是一个文件门，三处调用
+   （注册表日志、锁、记录签名密钥）都走它。POSIX：`flock` / `openat(O_NOFOLLOW)` / `geteuid` / 模式位。
+   Windows：`LockFileEx`（锁在锁文件的一个字节上，字节锁是强制的）、`CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)`
+   （叶子是链接就拒绝，不跟随）、`CREATE_NEW`（并发首用只有一个赢家）、`FlushFileBuffers`（`fsync`）；
+   目录 `fsync` 没有对应物，直接返回。所有权在 Windows 上没有 uid 可比，边界是配置文件继承的 ACL，
+   能复核的是重解析点与链接数——这是与 POSIX 模式位检查的已知差异。非 Apple 的签名密钥是托管根下
+   `localb/` 里的 32 字节私有文件，`LOCALBKeychainSignerStore` 在无 `Security` 时就是它。
+   证据：`swift test --package-path Packages/LOCALBCore` 在 `macos-26`、`ubuntu-24.04`、`windows-latest`
+   三行真跑（Windows 行另按名字要求"目录顶在锁/日志名上被拒绝"这一例通过，防止空跑绿灯）。
 
 桌面 MLX / llama.cpp 载体（`Inference/Engine` 6 + `Memory` 3 + `Observe` 3 文件）不算缺口：off-Apple 用
 `PortableLocalEngine`（llama.cpp 子进程）替代，见 §3「推理宿主」与 §4 第 3 项。

@@ -915,7 +915,7 @@ public struct LOCALBKeychainSignerStore {
     }
 }
 
-#elseif canImport(Darwin) || canImport(Glibc)
+#else
 
 /// The record-signing key where there is no Keychain: the same 32 bytes in a
 /// private file under the managed root, held to the trust boundary the Apple
@@ -972,34 +972,6 @@ public struct LOCALBKeychainSignerStore {
             throw LOCALBStatus.keychainItemCorrupt
         }
         return key
-    }
-}
-
-#else
-
-/// ponytail: Windows has no Keychain and this package has no DPAPI wrapper yet,
-/// so both entry points fail closed and a Windows host never signs a record.
-/// The file, lock and ownership layer it needs is the same one the registry
-/// journal is waiting on.
-public struct LOCALBKeychainSignerStore {
-    public let service: String
-    public let account: String
-    public let keychainPath: String?
-
-    public init(service: String = "com.simigo.localb-production-signer",
-                account: String = "signing-key-v1",
-                keychainPath: String? = nil) {
-        self.service = service
-        self.account = account
-        self.keychainPath = keychainPath
-    }
-
-    public func loadExisting() throws -> Curve25519.Signing.PrivateKey {
-        throw LOCALBStatus.keychainUnavailable
-    }
-
-    public func loadOrCreate() throws -> Curve25519.Signing.PrivateKey {
-        throw LOCALBStatus.keychainUnavailable
     }
 }
 
