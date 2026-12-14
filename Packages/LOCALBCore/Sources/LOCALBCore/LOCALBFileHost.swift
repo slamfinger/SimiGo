@@ -347,7 +347,7 @@ enum LOCALBFileHost {
 
     #if os(Windows)
     private static func localbOpenWindowsDirectory(_ path: String) -> HANDLE? {
-        localbWithWidePath(path) { widePath in
+        let handle = localbWithWidePath(path) { widePath in
             CreateFileW(
                 widePath, DWORD(GENERIC_READ),
                 DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
@@ -355,6 +355,10 @@ enum LOCALBFileHost {
                 DWORD(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT),
                 nil)
         }
+        // `CreateFileW` reports failure as `INVALID_HANDLE_VALUE`, not nil, so
+        // the caller's "missing?" branch would never see it otherwise.
+        guard let handle, handle != INVALID_HANDLE_VALUE else { return nil }
+        return handle
     }
 
     private static func windowsInfo(_ handle: HANDLE?) throws -> BY_HANDLE_FILE_INFORMATION {
