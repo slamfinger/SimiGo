@@ -5,20 +5,12 @@ import Glibc
 #endif
 import Foundation
 
-#if canImport(Darwin)
-/// `DIR` is nameable on Darwin; the Linux Glibc module imports it as an opaque
-/// pointer, and `fdopendir` / `readdir` / `closedir` take that same handle.
-private typealias DirectoryStream = UnsafeMutablePointer<DIR>
-#else
-private typealias DirectoryStream = OpaquePointer
-#endif
-
 /// Descriptor-based access to Qoder transcript files. Candidate paths are
 /// discovered by the scanner, but every metadata/content read re-opens the
 /// path beneath the pinned scan root with O_NOFOLLOW on each component.
 enum TranscriptPathAccess {
     struct OpenedFile {
-        let descriptor: Int32
+        let descriptor: PlatformDescriptor
         let size: Int64
         let inode: UInt64
         let creationDate: Date?
@@ -26,14 +18,34 @@ enum TranscriptPathAccess {
     }
 
     static func canonicalPath(_ path: String) -> String {
+        #if os(Windows)
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            .standardizedFileURL.path
+        #else
         guard let resolved = path.withCString({ realpath($0, nil) }) else {
             return URL(fileURLWithPath: path).standardizedFileURL.path
         }
         defer { free(resolved) }
         return URL(fileURLWithPath: String(cString: resolved)).standardizedFileURL.path
+        #endif
     }
 
-    static func openDirectoryPathNoFollow(_ path: String) throws -> Int32 {
+    /// Errors from the file layer, said in the codes this file's callers
+    /// already branch on (`isNoSuchFileError` and friends).
+    static func posix(_ error: Error) -> Error {
+        guard let platform = error as? PlatformFileError else { return error }
+        switch platform {
+        case .notFound: return POSIXError(.ENOENT)
+        case .alreadyExists: return POSIXError(.EEXIST)
+        case .accessDenied: return POSIXError(.EACCES)
+        case .interrupted: return POSIXError(.EINTR)
+        case .notDirectory: return POSIXError(.ENOTDIR)
+        case .invalidArgument: return POSIXError(.EINVAL)
+        case .io: return POSIXError(.EIO)
+        }
+    }
+
+    static func openDirectoryPathNoFollow(_ path: String) throws -> PlatformDescriptor {
         let standardized = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
         let canonical = canonicalPath(path)
         guard canonical == standardized else {
@@ -43,26 +55,31 @@ enum TranscriptPathAccess {
         // macOS temporary roots may traverse APFS firmlink/alias components
         // that realpath canonicalizes but that cannot all be walked with a
         // component-wise O_NOFOLLOW sequence. Pin the resolved directory by
-        // comparing the opened descriptor with the exact lstat leaf identity.
-        var pathInfo = stat()
-        let statResult = canonical.withCString { lstat($0, &pathInfo) }
-        guard statResult == 0, (pathInfo.st_mode & S_IFMT) == S_IFDIR else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        // comparing the opened entry's identity with the path's own identity.
+        let pathIdentity: FileIdentity
+        do {
+            guard let found = try PlatformFile.identityOfPath(canonical) else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+            }
+            pathIdentity = found
+        } catch {
+            throw posix(error)
         }
-        let descriptor = canonical.withCString {
-            open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard pathIdentity.isDirectory, !pathIdentity.isSymlink else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
         }
-        guard descriptor >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openDirectory(canonical)
+        } catch {
+            throw posix(error)
         }
-        var openedInfo = stat()
-        guard fstat(descriptor, &openedInfo) == 0,
-              (openedInfo.st_mode & S_IFMT) == S_IFDIR,
-              openedInfo.st_dev == pathInfo.st_dev,
-              openedInfo.st_ino == pathInfo.st_ino else {
-            let code = errno
-            close(descriptor)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        guard let openedInfo = try? PlatformFile.identity(of: descriptor),
+              openedInfo.isDirectory, !openedInfo.isSymlink,
+              openedInfo.device == pathIdentity.device,
+              openedInfo.inode == pathIdentity.inode else {
+            PlatformFile.close(descriptor)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ELOOP))
         }
         return descriptor
     }
@@ -70,8 +87,8 @@ enum TranscriptPathAccess {
     /// Open a directory beneath the pinned root without following any
     /// symlink component. The returned descriptor is owned by the caller.
     static func openDirectory(
-        rootDirectoryFD: Int32, relativePath: String
-    ) throws -> Int32 {
+        rootDirectoryFD: PlatformDescriptor, relativePath: String
+    ) throws -> PlatformDescriptor {
         let components: [Substring] = relativePath.isEmpty
             ? [] : relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard components.allSatisfy({
@@ -80,34 +97,24 @@ enum TranscriptPathAccess {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
 
-        var descriptor = dup(rootDirectoryFD)
-        guard descriptor >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        // `.` gives the walk an owned handle even for an empty relative path,
+        // which is what `dup(rootDirectoryFD)` used to hand back.
+        var descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openSubdirectory(".", in: rootDirectoryFD)
+        } catch {
+            throw posix(error)
         }
         for component in components {
-            let next = String(component).withCString {
-                openat(
-                    descriptor, $0,
-                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            let next: PlatformDescriptor
+            do {
+                next = try PlatformFile.openSubdirectory(String(component), in: descriptor)
+            } catch {
+                PlatformFile.close(descriptor)
+                throw posix(error)
             }
-            guard next >= 0 else {
-                let code = errno
-                close(descriptor)
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-            }
-            close(descriptor)
+            PlatformFile.close(descriptor)
             descriptor = next
-        }
-
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else {
-            let code = errno
-            close(descriptor)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-        }
-        guard (info.st_mode & S_IFMT) == S_IFDIR else {
-            close(descriptor)
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
         }
         return descriptor
     }
@@ -127,7 +134,7 @@ enum TranscriptPathAccess {
     }
 
     static func openFile(
-        rootDirectoryFD: Int32,
+        rootDirectoryFD: PlatformDescriptor,
         relativePath: String,
         expectedInode: UInt64? = nil
     ) throws -> OpenedFile {
@@ -137,81 +144,48 @@ enum TranscriptPathAccess {
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
-        var parentFD = dup(rootDirectoryFD)
-        guard parentFD >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        let parentRelative = components.dropLast().joined(separator: "/")
+        let parentFD: PlatformDescriptor
+        do {
+            parentFD = try openDirectory(
+                rootDirectoryFD: rootDirectoryFD, relativePath: parentRelative)
+        } catch {
+            throw posix(error)
         }
-        for component in components.dropLast() {
-            let next = String(component).withCString {
-                openat(
-                    parentFD, $0,
-                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-            }
-            guard next >= 0 else {
-                let code = errno
-                close(parentFD)
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-            }
-            close(parentFD)
-            parentFD = next
-        }
+        defer { PlatformFile.close(parentFD) }
         let leaf = String(components[components.count - 1])
-        let descriptor = leaf.withCString {
-            openat(
-                parentFD, $0,
-                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: leaf, in: parentFD, create: false, exclusive: false, writable: false)
+        } catch {
+            throw posix(error)
         }
-        let openError = errno
-        close(parentFD)
-        guard descriptor >= 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(openError))
-        }
-        guard let info = RootFileIdentity.privateRegularFileInfo(fd: descriptor),
-              info.st_size >= 0,
-              expectedInode == nil || UInt64(info.st_ino) == expectedInode else {
-            close(descriptor)
+        // Linux keeps no birth time; `created` is nil there and the caller
+        // already falls back to the modification time.
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isRegular,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.linkCount == 1,
+              info.size >= 0,
+              expectedInode == nil || info.inode == expectedInode else {
+            PlatformFile.close(descriptor)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
-        #if canImport(Darwin)
-        let creation: Date? = Date(
-            timeIntervalSince1970: Double(info.st_birthtimespec.tv_sec)
-                + Double(info.st_birthtimespec.tv_nsec) / 1_000_000_000)
-        let modified = info.st_mtimespec
-        #else
-        // Linux keeps no birth time; the caller already falls back to the
-        // modification time when this is nil.
-        let creation: Date? = nil
-        let modified = info.st_mtim
-        #endif
-        let modification = Date(
-            timeIntervalSince1970: Double(modified.tv_sec)
-                + Double(modified.tv_nsec) / 1_000_000_000)
         return OpenedFile(
-            descriptor: descriptor, size: Int64(info.st_size), inode: UInt64(info.st_ino),
-            creationDate: creation, modificationDate: modification)
+            descriptor: descriptor, size: info.size, inode: info.inode,
+            creationDate: info.created, modificationDate: info.modified)
     }
 
-    static func read(descriptor: Int32, offset: Int64, count: Int) throws -> Data {
+    static func read(descriptor: PlatformDescriptor, offset: Int64, count: Int) throws -> Data {
         guard offset >= 0, count >= 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
         }
-        var result = Data()
-        var buffer = [UInt8](repeating: 0, count: min(64 * 1024, max(1, count)))
-        while result.count < count {
-            let requested = min(buffer.count, count - result.count)
-            let amount = buffer.withUnsafeMutableBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return pread(
-                    descriptor, base, requested, off_t(offset + Int64(result.count)))
-            }
-            if amount < 0 && errno == EINTR { continue }
-            guard amount >= 0 else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            if amount == 0 { break }
-            result.append(contentsOf: buffer.prefix(amount))
+        do {
+            return try PlatformFile.read(descriptor, offset: offset, limit: count)
+        } catch {
+            throw posix(error)
         }
-        return result
     }
 }
 
@@ -365,45 +339,56 @@ public final class FileCursorStore {
         // checked regular file could be replaced by a symlink before the read.
         // Open once without following the final component, then validate and
         // consume bytes through that same descriptor.
-        let descriptor = fileURL.path.withCString {
-            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else {
-            if errno == ENOENT { return nil }
+        let directory: PlatformDescriptor
+        do {
+            directory = try PlatformFile.openDirectory(
+                fileURL.deletingLastPathComponent().path)
+        } catch PlatformFileError.notFound {
+            return nil
+        } catch {
             throw CollectionStateFailure.unreadableState(
-                path: fileURL.path, detail: "cannot open cursor without following links: "
-                    + String(cString: strerror(errno)))
+                path: fileURL.path,
+                detail: "cannot open cursor directory: \(error)")
         }
-        defer { close(descriptor) }
+        defer { PlatformFile.close(directory) }
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: fileURL.lastPathComponent, in: directory,
+                create: false, exclusive: false, writable: false)
+        } catch PlatformFileError.notFound {
+            return nil
+        } catch {
+            throw CollectionStateFailure.unreadableState(
+                path: fileURL.path,
+                detail: "cannot open cursor without following links: \(error)")
+        }
+        defer { PlatformFile.close(descriptor) }
 
-        guard let info = RootFileIdentity.privateRegularFileInfo(fd: descriptor),
-              info.st_size >= 0,
-              info.st_size <= off_t(Self.maximumCursorStateBytes)
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isRegular,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.linkCount == 1,
+              info.size >= 0,
+              info.size <= Int64(Self.maximumCursorStateBytes)
         else {
             throw CollectionStateFailure.unreadableState(
                 path: fileURL.path,
                 detail: "cursor is not a regular owned file with link count one or exceeds the maximum cursor-state byte limit")
         }
 
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
-            let count = buffer.withUnsafeMutableBytes { raw in
-                read(descriptor, raw.baseAddress, raw.count)
-            }
-            if count > 0 {
-                guard count <= Self.maximumCursorStateBytes - data.count else {
-                    throw CollectionStateFailure.unreadableState(
-                        path: fileURL.path,
-                        detail: "cursor state grew beyond the maximum cursor-state byte limit while reading")
-                }
-                data.append(contentsOf: buffer.prefix(count))
-            } else if count == 0 {
-                break
-            } else if errno != EINTR {
-                throw CollectionStateFailure.unreadableState(
-                    path: fileURL.path, detail: String(cString: strerror(errno)))
-            }
+        let data: Data
+        do {
+            data = try PlatformFile.read(
+                descriptor, offset: 0, limit: Self.maximumCursorStateBytes)
+        } catch {
+            throw CollectionStateFailure.unreadableState(
+                path: fileURL.path, detail: "cannot read cursor: \(error)")
+        }
+        guard data.count <= Self.maximumCursorStateBytes else {
+            throw CollectionStateFailure.unreadableState(
+                path: fileURL.path,
+                detail: "cursor state grew beyond the maximum cursor-state byte limit while reading")
         }
 
         let state: CursorState
@@ -447,21 +432,33 @@ public final class FileCursorStore {
         // restrictive mode through a no-follow descriptor as well, so a late
         // symlink swap cannot redirect chmod to an external file.
         try data.write(to: fileURL, options: [.atomic])
-        let descriptor = fileURL.path.withCString {
-            open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else {
+        let parent: PlatformDescriptor
+        do {
+            parent = try PlatformFile.openDirectory(directory.path)
+        } catch {
             throw CollectionStateFailure.unreadableState(
-                path: fileURL.path, detail: "cannot open saved cursor without following links: "
-                    + String(cString: strerror(errno)))
+                path: fileURL.path, detail: "cannot open cursor directory: \(error)")
         }
-        defer { close(descriptor) }
-        guard RootFileIdentity.privateRegularFileInfo(fd: descriptor) != nil,
-              fchmod(descriptor, 0o600) == 0
-        else {
+        defer { PlatformFile.close(parent) }
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: fileURL.lastPathComponent, in: parent,
+                create: false, exclusive: false, writable: false)
+        } catch {
+            throw CollectionStateFailure.unreadableState(
+                path: fileURL.path,
+                detail: "cannot open saved cursor without following links: \(error)")
+        }
+        defer { PlatformFile.close(descriptor) }
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isRegular,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.linkCount == 1 else {
             throw CollectionStateFailure.unreadableState(
                 path: fileURL.path, detail: "saved cursor is not a regular owned file with link count one")
         }
+        try? PlatformFile.secureFile(descriptor)
     }
 }
 
@@ -593,17 +590,17 @@ public struct TranscriptScanner {
     /// scan of an empty directory" shape to trip over.
     private final class DirectoryEntries: IteratorProtocol {
         /// Set when the descriptor-relative directory could not be opened, or
-        /// when readdir failed mid-stream. Absence is POSIXError(.ENOENT).
+        /// when the listing failed mid-stream. Absence is POSIXError(.ENOENT).
         private(set) var error: Error?
 
-        private var dirp: DirectoryStream?
+        private var listing: PlatformFile.DirectoryList?
         private let directory: URL
 
         init(
-            rootDirectoryFD: Int32, relativePath: String, directory: URL
+            rootDirectoryFD: PlatformDescriptor, relativePath: String, directory: URL
         ) {
             self.directory = directory
-            let descriptor: Int32
+            let descriptor: PlatformDescriptor
             do {
                 descriptor = try TranscriptPathAccess.openDirectory(
                     rootDirectoryFD: rootDirectoryFD, relativePath: relativePath)
@@ -611,33 +608,25 @@ public struct TranscriptScanner {
                 self.error = error
                 return
             }
-            guard let handle = fdopendir(descriptor) else {
-                let code = errno
-                close(descriptor)
-                error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            do {
+                listing = try PlatformFile.DirectoryList(descriptor)
+            } catch {
+                self.error = TranscriptPathAccess.posix(error)
                 return
             }
-            dirp = handle
-        }
-
-        deinit {
-            if let dirp { closedir(dirp) }
         }
 
         func next() -> URL? {
-            guard let dirp, error == nil else { return nil }
+            guard let listing, error == nil else { return nil }
             while true {
-                errno = 0
-                guard let entry = readdir(dirp) else {
-                    if errno != 0 {
-                        error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                    }
+                let name: String?
+                do {
+                    name = try listing.next()
+                } catch {
+                    self.error = TranscriptPathAccess.posix(error)
                     return nil
                 }
-                var record = entry.pointee
-                let name = withUnsafeBytes(of: &record.d_name) { buffer in
-                    String(cString: buffer.baseAddress!.assumingMemoryBound(to: CChar.self))
-                }
+                guard let name else { return nil }
                 guard !name.hasPrefix(".") else { continue }
                 return directory.appendingPathComponent(name)
             }
@@ -650,7 +639,7 @@ public struct TranscriptScanner {
     public mutating func scan() -> TranscriptScanResult {
         skippedLivePaths = []
         rootIdentityMismatch = false
-        let rootDirectoryFD: Int32
+        let rootDirectoryFD: PlatformDescriptor
         do {
             rootDirectoryFD = try TranscriptPathAccess.openDirectoryPathNoFollow(root.path)
         } catch {
@@ -658,19 +647,17 @@ public struct TranscriptScanner {
             return .partial(
                 files: [], errors: ["cannot safely open scan root \(root.path): \(error)"])
         }
-        defer { close(rootDirectoryFD) }
+        defer { PlatformFile.close(rootDirectoryFD) }
 
-        var rootInfo = stat()
-        guard fstat(rootDirectoryFD, &rootInfo) == 0 else {
-            let code = errno
+        guard let rootInfo = try? PlatformFile.identity(of: rootDirectoryFD) else {
             return .partial(
                 files: [],
-                errors: ["cannot identify opened scan root \(root.path): \(String(cString: strerror(code)))"])
+                errors: ["cannot identify opened scan root \(root.path)"])
         }
         let openedRootIdentity = TranscriptScanRootIdentity(
             canonicalPath: root.path,
-            device: UInt64(rootInfo.st_dev),
-            inode: UInt64(rootInfo.st_ino))
+            device: rootInfo.device,
+            inode: rootInfo.inode)
         if let expectedRootIdentity = rootIdentity,
            expectedRootIdentity != openedRootIdentity {
             rootIdentityMismatch = true
@@ -950,14 +937,14 @@ public struct TranscriptScanner {
     }
 
     private func makeFile(
-        _ url: URL, rootDirectoryFD: Int32, projectID: String, sessionID: String,
+        _ url: URL, rootDirectoryFD: PlatformDescriptor, projectID: String, sessionID: String,
         isSubagent: Bool
     ) -> TranscriptFile? {
         do {
             let relative = try TranscriptPathAccess.relativePath(url.path, under: root)
             let opened = try TranscriptPathAccess.openFile(
                 rootDirectoryFD: rootDirectoryFD, relativePath: relative)
-            defer { close(opened.descriptor) }
+            defer { PlatformFile.close(opened.descriptor) }
             return TranscriptFile(
                 path: url.path, projectID: projectID, sessionID: sessionID,
                 isSubagent: isSubagent, size: opened.size, inode: opened.inode,
@@ -1444,7 +1431,7 @@ public final class TranscriptTailer {
         guard offset > 0,
               let opened = try? openTranscriptFile(path: path, expectedInode: expectedInode)
         else { return offset == 0 }
-        defer { close(opened.descriptor) }
+        defer { PlatformFile.close(opened.descriptor) }
         guard let byte = try? TranscriptPathAccess.read(
             descriptor: opened.descriptor, offset: offset - 1, count: 1) else { return false }
         return byte == Data([0x0A])
@@ -1526,7 +1513,7 @@ public final class TranscriptTailer {
             report.errors.append("cannot safely open \(file.path): \(error)")
             return false
         }
-        defer { close(opened.descriptor) }
+        defer { PlatformFile.close(opened.descriptor) }
         guard opened.size >= working.offset else {
             report.errors.append("transcript changed before read: \(file.path)")
             return false
@@ -1799,7 +1786,7 @@ public final class TranscriptTailer {
         path: String, expectedInode: UInt64
     ) throws -> TranscriptPathAccess.OpenedFile {
         let rootFD = try TranscriptPathAccess.openDirectoryPathNoFollow(scanRoot.path)
-        defer { close(rootFD) }
+        defer { PlatformFile.close(rootFD) }
         let relative = try TranscriptPathAccess.relativePath(path, under: scanRoot)
         return try TranscriptPathAccess.openFile(
             rootDirectoryFD: rootFD, relativePath: relative, expectedInode: expectedInode)
@@ -1811,7 +1798,7 @@ public final class TranscriptTailer {
         guard offset >= 0, limit >= 0,
               let opened = try? openTranscriptFile(path: path, expectedInode: expectedInode)
         else { return (nil, 0, 0) }
-        defer { close(opened.descriptor) }
+        defer { PlatformFile.close(opened.descriptor) }
         var scanned: Int64 = 0
         // Bytes actually taken off disk. A chunk whose newline lands early is
         // still read in full, so this is what the poll budget must be charged:
@@ -1845,7 +1832,7 @@ public final class TranscriptTailer {
         let start = max(0, offset - window)
         guard let opened = try? openTranscriptFile(path: path, expectedInode: expectedInode)
         else { return nil }
-        defer { close(opened.descriptor) }
+        defer { PlatformFile.close(opened.descriptor) }
         guard let data = try? TranscriptPathAccess.read(
             descriptor: opened.descriptor, offset: start, count: Int(offset - start)),
             data.count == Int(offset - start) else { return nil }
