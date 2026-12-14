@@ -314,10 +314,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （`LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`）；`O_CREAT|O_EXCL` → `CREATE_NEW`；
    `renameatx_np(RENAME_EXCL)` → `MoveFileExW` 不带 `MOVEFILE_REPLACE_EXISTING`；`fchmod 0600` →
    用户 profile 下继承的 ACL（不重建 DACL）。
-   **文件层已落地（2026-12-14）**：`PlatformFile.swift` 编译通过两个 POSIX 平台，`CollectionLease` 与
-   `TranscriptTailer`（目录逐段打开、列表、游标读写）已改走它，227 例在 macOS 全绿；`RootFileIdentity`
-   因此失去唯一调用方并删除。只剩 `CollectionCandidateInbox` 仍直接调 POSIX（`renameatx_np` /
-   `fsync` / 排他创建），Windows 分支尚未拿到编译器读数，所以矩阵里还没有 Windows 行。
+   **文件层已落地（2026-12-14）**：`PlatformFile.swift` 是采集包里唯一的文件门。`CollectionLease`
+   （锁）、`TranscriptTailer`（逐段目录打开、列表、游标读写）、`CollectionCandidateInbox`
+   （排他重命名、`fsync`、排他创建、隔离目录）都改走它；`RootFileIdentity` 失去唯一调用方并删除。
+   映射关系：`openat(O_DIRECTORY|O_NOFOLLOW)` → `CreateFileW(BACKUP_SEMANTICS|OPEN_REPARSE_POINT)`、
+   `readdir` → `FindFirstFileW`、`renameatx_np(RENAME_EXCL)`/link+unlink → `MoveFileExW`（不带
+   `MOVEFILE_REPLACE_EXISTING`）、`flock` → `LockFileEx`、`fchmod` → 继承 ACL（不重建 DACL）、
+   `fsync` 目录在 Windows 上没有对应物，直接返回。`collection-package` 矩阵因此加上了
+   `windows-latest` 行——它是证据，不是编译占位。
 3. **LOCALBCore 非 Apple 运行时**：`Security`（Keychain）→ DPAPI / libsecret，`flock` 替代；编译已在两条
    车道通过（`swift build --package-path Packages/LOCALBCore`），缺的是运行时实现。
 

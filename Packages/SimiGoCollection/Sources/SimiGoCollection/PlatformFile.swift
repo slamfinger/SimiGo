@@ -360,6 +360,116 @@ enum PlatformFile {
         #endif
     }
 
+    /// Identity of the entry `name` inside `parent`, never of what a link there
+    /// points at: POSIX `fstatat(AT_SYMLINK_NOFOLLOW)`, Windows the child path
+    /// opened with `OPEN_REPARSE_POINT`. `nil` means the entry does not exist.
+    static func identityOfEntry(
+        named name: String, in parent: PlatformDescriptor
+    ) throws -> FileIdentity? {
+        #if os(Windows)
+        return try identityOfPath(
+            (parent.path as NSString).appendingPathComponent(name))
+        #else
+        var info = stat()
+        let status = name.withCString {
+            fstatat(parent.fd, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }
+        if status == 0 { return identity(from: info) }
+        if errno == ENOENT { return nil }
+        throw posixError()
+        #endif
+    }
+
+    static func createDirectory(named name: String, in parent: PlatformDescriptor) throws {
+        #if os(Windows)
+        let child = (parent.path as NSString).appendingPathComponent(name)
+        guard child.withCString({ CreateDirectoryW($0, nil) }) else {
+            throw windowsError()
+        }
+        #else
+        let status = name.withCString { mkdirat(parent.fd, $0, mode_t(0o700)) }
+        guard status == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Remove a non-directory entry. POSIX `unlinkat(…, 0)`, Windows
+    /// `DeleteFileW`; neither follows a link at the name.
+    static func removeFile(named name: String, in parent: PlatformDescriptor) throws {
+        #if os(Windows)
+        let child = (parent.path as NSString).appendingPathComponent(name)
+        guard child.withCString({ DeleteFileW($0) }) else { throw windowsError() }
+        #else
+        let status = name.withCString { unlinkat(parent.fd, $0, 0) }
+        guard status == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Move `source` under `destination` and refuse an existing name there.
+    ///
+    /// Darwin has `renameatx_np(RENAME_EXCL)`. Linux has no `renameat2` in the
+    /// Swift Glibc module, so it links first (which refuses an existing name)
+    /// and unlinks the source; a crash between the two leaves both names, and
+    /// every caller here already treats "both exist" as refuse-and-report.
+    /// Windows `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`.
+    static func renameExclusive(
+        _ source: String, in sourceDirectory: PlatformDescriptor,
+        to destination: String, in destinationDirectory: PlatformDescriptor
+    ) throws {
+        #if os(Windows)
+        let from = (sourceDirectory.path as NSString).appendingPathComponent(source)
+        let to = (destinationDirectory.path as NSString).appendingPathComponent(destination)
+        guard from.withCString({ fromPath in
+            to.withCString { toPath in
+                MoveFileExW(fromPath, toPath, 0)
+            }
+        }) else {
+            throw windowsError()
+        }
+        #else
+        let status: Int32
+        #if canImport(Darwin)
+        status = source.withCString { sourceName in
+            destination.withCString { destinationName in
+                renameatx_np(
+                    sourceDirectory.fd, sourceName,
+                    destinationDirectory.fd, destinationName, UInt32(RENAME_EXCL))
+            }
+        }
+        #else
+        let linked = source.withCString { sourceName in
+            destination.withCString { destinationName in
+                linkat(sourceDirectory.fd, sourceName,
+                       destinationDirectory.fd, destinationName, 0)
+            }
+        }
+        guard linked == 0 else { throw posixError() }
+        status = source.withCString {
+            unlinkat(sourceDirectory.fd, $0, 0)
+        }
+        #endif
+        guard status == 0 else { throw posixError() }
+        #endif
+    }
+
+    /// Flush one entry's bytes to the volume. A directory on Windows cannot be
+    /// opened for flushing, so `syncDirectory` there answers without work —
+    /// the rename/create that preceded it is already ordered by the file system.
+    static func sync(_ descriptor: PlatformDescriptor) throws {
+        #if os(Windows)
+        guard FlushFileBuffers(descriptor.handle) else { throw windowsError() }
+        #else
+        guard fsync(descriptor.fd) == 0 else { throw posixError() }
+        #endif
+    }
+
+    static func syncDirectory(_ descriptor: PlatformDescriptor) throws {
+        #if os(Windows)
+        _ = descriptor
+        #else
+        guard fsync(descriptor.fd) == 0 else { throw posixError() }
+        #endif
+    }
+
     static func write(_ data: Data, to descriptor: PlatformDescriptor) throws {
         #if os(Windows)
         var written: DWORD = 0

@@ -325,7 +325,7 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         connection = nil
 
         let stateFD = try openStateDirectory()
-        defer { close(stateFD) }
+        defer { PlatformFile.close(stateFD) }
         try resumeInterruptedQuarantine(in: stateFD)
 
         let quarantinePath = directoryURL.appendingPathComponent(
@@ -334,24 +334,23 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
             parentFD: stateFD,
             name: Self.quarantineDirectoryName,
             path: quarantinePath.path)
-        defer { close(quarantineFD) }
+        defer { PlatformFile.close(quarantineFD) }
         try syncDirectory(stateFD, path: directoryURL.path)
 
         let destinationName =
             "\(CollectionInboxFiles.timestamp())-\(UUID().uuidString.prefix(8))"
         let destinationPath = quarantinePath.appendingPathComponent(
             destinationName, isDirectory: true)
-        let mkdirStatus = destinationName.withCString {
-            mkdirat(quarantineFD, $0, mode_t(0o700))
-        }
-        guard mkdirStatus == 0 else {
+        do {
+            try PlatformFile.createDirectory(named: destinationName, in: quarantineFD)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: destinationPath.path,
-                detail: "cannot create quarantine destination: \(String(cString: strerror(errno)))")
+                detail: "cannot create quarantine destination: \(error)")
         }
         let destinationFD = try openDirectoryAt(
             parentFD: quarantineFD, name: destinationName, path: destinationPath.path)
-        defer { close(destinationFD) }
+        defer { PlatformFile.close(destinationFD) }
         try syncDirectory(quarantineFD, path: quarantinePath.path)
 
         try persistQuarantineIntent(destinationName, in: stateFD)
@@ -360,13 +359,12 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         try syncDirectory(stateFD, path: directoryURL.path)
         try syncDirectory(destinationFD, path: destinationPath.path)
 
-        let unlinkStatus = Self.quarantineIntentFileName.withCString {
-            unlinkat(stateFD, $0, 0)
-        }
-        guard unlinkStatus == 0 else {
+        do {
+            try PlatformFile.removeFile(named: Self.quarantineIntentFileName, in: stateFD)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: directoryURL.appendingPathComponent(Self.quarantineIntentFileName).path,
-                detail: "cannot clear completed quarantine intent: \(String(cString: strerror(errno)))")
+                detail: "cannot clear completed quarantine intent: \(error)")
         }
         try syncDirectory(stateFD, path: directoryURL.path)
         return destinationPath
@@ -377,14 +375,14 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
     /// cursor.json in the state directory, but it belongs in the quarantine.
     func recoverInterruptedQuarantine() throws {
         let stateFD = try openStateDirectory()
-        defer { close(stateFD) }
+        defer { PlatformFile.close(stateFD) }
         try resumeInterruptedQuarantine(in: stateFD)
     }
 
     private func openIfNeeded() throws {
         if connection != nil { return }
         let stateFD = try openStateDirectory()
-        defer { close(stateFD) }
+        defer { PlatformFile.close(stateFD) }
         try resumeInterruptedQuarantine(in: stateFD)
         let fileManager = FileManager.default
         let databaseExists = try validateRegularFileIfPresent(at: databaseURL)
@@ -420,47 +418,44 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         ]
     }
 
-    private func openStateDirectory() throws -> Int32 {
+    private func openStateDirectory() throws -> PlatformDescriptor {
         try prepareDirectory()
-        let descriptor = open(
-            directoryURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openDirectory(directoryURL.path)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: directoryURL.path,
-                detail: "cannot pin state directory without following links: \(String(cString: strerror(errno)))")
+                detail: "cannot pin state directory without following links: \(error)")
         }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFDIR,
-              info.st_uid == geteuid(),
-              (info.st_mode & (S_IWGRP | S_IWOTH)) == 0
-        else {
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isDirectory,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.mode & 0o022 == 0 else {
             let detail = "state directory is not a private directory owned by this user"
-            close(descriptor)
+            PlatformFile.close(descriptor)
             throw CollectionStateError.unreadableState(path: directoryURL.path, detail: detail)
         }
         return descriptor
     }
 
     private func openDirectoryAt(
-        parentFD: Int32, name: String, path: String
-    ) throws -> Int32 {
-        let descriptor = name.withCString {
-            openat(parentFD, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else {
+        parentFD: PlatformDescriptor, name: String, path: String
+    ) throws -> PlatformDescriptor {
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openSubdirectory(name, in: parentFD)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: path,
-                detail: "directory is linked, missing, or unreadable: \(String(cString: strerror(errno)))")
+                detail: "directory is linked, missing, or unreadable: \(error)")
         }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFDIR,
-              info.st_uid == geteuid(),
-              (info.st_mode & (S_IWGRP | S_IWOTH)) == 0,
-              fchmod(descriptor, 0o700) == 0
-        else {
-            close(descriptor)
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isDirectory,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.mode & 0o022 == 0,
+              (try? PlatformFile.secureDirectory(descriptor)) != nil else {
+            PlatformFile.close(descriptor)
             throw CollectionStateError.unreadableState(
                 path: path, detail: "directory is not privately owned by this user")
         }
@@ -468,178 +463,140 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
     }
 
     private func openOrCreateDirectoryAt(
-        parentFD: Int32, name: String, path: String
-    ) throws -> Int32 {
-        let existing = name.withCString {
-            openat(parentFD, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        }
-        if existing >= 0 {
-            close(existing)
-            return try openDirectoryAt(parentFD: parentFD, name: name, path: path)
-        }
-        guard errno == ENOENT else {
+        parentFD: PlatformDescriptor, name: String, path: String
+    ) throws -> PlatformDescriptor {
+        do {
+            PlatformFile.close(try PlatformFile.openSubdirectory(name, in: parentFD))
+        } catch PlatformFileError.notFound {
+            do {
+                try PlatformFile.createDirectory(named: name, in: parentFD)
+            } catch PlatformFileError.alreadyExists {
+                // Created between the open and the mkdir; open it below.
+            } catch {
+                throw CollectionStateError.unreadableState(
+                    path: path, detail: "cannot create directory: \(error)")
+            }
+        } catch {
+            // Present, but not a directory this code may open: a link, or a
+            // file at the name. Refuse instead of replacing it.
             throw CollectionStateError.unreadableState(
                 path: path,
-                detail: "directory entry is linked or unreadable: \(String(cString: strerror(errno)))")
-        }
-        let status = name.withCString { mkdirat(parentFD, $0, mode_t(0o700)) }
-        guard status == 0 || errno == EEXIST else {
-            throw CollectionStateError.unreadableState(
-                path: path,
-                detail: "cannot create directory: \(String(cString: strerror(errno)))")
+                detail: "directory entry is linked or unreadable: \(error)")
         }
         return try openDirectoryAt(parentFD: parentFD, name: name, path: path)
     }
 
     private func statEntry(
-        _ name: String, parentFD: Int32, path: String
-    ) throws -> stat? {
-        var info = stat()
-        let status = name.withCString {
-            fstatat(parentFD, $0, &info, AT_SYMLINK_NOFOLLOW)
+        _ name: String, parentFD: PlatformDescriptor, path: String
+    ) throws -> FileIdentity? {
+        do {
+            return try PlatformFile.identityOfEntry(named: name, in: parentFD)
+        } catch {
+            throw CollectionStateError.unreadableState(
+                path: path, detail: "cannot inspect state entry: \(error)")
         }
-        if status == 0 { return info }
-        if errno == ENOENT { return nil }
-        throw CollectionStateError.unreadableState(
-            path: path, detail: "cannot inspect state entry: \(String(cString: strerror(errno)))")
     }
 
-    private func requireOwnedRegularFile(_ info: stat, path: String) throws {
-        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid() else {
+    private func requireOwnedRegularFile(_ info: FileIdentity, path: String) throws {
+        guard info.isRegular, PlatformFile.isOwnedByCurrentUser(info) else {
             throw CollectionStateError.unreadableState(
                 path: path, detail: "quarantine entry is not a regular file owned by this user")
         }
     }
 
-    private func syncDirectory(_ descriptor: Int32, path: String) throws {
-        guard fsync(descriptor) == 0 else {
+    private func syncDirectory(_ descriptor: PlatformDescriptor, path: String) throws {
+        do {
+            try PlatformFile.syncDirectory(descriptor)
+        } catch {
             throw CollectionStateError.unreadableState(
-                path: path, detail: "directory sync failed: \(String(cString: strerror(errno)))")
+                path: path, detail: "directory sync failed: \(error)")
         }
     }
 
-    private func writeAll(_ data: Data, to descriptor: Int32, path: String) throws {
-        try data.withUnsafeBytes { rawBuffer in
-            guard let baseAddress = rawBuffer.baseAddress else { return }
-            var offset = 0
-            while offset < rawBuffer.count {
-                let count = write(
-                    descriptor,
-                    baseAddress.advanced(by: offset),
-                    rawBuffer.count - offset)
-                if count < 0 {
-                    if errno == EINTR { continue }
-                    throw CollectionStateError.unreadableState(
-                        path: path, detail: "intent write failed: \(String(cString: strerror(errno)))")
-                }
-                guard count > 0 else {
-                    throw CollectionStateError.unreadableState(
-                        path: path, detail: "intent write made no progress")
-                }
-                offset += count
-            }
+    private func writeAll(_ data: Data, to descriptor: PlatformDescriptor, path: String) throws {
+        do {
+            try PlatformFile.write(data, to: descriptor)
+        } catch {
+            throw CollectionStateError.unreadableState(
+                path: path, detail: "intent write failed: \(error)")
         }
     }
 
-    private func persistQuarantineIntent(_ destinationName: String, in stateFD: Int32) throws {
+    private func persistQuarantineIntent(
+        _ destinationName: String, in stateFD: PlatformDescriptor
+    ) throws {
         let temporaryPath = directoryURL.appendingPathComponent(
             Self.quarantineIntentTemporaryFileName).path
-        let descriptor = Self.quarantineIntentTemporaryFileName.withCString {
-            openat(
-                stateFD, $0,
-                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                mode_t(0o600))
-        }
-        guard descriptor >= 0 else {
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: Self.quarantineIntentTemporaryFileName, in: stateFD,
+                create: true, exclusive: true, writable: true)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: temporaryPath,
-                detail: "cannot create quarantine intent: \(String(cString: strerror(errno)))")
+                detail: "cannot create quarantine intent: \(error)")
         }
         var published = false
         defer {
-            close(descriptor)
+            PlatformFile.close(descriptor)
             if !published {
-                _ = Self.quarantineIntentTemporaryFileName.withCString {
-                    unlinkat(stateFD, $0, 0)
-                }
+                try? PlatformFile.removeFile(
+                    named: Self.quarantineIntentTemporaryFileName, in: stateFD)
             }
         }
         try writeAll(Data((destinationName + "\n").utf8), to: descriptor, path: temporaryPath)
-        guard fsync(descriptor) == 0 else {
+        do {
+            try PlatformFile.sync(descriptor)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: temporaryPath,
-                detail: "cannot sync quarantine intent: \(String(cString: strerror(errno)))")
+                detail: "cannot sync quarantine intent: \(error)")
         }
-        let renameStatus = Self.quarantineIntentTemporaryFileName.withCString { source in
-            Self.quarantineIntentFileName.withCString { destination in
-                Self.renameExclusive(
-                    sourceFD: stateFD, source, destinationFD: stateFD, destination)
-            }
-        }
-        guard renameStatus == 0 else {
+        do {
+            try PlatformFile.renameExclusive(
+                Self.quarantineIntentTemporaryFileName, in: stateFD,
+                to: Self.quarantineIntentFileName, in: stateFD)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: directoryURL.appendingPathComponent(Self.quarantineIntentFileName).path,
-                detail: "cannot publish quarantine intent: \(String(cString: strerror(errno)))")
+                detail: "cannot publish quarantine intent: \(error)")
         }
         published = true
         try syncDirectory(stateFD, path: directoryURL.path)
     }
 
-    /// Publish `source` under `destination` without replacing an existing entry.
-    /// Darwin has `renameatx_np(RENAME_EXCL)`; the Swift Glibc module has no
-    /// `renameat2`, so Linux links first (which refuses an existing name) and
-    /// then unlinks the source. A crash between the two leaves both names, and
-    /// this file already treats "both exist" as refuse-and-report, not overwrite.
-    private static func renameExclusive(
-        sourceFD: Int32, _ source: UnsafePointer<CChar>,
-        destinationFD: Int32, _ destination: UnsafePointer<CChar>
-    ) -> Int32 {
-        #if canImport(Darwin)
-        return renameatx_np(sourceFD, source, destinationFD, destination, UInt32(RENAME_EXCL))
-        #else
-        let linked = linkat(sourceFD, source, destinationFD, destination, 0)
-        guard linked == 0 else { return linked }
-        return unlinkat(sourceFD, source, 0)
-        #endif
-    }
-
-    private func readQuarantineIntent(in stateFD: Int32) throws -> String {
+    private func readQuarantineIntent(in stateFD: PlatformDescriptor) throws -> String {
         let path = directoryURL.appendingPathComponent(Self.quarantineIntentFileName).path
-        let descriptor = Self.quarantineIntentFileName.withCString {
-            openat(stateFD, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        }
-        guard descriptor >= 0 else {
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: Self.quarantineIntentFileName, in: stateFD,
+                create: false, exclusive: false, writable: false)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: path, detail: "cannot open quarantine intent without following links")
         }
-        defer { close(descriptor) }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_uid == geteuid(),
-              info.st_size > 0,
-              info.st_size <= 128
+        defer { PlatformFile.close(descriptor) }
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isRegular,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.size > 0,
+              info.size <= 128
         else {
             throw CollectionStateError.unreadableState(
                 path: path, detail: "quarantine intent is not a small regular owned file")
         }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 128)
-        while true {
-            let count = buffer.withUnsafeMutableBytes {
-                read(descriptor, $0.baseAddress, $0.count)
-            }
-            if count == 0 { break }
-            if count < 0 {
-                if errno == EINTR { continue }
-                throw CollectionStateError.unreadableState(
-                    path: path, detail: "cannot read quarantine intent: \(String(cString: strerror(errno)))")
-            }
-            data.append(contentsOf: buffer.prefix(count))
-            guard data.count <= 128 else {
-                throw CollectionStateError.unreadableState(
-                    path: path, detail: "quarantine intent exceeds its size limit")
-            }
+        let data: Data
+        do {
+            data = try PlatformFile.read(descriptor, offset: 0, limit: 129)
+        } catch {
+            throw CollectionStateError.unreadableState(
+                path: path, detail: "cannot read quarantine intent: \(error)")
+        }
+        guard data.count <= 128 else {
+            throw CollectionStateError.unreadableState(
+                path: path, detail: "quarantine intent exceeds its size limit")
         }
         guard let text = String(data: data, encoding: .utf8),
               text.hasSuffix("\n"),
@@ -659,7 +616,7 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         return name
     }
 
-    private func resumeInterruptedQuarantine(in stateFD: Int32) throws {
+    private func resumeInterruptedQuarantine(in stateFD: PlatformDescriptor) throws {
         let markerPath = directoryURL.appendingPathComponent(Self.quarantineIntentFileName).path
         guard let marker = try statEntry(
             Self.quarantineIntentFileName, parentFD: stateFD, path: markerPath)
@@ -669,13 +626,13 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
             if let temporary = try statEntry(
                 Self.quarantineIntentTemporaryFileName, parentFD: stateFD, path: temporaryPath) {
                 try requireOwnedRegularFile(temporary, path: temporaryPath)
-                let status = Self.quarantineIntentTemporaryFileName.withCString {
-                    unlinkat(stateFD, $0, 0)
-                }
-                guard status == 0 else {
+                do {
+                    try PlatformFile.removeFile(
+                        named: Self.quarantineIntentTemporaryFileName, in: stateFD)
+                } catch {
                     throw CollectionStateError.unreadableState(
                         path: temporaryPath,
-                        detail: "cannot remove unpublished quarantine intent: \(String(cString: strerror(errno)))")
+                        detail: "cannot remove unpublished quarantine intent: \(error)")
                 }
                 try syncDirectory(stateFD, path: directoryURL.path)
             }
@@ -687,30 +644,29 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
             Self.quarantineDirectoryName, isDirectory: true)
         let quarantineFD = try openDirectoryAt(
             parentFD: stateFD, name: Self.quarantineDirectoryName, path: quarantinePath.path)
-        defer { close(quarantineFD) }
+        defer { PlatformFile.close(quarantineFD) }
         let destinationPath = quarantinePath.appendingPathComponent(
             destinationName, isDirectory: true)
         let destinationFD = try openDirectoryAt(
             parentFD: quarantineFD, name: destinationName, path: destinationPath.path)
-        defer { close(destinationFD) }
+        defer { PlatformFile.close(destinationFD) }
 
         try moveQuarantineEntries(from: stateFD, to: destinationFD, afterMove: nil)
         try syncDirectory(stateFD, path: directoryURL.path)
         try syncDirectory(destinationFD, path: destinationPath.path)
-        let status = Self.quarantineIntentFileName.withCString {
-            unlinkat(stateFD, $0, 0)
-        }
-        guard status == 0 else {
+        do {
+            try PlatformFile.removeFile(named: Self.quarantineIntentFileName, in: stateFD)
+        } catch {
             throw CollectionStateError.unreadableState(
                 path: markerPath,
-                detail: "cannot clear recovered quarantine intent: \(String(cString: strerror(errno)))")
+                detail: "cannot clear recovered quarantine intent: \(error)")
         }
         try syncDirectory(stateFD, path: directoryURL.path)
     }
 
     private func moveQuarantineEntries(
-        from stateFD: Int32,
-        to destinationFD: Int32,
+        from stateFD: PlatformDescriptor,
+        to destinationFD: PlatformDescriptor,
         afterMove: ((String) throws -> Void)?
     ) throws {
         for name in quarantineEntryNames {
@@ -729,17 +685,13 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
                         path: sourcePath,
                         detail: "both source and quarantine destination exist; refusing to overwrite")
                 }
-                let status = name.withCString { sourceName in
-                    name.withCString { destinationName in
-                        Self.renameExclusive(
-                            sourceFD: stateFD, sourceName,
-                            destinationFD: destinationFD, destinationName)
-                    }
-                }
-                guard status == 0 else {
+                do {
+                    try PlatformFile.renameExclusive(
+                        name, in: stateFD, to: name, in: destinationFD)
+                } catch {
                     throw CollectionStateError.unreadableState(
                         path: sourcePath,
-                        detail: "cannot move state entry: \(String(cString: strerror(errno)))")
+                        detail: "cannot move state entry: \(error)")
                 }
                 try afterMove?(name)
             } else if let destination {
@@ -765,55 +717,69 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
         // after directory creation, but preserve the final state-directory
         // component so a symlink at that boundary is still rejected below.
         let parentURL = directoryURL.deletingLastPathComponent()
-        var resolvedParent = [CChar](repeating: 0, count: Int(PATH_MAX))
-        let parentResolved = parentURL.path.withCString { source in
-            resolvedParent.withUnsafeMutableBufferPointer { target in
-                realpath(source, target.baseAddress) != nil
-            }
-        }
-        guard parentResolved else {
-            throw CollectionStateError.unreadableState(
-                path: parentURL.path,
-                detail: "cannot resolve existing state parent: \(String(cString: strerror(errno)))")
-        }
+        let resolvedParent = try Self.canonicalDirectory(parentURL)
         let finalComponent = directoryURL.lastPathComponent
-        directoryURL = URL(fileURLWithPath: String(cString: resolvedParent), isDirectory: true)
-            .appendingPathComponent(finalComponent, isDirectory: true)
+        directoryURL = resolvedParent.appendingPathComponent(finalComponent, isDirectory: true)
 
-        let descriptor = open(
-            directoryURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openDirectory(directoryURL.path)
+        } catch {
             throw CollectionStateError.unreadableState(
-                path: directoryURL.path, detail: "state directory is linked or unreadable")
+                path: directoryURL.path,
+                detail: "state directory is linked or unreadable: \(error)")
         }
-        defer { close(descriptor) }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFDIR,
-              info.st_uid == geteuid(),
-              (info.st_mode & (S_IWGRP | S_IWOTH)) == 0,
-              fchmod(descriptor, 0o700) == 0
-        else {
+        defer { PlatformFile.close(descriptor) }
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isDirectory,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.mode & 0o022 == 0,
+              (try? PlatformFile.secureDirectory(descriptor)) != nil else {
             throw CollectionStateError.unreadableState(
                 path: directoryURL.path,
                 detail: "state directory is not a private directory owned by this user")
         }
     }
 
-    private func validateRegularFileIfPresent(at url: URL) throws -> Bool {
-        var info = stat()
-        if lstat(url.path, &info) == 0 {
-            guard (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid() else {
-                throw CollectionStateError.unreadableState(
-                    path: url.path, detail: "state entry is not a regular owned file")
+    /// `realpath`, because Foundation's resolution leaves `/var` unresolved
+    /// where SQLite's own canonicalization does not — the two then disagree
+    /// about the path's prefix and `SQLITE_OPEN_NOFOLLOW` refuses to open.
+    /// Windows has no `realpath`; there the link resolution is the answer.
+    private static func canonicalDirectory(_ url: URL) throws -> URL {
+        #if os(Windows)
+        return url.resolvingSymlinksInPath().standardizedFileURL
+        #else
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let resolved = url.path.withCString { source in
+            buffer.withUnsafeMutableBufferPointer { target in
+                realpath(source, target.baseAddress)
             }
-            return true
         }
-        guard errno == ENOENT else {
+        guard resolved != nil else {
             throw CollectionStateError.unreadableState(
-                path: url.path, detail: String(cString: strerror(errno)))
+                path: url.path,
+                detail: "cannot resolve existing state parent: \(String(cString: strerror(errno)))")
         }
-        return false
+        return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
+        #endif
+    }
+
+    private func validateRegularFileIfPresent(at url: URL) throws -> Bool {
+        let info: FileIdentity?
+        do {
+            info = try PlatformFile.identityOfPath(url.path)
+        } catch PlatformFileError.notFound {
+            return false
+        } catch {
+            throw CollectionStateError.unreadableState(
+                path: url.path, detail: "cannot inspect state entry: \(error)")
+        }
+        guard let info else { return false }
+        guard info.isRegular, PlatformFile.isOwnedByCurrentUser(info) else {
+            throw CollectionStateError.unreadableState(
+                path: url.path, detail: "state entry is not a regular owned file")
+        }
+        return true
     }
 
     /// A file that exists must be a real SQLite database. Zero bytes, foreign
@@ -821,28 +787,36 @@ final class CollectionCandidateInbox<Event: CollectionCandidateEvent> {
     private func validateHeader(at path: String) throws {
         // O_NONBLOCK keeps a FIFO planted between the lstat and this open from
         // blocking the caller; the type check below then rejects it.
-        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard descriptor >= 0 else {
+        let url = URL(fileURLWithPath: path)
+        let parent: PlatformDescriptor
+        do {
+            parent = try PlatformFile.openDirectory(url.deletingLastPathComponent().path)
+        } catch {
             throw CollectionStateError.unreadableState(
-                path: path, detail: "cannot open database without following links")
+                path: path,
+                detail: "cannot open database directory without following links: \(error)")
         }
-        defer { close(descriptor) }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_uid == geteuid(),
-              info.st_nlink == 1,
-              (info.st_mode & (S_IWGRP | S_IWOTH)) == 0
-        else {
+        defer { PlatformFile.close(parent) }
+        let descriptor: PlatformDescriptor
+        do {
+            descriptor = try PlatformFile.openFile(
+                named: url.lastPathComponent, in: parent,
+                create: false, exclusive: false, writable: false)
+        } catch {
+            throw CollectionStateError.unreadableState(
+                path: path, detail: "cannot open database without following links: \(error)")
+        }
+        defer { PlatformFile.close(descriptor) }
+        guard let info = try? PlatformFile.identity(of: descriptor),
+              info.isRegular,
+              PlatformFile.isOwnedByCurrentUser(info),
+              info.linkCount == 1,
+              info.mode & 0o022 == 0 else {
             throw CollectionStateError.unreadableState(
                 path: path,
                 detail: "database must be an owned, single-link, non-shared-writable regular file")
         }
-        var bytes = [UInt8](repeating: 0, count: 16)
-        let count = bytes.withUnsafeMutableBytes {
-            read(descriptor, $0.baseAddress, $0.count)
-        }
-        let header = count == 16 ? Data(bytes) : Data()
+        let header = (try? PlatformFile.read(descriptor, offset: 0, limit: 16)) ?? Data()
         guard header == CollectionInboxFiles.sqliteHeader else {
             throw CollectionStateError.corruptState(
                 path: path, detail: "missing SQLite header")
