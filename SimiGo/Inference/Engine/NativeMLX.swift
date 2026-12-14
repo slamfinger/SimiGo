@@ -1517,7 +1517,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
         var bucket = "cold"
         var cachedPrefixTokens = 0
-        var gateMessages = messages
         if let existing,
             incoming.count > existing.history.count,
             existing.kvFingerprint == kvFingerprint {
@@ -1528,9 +1527,6 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             if Self.isPrefix(existing.history, of: candidate) {
                 bucket = "hot"
                 incoming = candidate
-                if echoNormalization.changed {
-                    gateMessages = echoNormalization.messages
-                }
                 if let historyTokens = await Self.budgetRenderedTokens(
                     chat: existing.history,
                     tools: toolSpecs,
@@ -2713,9 +2709,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         // P1 session LRU scan: drive eviction after completion to reclaim memory.
         await evictSessionsIfNeeded(keeping: mapKey)
 
-        var reportedCacheHit = cachedPromptTokens
-        var reportedCacheEff = cacheEfficiency
-        var reportedMode = cacheReuseMode
+        let reportedCacheHit = cachedPromptTokens
+        let reportedCacheEff = cacheEfficiency
+        let reportedMode = cacheReuseMode
         // The only place both halves of a real ratio exist at once: the bytes
         // this turn counted and the tokens the engine says it read. Warm turns
         // measure their own delta, which is the same set the next estimate
