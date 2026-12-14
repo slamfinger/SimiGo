@@ -76,13 +76,18 @@ jobs:
           from pathlib import Path
           import re
           # A case inside `#if !canImport(Framework)` cannot run here, so it
-          # must not count towards the expectation; everything else does.
+          # must not count towards the expectation; everything else does. This
+          # row is macOS, so `#if os(Windows)` is the other guard that has to
+          # be read rather than counted.
           def visible_count(text):
               count = 0
               excluded = []
               for line in text.splitlines():
                   if re.match(r"\s*#if\b", line):
-                      excluded.append("!canImport" in line)
+                      if "os(Windows)" in line:
+                          excluded.append("!os(Windows)" not in line)
+                      else:
+                          excluded.append("!canImport" in line)
                       continue
                   if re.match(r"\s*#elseif\b", line):
                       if excluded:
