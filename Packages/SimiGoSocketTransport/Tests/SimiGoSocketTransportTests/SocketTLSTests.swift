@@ -52,7 +52,13 @@ final class SocketTLSTests: XCTestCase {
     }
 
     private static func tlsClient(port: UInt16, sending payload: [UInt8]) throws -> [UInt8] {
-        let fd = socket(AF_INET, Int32(SOCK_STREAM), 0)
+        // glibc types the socket type as `__socket_type`, Darwin as an Int32.
+        #if canImport(Glibc)
+        let streamType = Int32(SOCK_STREAM.rawValue)
+        #else
+        let streamType = Int32(SOCK_STREAM)
+        #endif
+        let fd = socket(AF_INET, streamType, 0)
         guard fd >= 0 else { throw ClientError.socket }
         defer { close(fd) }
         var address = sockaddr_in()
