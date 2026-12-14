@@ -131,7 +131,7 @@ enum LOCALBSigningKeyFile {
     }
 }
 
-private func localbParentRoot(of url: URL) throws -> LOCALBRoot {
+func localbParentRoot(of url: URL) throws -> LOCALBRoot {
     try LOCALBFileHost.openRoot(
         url.deletingLastPathComponent(),
         createIfMissing: false,

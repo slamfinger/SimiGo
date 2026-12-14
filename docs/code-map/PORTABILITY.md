@@ -242,7 +242,16 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
    ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
    llama.cpp 子进程出字"，不是吞吐数字：车道显式 `SIMIGO_ENGINE_NGL=0`。
-3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有），以及 LOCALB 的 TLS 传输身份——后者随局域网 TLS 一起做，见 §4 第 1 项。
+3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有）。
+
+   **LOCALB 的 TLS 传输身份**（2026-12-15）：非 Apple 上不再 fail-closed，改为一份私有文件
+   `localb/transport-identity-<scope>.json`，内容是自签 P-256 证书（ECDSA-SHA256，与 Apple 侧
+   `createVerifiedIdentity` 同形：CN `SimiGo LOCALB Transport g<n> …`，十年有效）加它的 PKCS#8 私钥。
+   边界沿用记录签名密钥那条：私有目录、创建即 `0600`、每次读复核（普通文件、链接数为 1、无组/其他写位；
+   Windows 复核重解析点与链接数），证书与私钥不配对、文件被改、被他人可写都按 corrupt 拒绝，绝不原地修复。
+   作用域与 Apple 的 keychain 文件一致：给了 `keychainPath` 就派生独立的身份文件，两个不同的路径是两份身份。
+   **仍然 fail-closed 的是监听**：`SocketTransport` 依旧只收 loopback，`secure` 模式仍抛 `tlsUnsupported`
+   ——身份已经有了，握手（OpenSSL / SChannel）是下一步，见 §4 第 1 项。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
 5. **外壳**：托盘（Windows）/ 无头 + CLI（Linux）。
