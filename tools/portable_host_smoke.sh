@@ -134,4 +134,48 @@ case $search in
   *) echo "SMOKE|is-only|FAIL search did not settle: $search" >&2; exit 1 ;;
 esac
 
+# An empty index is not evidence that the stack works: the round has to go in,
+# be indexed and come back out. A turn write needs no model — that is the whole
+# claim of this host — so the write, the hit and the settlement are all reachable
+# here. The marker is per-run so a stale database cannot answer for this one.
+marker="smoke-$port-$SECONDS"
+round=$(curl -sS -m 10 -X POST \
+  "http://127.0.0.1:$port/v1/simigo/chats/rounds" \
+  -H 'content-type: application/json' \
+  -d "{\"request_id\":\"${marker}\",\"user\":\"冒烟 ${marker}：远端宿主能否写入轮次\",\"assistant\":\"可以：轮次写入不需要模型调用，它只写库。\"}" \
+  2>/dev/null || true)
+case $round in
+  *'"turn_state":"committed"'*) echo "SMOKE|is-only|round" ;;
+  *) echo "SMOKE|is-only|FAIL round not committed: $round" >&2; exit 1 ;;
+esac
+
+found=
+deadline=$((SECONDS + 20))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  found=$(curl -sS -m 10 \
+    "http://127.0.0.1:$port/v1/simigo/search?query=$marker" 2>/dev/null || true)
+  case $found in
+    *'"kind":"turn"'*) break ;;
+  esac
+  found=
+  sleep 1
+done
+case $found in
+  *'"kind":"turn"'*) echo "SMOKE|is-only|turn-hit" ;;
+  *) echo "SMOKE|is-only|FAIL written turn is not retrievable: $found" >&2; exit 1 ;;
+esac
+
+# The other half of the IS contract: a settlement writes and reads back. It is
+# not consumed here — consumption needs a declared reuse contract, which is a
+# product decision this smoke has no business inventing.
+settle=$(curl -sS -m 10 -X POST \
+  "http://127.0.0.1:$port/v1/simigo/es/settle" \
+  -H 'content-type: application/json' \
+  -d "{\"request_id\":\"${marker}-settle\",\"query\":\"${marker} 结算\",\"output\":\"${marker} 的结算答案\",\"dependencies\":[]}" \
+  2>/dev/null || true)
+case $settle in
+  *'"validity":"valid"'*) echo "SMOKE|is-only|settle" ;;
+  *) echo "SMOKE|is-only|FAIL settlement did not settle: $settle" >&2; exit 1 ;;
+esac
+
 echo "SMOKE|verdict|PASS"

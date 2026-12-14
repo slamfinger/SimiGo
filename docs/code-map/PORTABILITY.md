@@ -117,6 +117,10 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   `/v1/simigo/*` 与轮次写入照常工作——它们不需要模型调用。启动摘要写
   `(no model; information space only)`。这条正是全新 Windows / Linux 安装的第一种形态：
   信息空间先起来，权重后补。
+  证据是同一条冒烟脚本：除 `/v1/models` 外，它还写一条轮次、用该轮的标记词检索到
+  `kind=turn` 命中、并提交一次结算（`validity=valid`）——空索引不算证据，写得进、查得出、
+  结得账才算。脚本在两相里都显式给临时 `SIMIGO_HOME`：不设的话，宿主会读操作者自己的
+  `config.json`，测的是他的机器而不是脚本声明的东西。
 - 单上游旧形式：`SIMIGO_UPSTREAM_BASE_URL` + `SIMIGO_UPSTREAM_MODEL` +
   `SIMIGO_UPSTREAM_API_KEY`（`SIMIGO_UPSTREAM_WIRE` 可选），等价于表里一项。
 - 拒绝而不是降级：上游重名、上游占用 `local` 别名（有引擎时）、未知 `wire`、非 loopback 的明文
