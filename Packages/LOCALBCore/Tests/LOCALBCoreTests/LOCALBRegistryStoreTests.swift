@@ -1,10 +1,12 @@
-#if canImport(Darwin) || canImport(Glibc)
+#if canImport(Darwin) || canImport(Glibc) || canImport(WinSDK)
 
 import Crypto
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(WinSDK)
+import WinSDK
 #endif
 import Foundation
 import XCTest
@@ -21,6 +23,7 @@ final class LOCALBRegistryStoreTests: XCTestCase {
 
     /// A FIFO planted at the lock or journal name must be rejected via the
     /// post-open regular-file check — never blocked on, never read.
+    #if !os(Windows)
     func testRegistryRejectsFIFOJournalAndLockWithoutBlocking() throws {
         let root = makeRoot()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -41,6 +44,31 @@ final class LOCALBRegistryStoreTests: XCTestCase {
             try store.loadVerified(checkpoint: checkpoint),
             "a FIFO journal must be rejected rather than read or blocked on")
     }
+    #endif
+
+    #if os(Windows)
+    /// The Windows shape of the same fixture: a directory planted at the lock
+    /// or journal name cannot be the regular file this store wrote, so every
+    /// operation fails closed instead of acquiring a lock on something else.
+    func testRegistryRejectsDirectoryPlantedAtLockOrJournalName() throws {
+        let root = makeRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent(".localb-registry.lock"),
+            withIntermediateDirectories: false)
+        XCTAssertThrowsError(try LOCALBRegistryStore(rootURL: root).initializeNewLineage())
+        try FileManager.default.removeItem(
+            at: root.appendingPathComponent(".localb-registry.lock"))
+
+        let store = LOCALBRegistryStore(rootURL: root)
+        let checkpoint = try store.initializeNewLineage()
+        let journal = root.appendingPathComponent(".localb-registry.events")
+        try FileManager.default.removeItem(at: journal)
+        try FileManager.default.createDirectory(
+            at: journal, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.loadVerified(checkpoint: checkpoint))
+    }
+    #endif
 
     private func keyEntryKeyID(_ key: Curve25519.Signing.PrivateKey) throws -> String {
         try LOCALBSigningInputV1.keyID(publicKeyRaw: Array(key.publicKey.rawRepresentation))
@@ -87,6 +115,7 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), sentinel)
     }
 
+    #if !os(Windows)
     func testRegistryRejectsGroupOrWorldWritableRootDirectory() throws {
         let root = makeRoot()
         try FileManager.default.createDirectory(
@@ -99,7 +128,9 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: root.appendingPathComponent(".localb-registry.events").path))
     }
+    #endif
 
+    #if !os(Windows)
     func testRegistryRejectsGroupOrWorldWritableLockFile() throws {
         let root = makeRoot()
         let store = LOCALBRegistryStore(rootURL: root)
@@ -110,7 +141,9 @@ final class LOCALBRegistryStoreTests: XCTestCase {
 
         XCTAssertThrowsError(try store.loadVerified(checkpoint: checkpoint))
     }
+    #endif
 
+    #if !os(Windows)
     func testRegistryRejectsGroupOrWorldWritableJournal() throws {
         let root = makeRoot()
         let store = LOCALBRegistryStore(rootURL: root)
@@ -121,6 +154,7 @@ final class LOCALBRegistryStoreTests: XCTestCase {
 
         XCTAssertThrowsError(try store.loadVerified(checkpoint: checkpoint))
     }
+    #endif
 
     func testRegistryRejectsHardLinkedJournal() throws {
         let root = makeRoot()
@@ -129,7 +163,16 @@ final class LOCALBRegistryStoreTests: XCTestCase {
         let journal = root.appendingPathComponent(".localb-registry.events")
         let externalLink = root.deletingLastPathComponent()
             .appendingPathComponent("registry-journal-hardlink-\(UUID().uuidString)")
+        #if os(Windows)
+        // Foundation's `linkItem` hands the kernel two URLs; the Windows call
+        // takes two paths, and a copy would pass this test while proving
+        // nothing about the link count.
+        XCTAssertTrue(
+            localbTestHardLink(existing: journal.path, link: externalLink.path),
+            "CreateHardLinkW failed: \(GetLastError())")
+        #else
         try FileManager.default.linkItem(at: journal, to: externalLink)
+        #endif
         defer { try? FileManager.default.removeItem(at: externalLink) }
         let original = try Data(contentsOf: journal)
 
@@ -309,9 +352,23 @@ final class LOCALBRegistryStoreTests: XCTestCase {
 private func localbTestMakeFIFO(_ path: String) -> Int32 {
     path.withCString { Darwin.mkfifo($0, mode_t(0o600)) }
 }
-#else
+#elseif canImport(Glibc)
 private func localbTestMakeFIFO(_ path: String) -> Int32 {
     path.withCString { Glibc.mkfifo($0, mode_t(0o600)) }
+}
+#endif
+
+#if os(Windows)
+private func localbTestHardLink(existing: String, link: String) -> Bool {
+    var wideExisting = Array(existing.utf16)
+    wideExisting.append(0)
+    var wideLink = Array(link.utf16)
+    wideLink.append(0)
+    return wideExisting.withUnsafeBufferPointer { existingBuffer in
+        wideLink.withUnsafeBufferPointer { linkBuffer in
+            CreateHardLinkW(linkBuffer.baseAddress, existingBuffer.baseAddress, nil)
+        }
+    }
 }
 #endif
 

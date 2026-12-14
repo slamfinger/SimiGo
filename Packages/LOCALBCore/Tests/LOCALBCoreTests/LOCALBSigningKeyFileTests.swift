@@ -1,4 +1,4 @@
-#if canImport(Darwin) || canImport(Glibc)
+#if canImport(Darwin) || canImport(Glibc) || canImport(WinSDK)
 
 import Crypto
 import Foundation
@@ -38,11 +38,13 @@ final class LOCALBSigningKeyFileTests: XCTestCase {
         root.appendingPathComponent("signer/production-signer.key").path
     }
 
+    #if !os(Windows)
     private func mode(of path: String) throws -> mode_t {
         var info = stat()
         XCTAssertEqual(lstat(path, &info), 0, "no entry at \(path)")
         return info.st_mode & 0o777
     }
+    #endif
 
     func testKeyIsCreatedOnceAndReloads() throws {
         let created = Curve25519.Signing.PrivateKey()
@@ -55,10 +57,12 @@ final class LOCALBSigningKeyFileTests: XCTestCase {
             .exists,
             "a second writer must not replace the key that is already there")
 
+        #if !os(Windows)
         XCTAssertEqual(try mode(of: keyPath), 0o600)
         XCTAssertEqual(
             try mode(of: root.appendingPathComponent("signer").path), 0o700,
             "the directory holding the key is private too")
+        #endif
     }
 
     func testMissingKeyFileReadsAsAbsent() throws {
@@ -70,13 +74,16 @@ final class LOCALBSigningKeyFileTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("signer"), withIntermediateDirectories: true)
         try Data(repeating: 7, count: 31).write(to: URL(fileURLWithPath: keyPath))
+        #if !os(Windows)
         XCTAssertEqual(chmod(keyPath, 0o600), 0)
+        #endif
 
         XCTAssertThrowsError(try LOCALBSigningKeyFile.load(fileURL)) { error in
             XCTAssertEqual(error as? LOCALBStatus, .keychainItemCorrupt)
         }
     }
 
+    #if !os(Windows)
     func testGroupWritableKeyFileIsRefused() throws {
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("signer"), withIntermediateDirectories: true)
@@ -90,6 +97,7 @@ final class LOCALBSigningKeyFileTests: XCTestCase {
             XCTAssertEqual(error as? LOCALBStatus, .keychainUnavailable)
         }
     }
+    #endif
 
     func testSymlinkedKeyFileIsRefusedAndLeavesItsTargetAlone() throws {
         let outside = root.appendingPathComponent("outside.key")

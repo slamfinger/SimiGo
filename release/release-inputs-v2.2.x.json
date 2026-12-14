@@ -69,6 +69,10 @@
       "output": "Packages/LOCALBCore/Package.swift"
     },
     {
+      "path": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBFileHost.swift",
+      "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBFileHost.swift"
+    },
+    {
       "path": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBHostBootstrap.swift",
       "output": "Packages/LOCALBCore/Sources/LOCALBCore/LOCALBHostBootstrap.swift"
     },

@@ -76,13 +76,18 @@ jobs:
           from pathlib import Path
           import re
           # A case inside `#if !canImport(Framework)` cannot run here, so it
-          # must not count towards the expectation; everything else does.
+          # must not count towards the expectation; everything else does. This
+          # row is macOS, so `#if os(Windows)` is the other guard that has to
+          # be read rather than counted.
           def visible_count(text):
               count = 0
               excluded = []
               for line in text.splitlines():
                   if re.match(r"\s*#if\b", line):
-                      excluded.append("!canImport" in line)
+                      if "os(Windows)" in line:
+                          excluded.append("!os(Windows)" not in line)
+                      else:
+                          excluded.append("!canImport" in line)
                       continue
                   if re.match(r"\s*#elseif\b", line):
                       if excluded:
@@ -828,20 +833,30 @@ jobs:
       - name: Build LOCALBCore
         timeout-minutes: 30
         run: swift build --package-path Packages/LOCALBCore ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
-      # The POSIX non-Apple store is real now: the registry journal runs over
-      # glibc and the record-signing key is a 0600 file under the managed root.
-      # The Apple-only cases are guarded out of this lane, so the run also
+      # The non-Apple store is real on both rows: the journal runs over glibc
+      # (`flock`, `openat`) and Windows (`LockFileEx`, `OPEN_REPARSE_POINT`),
+      # and the record-signing key is a private file under the managed root.
+      # The Apple-only cases are guarded out of these rows, so the run also
       # asserts that at least one case survived the guards - a lane that
       # silently executed nothing would otherwise look green.
       - name: Run LOCALBCore tests
-        if: runner.os != 'Windows'
         timeout-minutes: 20
+        shell: bash
         run: |
           set -o pipefail
           swift test --package-path Packages/LOCALBCore \
-            2>&1 | tee "$RUNNER_TEMP/localb-core-linux.log"
+            ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }} \
+            2>&1 | tee "$RUNNER_TEMP/localb-core-off-apple.log"
           grep -Eq "Executed [1-9][0-9]* tests, with 0 failures" \
-            "$RUNNER_TEMP/localb-core-linux.log"
+            "$RUNNER_TEMP/localb-core-off-apple.log"
+          # The Windows row has a case the POSIX rows cannot run. Requiring it
+          # by name is what keeps a lane that silently skipped the Windows
+          # store from reading as green. corelibs XCTest prints
+          # `Test Case 'Class.method' passed`; the Darwin bundle brackets it.
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            grep -q "testRegistryRejectsDirectoryPlantedAtLockOrJournalName' passed" \
+              "$RUNNER_TEMP/localb-core-off-apple.log"
+          fi
       # Every Apple-only door inside the portable HTTP/Wire server target (TLS
       # listener, Keychain, settlement authority) is guarded and fails closed
       # off Apple. Its test slice further down only exercises the socket
