@@ -220,7 +220,13 @@ let package = Package(
         .executableTarget(
             name: "SimiGoServerEntry",
             dependencies: ["SimiGoHTTPServer"],
-            path: "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry"
+            path: "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry",
+            linkerSettings: [
+                // The Linux package carries the Swift runtime beside the binary.
+                .unsafeFlags(
+                    ["-Xlinker", "-rpath", "-Xlinker", "$ORIGIN"],
+                    .when(platforms: [.linux]))
+            ]
         ),
         // The off-Apple shell: a tray + native settings window, shaped like the
         // macOS menu bar app. It is a launcher, not a second product — it reads
@@ -240,6 +246,10 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("user32", .when(platforms: [.windows])),
                 .linkedLibrary("shell32", .when(platforms: [.windows])),
+                // Same layout as simigo-server: runtime libs sit next to the tray.
+                .unsafeFlags(
+                    ["-Xlinker", "-rpath", "-Xlinker", "$ORIGIN"],
+                    .when(platforms: [.linux])),
             ]
         ),
         .testTarget(

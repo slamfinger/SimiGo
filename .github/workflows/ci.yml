@@ -1007,6 +1007,77 @@ jobs:
           name: SimiGo-win-x64
           path: ${{ runner.temp }}/SimiGo-win-x64
           if-no-files-found: error
+      # The Linux shell ships the same way: one directory, two executables,
+      # release build. Unlike Windows there is no runtime directory beside the
+      # toolchain that the OS would already have, so every library ldd resolves
+      # outside the distro's /lib and /usr/lib (the Swift runtime, its
+      # Foundation, and whatever the toolchain's runtime paths own) is copied
+      # next to the binaries, which carry `$ORIGIN` on their runpath.
+      - name: Package the Linux shell
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift build -c release --product simigo-tray
+          swift build -c release --product simigo-server
+          bin="$(swift build -c release --show-bin-path)"
+          out="$RUNNER_TEMP/SimiGo-linux-x64"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cp "$bin/simigo-tray" "$bin/simigo-server" "$out/"
+          python3 - "$out" simigo-tray simigo-server <<'PY'
+          import json, os, re, shutil, subprocess, sys
+          out, exes = sys.argv[1], sys.argv[2:]
+          info = json.loads(subprocess.check_output(["swift", "-print-target-info"]))
+          roots = [os.path.realpath(p) for p in info["paths"]["runtimeLibraryPaths"]]
+          system = [os.path.realpath(p) for p in ("/lib", "/usr/lib")]
+
+          def under(path, root):
+              return path == root or path.startswith(root + os.sep)
+
+          copied = {}
+          for exe in exes:
+              text = subprocess.check_output(["ldd", os.path.join(out, exe)], text=True)
+              for line in text.splitlines():
+                  if "not found" in line:
+                      raise SystemExit(f"PACK|linux-x64|FAIL unresolved: {line.strip()}")
+                  m = re.match(r"\s*(\S+)\s+=>\s+(\S+)", line)
+                  if not m:
+                      continue
+                  needed, path = m.groups()
+                  real = os.path.realpath(path)
+                  if any(under(real, s) for s in system) and not any(under(real, r) for r in roots):
+                      continue
+                  if needed not in copied:
+                      shutil.copy2(real, os.path.join(out, needed))
+                      copied[needed] = real
+          print(f"PACK|linux-x64|{len(copied)} libs copied")
+          PY
+          # The package must load its own Swift runtime, not the runner's.
+          for exe in simigo-tray simigo-server; do
+            ldd "$out/$exe" > "$RUNNER_TEMP/ldd-$exe.log"
+            if ! awk -v out="$out/" \
+              '/libswiftCore|libFoundation/ { seen=1; if (index($0, out) == 0) bad=1 } END { exit (seen && !bad) ? 0 : 1 }' \
+              "$RUNNER_TEMP/ldd-$exe.log"; then
+              echo "PACK|linux-x64|FAIL $exe resolves runtime outside the package" >&2
+              grep -E 'libswiftCore|libFoundation' "$RUNNER_TEMP/ldd-$exe.log" >&2
+              exit 1
+            fi
+          done
+          # First run from the package itself: the tray names its reason when
+          # there is no session bus, and the host answers IS with no model.
+          env -u DBUS_SESSION_BUS_ADDRESS "$out/simigo-tray" 2>&1 | tee "$RUNNER_TEMP/tray-pkg.log"
+          grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray-pkg.log"
+          bash tools/portable_host_smoke.sh "$out/simigo-server"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz" SimiGo-linux-x64
+          ls -lh "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: SimiGo-linux-x64
+          path: ${{ runner.temp }}/SimiGo-linux-x64.tar.gz
+          if-no-files-found: error
       - name: Run the portable host
         timeout-minutes: 5
         run: bash tools/portable_host_smoke.sh
