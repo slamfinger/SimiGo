@@ -2331,12 +2331,6 @@ public final class HTTPServer: @unchecked Sendable {
         case open
         /// Requires a verified V2 proof carrying exactly this permission.
         case protected(permission: LOCALBPermission)
-        /// The operator's own page (`/ui`). Not an API surface and not an Agent
-        /// door: it is served only to a loopback peer on the plaintext listener,
-        /// because a browser cannot run the challenge → proof → consume ceremony
-        /// a TLS listener requires. Every other peer is refused by name instead
-        /// of being handed a page it could not use.
-        case operatorSurface(reason: String)
         /// Explicitly refused under the LOCALB regime, with a machine-
         /// readable reason. Distinct from `open` at every enforcement
         /// point: challenge issuance, request authorization, and dispatch.
@@ -2417,15 +2411,6 @@ public final class HTTPServer: @unchecked Sendable {
         default:
             if method == "GET", routePath.hasPrefix("/v1/models/") {
                 return .protected(permission: .informationRead)
-            }
-            // The shell's page. Deliberately outside `/v1/`: no model, no
-            // permission bit, no client identity — it is the operator's own
-            // browser on the operator's own machine.
-            if (method == "GET" || method == "HEAD"),
-               routePath == WebUIAssets.routePrefix
-                   || routePath.hasPrefix(WebUIAssets.routePrefix + "/")
-            {
-                return .operatorSurface(reason: "UI_LOOPBACK_PLAINTEXT_ONLY")
             }
             // MCP OAuth discovery probes (RFC 9728 / RFC 8414).
             // These paths do not exist and must answer 404; answering 403

@@ -1,21 +1,21 @@
 import Foundation
 import SimiGoHTTPServer
 
-/// What the tray is allowed to offer, as data rather than as a menu built in
-/// place.
+/// What the tray offers, as data rather than as a menu built in place.
 ///
-/// The verbs are fixed (owner 2026-12-15, revised the same day): copy the
-/// address, quit. The shell has no window and no page — the product is the
-/// package, and the address is what an agent is pointed at. Nothing else: a
-/// tray with its own settings becomes a second configuration surface, and a
-/// second configuration surface is exactly the drift `config.json` exists to
-/// prevent.
+/// The shape matches the macOS shell (owner 2026-12-15): a tray icon with a
+/// menu (status, copy address, restart service, settings, quit) and a native
+/// settings window. There is no browser page: the settings window edits the
+/// host's keys in the one `config.json`, which stays the only configuration
+/// store.
 ///
-/// This type carries no platform code, so the same plan is what macOS and Linux
-/// tests pin today and what a Windows adapter consumes tomorrow.
+/// This type carries no platform code, so the same plan is what the package
+/// tests pin and what the Windows adapter consumes.
 public struct TrayPlan: Equatable, Sendable {
     public enum Verb: String, CaseIterable, Sendable {
         case copyAddress
+        case restartService
+        case settings
         case quit
     }
 

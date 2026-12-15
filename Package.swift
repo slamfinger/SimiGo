@@ -163,7 +163,6 @@ let package = Package(
                 "Headless/EngineInstaller.swift",
                 "Headless/PortableHost.swift",
                 "Headless/PortableLocalEngine.swift",
-                "Headless/WebUIAssets.swift",
                 "Inference/Engine/CloudAPIRuntime.swift",
                 "Inference/Engine/GGUFEngineClient.swift",
                 "Inference/Memory/SessionCacheMetadata.swift",
@@ -223,14 +222,15 @@ let package = Package(
             dependencies: ["SimiGoHTTPServer"],
             path: "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry"
         ),
-        // The off-Apple shell: a tray over the page `PortableHost` already
-        // serves. It is a launcher, not a second product — it reads the port
-        // through `PortableHost`, never through a second configuration path.
-        // The Win32 adapter is guarded to Windows; the plan compiles everywhere
-        // so a guard break fails on the Linux row too.
+        // The off-Apple shell: a tray + native settings window, shaped like the
+        // macOS menu bar app. It is a launcher, not a second product — it reads
+        // the port through `PortableHost` and writes the host's keys back into
+        // the one `config.json`, never a second configuration path. The Win32
+        // adapter is guarded to Windows; the plan and settings model compile
+        // everywhere so a guard break fails on the Linux row too.
         .target(
             name: "SimiGoTray",
-            dependencies: ["SimiGoHTTPServer"],
+            dependencies: ["SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoRuntimeContract"],
             path: "Packages/SimiGoTray/Sources/SimiGoTray"
         ),
         .executableTarget(

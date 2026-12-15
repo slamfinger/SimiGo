@@ -287,16 +287,15 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    另有反例：secure 模式没有身份时 `start()` 直接抛，不会把端口当明文开出来。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
-5. **外壳**：Windows 是托盘，没有窗口（2026-12-15 定形，同日改为不含页面）。
-   **Windows 托盘适配器已实现**（`Packages/SimiGoTray` + `simigo-tray`）：一个隐藏窗口、一个图标、
-   两项菜单动作（复制地址 / 退出），端口只走 `PortableHost.resolvedPort`。绑定可用性已实测
+5. **外壳**：Windows 是托盘 + 原生设置窗口（2026-12-15 定形：与 macOS 同形——托盘、设置；
+   无浏览器页面，`/ui` 端点已删除）。
+   **Windows 壳已实现**（`Packages/SimiGoTray` + `simigo-tray`）：隐藏托盘窗口、菜单
+   （状态 / 复制地址 / 重启服务 / 设置… / 退出）与原生设置窗口（编辑 `config.json` 的宿主键，
+   保存后重启本托盘启动的宿主）；端口只走 `PortableHost.resolvedPort`。绑定可用性已实测
    （`PROBE|tray|PASS`，`Shell_NotifyIconW` + `NOTIFYICONDATAW` 可从 Swift 导入），适配器随
    cross-platform 车道的 windows-latest 行编译、ubuntu-24.04 行编译并运行，车道同时出包
-   （exe + 运行时 DLL）。**未取证**的是有人在一台 Windows 上点过它。
-   宿主另有一个 `GET /ui` 端点（三份内嵌资产，**只对 loopback 明文对端**开放，其余
-   `403 UI_LOOPBACK_PLAINTEXT_ONLY`，见 `WebUIRouteTests`），它不再属于壳。
-   Linux 走 StatusNotifierItem（D-Bus），尚未实现；Linux 上今天直接跑 `simigo-server`。
-   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
+   （exe + 运行时 DLL）。Linux 走 StatusNotifierItem（D-Bus），尚未实现；Linux 上今天直接跑
+   `simigo-server`。见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 
 ## 5. 未收口（现状，不是计划）
 

@@ -6,24 +6,29 @@ import FoundationNetworking
 import WinSDK
 import SimiGoHTTPServer
 
-/// The Windows shell: a notification-area icon with two verbs — copy the
-/// address an agent is pointed at, and quit.
+/// The Windows shell: the tray's shape matches the macOS menu bar app
+/// (`ADR_PORTABLE_SHELL_20261215.md`) — a notification-area icon with a menu
+/// (address, copy, restart service, settings, quit) and a native settings
+/// window over the host's keys in `config.json`. There is no browser page.
 ///
-/// It is a launcher, not a second product (`ADR_PORTABLE_SHELL_20261215.md`):
-/// it starts `simigo-server.exe` beside itself only when nothing answers
-/// `/health`, it has no settings, and quitting removes the icon and stops the
-/// child it started — never a host the operator started.
+/// It is a launcher, not a second product: it starts `simigo-server.exe` beside
+/// itself only when nothing answers `/health`, writes settings back into the
+/// one `config.json` the host reads, and quitting removes the icon and stops
+/// the child it started — never a host the operator started.
 ///
-/// The Win32 surface is the minimum a tray needs: one hidden window, one icon,
-/// one popup menu. `Shell_NotifyIconW` and `NOTIFYICONDATAW` import from Swift
-/// (`PROBE|tray|PASS`, windows-latest run 49488626875), which is why this is an
-/// ordinary adapter rather than the hand-written ABI layer SChannel needs.
+/// The Win32 surface is a hidden tray window, one icon, one popup menu and one
+/// plain window for settings. `Shell_NotifyIconW` and `NOTIFYICONDATAW` import
+/// from Swift (`PROBE|tray|PASS`, windows-latest run 49488626875), which is why
+/// this is an ordinary adapter rather than the hand-written ABI layer SChannel
+/// needs.
 public enum WindowsTray {
     private static let windowClass = "SimiGoTrayWindow"
     private static let trayCallbackMessage = UINT(WM_APP) + 1
     private static let trayIconID: UINT = 1
     private static let menuCopy: UINT_PTR = 1
-    private static let menuQuit: UINT_PTR = 2
+    private static let menuRestart: UINT_PTR = 2
+    private static let menuSettings: UINT_PTR = 3
+    private static let menuQuit: UINT_PTR = 4
 
     /// `IDI_APPLICATION` / `IDC_ARROW` are `MAKEINTRESOURCEW(32512)`; both are
     /// the same number, and neither is importable as a Swift constant.
@@ -33,10 +38,13 @@ public enum WindowsTray {
     // plan and the child handle live here instead; there is exactly one tray.
     nonisolated(unsafe) private static var plan = TrayPlan(port: 8000)
     nonisolated(unsafe) private static var child: Process?
+    nonisolated(unsafe) private static var launchEnvironment: [String: String] = [:]
+    nonisolated(unsafe) private static var trayWindow: HWND?
 
     public static func run(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Int32 {
+        launchEnvironment = environment
         plan = TrayPlan.resolved(environment: environment)
 
         // The host may already be running (the usual case: the operator started
@@ -79,6 +87,7 @@ public enum WindowsTray {
                 Data("simigo-tray: CreateWindowExW failed (\(GetLastError()))\n".utf8))
             return 1
         }
+        trayWindow = window
 
         guard addTrayIcon(hwnd: window) else {
             FileHandle.standardError.write(
@@ -98,6 +107,7 @@ public enum WindowsTray {
         }
 
         removeTrayIcon(hwnd: window)
+        trayWindow = nil
         child?.terminate()
         return 0
     }
@@ -147,7 +157,17 @@ public enum WindowsTray {
     private static func showMenu(hwnd: HWND) {
         guard let menu = CreatePopupMenu() else { return }
         defer { DestroyMenu(menu) }
+        let status = "SimiGo — \(plan.baseURL)"
+        status.withWide {
+            AppendMenuW(
+                menu,
+                UINT(MF_STRING) | UINT(MF_DISABLED) | UINT(MF_GRAYED),
+                0, $0)
+        }
+        AppendMenuW(menu, UINT(MF_SEPARATOR), 0, nil)
         "复制地址".withWide { AppendMenuW(menu, UINT(MF_STRING), menuCopy, $0) }
+        "重启服务".withWide { AppendMenuW(menu, UINT(MF_STRING), menuRestart, $0) }
+        "设置…".withWide { AppendMenuW(menu, UINT(MF_STRING), menuSettings, $0) }
         AppendMenuW(menu, UINT(MF_SEPARATOR), 0, nil)
         "退出".withWide { AppendMenuW(menu, UINT(MF_STRING), menuQuit, $0) }
 
@@ -169,10 +189,56 @@ public enum WindowsTray {
         switch command {
         case menuCopy:
             copyToClipboard(plan.baseURL)
+        case menuRestart:
+            restartHost()
+        case menuSettings:
+            Win32SettingsWindow.show(instance: GetModuleHandleW(nil))
         case menuQuit:
             _ = PostMessageW(hwnd, UINT(WM_CLOSE), 0, 0)
         default:
             break
+        }
+    }
+
+    /// Called by the settings window after `config.json` was written: the tray
+    /// resolves the address again (the port may have changed) and restarts the
+    /// host only when this tray owns it — an operator-started host is not ours
+    /// to kill.
+    static func settingsDidChange() {
+        plan = TrayPlan.resolved(environment: launchEnvironment)
+        if let running = child {
+            running.terminate()
+            running.waitUntilExit()
+            child = nil
+            child = HostLauncher.ensureRunning(plan: plan, environment: launchEnvironment)
+            showMessage("设置已保存，服务已重启。")
+        } else {
+            showMessage("设置已保存。宿主若由其他进程启动，请自行重启后生效。")
+        }
+    }
+
+    private static func restartHost() {
+        plan = TrayPlan.resolved(environment: launchEnvironment)
+        if let running = child {
+            running.terminate()
+            running.waitUntilExit()
+            child = nil
+            child = HostLauncher.ensureRunning(plan: plan, environment: launchEnvironment)
+            return
+        }
+        child = HostLauncher.ensureRunning(plan: plan, environment: launchEnvironment)
+        if child == nil {
+            showMessage("宿主由其他进程启动，无法从这里重启。")
+        }
+    }
+
+    private static func showMessage(_ text: String) {
+        text.withWide { body in
+            "SimiGo".withWide { caption in
+                _ = MessageBoxW(
+                    nil, body, caption,
+                    UINT(MB_OK) | UINT(MB_ICONINFORMATION))
+            }
         }
     }
 
@@ -289,18 +355,4 @@ private enum HostLauncher {
     }
 }
 
-// MARK: - Wide-string plumbing
-
-private extension String {
-    /// NUL-terminated UTF-16 for the duration of the call. Win32 copies every
-    /// string it is given here (class name, window title, menu item, shell
-    /// verb/URL), so a scoped buffer is enough and nothing leaks.
-    func withWide<T>(_ body: (UnsafePointer<WCHAR>) throws -> T) rethrows -> T {
-        var units = Array(self.utf16)
-        units.append(0)
-        return try units.withUnsafeBufferPointer { buffer in
-            try body(buffer.baseAddress!)
-        }
-    }
-}
 #endif

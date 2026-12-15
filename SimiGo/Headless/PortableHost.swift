@@ -76,11 +76,11 @@ public enum PortableHost {
     /// The port this host would listen on, resolved by the same `Configuration`
     /// `run()` uses.
     ///
-    /// The tray must open the page on the port the host actually took; a second
-    /// resolution path would be a second answer waiting to disagree with the
-    /// first. An unreadable configuration falls back to the product default
-    /// rather than to zero — a tray that opens `:0/ui` is worse than a tray that
-    /// opens the port a fresh install would have used.
+    /// The tray must hand out the address on the port the host actually took; a
+    /// second resolution path would be a second answer waiting to disagree with
+    /// the first. An unreadable configuration falls back to the product default
+    /// rather than to zero — a tray that points at `:0` is worse than one that
+    /// points at the port a fresh install would have used.
     public static func resolvedPort(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Int {
