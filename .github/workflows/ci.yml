@@ -934,9 +934,12 @@ jobs:
           set -euo pipefail
           swift build -c release --product simigo-tray --product simigo-server \
             -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          # Windows has no `.build/release` convenience link; ask the toolchain.
+          bin="$(swift build -c release --show-bin-path \
+            -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)"
           out="$RUNNER_TEMP/SimiGo-win-x64"
           rm -rf "$out"; mkdir -p "$out"
-          cp .build/release/simigo-tray.exe .build/release/simigo-server.exe "$out/"
+          cp "$bin/simigo-tray.exe" "$bin/simigo-server.exe" "$out/"
           runtime="$(dirname "$(command -v swift)")"
           ls "$runtime"/*.dll >/dev/null
           cp "$runtime"/*.dll "$out/"
