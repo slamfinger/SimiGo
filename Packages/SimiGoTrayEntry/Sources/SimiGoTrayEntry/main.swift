@@ -6,14 +6,14 @@ exit(WindowsTray.run())
 #else
 import Foundation
 
-// One shell, one page: macOS has the menu bar app, and the page is the part
-// that is identical everywhere. A `simigo-tray` binary that printed nothing on
-// those platforms would look like a broken build.
+// One shell per platform: macOS has the menu bar app, Windows has this tray,
+// and Linux runs `simigo-server` directly. A `simigo-tray` binary that printed
+// nothing on those platforms would look like a broken build.
 FileHandle.standardError.write(
     Data("""
     simigo-tray: the tray is the Windows shell. On macOS the menu bar app is the
-    shell; on Linux the page is served at http://127.0.0.1:<port>/ui and the
-    tray adapter is not implemented yet.
+    shell; on Linux run simigo-server and point agents at
+    http://127.0.0.1:<port> — no tray adapter yet.
 
     """.utf8))
 exit(0)

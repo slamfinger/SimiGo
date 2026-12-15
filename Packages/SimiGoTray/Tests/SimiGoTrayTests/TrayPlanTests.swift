@@ -3,7 +3,7 @@ import XCTest
 import SimiGoHTTPServer
 @testable import SimiGoTray
 
-/// The tray opens one address: the page the host took. A second resolution path
+/// The tray hands out one address: the root the host took. A second resolution path
 /// would be a second answer waiting to disagree with the host's.
 final class TrayPlanTests: XCTestCase {
 
@@ -15,7 +15,7 @@ final class TrayPlanTests: XCTestCase {
         let plan = TrayPlan.resolved(environment: ["SIMIGO_HOME": root.path])
 
         XCTAssertEqual(plan.port, 8123)
-        XCTAssertEqual(plan.pageURL, "http://127.0.0.1:8123/ui")
+        XCTAssertEqual(plan.baseURL, "http://127.0.0.1:8123")
         XCTAssertEqual(plan.healthURL, "http://127.0.0.1:8123/health")
     }
 

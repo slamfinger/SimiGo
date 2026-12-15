@@ -6,8 +6,8 @@ import FoundationNetworking
 import WinSDK
 import SimiGoHTTPServer
 
-/// The Windows shell: a notification-area icon with three verbs over the page
-/// the host already serves.
+/// The Windows shell: a notification-area icon with two verbs — copy the
+/// address an agent is pointed at, and quit.
 ///
 /// It is a launcher, not a second product (`ADR_PORTABLE_SHELL_20261215.md`):
 /// it starts `simigo-server.exe` beside itself only when nothing answers
@@ -22,9 +22,8 @@ enum WindowsTray {
     private static let windowClass = "SimiGoTrayWindow"
     private static let trayCallbackMessage = UINT(WM_APP) + 1
     private static let trayIconID: UINT = 1
-    private static let menuOpen: UINT_PTR = 1
-    private static let menuCopy: UINT_PTR = 2
-    private static let menuQuit: UINT_PTR = 3
+    private static let menuCopy: UINT_PTR = 1
+    private static let menuQuit: UINT_PTR = 2
 
     /// `IDI_APPLICATION` / `IDC_ARROW` are `MAKEINTRESOURCEW(32512)`; both are
     /// the same number, and neither is importable as a Swift constant.
@@ -85,7 +84,7 @@ enum WindowsTray {
             DestroyWindow(window)
             return 1
         }
-        print("simigo-tray: \(plan.pageURL)")
+        print("simigo-tray: \(plan.baseURL)")
 
         var message = MSG()
         while true {
@@ -111,7 +110,7 @@ enum WindowsTray {
         data.uFlags = UINT(NIF_MESSAGE) | UINT(NIF_ICON) | UINT(NIF_TIP)
         data.uCallbackMessage = trayCallbackMessage
         data.hIcon = loadTrayIcon()
-        let tip = Array("SimiGo — \(plan.pageURL)".utf16)
+        let tip = Array("SimiGo — \(plan.baseURL)".utf16)
         withUnsafeMutableBytes(of: &data.szTip) { raw in
             let buffer = raw.bindMemory(to: WCHAR.self)
             let limit = min(tip.count, buffer.count - 1)
@@ -146,7 +145,6 @@ enum WindowsTray {
     private static func showMenu(hwnd: HWND) {
         guard let menu = CreatePopupMenu() else { return }
         defer { DestroyMenu(menu) }
-        "打开界面".withWide { AppendMenuW(menu, UINT(MF_STRING), menuOpen, $0) }
         "复制地址".withWide { AppendMenuW(menu, UINT(MF_STRING), menuCopy, $0) }
         AppendMenuW(menu, UINT(MF_SEPARATOR), 0, nil)
         "退出".withWide { AppendMenuW(menu, UINT(MF_STRING), menuQuit, $0) }
@@ -167,28 +165,12 @@ enum WindowsTray {
 
     private static func handleCommand(_ command: UINT_PTR, hwnd: HWND) {
         switch command {
-        case menuOpen:
-            openPage()
         case menuCopy:
-            copyToClipboard(plan.pageURL)
+            copyToClipboard(plan.baseURL)
         case menuQuit:
             _ = PostMessageW(hwnd, UINT(WM_CLOSE), 0, 0)
         default:
             break
-        }
-    }
-
-    private static func openPage() {
-        let result: HINSTANCE? = plan.pageURL.withWide { url in
-            "open".withWide { verb in
-                ShellExecuteW(nil, verb, url, nil, nil, SW_SHOWNORMAL)
-            }
-        }
-        // ShellExecuteW reports values above 32 as success.
-        guard let result, Int(bitPattern: result) > 32 else {
-            FileHandle.standardError.write(
-                Data("simigo-tray: could not open \(plan.pageURL)\n".utf8))
-            return
         }
     }
 
