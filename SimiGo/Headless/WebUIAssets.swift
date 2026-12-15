@@ -232,17 +232,26 @@ function renderHits(payload) {
     const kind = document.createElement("span");
     kind.className = "kind";
     kind.textContent = item.kind || "?";
-    const link = document.createElement("a");
-    link.href = "#";
-    link.textContent = (item.text || item.item_id || "").slice(0, 160) || "（无文本）";
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      if (item.item_id) readObject(item.item_id);
-    });
+    const text = (item.text || item.item_id || "").slice(0, 160) || "（无文本）";
+    // Only an `object:` item has a body at /is/object. A turn or a settlement
+    // has no whole-text route (the contract says so), so it is shown as a
+    // snippet and not offered as a link that would 404.
+    const readable = typeof item.item_id === "string"
+      && item.item_id.startsWith("object:");
+    const head = document.createElement(readable ? "a" : "span");
+    head.textContent = text;
+    if (readable) {
+      head.href = "#";
+      head.addEventListener("click", (event) => {
+        event.preventDefault();
+        readObject(item.item_id);
+      });
+    }
     const locator = document.createElement("span");
     locator.className = "locator";
-    locator.textContent = item.locator || "";
-    li.append(kind, link, locator);
+    locator.textContent = (item.locator || "")
+      + (readable ? "" : " · 无对象全文");
+    li.append(kind, head, locator);
     list.append(li);
   }
 }

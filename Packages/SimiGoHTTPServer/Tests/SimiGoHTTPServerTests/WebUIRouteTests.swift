@@ -51,6 +51,21 @@ final class WebUIRouteTests: XCTestCase {
         XCTAssertNotNil(WebUIAssets.asset(forPath: "/ui/app.css"))
     }
 
+    /// A search hit carries `item_id = object:<sha256>`, and the contract tells an
+    /// Agent to read it back with `?id=<item_id>`. The object table is keyed by the
+    /// bare digest, so the door has to accept the spelling the Agent was handed —
+    /// otherwise every "read the whole object" step in the protocol 404s.
+    func testTheObjectDoorAcceptsTheItemIDTheContractHandsOut() {
+        let digest = "13d92c7c3c2a805297b487289d55830e046179cb547077bae398532540fa6922"
+        XCTAssertEqual(
+            HTTPServer.objectIDArgument("object:\(digest)"), digest)
+        // The bare digest an operator reads off a log still works.
+        XCTAssertEqual(HTTPServer.objectIDArgument(digest), digest)
+        // Only that prefix is stripped: a turn item has no object of its own.
+        XCTAssertEqual(
+            HTTPServer.objectIDArgument("turn:abc"), "turn:abc")
+    }
+
     // MARK: - The bytes
 
     func testLoopbackPlaintextServesThePageAndItsAssets() async throws {
