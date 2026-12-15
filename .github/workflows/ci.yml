@@ -921,7 +921,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
+          # The hosted runner may already carry a session bus or a
+          # `/run/user/<uid>/bus`; remove both doors so this exercises the
+          # "no session bus" branch instead of whatever the image happens to
+          # run. `XDG_RUNTIME_DIR` wins over the `/run/user` fallback.
+          env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" \
+            .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
           grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray.log"
       # With a real libdbus daemon the EXTERNAL handshake, Hello and
       # RequestName are the daemon's own code, not our fake bus. There is no
@@ -1067,7 +1072,8 @@ jobs:
           done
           # First run from the package itself: the tray names its reason when
           # there is no session bus, and the host answers IS with no model.
-          env -u DBUS_SESSION_BUS_ADDRESS "$out/simigo-tray" 2>&1 | tee "$RUNNER_TEMP/tray-pkg.log"
+          env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" \
+            "$out/simigo-tray" 2>&1 | tee "$RUNNER_TEMP/tray-pkg.log"
           grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray-pkg.log"
           bash tools/portable_host_smoke.sh "$out/simigo-server"
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz" SimiGo-linux-x64
