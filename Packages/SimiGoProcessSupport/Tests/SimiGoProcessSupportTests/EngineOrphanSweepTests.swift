@@ -154,12 +154,22 @@ final class EngineOrphanSweepTests: XCTestCase {
         return try await waitForEngine()
     }
 
+    /// How long the fixture waits for a child to show up in the process table.
+    ///
+    /// Measured on the Windows lane, the three cases clear this window in
+    /// 0.05–0.52 s; a slower platform or a slower runner is still inside the
+    /// same order of magnitude. Do not raise it without a log that shows
+    /// `engineNeverAppeared` or `processNotVisible` for a process that did
+    /// start: widening the window turns a slow spawn into a pass instead of a
+    /// finding, and makes a real hang wait that much longer to be reported.
+    private static let visibilityTimeout: TimeInterval = 5
+
     /// The pid comes from the table, not from `$!`: on Linux the shell forks a
     /// child that stays `sh` until it execs, and `$!` names that child. Waiting
     /// for the image name is the same judgement the sweep makes.
     private func waitForEngine() async throws -> Int32 {
         let name = engine.lastPathComponent
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(Self.visibilityTimeout)
         while Date() < deadline {
             let rows = await ProcessInspection.processTable()
             if let row = rows.first(where: { $0.executableName == name }) {
@@ -171,7 +181,7 @@ final class EngineOrphanSweepTests: XCTestCase {
     }
 
     private func waitUntilVisible(pid: Int32) async throws {
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(Self.visibilityTimeout)
         while Date() < deadline {
             let rows = await ProcessInspection.processTable()
             if rows.contains(where: { $0.pid == pid }) { return }
