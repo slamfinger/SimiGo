@@ -57,9 +57,11 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 
 ## 未取证
 
-- **托盘适配器未实现。** Windows 要 `Shell_NotifyIcon`，这取决于 Swift WinSDK 是否导出
-  `shellapi.h` 的绑定（与 `sspi.h` 同类问题，`PORTABILITY.md` §4 第 1 项）；Linux 要
-  StatusNotifierItem（D-Bus）。两条都没有自有机器能真跑，因此**不写没有运行证据的适配器**。
+- **托盘适配器未实现。** Windows 那一侧的绑定问题已经回答：2026-12-15 在 CI 的
+  windows-latest 车道上 `swiftc -typecheck` 通过 `Shell_NotifyIconW` + `NOTIFYICONDATAW`
+  （`PROBE|tray|PASS`），同一批探针里 `sspi` 失败、`getaddrinfo` 通过。也就是说 Windows
+  托盘不需要像 SChannel 那样手写 ABI 层，只差一个真正的适配器和一台能跑它的机器。
+  Linux 走 StatusNotifierItem（D-Bus），尚未取证。**仍然不写没有运行证据的适配器。**
   在这一步之前，"打开界面"就是打开一个书签：壳的第一半（`/ui`）已经可用。
 - 本 ADR 不宣称 Windows / Linux 上已经有人用过这个页面。读数只有上面那组测试。
 
