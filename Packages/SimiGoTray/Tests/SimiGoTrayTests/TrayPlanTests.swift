@@ -20,7 +20,8 @@ final class TrayPlanTests: XCTestCase {
     }
 
     /// An unreadable file falls back to the product default, not to port 0: a
-    /// tray that opens `:0/ui` is worse than the address a fresh install uses.
+    /// tray pointing an agent at `:0` is worse than the address a fresh install
+    /// uses.
     func testUnreadableConfigFallsBackToTheProductDefault() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -349,10 +349,6 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/TLSTestClient.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/WebUIRouteTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/WebUIRouteTests.swift"
-    },
-    {
       "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift"
     },
@@ -949,12 +945,28 @@
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/TrayPlan.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/TrayPlan.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32SettingsWindow.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32SettingsWindow.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Support.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Support.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift"
     },
     {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayPlanTests.swift",
@@ -1087,10 +1099,6 @@
     {
       "path": "SimiGo/Headless/PortableLocalEngine.swift",
       "output": "SimiGo/Headless/PortableLocalEngine.swift"
-    },
-    {
-      "path": "SimiGo/Headless/WebUIAssets.swift",
-      "output": "SimiGo/Headless/WebUIAssets.swift"
     },
     {
       "path": "SimiGo/Inference/Engine/CloudAPIRuntime.swift",

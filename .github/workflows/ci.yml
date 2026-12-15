@@ -906,11 +906,12 @@ jobs:
       - name: Build the portable host executable
         timeout-minutes: 30
         run: swift build --package-path . --product simigo-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
-      # The off-Apple shell (ADR 2026-12-15): a tray over the page the host
-      # serves. Its Win32 surface is guarded to Windows, so the Windows row is
-      # the one that compiles the adapter instead of an empty file; the Linux
-      # row builds the same product and runs it, which is what catches a guard
-      # break in the shared plan. Neither row claims an icon was clicked.
+      # The off-Apple shell (ADR 2026-12-15): a tray + native settings window,
+      # shaped like the macOS menu bar app, with no browser page. Its Win32
+      # surface is guarded to Windows, so the Windows row is the one that
+      # compiles the adapter instead of an empty file; the Linux row builds the
+      # same product and runs it, which is what catches a guard break in the
+      # shared plan and settings model. Neither row claims an icon was clicked.
       - name: Build the tray
         timeout-minutes: 30
         run: swift build --package-path . --product simigo-tray ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
@@ -966,6 +967,13 @@ jobs:
               if ($taken.ContainsKey($dll)) { continue }
               $target = Join-Path $out $dll
               if (Test-Path $target) { $taken[$dll] = $true; continue }
+              # API-set contracts (`api-ms-win-*`, `ext-ms-*`) are virtual names
+              # resolved by the OS schema; they are not files to copy.
+              if ($dll -match '^(api-ms-win-|ext-ms-)') {
+                Write-Host "APISET|$dll"
+                $taken[$dll] = $true
+                continue
+              }
               if (-not $index.ContainsKey($dll)) { throw "unresolved dependency $dll (from $file)" }
               $source = $index[$dll]
               if ($source -like "$env:SystemRoot\*") {
@@ -1056,6 +1064,13 @@ jobs:
         env:
           NSUnbufferedIO: "YES"
         run: swift test --package-path . --filter "SimiGoHTTPServerTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      # The shell's plan and settings model are platform-neutral and edit the
+      # one config.json; the Win32 window itself is compiled above.
+      - name: Tray tests
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: "YES"
+        run: swift test --package-path . --filter "SimiGoTrayTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Headless relay tests
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
