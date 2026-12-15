@@ -929,25 +929,47 @@ jobs:
       - name: Package the Windows shell
         if: runner.os == 'Windows'
         timeout-minutes: 30
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
+          $ErrorActionPreference = 'Stop'
           # One `--product` per call: the flag takes a single name, and two on
           # one line built only the last.
-          swift build -c release --product simigo-tray \
-            -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
-          swift build -c release --product simigo-server \
-            -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          swift build -c release --product simigo-tray -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          swift build -c release --product simigo-server -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
           # Windows has no `.build/release` convenience link; ask the toolchain.
-          bin="$(swift build -c release --show-bin-path \
-            -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)"
-          out="$RUNNER_TEMP/SimiGo-win-x64"
-          rm -rf "$out"; mkdir -p "$out"
-          cp "$bin/simigo-tray.exe" "$bin/simigo-server.exe" "$out/"
-          runtime="$(dirname "$(command -v swift)")"
-          ls "$runtime"/*.dll >/dev/null
-          cp "$runtime"/*.dll "$out/"
-          echo "PACK|win-x64|$(ls "$out" | wc -l) files|$(du -sh "$out" | cut -f1)"
+          $bin = (swift build -c release --show-bin-path -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH).Trim()
+          $out = Join-Path $env:RUNNER_TEMP 'SimiGo-win-x64'
+          Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item (Join-Path $bin 'simigo-tray.exe'), (Join-Path $bin 'simigo-server.exe') $out
+          # Only what the two executables actually import, walked transitively
+          # with dumpbin. Copying the whole toolchain bin shipped 300 MB for two
+          # binaries; the print below names every DLL taken from the system.
+          $toolchain = Split-Path (Get-Command swift).Source
+          $pending = [System.Collections.Queue]::new()
+          Get-ChildItem $out -Filter *.exe | ForEach-Object { $pending.Enqueue($_.FullName) }
+          $taken = @{}
+          while ($pending.Count -gt 0) {
+            $file = $pending.Dequeue()
+            foreach ($line in (& dumpbin /nologo /dependents $file)) {
+              if ($line -notmatch '^\s+(\S+\.dll)\s*$') { continue }
+              $dll = $Matches[1]
+              if ($taken.ContainsKey($dll)) { continue }
+              $target = Join-Path $out $dll
+              if (Test-Path $target) { $taken[$dll] = $true; continue }
+              $source = Join-Path $toolchain $dll
+              if (Test-Path $source) {
+                Copy-Item $source $out
+                $taken[$dll] = $true
+                $pending.Enqueue($target)
+              } else {
+                Write-Host "SYSTEM|$dll"
+              }
+            }
+          }
+          $files = Get-ChildItem $out
+          $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1)
+          Write-Host "PACK|win-x64|$($files.Count) files|$mb MB"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
