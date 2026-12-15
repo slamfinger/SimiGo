@@ -1,0 +1,51 @@
+import Foundation
+import XCTest
+import SimiGoHTTPServer
+@testable import SimiGoTray
+
+/// The tray opens one address: the page the host took. A second resolution path
+/// would be a second answer waiting to disagree with the host's.
+final class TrayPlanTests: XCTestCase {
+
+    func testPlanTakesThePortTheConfigDeclares() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeConfig(in: root, port: 8123)
+
+        let plan = TrayPlan.resolved(environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(plan.port, 8123)
+        XCTAssertEqual(plan.pageURL, "http://127.0.0.1:8123/ui")
+        XCTAssertEqual(plan.healthURL, "http://127.0.0.1:8123/health")
+    }
+
+    /// An unreadable file falls back to the product default, not to port 0: a
+    /// tray that opens `:0/ui` is worse than the address a fresh install uses.
+    func testUnreadableConfigFallsBackToTheProductDefault() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("{ not json".utf8).write(to: root.appendingPathComponent("config.json"))
+
+        let plan = TrayPlan.resolved(environment: ["SIMIGO_HOME": root.path])
+
+        // The product default the app installs with.
+        XCTAssertEqual(plan.port, 8000)
+    }
+
+    // MARK: - Fixtures
+
+    private func makeRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tray-plan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    private func writeConfig(in root: URL, port: Int) throws {
+        let document: [String: Any] = [
+            "version": 3, "settings": ["APIPort": "\(port)"],
+        ]
+        try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted])
+            .write(to: root.appendingPathComponent("config.json"))
+    }
+}

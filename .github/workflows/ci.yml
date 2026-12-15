@@ -906,6 +906,22 @@ jobs:
       - name: Build the portable host executable
         timeout-minutes: 30
         run: swift build --package-path . --product simigo-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      # The off-Apple shell (ADR 2026-12-15): a tray over the page the host
+      # serves. Its Win32 surface is guarded to Windows, so the Windows row is
+      # the one that compiles the adapter instead of an empty file; the Linux
+      # row builds the same product and runs it, which is what catches a guard
+      # break in the shared plan. Neither row claims an icon was clicked.
+      - name: Build the tray
+        timeout-minutes: 30
+        run: swift build --package-path . --product simigo-tray ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      - name: Run the tray where it is not the shell
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -o pipefail
+          .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
+          grep -q "the tray is the Windows shell" "$RUNNER_TEMP/tray.log"
       - name: Run the portable host
         timeout-minutes: 5
         run: bash tools/portable_host_smoke.sh
