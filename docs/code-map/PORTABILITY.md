@@ -270,11 +270,16 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    的证书 DER 与 PKCS#8 私钥构建；TLS 1.2 起、关重协商、不要求客户端证书——peer 的身份是 LOCALB
    的 challenge，与 Apple 侧同一条边界）。明文仍只许 loopback；Windows 在 SChannel 落地前保持
    fail-closed。**为什么 Windows 不是"还没写"，而是"不可直接调用"**（2026-12-15 核对
-   `swiftlang/swift` 的 `stdlib/public/Platform/um.modulemap`）：WinSDK 只导出 `um/winsock.h`
-   与 `um/wincrypt.h`，**没有 `sspi.h`、`schannel.h`、`ws2tcpip.h`**。所以 SChannel 只能是
+   `swiftlang/swift` 的 `stdlib/public/Platform/um.modulemap`，**并在 2026-12-15 用 CI 的
+   windows-latest 车道实测**——`swiftc -typecheck` 三份一行探针，结果
+   `PROBE|tray|PASS`、`PROBE|tcpip|PASS`、`PROBE|sspi|FAIL`）。结论按名字分开：
+   - `sspi.h` / `schannel.h`：**不可导入**，所以 SChannel 只能是
    "手写 64 位结构体偏移 + 运行时加载 `secur32.dll`"的一整套 ABI 层（社区同类实现约 700 行），
    而这条链没有任何一台自有机器能真跑，编译通过对握手正确性毫无证明力。因此本轮不做，错误文案
-   直说缺的是什么（"SChannel needs SSPI bindings the Swift WinSDK does not ship"），
+   直说缺的是什么（"SChannel needs SSPI bindings the Swift WinSDK does not ship"）。
+   这一段早前还写着"没有 `ws2tcpip.h`"，**那句是错的**：同一次探针里 `getaddrinfo` 通过
+   （`um.modulemap` 的 `WinSock2.TCPIP` 子模块），`Shell_NotifyIconW` + `NOTIFYICONDATAW`
+   也通过——**托盘不需要手写 ABI 层**，这一点由此从"读 modulemap 推测"变成读数。
    而不是笼统的 "does not support TLS"。要做就按独立 PR + Windows 侧运行时测试开。
    证据两层：`SocketTLSTests.testHandshakeAndEchoOverTLS` 是传输层的真握手 + 真回显；
    `PortableHostTLSTests` 是产品层——真 `HTTPServer`、secure 模式、经 TLS 取 `/v1/models`，
@@ -287,8 +292,9 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    **只对 loopback 明文对端**开放，非 loopback 或 TLS 监听器上一律 `403 UI_LOOPBACK_PLAINTEXT_ONLY`，
    证据见 `Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/WebUIRouteTests.swift`。
    页面只读是结构性的：`route()` 拒绝任何带 `Origin` 的请求，而浏览器对 same-origin `POST` 会带 `Origin`。
-   **托盘适配器未实现**：Windows 要 `Shell_NotifyIcon`（WinSDK 是否导出该绑定未核对），
-   Linux 要 StatusNotifierItem（D-Bus），两者都没有自有机器能真跑。
+   **托盘适配器未实现**，但 Windows 那一侧的绑定已实测可用（`PROBE|tray|PASS`，
+   `Shell_NotifyIconW` + `NOTIFYICONDATAW` 可从 Swift 导入）；Linux 走 StatusNotifierItem
+   （D-Bus），尚未取证。
    见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 
 ## 5. 未收口（现状，不是计划）
