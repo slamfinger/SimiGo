@@ -54,4 +54,7 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   请求，当前实例 2.2.8 (36)（备份 35）自 2026-12-14 00:31 起服务，trace 有对应 `[DIGEST_*]`／
   `[ELEMENT_PREFIX]` 行；未覆盖的是换机、首启向导与第三方环境。
 - Windows / Linux 桌面外壳：两条车道只覆盖核心包、Wire 层与便携宿主；App 壳仍依赖 AppKit / SwiftUI。
+  外壳形状已定（2026-12-15，托盘 + 本地 Web UI）：界面已随宿主实现——`GET /ui` 服务三份内嵌资产，
+  只对 loopback 明文对端开放，其余按名拒绝（`WebUIRouteTests`）；**托盘适配器未实现**，
+  见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。

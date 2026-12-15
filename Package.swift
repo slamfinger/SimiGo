@@ -162,6 +162,7 @@ let package = Package(
                 "Headless/EngineInstaller.swift",
                 "Headless/PortableHost.swift",
                 "Headless/PortableLocalEngine.swift",
+                "Headless/WebUIAssets.swift",
                 "Inference/Engine/CloudAPIRuntime.swift",
                 "Inference/Engine/GGUFEngineClient.swift",
                 "Inference/Memory/SessionCacheMetadata.swift",
