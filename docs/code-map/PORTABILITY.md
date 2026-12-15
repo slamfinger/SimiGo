@@ -304,8 +304,12 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    `~/.simigo/config.json`；无会话总线或无 watcher 时说明原因并退出 0，不残留子进程。
    证据：`SimiGoTrayTests` 的 `FakeDBusTests` 用真实 Unix socket 跑完整
    握手 → Hello → RequestName → Register → GetAll → GetLayout → Event；ubuntu-24.04 车道再用
-   `dbus-run-session` 对真实 libdbus 跑 EXTERNAL/Hello/RequestName。桌面面板上的图标显示与
-   菜单弹出、以及 Linux 安装包仍未做。见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
+   `dbus-run-session` 对真实 libdbus 跑 EXTERNAL/Hello/RequestName。同一条车道出包
+   `SimiGo-linux-x64.tar.gz`（两个可执行体 + 运行时库，`patchelf` 把 runpath 钉在 `$ORIGIN`，
+   `ldd` 断言运行时解析到包内）。2026-12-16 在 Parallels 的 Ubuntu 24.04 GNOME 会话里，
+   托盘已向真实 `org.kde.StatusNotifierWatcher` 注册、菜单可查、`Event` 点击退出并停掉子宿主；
+   仍未取证的是人工鼠标点击与面板图标的视觉外观。见
+   `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 
 ## 5. 未收口（现状，不是计划）
 

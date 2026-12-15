@@ -4,7 +4,8 @@
 同日两次修订：先定「托盘 + 本地 Web UI」，后改为「只有托盘、没有页面」，
 最终定为与 macOS 同形——托盘、设置，无浏览器页面；宿主 `/ui` 端点一并删除。
 2026-12-16：Linux 壳落地（StatusNotifierItem + DBusMenu，进程内 D-Bus 协议实现），
-设置项打开同一份 `config.json`，不再要求用户直接跑 `simigo-server`。**
+设置项打开同一份 `config.json`，不再要求用户直接跑 `simigo-server`；同日出包
+`SimiGo-linux-x64.tar.gz` 并在 Ubuntu 24.04 GNOME 会话里取证（见文末「取证」）。**
 
 macOS 的壳是 `SimiGo/App`：AppKit + SwiftUI，菜单栏 + 设置窗口，依赖 Keychain、Network、
 MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）。所以 off-Apple 不是
@@ -75,13 +76,24 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   `SimiGoTrayTests` 里的 `FakeDBusTests` 用真实 Unix socket 跑完整对话，`dbus-run-session`
   再用真实 libdbus 验证 EXTERNAL 鉴权、Hello、RequestName（runner 无 watcher，按预期在
   “no StatusNotifierWatcher” 处退出 0）。
+- **Linux 打包**：ubuntu-24.04 行出包 `SimiGo-linux-x64.tar.gz`（`simigo-tray` + `simigo-server`
+  + `ldd` 解析到 `/lib`、`/usr/lib` 之外的运行时库，含整套 Swift 运行时）。Swift 链接会同时记下
+  工具链的 runtime 路径，所以打包用 `patchelf --set-rpath '$ORIGIN'` 把运行路径只钉在包目录：
+  即使机器上装了 Swift，加载的也是包内的副本。打包后 `ldd` 断言 `libswiftCore` / `libFoundation`
+  全部解析到包内，包内 `simigo-tray` 在无会话总线时给出原因并退出 0，包内 `simigo-server` 跑一遍
+  `tools/portable_host_smoke.sh`（IS 写入、检索、结算）。
+- **真实桌面会话**：2026-12-16 在 Parallels 的 Ubuntu 24.04.3 ARM64 GNOME 桌面上从源码构建并运行
+  `simigo-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
+  `RegisteredStatusNotifierItems` 出现 `org.kde.StatusNotifierItem-<pid>-1`；`GetAll` 返回
+  `Title="SimiGo — http://127.0.0.1:8000"`、`Status=Active`、22×22 `IconPixmap`、`Menu=/MenuBar`；
+  `GetLayout` 返回与共享菜单同形的 5 项；向 `/MenuBar` 发 `Event(7, "clicked")` 后托盘退出，
+  它拉起的 `simigo-server` 同时停止。
 
 ## 未取证
 
-- **桌面面板上的点击**：CI 没有桌面会话/宿主，图标是否在 GNOME/KDE 面板显示、菜单能否
-  弹出，需要在带桌面的 Linux 上验一次；当前证据只到总线协议与对象应答。
-- **Linux 安装包**：与 Windows 不同，Linux 还没有出 tarball / 安装脚本；今天从源码构建后
-  运行 `simigo-tray` 或直接跑 `simigo-server`。
+- **鼠标与视觉效果**：真实 GNOME 会话里验证的是总线注册、菜单布局与 `dbusmenu` 的 `Event`
+  点击，没有人工用鼠标点面板图标；图标在面板上的像素外观也未逐像素核对。
+- **Linux 安装脚本 / 原生包**：交付物是解压即用的 `tar.gz`；没有 deb / rpm 或开机自启安装器。
 
 ## 关联
 

@@ -60,7 +60,9 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   （宿主 `/ui` 已删除）。`Packages/SimiGoTray` + `simigo-tray` 随 cross-platform 车道编译，
   Windows 行同时出包（`simigo-tray.exe` + `simigo-server.exe` + 运行时 DLL）。
   Linux 托盘（StatusNotifierItem + DBusMenu，D-Bus 会话总线）已随同一 target 落在
-  `LinuxTray`，CI 用假会话总线测协议、用 `dbus-run-session` 测真实 libdbus 握手；
-  桌面面板上的显示与菜单弹出、以及 Linux 安装包尚未取证。
+  `LinuxTray`，CI 用假会话总线测协议、用 `dbus-run-session` 测真实 libdbus 握手，
+  同一条车道出包 `SimiGo-linux-x64.tar.gz`（可执行体 + 运行时库，runpath 钉在包目录）。
+  在 Ubuntu 24.04 GNOME 桌面会话里已验：向真实 watcher 注册、菜单布局、`dbusmenu` 点击退出并
+  停掉子宿主；尚未取证的是人工鼠标点击与面板图标视觉外观。
   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。
