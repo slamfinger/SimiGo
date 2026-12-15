@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import SimiGoRuntimeContract
 @testable import SimiGoHTTPServer
 
 /// The portable host reads the same `config.json` the app writes, and the
@@ -112,6 +113,27 @@ final class PortableHostConfigTests: XCTestCase {
         ) { error in
             XCTAssertTrue("\(error)".contains("does not parse"), "\(error)")
         }
+    }
+
+    /// No engine and no upstream is a valid host, not a half-configured one:
+    /// the information space needs no model, and a fresh Windows/Linux install
+    /// has no weights to declare. Refusing to start here left a new machine
+    /// with no IS at all — the one thing this host can do without any weights.
+    func testNoEngineAndNoUpstreamIsAValidHost() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let (server, engine, summary) = try PortableHost.make(environment: [
+            "SIMIGO_HOME": root.path,
+        ])
+
+        XCTAssertNil(engine)
+        // The listener's id is the information-space pseudo-route: `local` would
+        // claim a model on a machine that has none loaded.
+        XCTAssertEqual(server.modelId, ModelRouteID.informationSpace)
+        XCTAssertTrue(
+            summary.contains("no model; information space only"),
+            "summary named a model on an IS-only host: \(summary)")
     }
 
     // MARK: - Fixtures
