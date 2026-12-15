@@ -108,7 +108,14 @@ public enum LinuxTray {
                         child = restartHost(
                             child: child, plan: plan, environment: environment)
                     case .settings:
-                        openSettings(environment: environment)
+                        let opened = LinuxSettingsWindow.run(environment: environment) {
+                            plan = TrayPlan.resolved(environment: environment)
+                            child = restartHost(
+                                child: child, plan: plan, environment: environment)
+                        }
+                        if !opened {
+                            openConfigInEditor(environment: environment)
+                        }
                     case .quit:
                         stopRequested = true
                     }
@@ -190,10 +197,10 @@ public enum LinuxTray {
         notify(text)
     }
 
-    /// The Linux settings item opens the one `config.json` in the desktop's
-    /// default editor. There is no second settings window to drift from it;
-    /// the restart item re-reads the file.
-    private static func openSettings(environment: [String: String]) {
+    /// Fallback when GTK (or a display) is unavailable: open the one
+    /// `config.json` in the desktop's default editor. The settings window is
+    /// the normal path and writes through the same `ShellSettings`.
+    private static func openConfigInEditor(environment: [String: String]) {
         let url = ShellSettings.configURL(environment: environment)
         if let opener = executableInPath("xdg-open") {
             let process = Process()

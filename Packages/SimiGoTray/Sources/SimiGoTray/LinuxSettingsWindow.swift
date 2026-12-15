@@ -1,0 +1,546 @@
+#if os(Linux)
+import Foundation
+import Glibc
+
+/// A native GTK 3 settings window for the Linux shell, matching the portable
+/// host's page on macOS and the Win32 settings window: network, local model +
+/// engine, cloud upstreams (credentials in the file store), diagnostics.
+///
+/// GTK is loaded at runtime (`libgtk-3.so.0`) rather than linked: the package
+/// stays one tarball with no dev headers, and a headless host that never opens
+/// Settings does not need GTK at all. If the window cannot be created the tray
+/// falls back to opening `config.json` in the desktop editor.
+///
+/// All persistence stays in `ShellSettings` — the same code the Windows window
+/// and the tests use.
+final class LinuxSettingsWindow {
+    typealias Raw = UnsafeMutableRawPointer
+
+    private struct GTK {
+        let gtk: Raw
+        let gobject: Raw
+
+        let initCheck: @convention(c) (Raw?, Raw?) -> Int32
+        let containerAdd: @convention(c) (Raw?, Raw?) -> Void
+        let containerSetBorderWidth: @convention(c) (Raw?, UInt32) -> Void
+        let windowNew: @convention(c) (Int32) -> Raw?
+        let windowSetTitle: @convention(c) (Raw?, UnsafePointer<CChar>?) -> Void
+        let windowSetDefaultSize: @convention(c) (Raw?, Int32, Int32) -> Void
+        let windowSetPosition: @convention(c) (Raw?, Int32) -> Void
+        let boxNew: @convention(c) (Int32, Int32) -> Raw?
+        let boxPackStart: @convention(c) (Raw?, Raw?, Int32, Int32, UInt32) -> Void
+        let notebookNew: @convention(c) () -> Raw?
+        let notebookAppendPage: @convention(c) (Raw?, Raw?, Raw?) -> Int32
+        let gridNew: @convention(c) () -> Raw?
+        let gridAttach: @convention(c) (Raw?, Raw?, Int32, Int32, Int32, Int32) -> Void
+        let gridSetRowSpacing: @convention(c) (Raw?, UInt32) -> Void
+        let gridSetColumnSpacing: @convention(c) (Raw?, UInt32) -> Void
+        let labelNew: @convention(c) (UnsafePointer<CChar>?) -> Raw?
+        let labelSetText: @convention(c) (Raw?, UnsafePointer<CChar>?) -> Void
+        let labelSetLineWrap: @convention(c) (Raw?, Int32) -> Void
+        let entryNew: @convention(c) () -> Raw?
+        let entryGetText: @convention(c) (Raw?) -> UnsafePointer<CChar>?
+        let entrySetText: @convention(c) (Raw?, UnsafePointer<CChar>?) -> Void
+        let entrySetVisibility: @convention(c) (Raw?, Int32) -> Void
+        let entrySetPlaceholderText: @convention(c) (Raw?, UnsafePointer<CChar>?) -> Void
+        let comboTextNew: @convention(c) () -> Raw?
+        let comboTextAppendText: @convention(c) (Raw?, UnsafePointer<CChar>?) -> Void
+        let comboTextRemoveAll: @convention(c) (Raw?) -> Void
+        let comboSetActive: @convention(c) (Raw?, Int32) -> Void
+        let comboGetActive: @convention(c) (Raw?) -> Int32
+        let checkButtonNewWithLabel: @convention(c) (UnsafePointer<CChar>?) -> Raw?
+        let toggleButtonGetActive: @convention(c) (Raw?) -> Int32
+        let toggleButtonSetActive: @convention(c) (Raw?, Int32) -> Void
+        let buttonNewWithLabel: @convention(c) (UnsafePointer<CChar>?) -> Raw?
+        let widgetSetSensitive: @convention(c) (Raw?, Int32) -> Void
+        let widgetShowAll: @convention(c) (Raw?) -> Void
+        let widgetDestroy: @convention(c) (Raw?) -> Void
+        let mainRun: @convention(c) () -> Void
+        let mainQuit: @convention(c) () -> Void
+        let signalConnectData: @convention(c) (
+            Raw?, UnsafePointer<CChar>?, Raw?, Raw?, Raw?, Int32
+        ) -> UInt
+
+        static func load() -> GTK? {
+            guard let gtk = dlopen("libgtk-3.so.0", RTLD_NOW),
+                  let gobject = dlopen("libgobject-2.0.so.0", RTLD_NOW)
+            else { return nil }
+
+            func symbol<T>(_ handle: Raw, _ name: String, as type: T.Type) -> T? {
+                guard let pointer = dlsym(handle, name) else { return nil }
+                return unsafeBitCast(pointer, to: T.self)
+            }
+
+            guard
+                let initCheck = symbol(gtk, "gtk_init_check", as: (@convention(c) (Raw?, Raw?) -> Int32).self),
+                let containerAdd = symbol(gtk, "gtk_container_add", as: (@convention(c) (Raw?, Raw?) -> Void).self),
+                let containerSetBorderWidth = symbol(gtk, "gtk_container_set_border_width", as: (@convention(c) (Raw?, UInt32) -> Void).self),
+                let windowNew = symbol(gtk, "gtk_window_new", as: (@convention(c) (Int32) -> Raw?).self),
+                let windowSetTitle = symbol(gtk, "gtk_window_set_title", as: (@convention(c) (Raw?, UnsafePointer<CChar>?) -> Void).self),
+                let windowSetDefaultSize = symbol(gtk, "gtk_window_set_default_size", as: (@convention(c) (Raw?, Int32, Int32) -> Void).self),
+                let windowSetPosition = symbol(gtk, "gtk_window_set_position", as: (@convention(c) (Raw?, Int32) -> Void).self),
+                let boxNew = symbol(gtk, "gtk_box_new", as: (@convention(c) (Int32, Int32) -> Raw?).self),
+                let boxPackStart = symbol(gtk, "gtk_box_pack_start", as: (@convention(c) (Raw?, Raw?, Int32, Int32, UInt32) -> Void).self),
+                let notebookNew = symbol(gtk, "gtk_notebook_new", as: (@convention(c) () -> Raw?).self),
+                let notebookAppendPage = symbol(gtk, "gtk_notebook_append_page", as: (@convention(c) (Raw?, Raw?, Raw?) -> Int32).self),
+                let gridNew = symbol(gtk, "gtk_grid_new", as: (@convention(c) () -> Raw?).self),
+                let gridAttach = symbol(gtk, "gtk_grid_attach", as: (@convention(c) (Raw?, Raw?, Int32, Int32, Int32, Int32) -> Void).self),
+                let gridSetRowSpacing = symbol(gtk, "gtk_grid_set_row_spacing", as: (@convention(c) (Raw?, UInt32) -> Void).self),
+                let gridSetColumnSpacing = symbol(gtk, "gtk_grid_set_column_spacing", as: (@convention(c) (Raw?, UInt32) -> Void).self),
+                let labelNew = symbol(gtk, "gtk_label_new", as: (@convention(c) (UnsafePointer<CChar>?) -> Raw?).self),
+                let labelSetText = symbol(gtk, "gtk_label_set_text", as: (@convention(c) (Raw?, UnsafePointer<CChar>?) -> Void).self),
+                let labelSetLineWrap = symbol(gtk, "gtk_label_set_line_wrap", as: (@convention(c) (Raw?, Int32) -> Void).self),
+                let entryNew = symbol(gtk, "gtk_entry_new", as: (@convention(c) () -> Raw?).self),
+                let entryGetText = symbol(gtk, "gtk_entry_get_text", as: (@convention(c) (Raw?) -> UnsafePointer<CChar>?).self),
+                let entrySetText = symbol(gtk, "gtk_entry_set_text", as: (@convention(c) (Raw?, UnsafePointer<CChar>?) -> Void).self),
+                let entrySetVisibility = symbol(gtk, "gtk_entry_set_visibility", as: (@convention(c) (Raw?, Int32) -> Void).self),
+                let entrySetPlaceholderText = symbol(gtk, "gtk_entry_set_placeholder_text", as: (@convention(c) (Raw?, UnsafePointer<CChar>?) -> Void).self),
+                let comboTextNew = symbol(gtk, "gtk_combo_box_text_new", as: (@convention(c) () -> Raw?).self),
+                let comboTextAppendText = symbol(gtk, "gtk_combo_box_text_append_text", as: (@convention(c) (Raw?, UnsafePointer<CChar>?) -> Void).self),
+                let comboTextRemoveAll = symbol(gtk, "gtk_combo_box_text_remove_all", as: (@convention(c) (Raw?) -> Void).self),
+                let comboSetActive = symbol(gtk, "gtk_combo_box_set_active", as: (@convention(c) (Raw?, Int32) -> Void).self),
+                let comboGetActive = symbol(gtk, "gtk_combo_box_get_active", as: (@convention(c) (Raw?) -> Int32).self),
+                let checkButtonNewWithLabel = symbol(gtk, "gtk_check_button_new_with_label", as: (@convention(c) (UnsafePointer<CChar>?) -> Raw?).self),
+                let toggleButtonGetActive = symbol(gtk, "gtk_toggle_button_get_active", as: (@convention(c) (Raw?) -> Int32).self),
+                let toggleButtonSetActive = symbol(gtk, "gtk_toggle_button_set_active", as: (@convention(c) (Raw?, Int32) -> Void).self),
+                let buttonNewWithLabel = symbol(gtk, "gtk_button_new_with_label", as: (@convention(c) (UnsafePointer<CChar>?) -> Raw?).self),
+                let widgetSetSensitive = symbol(gtk, "gtk_widget_set_sensitive", as: (@convention(c) (Raw?, Int32) -> Void).self),
+                let widgetShowAll = symbol(gtk, "gtk_widget_show_all", as: (@convention(c) (Raw?) -> Void).self),
+                let widgetDestroy = symbol(gtk, "gtk_widget_destroy", as: (@convention(c) (Raw?) -> Void).self),
+                let mainRun = symbol(gtk, "gtk_main", as: (@convention(c) () -> Void).self),
+                let mainQuit = symbol(gtk, "gtk_main_quit", as: (@convention(c) () -> Void).self),
+                let signalConnectData = symbol(gobject, "g_signal_connect_data", as: (@convention(c) (
+                    Raw?, UnsafePointer<CChar>?, Raw?, Raw?, Raw?, Int32) -> UInt).self)
+            else { return nil }
+
+            return GTK(
+                gtk: gtk, gobject: gobject,
+                initCheck: initCheck, containerAdd: containerAdd,
+                containerSetBorderWidth: containerSetBorderWidth,
+                windowNew: windowNew, windowSetTitle: windowSetTitle,
+                windowSetDefaultSize: windowSetDefaultSize,
+                windowSetPosition: windowSetPosition,
+                boxNew: boxNew, boxPackStart: boxPackStart,
+                notebookNew: notebookNew, notebookAppendPage: notebookAppendPage,
+                gridNew: gridNew, gridAttach: gridAttach,
+                gridSetRowSpacing: gridSetRowSpacing,
+                gridSetColumnSpacing: gridSetColumnSpacing,
+                labelNew: labelNew, labelSetText: labelSetText,
+                labelSetLineWrap: labelSetLineWrap,
+                entryNew: entryNew, entryGetText: entryGetText,
+                entrySetText: entrySetText, entrySetVisibility: entrySetVisibility,
+                entrySetPlaceholderText: entrySetPlaceholderText,
+                comboTextNew: comboTextNew, comboTextAppendText: comboTextAppendText,
+                comboTextRemoveAll: comboTextRemoveAll,
+                comboSetActive: comboSetActive, comboGetActive: comboGetActive,
+                checkButtonNewWithLabel: checkButtonNewWithLabel,
+                toggleButtonGetActive: toggleButtonGetActive,
+                toggleButtonSetActive: toggleButtonSetActive,
+                buttonNewWithLabel: buttonNewWithLabel,
+                widgetSetSensitive: widgetSetSensitive,
+                widgetShowAll: widgetShowAll, widgetDestroy: widgetDestroy,
+                mainRun: mainRun, mainQuit: mainQuit,
+                signalConnectData: signalConnectData)
+        }
+    }
+
+    private final class Controller {
+        let gtk: GTK
+        var settings: ShellSettings
+        let environment: [String: String]
+        let onSaved: () -> Void
+
+        var window: Raw?
+        var portEntry: Raw?
+        var listenCombo: Raw?
+        var modelEntry: Raw?
+        var engineEntry: Raw?
+        var diagnosticsCheck: Raw?
+        var addressLabel: Raw?
+        var profileCombo: Raw?
+        var profileName: Raw?
+        var profileBaseURL: Raw?
+        var profileModel: Raw?
+        var profileWire: Raw?
+        var profileKey: Raw?
+        var profileStatus: Raw?
+        var editingID: String?
+
+        init(gtk: GTK, settings: ShellSettings, environment: [String: String],
+             onSaved: @escaping () -> Void) {
+            self.gtk = gtk
+            self.settings = settings
+            self.environment = environment
+            self.onSaved = onSaved
+        }
+
+        // MARK: Text helpers
+
+        func setText(_ widget: Raw?, _ text: String) {
+            guard let widget else { return }
+            text.withCString { gtk.entrySetText(widget, $0) }
+        }
+
+        func text(of widget: Raw?) -> String {
+            guard let widget, let pointer = gtk.entryGetText(widget) else { return "" }
+            return String(cString: pointer)
+        }
+
+        func setLabel(_ widget: Raw?, _ text: String) {
+            guard let widget else { return }
+            text.withCString { gtk.labelSetText(widget, $0) }
+        }
+
+        // MARK: Signals
+
+        func connect(_ widget: Raw?, _ signal: String,
+                     _ callback: @convention(c) (Raw?, Raw?) -> Void) {
+            guard let widget else { return }
+            let data = Unmanaged.passUnretained(self).toOpaque()
+            let rawCallback = unsafeBitCast(callback, to: Raw.self)
+            signal.withCString { name in
+                _ = gtk.signalConnectData(widget, name, rawCallback, data, nil, 0)
+            }
+        }
+
+        // MARK: Build
+
+        func build() -> Raw? {
+            guard let window = gtk.windowNew(0) else { return nil }
+            self.window = window
+            "SimiGo 设置".withCString { gtk.windowSetTitle(window, $0) }
+            gtk.windowSetDefaultSize(window, 760, 660)
+            gtk.windowSetPosition(window, 1)
+            gtk.containerSetBorderWidth(window, 12)
+            connect(window, "destroy") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.gtk.mainQuit()
+            }
+
+            guard let root = gtk.boxNew(1, 10) else { return nil }
+            gtk.containerAdd(window, root)
+
+            guard let notebook = gtk.notebookNew() else { return nil }
+            gtk.boxPackStart(root, notebook, 1, 1, 0)
+            buildSettingsPage(notebook)
+            buildVersionPage(notebook)
+
+            guard let actions = gtk.boxNew(0, 8) else { return nil }
+            gtk.boxPackStart(root, actions, 0, 0, 0)
+            let cancel = button("取消")
+            let save = button("保存")
+            gtk.boxPackStart(actions, spacer(), 1, 1, 0)
+            gtk.boxPackStart(actions, cancel, 0, 0, 0)
+            gtk.boxPackStart(actions, save, 0, 0, 0)
+            connect(cancel, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                if let window = controller.window { controller.gtk.widgetDestroy(window) }
+            }
+            connect(save, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.saveAll()
+            }
+
+            populate()
+            gtk.widgetShowAll(window)
+            return window
+        }
+
+        private func buildSettingsPage(_ notebook: Raw) {
+            guard let grid = gtk.gridNew() else { return }
+            gtk.gridSetRowSpacing(grid, 8)
+            gtk.gridSetColumnSpacing(grid, 12)
+            gtk.containerSetBorderWidth(grid, 12)
+
+            var row: Int32 = 0
+            func addRow(_ title: String, _ widget: Raw?) {
+                let label = gtk.labelNew(title)
+                gtk.gridAttach(grid, label, 0, row, 1, 1)
+                gtk.gridAttach(grid, widget, 1, row, 1, 1)
+                row += 1
+            }
+
+            portEntry = gtk.entryNew()
+            addRow("端口 (APIPort)", portEntry)
+
+            listenCombo = gtk.comboTextNew()
+            for mode in ShellSettings.ListenMode.allCases {
+                mode.label.withCString { gtk.comboTextAppendText(listenCombo, $0) }
+            }
+            addRow("网络模式", listenCombo)
+
+            modelEntry = gtk.entryNew()
+            addRow("本地模型 (GGUF)", modelEntry)
+
+            engineEntry = gtk.entryNew()
+            addRow("引擎 (LlamaServerBin)", engineEntry)
+
+            addressLabel = gtk.labelNew("")
+            gtk.gridAttach(grid, addressLabel, 0, row, 2, 1)
+            row += 1
+            let path = ShellSettings.configURL(environment: environment).path
+            let pathLabel = gtk.labelNew("配置文件：\(path)")
+            gtk.gridAttach(grid, pathLabel, 0, row, 2, 1)
+            row += 1
+
+            let divider = gtk.labelNew("云端上游（CloudAPIProfiles）")
+            gtk.gridAttach(grid, divider, 0, row, 2, 1)
+            row += 1
+
+            let profileRow = gtk.boxNew(0, 8)
+            profileCombo = gtk.comboTextNew()
+            gtk.boxPackStart(profileRow, profileCombo, 1, 1, 0)
+            let newButton = button("新建一条")
+            let deleteButton = button("删除")
+            gtk.boxPackStart(profileRow, newButton, 0, 0, 0)
+            gtk.boxPackStart(profileRow, deleteButton, 0, 0, 0)
+            gtk.gridAttach(grid, profileRow, 0, row, 2, 1)
+            row += 1
+
+            connect(newButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.beginNewProfile()
+            }
+            connect(deleteButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.deleteProfile()
+            }
+            connect(profileCombo, "changed") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.loadSelectedProfile()
+            }
+
+            profileName = gtk.entryNew()
+            addRow("配置名称", profileName)
+            profileBaseURL = gtk.entryNew()
+            addRow("API Base URL", profileBaseURL)
+            profileModel = gtk.entryNew()
+            addRow("模型", profileModel)
+            profileWire = gtk.comboTextNew()
+            for wire in ShellSettings.CloudProfile.Wire.allCases {
+                wire.label.withCString { gtk.comboTextAppendText(profileWire, $0) }
+            }
+            addRow("协议", profileWire)
+            profileKey = gtk.entryNew()
+            profileKey.map { gtk.entrySetVisibility($0, 0) }
+            profileKey.map { entry in
+                "已保存则留空".withCString { gtk.entrySetPlaceholderText(entry, $0) }
+            }
+            addRow("API Key", profileKey)
+
+            let cloudActions = gtk.boxNew(0, 8)
+            let saveProfileButton = button("保存云端配置")
+            let deleteKeyButton = button("删除 Key")
+            gtk.boxPackStart(cloudActions, saveProfileButton, 0, 0, 0)
+            gtk.boxPackStart(cloudActions, deleteKeyButton, 0, 0, 0)
+            gtk.gridAttach(grid, cloudActions, 0, row, 2, 1)
+            row += 1
+            connect(saveProfileButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.saveProfile()
+            }
+            connect(deleteKeyButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.deleteProfileKey()
+            }
+
+            profileStatus = gtk.labelNew("")
+            profileStatus.map { gtk.labelSetLineWrap($0, 1) }
+            gtk.gridAttach(grid, profileStatus, 0, row, 2, 1)
+
+            let tabLabel = gtk.labelNew("设置")
+            _ = gtk.notebookAppendPage(notebook, grid, tabLabel)
+        }
+
+        private func buildVersionPage(_ notebook: Raw) {
+            guard let grid = gtk.gridNew() else { return }
+            gtk.gridSetRowSpacing(grid, 10)
+            gtk.containerSetBorderWidth(grid, 12)
+            diagnosticsCheck = gtk.checkButtonNewWithLabel(
+                "诊断日志（协议、digest 管线、提示形状、工具治理）")
+            gtk.gridAttach(grid, diagnosticsCheck, 0, 0, 1, 1)
+            let info = gtk.labelNew("SimiGo 便携宿主（Windows / Linux）")
+            gtk.gridAttach(grid, info, 0, 1, 1, 1)
+            let tabLabel = gtk.labelNew("版本")
+            _ = gtk.notebookAppendPage(notebook, grid, tabLabel)
+        }
+
+        private func button(_ title: String) -> Raw? {
+            title.withCString { gtk.buttonNewWithLabel($0) }
+        }
+
+        private func spacer() -> Raw? {
+            gtk.boxNew(0, 0)
+        }
+
+        // MARK: Populate
+
+        private func populate() {
+            setText(portEntry, String(settings.port))
+            let modeIndex = ShellSettings.ListenMode.allCases.firstIndex(of: settings.listenMode) ?? 0
+            gtk.comboSetActive(listenCombo, Int32(modeIndex))
+            setText(modelEntry, settings.modelPath)
+            setText(engineEntry, settings.engineBinary)
+            gtk.toggleButtonSetActive(
+                diagnosticsCheck, settings.diagnostics == true ? 1 : 0)
+            setLabel(addressLabel,
+                     "本机地址：\(settings.localAPIAddress)    局域网地址：\(settings.lanAPIAddress)")
+            refreshProfileCombo(selectID: settings.cloudProfiles.first?.id)
+        }
+
+        private func refreshProfileCombo(selectID: String?) {
+            gtk.comboTextRemoveAll(profileCombo)
+            for profile in settings.cloudProfiles {
+                let line = "\(profile.name) — \(profile.model) (\(profile.wire.label))"
+                line.withCString { gtk.comboTextAppendText(profileCombo, $0) }
+            }
+            if let selectID,
+               let index = settings.cloudProfiles.firstIndex(where: { $0.id == selectID }) {
+                gtk.comboSetActive(profileCombo, Int32(index))
+                fillEditor(settings.cloudProfiles[index])
+            } else if let first = settings.cloudProfiles.first {
+                gtk.comboSetActive(profileCombo, 0)
+                fillEditor(first)
+            } else {
+                beginNewProfile()
+            }
+        }
+
+        private func loadSelectedProfile() {
+            let index = Int(gtk.comboGetActive(profileCombo))
+            guard settings.cloudProfiles.indices.contains(index) else { return }
+            fillEditor(settings.cloudProfiles[index])
+        }
+
+        private func fillEditor(_ profile: ShellSettings.CloudProfile) {
+            editingID = profile.id
+            setText(profileName, profile.name)
+            setText(profileBaseURL, profile.baseURL)
+            setText(profileModel, profile.model)
+            let wireIndex = ShellSettings.CloudProfile.Wire.allCases.firstIndex(of: profile.wire) ?? 0
+            gtk.comboSetActive(profileWire, Int32(wireIndex))
+            setText(profileKey, "")
+            let hasKey = ShellSettings.hasAPIKey(
+                forProfileID: profile.id, environment: environment)
+            setLabel(profileStatus,
+                     hasKey ? "API Key 已保存；输入新值可替换。" : "尚未保存 API Key。")
+        }
+
+        private func beginNewProfile() {
+            editingID = nil
+            gtk.comboSetActive(profileCombo, -1)
+            setText(profileName, "")
+            setText(profileBaseURL, "https://api.openai.com/v1")
+            setText(profileModel, "")
+            gtk.comboSetActive(profileWire, 0)
+            setText(profileKey, "")
+            setLabel(profileStatus, "填写后点「保存云端配置」。")
+        }
+
+        private func saveProfile() {
+            let profile = ShellSettings.CloudProfile(
+                id: editingID ?? UUID().uuidString.lowercased(),
+                name: text(of: profileName),
+                baseURL: text(of: profileBaseURL),
+                model: text(of: profileModel),
+                wire: {
+                    let index = Int(gtk.comboGetActive(profileWire))
+                    let wires = ShellSettings.CloudProfile.Wire.allCases
+                    return wires.indices.contains(index) ? wires[index] : .chat
+                }())
+            do {
+                try profile.validate()
+                let key = text(of: profileKey).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !key.isEmpty {
+                    try ShellSettings.saveAPIKey(
+                        key, forProfileID: profile.id, environment: environment)
+                    setText(profileKey, "")
+                }
+                guard ShellSettings.hasAPIKey(
+                    forProfileID: profile.id, environment: environment) else {
+                    setLabel(profileStatus, "请先填写 API Key 再保存云端配置。")
+                    return
+                }
+                if let index = settings.cloudProfiles.firstIndex(where: { $0.id == profile.id }) {
+                    settings.cloudProfiles[index] = profile
+                } else {
+                    settings.cloudProfiles.append(profile)
+                }
+                editingID = profile.id
+                refreshProfileCombo(selectID: profile.id)
+                setLabel(profileStatus, "已加入表单；点底部「保存」写入 config.json 并重启宿主。")
+            } catch {
+                setLabel(profileStatus, "配置无效：\(error.localizedDescription)")
+            }
+        }
+
+        private func deleteProfile() {
+            let index = Int(gtk.comboGetActive(profileCombo))
+            guard settings.cloudProfiles.indices.contains(index) else { return }
+            let removed = settings.cloudProfiles.remove(at: index)
+            try? ShellSettings.deleteAPIKey(
+                forProfileID: removed.id, environment: environment)
+            refreshProfileCombo(selectID: settings.cloudProfiles.first?.id)
+            setLabel(profileStatus, "已删除 \(removed.name)（连同它的 Key）；保存设置后生效。")
+        }
+
+        private func deleteProfileKey() {
+            guard let editingID else { return }
+            try? ShellSettings.deleteAPIKey(
+                forProfileID: editingID, environment: environment)
+            setLabel(profileStatus, "Key 已删除；保存设置后这条云端路由下线。")
+        }
+
+        // MARK: Save
+
+        private func saveAll() {
+            let portText = text(of: portEntry).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let port = Int(portText), (1...65535).contains(port) else {
+                setLabel(profileStatus, "端口必须是 1...65535 之间的整数。")
+                return
+            }
+            let modes = ShellSettings.ListenMode.allCases
+            let modeIndex = Int(gtk.comboGetActive(listenCombo))
+            var updated = settings
+            updated.port = port
+            updated.listenMode = modes.indices.contains(modeIndex) ? modes[modeIndex] : .localhost
+            updated.modelPath = text(of: modelEntry)
+            updated.engineBinary = text(of: engineEntry)
+            updated.diagnostics = gtk.toggleButtonGetActive(diagnosticsCheck) != 0
+            do {
+                try updated.save(environment: environment)
+            } catch {
+                setLabel(profileStatus, "保存失败：\(error.localizedDescription)")
+                return
+            }
+            settings = updated
+            onSaved()
+            if let window { gtk.widgetDestroy(window) }
+        }
+    }
+
+    /// Show the window and block in GTK's main loop until it closes. Returns
+    /// false when GTK/display is unavailable so the tray can fall back to the
+    /// desktop editor.
+    static func run(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        onSaved: @escaping () -> Void
+    ) -> Bool {
+        guard let gtk = GTK.load(), gtk.initCheck(nil, nil) != 0 else { return false }
+        let controller = Controller(
+            gtk: gtk, settings: ShellSettings.load(environment: environment),
+            environment: environment, onSaved: onSaved)
+        guard controller.build() != nil else { return false }
+        gtk.mainRun()
+        return true
+    }
+}
+#endif
