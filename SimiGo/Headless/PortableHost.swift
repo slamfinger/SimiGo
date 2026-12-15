@@ -73,6 +73,20 @@ public enum PortableHost {
     }
     #endif
 
+    /// The port this host would listen on, resolved by the same `Configuration`
+    /// `run()` uses.
+    ///
+    /// The tray must open the page on the port the host actually took; a second
+    /// resolution path would be a second answer waiting to disagree with the
+    /// first. An unreadable configuration falls back to the product default
+    /// rather than to zero — a tray that opens `:0/ui` is worse than a tray that
+    /// opens the port a fresh install would have used.
+    public static func resolvedPort(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Int {
+        (try? Configuration(environment: environment).port) ?? InferenceNodeDefaults.apiPort
+    }
+
     /// Build the host without starting it. `engine` is started by the caller.
     static func make(
         environment: [String: String]

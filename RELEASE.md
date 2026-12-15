@@ -56,7 +56,9 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   换包时不退出正在服务的实例，因此该实例在重启前仍是 36；重启即 37。
   2.2.8 (38) `03aebfd3` 于 12:22 装入（备份 37），修 `is/object` 接受 `object:` 前缀的 item id。
 - Windows / Linux 桌面外壳：两条车道只覆盖核心包、Wire 层与便携宿主；App 壳仍依赖 AppKit / SwiftUI。
-  外壳形状已定（2026-12-15，托盘 + 本地 Web UI）：界面已随宿主实现——`GET /ui` 服务三份内嵌资产，
-  只对 loopback 明文对端开放，其余按名拒绝（`WebUIRouteTests`）；**托盘适配器未实现**，
+  外壳形状已定（2026-12-15）：**Windows 是托盘，没有窗口、没有页面**，两项动作是复制地址与退出；
+  `Packages/SimiGoTray` + `simigo-tray` 随 cross-platform 车道编译，Windows 行同时出包
+  （`simigo-tray.exe` + `simigo-server.exe` + 运行时 DLL）。未取证的是有人在一台 Windows 上点过它。
+  Linux 托盘（D-Bus）未实现，Linux 上直接跑 `simigo-server`。
   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。

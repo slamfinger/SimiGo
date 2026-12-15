@@ -10,7 +10,8 @@ let package = Package(
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
         .library(name: "SimiGoHTTPServer", targets: ["SimiGoHTTPServer"]),
         .executable(name: "simigo-headless", targets: ["SimiGoHeadlessEntry"]),
-        .executable(name: "simigo-server", targets: ["SimiGoServerEntry"])
+        .executable(name: "simigo-server", targets: ["SimiGoServerEntry"]),
+        .executable(name: "simigo-tray", targets: ["SimiGoTrayEntry"])
     ],
     dependencies: [
         .package(path: "Packages/LOCALBCore"),
@@ -221,6 +222,30 @@ let package = Package(
             name: "SimiGoServerEntry",
             dependencies: ["SimiGoHTTPServer"],
             path: "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry"
+        ),
+        // The off-Apple shell: a tray over the page `PortableHost` already
+        // serves. It is a launcher, not a second product — it reads the port
+        // through `PortableHost`, never through a second configuration path.
+        // The Win32 adapter is guarded to Windows; the plan compiles everywhere
+        // so a guard break fails on the Linux row too.
+        .target(
+            name: "SimiGoTray",
+            dependencies: ["SimiGoHTTPServer"],
+            path: "Packages/SimiGoTray/Sources/SimiGoTray"
+        ),
+        .executableTarget(
+            name: "SimiGoTrayEntry",
+            dependencies: ["SimiGoTray"],
+            path: "Packages/SimiGoTrayEntry/Sources/SimiGoTrayEntry",
+            linkerSettings: [
+                .linkedLibrary("user32", .when(platforms: [.windows])),
+                .linkedLibrary("shell32", .when(platforms: [.windows])),
+            ]
+        ),
+        .testTarget(
+            name: "SimiGoTrayTests",
+            dependencies: ["SimiGoTray"],
+            path: "Packages/SimiGoTray/Tests/SimiGoTrayTests"
         ),
         .testTarget(
             name: "SimiGoHTTPServerTests",

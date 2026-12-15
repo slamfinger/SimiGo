@@ -906,6 +906,76 @@ jobs:
       - name: Build the portable host executable
         timeout-minutes: 30
         run: swift build --package-path . --product simigo-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      # The off-Apple shell (ADR 2026-12-15): a tray over the page the host
+      # serves. Its Win32 surface is guarded to Windows, so the Windows row is
+      # the one that compiles the adapter instead of an empty file; the Linux
+      # row builds the same product and runs it, which is what catches a guard
+      # break in the shared plan. Neither row claims an icon was clicked.
+      - name: Build the tray
+        timeout-minutes: 30
+        run: swift build --package-path . --product simigo-tray ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+      - name: Run the tray where it is not the shell
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -o pipefail
+          .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
+          grep -q "the tray is the Windows shell" "$RUNNER_TEMP/tray.log"
+      # The shell ships the way the macOS app does: one package, release build.
+      # The runtime DLLs are part of it — an exe without `swiftCore.dll` starts
+      # and dies, and that would read as a tray finding instead of a packaging
+      # one. The toolchain puts them beside `swift.exe` on this image.
+      - name: Package the Windows shell
+        if: runner.os == 'Windows'
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # One `--product` per call: the flag takes a single name, and two on
+          # one line built only the last.
+          swift build -c release --product simigo-tray -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          swift build -c release --product simigo-server -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          # Windows has no `.build/release` convenience link; ask the toolchain.
+          $bin = (swift build -c release --show-bin-path -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH).Trim()
+          $out = Join-Path $env:RUNNER_TEMP 'SimiGo-win-x64'
+          Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item (Join-Path $bin 'simigo-tray.exe'), (Join-Path $bin 'simigo-server.exe') $out
+          # Only what the two executables actually import, walked transitively
+          # with dumpbin. Copying the whole toolchain bin shipped 300 MB for two
+          # binaries; the print below names every DLL taken from the system.
+          $toolchain = Split-Path (Get-Command swift).Source
+          $pending = [System.Collections.Queue]::new()
+          Get-ChildItem $out -Filter *.exe | ForEach-Object { $pending.Enqueue($_.FullName) }
+          $taken = @{}
+          while ($pending.Count -gt 0) {
+            $file = $pending.Dequeue()
+            foreach ($line in (& dumpbin /nologo /dependents $file)) {
+              if ($line -notmatch '^\s+(\S+\.dll)\s*$') { continue }
+              $dll = $Matches[1]
+              if ($taken.ContainsKey($dll)) { continue }
+              $target = Join-Path $out $dll
+              if (Test-Path $target) { $taken[$dll] = $true; continue }
+              $source = Join-Path $toolchain $dll
+              if (Test-Path $source) {
+                Copy-Item $source $out
+                $taken[$dll] = $true
+                $pending.Enqueue($target)
+              } else {
+                Write-Host "SYSTEM|$dll"
+              }
+            }
+          }
+          $files = Get-ChildItem $out
+          $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1)
+          Write-Host "PACK|win-x64|$($files.Count) files|$mb MB"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: SimiGo-win-x64
+          path: ${{ runner.temp }}/SimiGo-win-x64
+          if-no-files-found: error
       - name: Run the portable host
         timeout-minutes: 5
         run: bash tools/portable_host_smoke.sh
