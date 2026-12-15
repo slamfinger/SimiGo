@@ -57,7 +57,7 @@ enum WindowsTray {
         classInfo.lpszClassName = nil
 
         let registered = windowClass.withWide { name -> ATOM in
-            classInfo.lpszClassName = UnsafeMutablePointer(mutating: name)
+            classInfo.lpszClassName = name
             return RegisterClassW(&classInfo)
         }
         guard registered != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS else {
@@ -89,8 +89,9 @@ enum WindowsTray {
 
         var message = MSG()
         while true {
-            let result = GetMessageW(&message, nil, 0, 0)
-            if result == 0 || result == -1 { break }
+            // `GetMessageW` answers BOOL, which Swift sees as `Bool`: 0 and -1
+            // both arrive as false, and both mean the loop is over.
+            if !GetMessageW(&message, nil, 0, 0) { break }
             TranslateMessage(&message)
             DispatchMessageW(&message)
         }
@@ -155,13 +156,13 @@ enum WindowsTray {
         // Documented tray-menu workaround: without foreground ownership the
         // menu can stay on screen after the click.
         _ = SetForegroundWindow(hwnd)
-        let command = TrackPopupMenu(
+        // The menu items report through `WM_COMMAND`; the return value of
+        // `TrackPopupMenu` without `TPM_RETURNCMD` only says whether the call
+        // succeeded, so it is not a command id.
+        _ = TrackPopupMenu(
             menu,
             UINT(TPM_RIGHTBUTTON) | UINT(TPM_BOTTOMALIGN),
             point.x, point.y, 0, hwnd, nil)
-        if command != 0 {
-            handleCommand(UINT_PTR(command), hwnd: hwnd)
-        }
     }
 
     private static func handleCommand(_ command: UINT_PTR, hwnd: HWND) {
