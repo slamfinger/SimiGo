@@ -282,7 +282,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    另有反例：secure 模式没有身份时 `start()` 直接抛，不会把端口当明文开出来。
 4. **推理载体**：MLX 只有 Apple。Linux/Windows 走已有的 managed llama.cpp 路径
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
-5. **外壳**：托盘（Windows）/ 无头 + CLI（Linux）。
+5. **外壳**：托盘 + 本地 Web UI，Windows 与 Linux 同一份界面（2026-12-15 定形）。
+   界面已落：宿主在 `GET /ui` 服务三份内嵌资产（html / css / js，无构建步骤、无外部请求），
+   **只对 loopback 明文对端**开放，非 loopback 或 TLS 监听器上一律 `403 UI_LOOPBACK_PLAINTEXT_ONLY`，
+   证据见 `Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/WebUIRouteTests.swift`。
+   页面只读是结构性的：`route()` 拒绝任何带 `Origin` 的请求，而浏览器对 same-origin `POST` 会带 `Origin`。
+   **托盘适配器未实现**：Windows 要 `Shell_NotifyIcon`（WinSDK 是否导出该绑定未核对），
+   Linux 要 StatusNotifierItem（D-Bus），两者都没有自有机器能真跑。
+   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 
 ## 5. 未收口（现状，不是计划）
 

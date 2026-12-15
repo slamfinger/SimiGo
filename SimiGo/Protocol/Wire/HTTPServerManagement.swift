@@ -463,6 +463,34 @@ extension HTTPServer {
     /// yet addressed to an object, dangling references, and (with `deep=1`)
     /// per-object hash verification. Read-only and fail-closed: a database that
     /// cannot be read returns 503 instead of a healthy-looking empty report.
+    /// One embedded asset, with the headers that keep a browser from
+    /// second-guessing the bytes. `HEAD` answers the same head and no body.
+    private func sendWebUIAsset(
+        _ request: HTTPRequest, context: ConnectionContext
+    ) {
+        guard let asset = WebUIAssets.asset(forPath: request.path) else {
+            sendJSON(
+                ["error": "UI_ASSET_NOT_FOUND", "detail": request.path],
+                status: 404, on: context.connection, context: context)
+            return
+        }
+        let body = Data(asset.body.utf8)
+        _ = sendResponse(
+            status: 200,
+            headers: corsHeaders(extra: [
+                "Content-Type": asset.contentType,
+                "Content-Length": "\(body.count)",
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": WebUIAssets.contentSecurityPolicy,
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+            ]),
+            body: request.method == "HEAD" ? Data() : body,
+            on: context.connection,
+            context: context,
+            close: true)
+    }
+
     private func handleCarrierStatusRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
@@ -1335,8 +1363,29 @@ extension HTTPServer {
                 tablePermission: permission,
                 context: context
             )
+        case .operatorSurface(let reason):
+            // The page belongs to the operator, and the operator is at this
+            // keyboard: a loopback peer on the plaintext listener. A TLS
+            // listener demands the LOCALB proof ceremony, which no browser
+            // performs; a non-loopback peer is not the operator. Both are
+            // refused with the reason instead of being handed a page whose
+            // fetches would fail one by one.
+            guard context.isLoopbackPeer, plaintextLoopback else {
+                throw HTTPServerError.localbRouteDenied(reason: reason)
+            }
         case .denied(let reason):
             throw HTTPServerError.localbRouteDenied(reason: reason)
+        }
+
+        // The portable shell's page lives beside the API switch rather than in
+        // it: one prefix, one embedded table, and an unknown name under it is a
+        // 404 from that table — never a filesystem lookup. The policy gate above
+        // already restricted this prefix to GET/HEAD on loopback plaintext, so an
+        // arrival here is the operator's own browser.
+        if request.path == WebUIAssets.routePrefix
+            || request.path.hasPrefix(WebUIAssets.routePrefix + "/") {
+            sendWebUIAsset(request, context: context)
+            return
         }
 
         switch (request.method, request.path) {
@@ -1360,6 +1409,7 @@ extension HTTPServer {
                 request,
                 context: context
             )
+
 
         case ("POST", "/v1/simigo/clients"):
             try handleClientCredentialIssue(context: context)
