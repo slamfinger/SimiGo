@@ -101,6 +101,20 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   `Title="SimiGo — http://127.0.0.1:8000"`、`Status=Active`、22×22 `IconPixmap`、`Menu=/MenuBar`；
   `GetLayout` 返回与共享菜单同形的 5 项；向 `/MenuBar` 发 `Event(7, "clicked")` 后托盘退出，
   它拉起的 `simigo-server` 同时停止。
+- **Windows 壳与设置（Parallels Windows 11）**：2026-12-16 在 Parallels Desktop 的 Windows 11
+  虚拟机里从车道产出的 `SimiGo-win-x64` 包运行 `simigo-tray.exe`。托盘拉起同目录
+  `simigo-server.exe`，`/health` 200；打开 `SimiGo 设置` 后控件带出当前配置（端口 8237、
+  本机地址 `http://127.0.0.1:8237/v1`、配置文件路径、诊断日志、网络模式“仅本机（Windows
+  暂无局域网 TLS）”）。新增云端上游 `Backup Cloud`（模型 `gpt-x`、Key）保存后
+  `config.json` 写入 `CloudAPIProfiles` 且其它键原样保留，Key 落 `secrets/<id>` 不进
+  `config.json`；端口改成 8239 保存后 `config.json` 更新、宿主在 8239 重启、8237 下线；
+  从托盘退出后它启动的 `simigo-server.exe` 也退出。
+- **Linux 设置窗口（Parallels Ubuntu 24.04 ARM64）**：同日在该 VM 里从分支源码构建
+  `simigo-tray`，Xvfb + AT-SPI 下打开 GTK 设置窗口：端口、监听模式、本机/局域网地址、
+  配置文件路径、云端上游（`Demo — demo-model (Chat Completions)` 与 Key 已保存提示）均
+  显示当前值；端口 8137 改 8139 点保存后 `config.json` 更新，宿主在 8139 重启、8137 下线；
+  经窗口新增一条云端上游并填 Key 保存后，`config.json` 写入 `CloudAPIProfiles`，Key 落
+  `secrets/<id>`。
 
 ## 未取证
 
