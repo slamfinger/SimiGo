@@ -131,7 +131,7 @@ public struct FileSecretStore: Sendable {
         else { throw StoreError.cannotCreate(temporary.path) }
         defer { try? fileManager.removeItem(at: temporary) }
         do {
-            try handle.synchronizeFile()
+            handle.synchronizeFile()
             try handle.close()
         } catch {
             throw StoreError.cannotCreate(temporary.path)
