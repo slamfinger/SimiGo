@@ -178,4 +178,27 @@ case $settle in
   *) echo "SMOKE|is-only|FAIL settlement did not settle: $settle" >&2; exit 1 ;;
 esac
 
+# The operator's page. The shell is part of what this host ships, so it is read
+# on the same run that already starts the host on this OS — not only on a
+# developer machine with a browser pointed at it.
+ui=$(curl -sS -m 10 -w '\n%{http_code}' "http://127.0.0.1:$port/ui" 2>/dev/null || true)
+ui_code=${ui##*$'\n'}
+ui_body=${ui%$'\n'*}
+if [ "$ui_code" != "200" ]; then
+  echo "SMOKE|ui|FAIL /ui answered $ui_code" >&2
+  exit 1
+fi
+case $ui_body in
+  *'id="search"'*) echo "SMOKE|ui|served" ;;
+  *) echo "SMOKE|ui|FAIL body is not the page" >&2; exit 1 ;;
+esac
+# A name under the prefix that is not an asset is a 404 from the embedded table,
+# never a filesystem read.
+asset_code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/ui/%2e%2e%2fconfig.json" 2>/dev/null || true)
+case $asset_code in
+  40[34]) echo "SMOKE|ui|unknown-asset-$asset_code" ;;
+  *) echo "SMOKE|ui|FAIL traversal answered $asset_code" >&2; exit 1 ;;
+esac
+
 echo "SMOKE|verdict|PASS"

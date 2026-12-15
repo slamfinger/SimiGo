@@ -828,6 +828,32 @@ jobs:
           swift-build: 6.1.3-RELEASE
       - name: Show toolchain
         run: swift --version
+      # What the Windows toolchain actually exports decides two port questions
+      # that have so far been answered by reading a modulemap and by memory:
+      # whether a tray can call `Shell_NotifyIcon` from Swift, and whether
+      # SChannel (`sspi.h`) is importable at all. `stdlib/public/Platform/
+      # um.modulemap` lists `um/shellapi.h` and `um/WS2tcpip.h` but neither
+      # `sspi.h` nor `schannel.h`; that is a claim about a file, not about this
+      # toolchain. This step is a probe, not a gate: it prints what compiles and
+      # never fails the lane, so the answer lands in the log on every run.
+      - name: Probe the WinSDK surface (report only)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          probe() {
+            printf 'PROBE|%s|' "$1"
+            if swiftc -typecheck "$RUNNER_TEMP/$1.swift" >/dev/null 2>&1; then
+              echo PASS
+            else
+              echo FAIL
+            fi
+          }
+          printf 'import WinSDK\nlet _ = Shell_NotifyIconW\nlet _ = NOTIFYICONDATAW.self\n' \
+            > "$RUNNER_TEMP/tray.swift"
+          printf 'import WinSDK\nlet _ = getaddrinfo\n' > "$RUNNER_TEMP/tcpip.swift"
+          printf 'import WinSDK\nlet _ = AcquireCredentialsHandleW\n' > "$RUNNER_TEMP/sspi.swift"
+          probe tray; probe tcpip; probe sspi
+          exit 0
       # LOCALBCore has no off-Apple lane of its own. The Keychain paths are
       # guarded, Linux runs the package tests below, and Windows still fails
       # closed, so a compile here is what covers the Windows guards. It runs before the
