@@ -57,6 +57,8 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   2.2.8 (38) `03aebfd3` 于 12:22 装入（备份 37），修 `is/object` 接受 `object:` 前缀的 item id。
 - Windows / Linux 桌面外壳：两条车道只覆盖核心包、Wire 层与便携宿主；App 壳仍依赖 AppKit / SwiftUI。
   外壳形状已定（2026-12-15，托盘 + 本地 Web UI）：界面已随宿主实现——`GET /ui` 服务三份内嵌资产，
-  只对 loopback 明文对端开放，其余按名拒绝（`WebUIRouteTests`）；**托盘适配器未实现**，
+  只对 loopback 明文对端开放，其余按名拒绝（`WebUIRouteTests`）；**Windows 托盘适配器已实现**
+  （`Packages/SimiGoTray` + `simigo-tray`，windows-latest 行编译、ubuntu-24.04 行编译并运行），
+  未取证的是有人在这台 Windows 上点过图标——运行需要一份 Windows 构建；Linux 托盘（D-Bus）未实现，
   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。
