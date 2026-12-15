@@ -932,7 +932,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          swift build -c release --product simigo-tray --product simigo-server \
+          # One `--product` per call: the flag takes a single name, and two on
+          # one line built only the last.
+          swift build -c release --product simigo-tray \
+            -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          swift build -c release --product simigo-server \
             -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
           # Windows has no `.build/release` convenience link; ask the toolchain.
           bin="$(swift build -c release --show-bin-path \
