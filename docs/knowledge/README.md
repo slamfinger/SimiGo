@@ -7,6 +7,7 @@
 - [Principles](principles/README.md)：从历史证据抽象的工程原则，需检查前提是否仍成立。
 - [Invariants](invariants/README.md)：以 v5.0 Runtime / Residency 为基线的历史不变量记录，未经复核不代表当前 ES / IS 架构已验证。
 - [Open Problems](open-problems/README.md)：当前仍未关闭的问题与待核验风险。
+- [裁定落点表](ruling-landings.tsv)：研究仓裁定的结论落在本仓何处。引用一个 R-ID 等于承诺本仓有一处落点；该表由 tools/ruling_landings.py 校验，锚点失效或引用无落点即判失败。
 
 研究过程与实验发现（含原 `findings/`）已迁至 `ES-IS-research`；本目录只保留指导产品实现的条目。演进脉络见 [Evolution](../evolution/README.md)。
 

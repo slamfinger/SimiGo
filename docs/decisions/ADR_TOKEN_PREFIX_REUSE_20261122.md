@@ -4,6 +4,21 @@
 本 ADR 经**两个本机模型**现取核实后重写：A（token 级 LCP 截断复用）**模型相关**——本机当前 GDN 模型（Ornith）不可 trim、A 不可行；纯注意力模型（Qwen3-Coder-30B-A3B）可 trim、A 已核实可行（见 §2）。**撤回的是「A 是当前 GDN 模型主杠杆」的断言，不是 A 本身。** 可行核心 = **形态②滚动压实 + append-only 复用纪律**，A 作为可 trim 模型上的复合杠杆。
 驱动证据：`ES-IS-research` Spike A #4（063C118B）h100/h50 双臂 trace；根因注记 35ADB7F2；owner 裁定（形态②、磁盘池永久 OFF、物化证据已完成）。
 
+## 0. 更正与取代（2026-12-14，外部审核）
+
+本 ADR 正文按仓内规则不改写（历史记录不按现码重写），但下列各处的结论已被后续裁定取代或补正。**外部读者以本块为准**；正文保留当时的推理过程，不删不改。
+
+| 本文位置 | 当时的结论 | 现在的状态 |
+|---|---|---|
+| 状态行、§4 实测修正、§5 护栏 | needle 双轨质量门 ≥27/29 是产品化门；「digest 链只逐字保留 24/29 键」= digest 生产阶段损失，剩余 5 键待补 | **该门的证据基础已失效**（研究仓 R-25，2026-12-10）：L3 九格线闭合为**不可用**——digest 臂的 L3 source carrier 逐字回灌了被评分字段（`source_id / version / status / supersedes / value`），主判据由构造保证；判据脚本哈希锁在自身 9 个 case 上；`runs/` 无一份 `execution_valid=true`。因此那 5 个键是**判据构造的产物，不是系统的信息损失**；扩样预注册作废、不执行；L3 充分性仍为「无自动检查」，不再以本线为唯一实测路径。**「过门」这一提法随本条失效。** |
+| §4 触发政策、§9 旋钮 | 检查点按 `TRIGGER_TURNS=8` / `TRIGGER_CHARS=6000` 触发，间隔由 h100 最小冷填速率选 | **已退役**（R-40，2026-12-12）：检查点标尺改为**渲染串**——提问 + 折叠指针 + digest 头，raw 工具腿字节只进日志（`[DIGEST_BOUNDARY] raw_chars`）；阈值默认 200K 字符、不按窗口推导；`TRIGGER_TURNS` 默认 0（关闭）。实现：`SimiGo/Lifecycle/RuntimeTuning.swift` 的 `digestCompactionTriggerChars` / `digestCompactionTriggerTurns`，`SimiGo/Protocol/Wire/HTTPServerChat.swift` 的 `renderedChars`。 |
+| §4/§5「键锚定 brief 是过门最小杠杆」 | 键锚定 brief（逐字留 key:value、仅压叙事）是保住性能赢面同时过 ≥27/29 门的最小改法 | **不是当前路径**（R-43，2026-12-12；R-44，2026-12-13）：折叠的第一判据是**操作**而非行形状（`.search` 强制取坐标、`.exec` 按日志折、head/tail 仅在名字未知时兜底，规则版本 v3）；**折与不折是结果比较，不是尺寸门**——候选与原文逐条比长短，短者胜，三处「先看大小再决定」的门已删除；预算移入 `~/.simigo/config.json` 的 `tuning.digest*Chars`，启动时读取并在信任边界夹取（200/60/400/40，见 `SimiGo/App/StatusBarCoordinator.swift`）。 |
+| §2、§8 实验 2 的 `ChatSession.fork` 接线 | 磁盘 KV 研究件与 A 杠杆（token-LCP fork 复用）仍在计划内 | **已整体退役**（R-45，2026-12-13）：`PrefixSnapshotStore`、`ExecutionStatePrefixPool`、磁盘侧 `NativeMLXPrefixPool`、`ISKVBindAuthority`、分支 checkpoint 持久化，以及 `SIMIGO_PREFIX_POOL` / `SIMIGO_BRANCH_CHECKPOINTS` / `SIMIGO_CLONE_COST_PROBE` 全部移出产品；产品只留进程内内存前缀池与 IS 语义复用。本文的 A 杠杆描述保留为历史设计，不是当前产品路径。 |
+| §9「已实施部分」列的旋钮与旗标 | 四个压实研究旋钮（KEEP/BUDGET_CHARS/TRIGGER_TURNS/TRIGGER_CHARS）与 `trimReuseEnabled`（`SIMIGO_TRIM_REUSE`，A 杠杆研究旗标，默认 OFF）列为产品现存项；「磁盘池永久 OFF」 | **这些旗标已随磁盘 KV 整体退役移出产品**（R-45）：`trimReuseEnabled` / `SIMIGO_TRIM_REUSE` / `prefixPoolEnabled` 在产品源码中已无命中。磁盘池是**退役**，不是「永久 OFF 的开关」——产品只剩进程内内存前缀池。压实旋钮的现行形态见 [RuntimeTuning](../code-map/FILES.md) 与 [渲染是纯函数](../knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)。 |
+| 全文读数口径 | — | **只宣称字节**（R-46，2026-12-14）：Digest 读数取自 `[ELEMENT_PREFIX]`，只宣称渲染层 UTF-8 字节，不宣称 KV 命中、TTFT、推理速度、成本或跨引擎。口径与复现见 [ADR_DIGEST_METRICS_20261214](ADR_DIGEST_METRICS_20261214.md)。 |
+
+当前的渲染合同（不依赖本文）见 [渲染是纯函数](../knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)；研究裁定落在本仓何处见 [裁定落点表](../knowledge/ruling-landings.tsv)。
+
 ## 1. 问题（实证）
 
 替换 ON 臂**每轮全 cold**：h100 100/100 轮 `mode=cold cacheHit=0 cacheEff=0.0`；T100 cttft 35.8s 中 cold prefill 30.9s（87%）。OFF 全文臂 `mode=prefix cacheEff≈0.9`（h50 off turn8 cacheHit=21936；`mlx_metrics` 合并 chat+digest 两条 [MLX] 行 last-wins，精确值须原始 trace 复核）。双臂 digest 同引擎跑 → digest 交错不是 cold 的原因。

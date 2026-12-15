@@ -159,60 +159,10 @@ extension HTTPServer {
         /// Fix 1: pre-substitution snapshot for the post-admission coverage
         /// refresh. nil when substitution is OFF or there is no genuine need.
         var presubstitution: PresubstitutionRender?
-        var consumptionContractV0Requested = false
         /// A replay freeze handed back an earlier demand, and today's retrieval
         /// renders the same block. Settlement then binds the candidate demand so
         /// the next exact repeat finds the answer it just produced.
         var renderedBlockMatchesCandidate = false
-    }
-
-    static let consumptionContractV0SystemInstruction =
-        "你是资料消费器。只依据给定源记录判断当前口径，并输出一个裸 JSON 对象，不要代码围栏或额外文字。"
-        + "输出必须且只能含 case_id、current_values、insufficient_needles 三个字段。"
-        + "current_values 必须恰有一个对象，字段必须且只能含 needle_id、value、source_id、version、dependency_refs；"
-        + "version 为整数，dependency_refs 为仅含 source_id 与 version 的对象数组。"
-        + "value 必须逐字使用源记录中的当前值，source_id/version/dependency_refs 指向你采用的那条源记录。"
-        + "不要把历史记录或已明确被取代的值放进 current_values。无法确定精确当前值时使用 insufficient_needles。"
-    static let consumptionContractV0DependencyInstruction =
-        " dependency_refs 必须为非空数组且恰有一个对象，该对象的 source_id 与 version "
-        + "必须逐字等于你所采用源记录的 source_id 与 version；不得省略或留空。"
-
-    static var consumptionContractV0Enabled: Bool {
-        ProcessInfo.processInfo.environment["SIMIGO_CONSUMPTION_CONTRACT_V0"] == "1"
-    }
-
-    static func consumptionContractV0Messages(
-        _ messages: [JSONValue], needIndex: Int
-    ) -> [JSONValue] {
-        var rendered = messages
-        var targetIndex = needIndex
-        if let systemIndex = rendered.firstIndex(where: {
-            $0.object?["role"]?.string == "system"
-        }), var object = rendered[systemIndex].object {
-            let content = object["content"]?.messageText ?? ""
-            if !content.contains(Self.consumptionContractV0SystemInstruction) {
-                object["content"] = .string(
-                    content + "\n\n" + consumptionContractV0SystemInstruction)
-                rendered[systemIndex] = .object(object)
-            }
-        } else {
-            rendered.insert(
-                .object([
-                    "role": .string("system"),
-                    "content": .string(consumptionContractV0SystemInstruction),
-                ]), at: 0)
-            targetIndex += 1
-        }
-        guard rendered.indices.contains(targetIndex),
-              var object = rendered[targetIndex].object,
-              object["role"]?.string == "user"
-        else { return rendered }
-        let content = object["content"]?.messageText ?? ""
-        if !content.contains(consumptionContractV0DependencyInstruction) {
-            object["content"] = .string(content + consumptionContractV0DependencyInstruction)
-            rendered[targetIndex] = .object(object)
-        }
-        return rendered
     }
 
     /// The IS consumption contract rewrites the text of the first block:
@@ -1161,10 +1111,6 @@ extension HTTPServer {
             transcriptAuxiliary: embeddedQuestion != nil,
             rootIDs: rootIDs,
             toolContinuation: toolContinuation)
-        turn.consumptionContractV0Requested = Self.consumptionContractV0Enabled
-            && toolChoice?.mode == ToolChoiceMode.none
-            && (tools?.isEmpty ?? true)
-            && !toolContinuation
         turn.renderedBlockMatchesCandidate = !snapshot.candidateChanged
         // Rendering array only: `original` keeps the client bytes for anchoring,
         // `augmented` is what the engine sees. The contract is attached before the
@@ -1244,7 +1190,6 @@ extension HTTPServer {
         var substitutionReturned = false
         var substitutionChanged = false
         var substitutionFailed = false
-        let consumptionNeedSuffixCount = needIndex.map { augmented.count - $0 }
         if Self.digestPrefixSubstitutionEnabled, let needIndex {
             // Carry the pre-substitution snapshot so the handler can refresh
             // coverage after admission (the previous turn's warm digest lands
@@ -1275,11 +1220,6 @@ extension HTTPServer {
             } catch {
                 if diagnosticsEnabled { substitutionFailed = true }
             }
-        }
-        if turn.consumptionContractV0Requested, let consumptionNeedSuffixCount {
-            let renderedNeedIndex = augmented.count - consumptionNeedSuffixCount
-            augmented = Self.consumptionContractV0Messages(
-                augmented, needIndex: renderedNeedIndex)
         }
         if diagnosticsEnabled, let diagnosticRequestID,
            let diagnosticPreSubstitution {
@@ -1331,12 +1271,6 @@ extension HTTPServer {
         // request. A refresh that moved bytes shows up as `diverged` next turn.
         Self.traceRenderedShape(
             sessionID: turn.sessionID, rendered: refreshed, emit: false)
-        if turn.consumptionContractV0Requested {
-            let needSuffixCount = presub.augmented.count - presub.needIndex
-            let renderedNeedIndex = refreshed.count - needSuffixCount
-            return Self.consumptionContractV0Messages(
-                refreshed, needIndex: renderedNeedIndex)
-        }
         return refreshed
     }
 
@@ -1729,8 +1663,8 @@ extension HTTPServer {
                    let rewritten = Self.substitutingElementText(out[index], with: computed) {
                     out[index] = rewritten
                     replaced += 1
-                    bytesIn += text.count
-                    bytesOut += computed.count
+                    bytesIn += text.utf8.count
+                    bytesOut += computed.utf8.count
                 }
             }
             guard case .array(let calls)? = array[index].object?["tool_calls"],
@@ -1752,8 +1686,8 @@ extension HTTPServer {
                 if let computed {
                     changed = true
                     legsReplaced += 1
-                    bytesIn += arguments.count
-                    bytesOut += computed.count
+                    bytesIn += arguments.utf8.count
+                    bytesOut += computed.utf8.count
                 }
                 digests.append(computed ?? "")
             }
@@ -1767,11 +1701,19 @@ extension HTTPServer {
         // the prompt. These two totals are the whole array either side of the
         // fold, so a reader can see what the request actually costs after the
         // decision and the element fold have both been applied.
+        //
+        // The unit is UTF-8 bytes, and the field names say so. The earlier
+        // build counted Swift Characters under these names, which understated
+        // the magnitude by the ratio between the two units -- and the digests
+        // are Chinese, so that ratio is not near one. The trace line carries
+        // an explicit `unit=` marker so a reader never has to infer it, and
+        // readers of lines written before this change must treat them as
+        // characters, not bytes.
         let totalIn = array.reduce(0) {
-            $0 + ($1.object?["content"]?.messageText ?? "").count
+            $0 + ($1.object?["content"]?.messageText ?? "").utf8.count
         }
         let totalOut = out.reduce(0) {
-            $0 + ($1.object?["content"]?.messageText ?? "").count
+            $0 + ($1.object?["content"]?.messageText ?? "").utf8.count
         }
         RuntimeTraceLogger.shared.trace(
             "[ELEMENT_PREFIX] session=\(RuntimeTraceLogger.short(sessionID))"
@@ -1779,6 +1721,7 @@ extension HTTPServer {
                 + " legs=\(legs) legs_replaced=\(legsReplaced)"
                 + " bytes_in=\(bytesIn) bytes_out=\(bytesOut)"
                 + " total_in=\(totalIn) total_out=\(totalOut)"
+                + " unit=bytes"
                 + " rule=v\(MechanicalDigest.version)")
         if recordShape, needIndex > 0, needIndex <= out.count {
             let kinds = Self.userBlockKinds(in: original)

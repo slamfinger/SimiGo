@@ -24,7 +24,7 @@ jobs:
       - name: Open source audit
         run: tools/open_source_audit.sh
       - name: Validate the release tooling
-        run: python3 -m py_compile tools/png_text_chunks.py tools/release_sanitize.py tools/release_staging_audit.py tools/release_artifact_audit.py tools/release_chain.py tools/release_manifest.py tools/test_release_sanitize.py tools/test_release_staging_audit.py tools/test_repository_png_controls.py tools/test_release_chain.py tools/test_release_manifest.py
+        run: python3 -m py_compile tools/png_text_chunks.py tools/release_sanitize.py tools/release_staging_audit.py tools/release_artifact_audit.py tools/release_chain.py tools/release_manifest.py tools/ruling_landings.py tools/test_release_sanitize.py tools/test_release_staging_audit.py tools/test_repository_png_controls.py tools/test_release_chain.py tools/test_release_manifest.py tools/test_ruling_landings.py
       - name: Show what the tracked tree would add to the manifest
         # Not the verdict -- `check` below is. This prints the exact entry a contributor
         # is missing instead of leaving them with "in neither document", and the empty
@@ -38,6 +38,12 @@ jobs:
           diff -u release/release-exclusions-v2.2.x.json "$work/exclusions.json" || true
       - name: Manifest and exclusion register are complete
         run: python3 tools/release_manifest.py check
+      - name: Every cited research ruling has a landing in this repository
+        # The research ledger records a third "已裁未落地" recurrence and asks
+        # for this check to be on-machine. A citation without a landing is the
+        # failure this step exists to make visible. The research ledger itself
+        # is private, so the cross-check skips when it is unreachable.
+        run: python3 tools/ruling_landings.py
       - name: Build, gate, audit and name the provenance of the staging tree
         run: |
           work="$(mktemp -d)"
@@ -57,6 +63,7 @@ jobs:
           python3 tools/test_repository_png_controls.py
           python3 tools/test_release_chain.py
           python3 tools/test_release_manifest.py
+          python3 tools/test_ruling_landings.py
 
   localb-core-package:
     name: LOCALB core package tests

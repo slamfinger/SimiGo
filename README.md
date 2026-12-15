@@ -1,180 +1,79 @@
 # SimiGo
 
-> **A persistent information runtime for AI Agents.**
+> **做完的工作结算成信息，下一轮接着用，不重算。**
 >
-> **让 Agent 已完成的工作，活过一次模型调用。**
+> Settle completed work into information the next run can reuse — without recomputing it.
 
-一次模型调用会结束，一个会话可以关闭，模型进程和它的 KV Cache 也可以被释放。但已经完成、仍然有效的工作，不应该因此消失。
+> 信息保留来源、版本与依赖；Digest 替换冗长历史和工具调用上下文，后续只追加增量。
 
-SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性运行时。它把已完成的结果连同来源、版本、依赖和有效性依据一起结算保存，让后续执行可以重新检索、核验并消费，而不必把全部历史重新塞进上下文。
+一次模型调用会结束，一个会话可以关闭，模型进程和它的 KV Cache 也可以被释放。但已经完成、已经结算的工作，不应该因此消失。
 
-**SimiGo 不是推理引擎，也不是 Agent Planner。** 模型负责推理，Agent 负责规划和工具调用；SimiGo 管理它们周围的信息与执行生命周期。
+SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性运行时：把结果连同来源、版本、依赖与有效性依据结算保存，让后续执行重新检索、核验并消费，而不必把全部历史重新塞进上下文。**它不是推理引擎，也不是 Agent Planner**；模型负责推理，Agent 负责规划和工具调用，SimiGo 管理它们周围的信息与执行生命周期。
 
----
+## 它是什么
 
-## 为什么需要 SimiGo
+**ES（Execution State）** 记录执行身份、谱系、位置、分支与推进关系，决定一次执行如何继续；它不是模型进程，也不是 KV Cache 的别名。
 
-Agent 的上下文是临时的：请求结束、会话关闭、模型卸载或上下文压缩，都会改变下一次执行能够看到的内容。
+**IS（Information Space）** 是语义有效性的账本：结果不只是文本，而带有内容完整性、来源、版本、依赖闭包、有效性与结算合同。**完整性**是硬条件——记录缺失、迁移旧数据、内容为空都不可复用；**新鲜度**是风险状态——来源变化、上游失效、内容被改写仍可复用，风险随结果交给消费方。失效推翻的是「它仍然适用于现在」，不是「它曾经被正确结算」。
 
-仅仅保存聊天记录并不能回答几个关键问题：
+**Backend / 载体**：MLX、llama.cpp、模型进程与 KV Cache 承担实际计算和物理状态；它们可以替换，但不替代 ES 的执行权威或 IS 的信息有效性判断。物理前缀 / KV 复用仍受模型、tokenizer、KV 布局、命名空间与前缀内容约束。
 
-- 这项结果当初来自哪里、基于哪个版本？
-- 它依赖的文件、数据或其他结果是否仍然有效？
-- 新的执行能否安全地使用它，还是必须重新计算？
-- 历史中哪些内容值得保留，哪些内容应该进入当前模型上下文？
+**Digest 替换 + 增量** 把 ES 与 IS 闭合在同一份字节上：已结算轮次先变成带来源的机械摘要，替换历史消息与工具调用内容；重建只追加新结算轮、块首固定，已提交前缀不因语义增长而重写。冻结块在进程内 `ISContextLedger`，进程重启后重建一次；磁盘表 `is_render_snapshots` 只服务压缩摘要文本重建，不是 KV（[已废止 ADR](docs/decisions/ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122.md)）。块长达到 8,000 字符时整体 rebase，块首之后字节会变，边界未取证（Open Problems 第 16 条）。Digest 改变的是送入模型的上下文呈现，IS 决定信息是否仍可消费，KV 层决定物理表示是否可复用——三者配合，但不是同一项能力。
 
-SimiGo 将**执行如何继续**与**哪些信息仍然成立**分开处理，让已完成的工作不再等同于一段必须原样保留的对话历史。
+一句话：**完成 → 结算（ES/IS）→ 机械摘要 → 替换历史与工具调用内容 → 增量追加 → 下次执行检索/核验/复用。**
 
-## 核心机制
-
-### Execution State（ES）：执行连续性的权威
-
-ES 记录执行身份、谱系、位置、分支与推进关系，决定一次执行如何继续。它不是模型进程，也不是 KV Cache 的别名。
-
-### Information Space（IS / PALACE）：已结算信息与有效性的账本
-
-IS 保存已完成的结果及其可核验依据。一个结果不只是文本，而是带有内容完整性、来源、版本、依赖闭包、有效性依据和结算合同的信息对象。
-
-后续执行使用信息前，需要重新检查结果及其依赖。检查分两类，结论不同：**完整性**是硬条件——记录缺失、被标记为迁移旧数据、内容为空，都不是一份已验证结果，不能复用；**新鲜度**是风险状态——来源变化、上游失效、内容被改写，说明这份结果已经不是最初那份，但它已经结算的事实不会被“取消”，因此仍可复用，风险随结果一起交给消费方，由当前任务决定是否重算。
-
-这条划分是有意的：失效标记推翻的是“它仍然适用于现在”的判断，不是“它曾经被正确结算”这件事。把两者混为一谈，等于让任何上游变动都抹掉账本里已有的结论。来源身份只用于追溯；它本身不等于结果有效性的证明，也不自动成为语义复用的身份门。
-
-### Backend / carrier：实际计算的承载层
-
-MLX、llama.cpp、模型进程和 KV Cache 承担具体计算与物理状态。它们可以变化，但不能替代 ES 的执行权威或 IS 的信息有效性判断。
-
-### 一次已完成工作如何进入下一次执行
-
-```text
-旧执行 / 模型 / 工具
-        |
-        v
-   结果完成
-        |
-        v
-  语义合同与来源依据
-        |
-        v
-   ES 推进 + IS 结算
-        |
-        v
-  保存结果、版本、依赖与有效性
-        |
-        v
-  后续执行检索并重新核验
-        |
-    +---+------------------------------+
-    |                                  |
-    v                                  v
-  记录完整                        记录缺失 / 内容为空
-    |                                  |
-    v                                  v
-  零模型调用复用                  拒绝复用，转入生成
-  来源变化、上游失效或内容被改写的
-  结果随附风险提示，由消费方
-  决定是否重算
-```
-
-这描述的是系统机制，不代表所有模型、Agent、后端和安装形态都已经完成相同范围的端到端验收。
-
-## Digest：让最小充分信息进入上下文
-
-持久化信息只有能在下一次执行中被正确使用，才真正有价值。
-
-SimiGo 的 Digest 路径把已完成的历史内容按内容折叠为摘要，并在受管推理请求中替换相应的历史消息元素；工具调用与工具结果也遵循同一内容规则。最新一轮仍保留原文。摘要携带来源信息，使呈现压缩不改变信息的核验依据。
-
-替换前需要通过覆盖和连续性校验；校验不足时采用有界 fail-open，保留相应原始内容，而不是把不完整摘要当成事实注入模型。
-
-**两种复用不可混为一谈：**
-
-- **语义信息复用（IS）**：后续执行重新核验已结算结果及其依赖；不以旧 KV 必须驻留为前提。
-- **物理前缀 / KV 复用（Backend）**：复用模型的物理表示，必须满足模型、tokenizer、KV 布局、命名空间和前缀内容等兼容条件。
-
-Digest 改变的是送入模型的上下文呈现；IS 决定信息是否仍可消费；KV 层决定物理表示是否可复用。它们相互配合，但不是同一项能力。我们不把摘要替换本身宣传为 KV 命中率或推理速度提升。
-
-## 产品现在能做什么
+## 能力
 
 | 能力 | 当前实现 |
 |---|---|
 | 受管推理入口 | 单端口提供 `/v1/chat/completions`、`/v1/completions`、`/v1/responses`、`/v1/messages` |
-| Agent 接入 | 提供 `/v1/simigo/*` HTTP 路由与信息空间消费协议；MCP 门已关闭，Codex、Qoder、ZCode 等 Agent 一律走同一套 HTTP 路由 |
-| 本地模型 | 内置 MLX；支持 llama.cpp / GGUF 的受管路径，也可采用 Ollama、LM Studio、SGLang 等外部服务端 |
-| 云端模型 | 可配置云端上游路由；受管请求进入 SimiGo 的信息检索、上下文与结算路径。云端 API 不获得本地 KV 或 ES 快照续接权限 |
-| 信息空间 | SQLite 持久化内容寻址对象、结算记录、来源与依赖关系、有效性和检索数据 |
-| 轮次整理 | 新轮次写入时生成确定性机械摘要与关键词，并按内容判据归入信息空间房间 |
-| 会话采集 | 支持从多种会话导出与客户端记录导入信息空间，包括 Markdown、Codex 日志、ChatGPT 导出、Google AI Studio 和 DeepSeek `conversations.json` |
-| Digest 替换 | 对受管请求按内容折叠历史消息与工具腿；覆盖校验不足时有界回退原文 |
-| 局域网访问 | 可启用局域网监听；非回环连接要求 TLS 与客户端凭证 |
-| 参数管理 | `~/.simigo/config.json` 统一管理 `settings`、`models`、`tuning`；密钥保存在 macOS Keychain |
+| Agent 接入 | `/v1/simigo/*` HTTP 路由与信息空间消费协议；Codex、Qoder、ZCode 等走同一套路由 |
+| 模型 | 内置 MLX；llama.cpp / GGUF 受管路径；也可接 Ollama、LM Studio、SGLang；支持云端上游路由 |
+| 信息空间 | SQLite 持久化内容寻址对象、结算、来源与依赖、有效性与检索；轮次写入时生成机械摘要与关键词并按内容归入房间 |
+| 会话采集 | Markdown、Codex 日志、ChatGPT 导出、Google AI Studio、DeepSeek `conversations.json` |
+| Digest 替换 | 按内容折叠历史消息与工具调用内容；覆盖校验不足时有界回退原文 |
+| 配置与安全 | `~/.simigo/config.json` 统一管理 `settings` / `models` / `tuning`，密钥在 macOS Keychain；默认只监听回环，局域网需 TLS 与客户端凭证 |
 
-SimiGo 不负责替代 Agent 的规划器，也不接管客户端自身的工具规划与执行。客户端是否进入受管路径，取决于它实际使用的 SimiGo HTTP 接入方式，而不是仅仅因为它使用某个模型。
+## 证据边界
 
-## 实现与证据边界
+我们区分**代码已实现**、**测试覆盖**、**真实机器读数**与**跨后端验收**，不把它们互相替代。
 
-我们区分**代码已经实现**、**测试覆盖**、**真实机器读数**和**跨后端验收**，不将它们互相替代。
+本机读数（2026-12-14 23:58 复算）：Digest 历史 **−49.4%**、被替换元素 **−64.3%**，逐日 −45.5% ~ −54.8%；下表是 22:11 快照。本机账本另记录到 **至少 10 条真实答复复用**（2026-11-20 → 12-12）与 **40 次压缩直答**（截至 2026-12-15 保留日志）；两者不是同一机制，不得合并计（[Open Problems 第 2 条](docs/knowledge/open-problems/README.md)）。
 
-- 产品代码已有 ES 推进、IS 结算与检索、受管 Chat / Responses 路径、Digest 替换和条件复用机制。
-- MLX 与 llama.cpp / GGUF 各有其执行和载体实现；一个后端的结果不自动证明另一个后端符合相同合同。
-- Wire 层与便携宿主 `simigo-server` 已在 Windows / Ubuntu 车道真编译并跑通 `/v1/models`、chat completion、本地引擎与上游路由；桌面外壳仍只有 macOS 一种形态。逐项现状见 [可移植性底账](docs/code-map/PORTABILITY.md)。
-- 测试中的零模型调用复用，不等于已经释放旧模型进程和 KV Cache 后，再从全新执行状态完成真实模型续接。
-- Digest 的来源保真与替换正确性，不等于已证明物理 KV 命中或推理成本下降。
-- 安装形态走过真实使用：每次打包后都装入 `/Applications` 启动并服务真实请求（当前实例 2.2.8 (36)）；未覆盖的是全新机器上的零配置首启与第三方环境。
-- 不同 Agent、API wire、云端路由和安装版本的能力，以各自的实际接入与验收范围为准。
+- Digest 读数只证明渲染层折叠，不证明 KV 命中、TTFT 或推理成本；字符 ≠ 字节 ≠ token。
+- **来源充分性目前没有自动检查**：L3 九格线的判据由构造保证，已闭合为不可用（研究仓 R-25；[Open Problems 第 15 条](docs/knowledge/open-problems/README.md)）。
+- 闭合是结构性的，限一次进程生命周期；跨进程连续性靠 IS 的语义状态，不靠磁盘渲染快照。
+- 安装形态走过真实使用：每版打包后都装入 `/Applications` 启动并跑真实请求（当前 2.2.8 (36)）；未覆盖的是全新机器零配置首启与第三方环境。
+- 零模型调用复用分两条：`information_reuse_events`（答案复用）与 `[COMPACT_ANSWER]`（压缩请求直答），不得合并计为同一证据（[Open Problems 第 2 条](docs/knowledge/open-problems/README.md)）。
+- 渲染合同（纯函数、形状不变、易失层不落表、腿按操作分派、折与不折是结果比较）是当前产品不变量，见 [渲染是纯函数](docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)。
+- 引用研究裁定必须在本仓有落点，由 [裁定落点表](docs/knowledge/ruling-landings.tsv) 登记并由 `tools/ruling_landings.py` 校验。
 
-### 已测量的读数
-
-下表来自装入 `/Applications` 后运行的安装实例，不是构建目录；数据源是运行时为每个受管请求写下的 `[ELEMENT_PREFIX]` 行，不是事后重建。复现：`python3 tools/digest_metrics.py`。
-
-| 读数 | 数值（2026-12-14 22:11 快照） | 口径 |
+| 读数 | 数值（2026-12-14 22:11 快照，字符口径） | 口径 |
 |---|---|---|
-| Digest · 折叠区间字节 | 1.90 GB → 0.96 GB（−49.5%） | 2026-12-11 → 12-14，8,153 次受管请求（8,003 次发生折叠）；UTF-8 字节，不含最近一轮原文与区间外内容 |
-| Digest · 被替换元素字节 | 1.59 GB → 0.56 GB（−64.4%） | 只统计被替换的元素与工具腿 |
-| 单请求节省 | 中位 −48.1%；p10 −19.0%；p90 −61.1% | 只统计发生折叠的请求 |
-| 会话覆盖 | 50 个会话中 9 个积累到可折叠历史 | 短会话不触发折叠；剔除最长会话后为 573 次请求 −34.3% |
-| IS 账本 | 41,116 条已提交轮次 · 10,543 条轮摘要 · 11,204 个结算（其中 7,593 个检索结算） | 本机 `~/.simigo/simigo.sqlite3`；库随使用增长，计数按 2026-12-14 读取 |
-| 零模型调用复用 | 82 次复用事件（76 个会话） | `information_reuse_events.model_calls=0`；账本计数，不是受控验收 |
-| 运行时契约测试 | 761 例 | 外部独立 `swift test` 761/761 通过（2026-12-14） |
+| Digest 折叠 | 19.0 亿 → 9.6 亿字符（−49.5%） | 元素折叠前后；不含轮级替换自身节省与 `tool_calls.arguments` |
+| 被替换元素 | 16.0 亿 → 5.6 亿字符（−64.4%） | 含工具调用参数 |
+| 单请求节省 | 中位 −48.1%；p10 −19.0%；p90 −61.1% | 只统计发生折叠的行 |
+| 增量重建 | `prefix_sha` 三次不变；`kept` 595 → 598 → 600 | 只证明块首未重写，不证明追加段全部命中物理前缀 |
 
-这些是**渲染层字节**读数：说明进入模型的历史确实被折叠，不说明 KV 命中、TTFT 或推理速度（载体层读数另见 `docs/lessons/`）。字节不等于 token，换算取决于分词器；窗口随日志轮转滚动，数值会变，复现以脚本为准。
+窗口随日志轮转滚动，数值会变：同一脚本 2026-12-14 23:31 复算为 8,253 行、−49.4% / −64.3%、中位 −47.8%。**引用必须带快照时刻**；复现 `python3 tools/digest_metrics.py`，完整口径见 [Digest 读数 ADR](docs/decisions/ADR_DIGEST_METRICS_20261214.md)。这些是渲染层读数；折叠量还取决于当时生效的 `tuning.digest*Chars` 预算（默认 900/240/1200/160，启动时读一次），不是产品常量。
 
-研究假设、实验设计、原始读数和日期化更正单独维护；本页只介绍产品机制与当前实现，不把研究中的目标当成已交付能力。
+研究假设、实验设计与原始读数在研究仓；本页只把已落地的实现与读数当产品事实，不把研究中的目标当成已交付能力。
 
 ## 安装与使用
 
-- **下载**：前往 [GitHub Releases](https://github.com/slamfinger/SimiGo/releases) 查看已发布的安装包。请以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小和 SHA-256；主分支版本号不等于正式发布。
-- **首次启动**：SimiGo 在 `~/.simigo` 下初始化信息空间、配置和运行目录。已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
-- **接入 Agent**：本机使用 OpenAI-compatible API 与 `/v1/simigo/*` 路由；局域网客户端使用注册的客户端凭证。具体端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
-- **配置**：`~/.simigo/config.json` 分为 `settings`、`models`、`tuning`。缺失字段采用代码默认值；云端密钥不写入该文件。便携宿主 `simigo-server` 读同一份 `settings`（`APIPort`、`LLaMAModelPath`、`LlamaServerBin`），环境变量优先，且只读不写。
-
-## 从源码构建
-
-需要 Apple Silicon macOS 与 Xcode：
-
-```bash
-git clone https://github.com/slamfinger/SimiGo.git
-cd SimiGo
-tools/open_source_audit.sh
-xcodebuild build \
-  -project SimiGo.xcodeproj \
-  -scheme SimiGo \
-  -configuration Release \
-  -destination 'platform=macOS' \
-  -derivedDataPath build/release \
-  ENABLE_CODE_COVERAGE=NO \
-  CLANG_COVERAGE_MAPPING=NO
-```
-
-模型权重由用户从模型发布方另行获取并遵守其许可；本仓库不分发模型权重。普通 `xcodebuild test` 不构成用户数据隔离保证；隔离测试边界和跑法见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 `tools/run_isolated_tests.sh`。
+- **下载**：前往 [GitHub Releases](https://github.com/slamfinger/SimiGo/releases)；以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小与 SHA-256。主分支版本号不等于正式发布。
+- **首次启动**：在 `~/.simigo` 下初始化信息空间、配置和运行目录；已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
+- **接入 Agent**：本机使用 OpenAI-compatible API 与 `/v1/simigo/*` 路由；局域网客户端使用注册的客户端凭证。端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
+- **配置**：`~/.simigo/config.json` 分 `settings` / `models` / `tuning`；缺失字段用代码默认值，云端密钥不写入该文件。便携宿主 `simigo-server` 读同一份 `settings`，环境变量优先且只读不写。
 
 ## 文档
 
-- [Agent API 接入合同](docs/AGENT-ACCESS.md)
-- [架构决策索引](docs/decisions/README.md)
-- [代码地图](docs/code-map/README.md)
-- [可移植性底账](docs/code-map/PORTABILITY.md)
-- [当前未关闭问题](docs/knowledge/open-problems/README.md)
-- [部署与源码构建](部署指南.md)
-- [当前发布记录](RELEASE.md) · [发布历史](docs/releases/README.md)
+- [30 分钟外部入口](docs/REVIEW_ENTRY_30MIN.md)：读三样 · 跑一条最小链 · 给出判断。
+- [Agent API 接入合同](docs/AGENT-ACCESS.md) · [文档导航](docs/README.md) · [代码地图](docs/code-map/README.md)
+- [可移植性底账](docs/code-map/PORTABILITY.md) · [当前未关闭问题](docs/knowledge/open-problems/README.md)
+- [架构决策索引](docs/decisions/README.md) · [裁定落点表](docs/knowledge/ruling-landings.tsv)
+- [研究仓 ES-IS-research](https://github.com/slamfinger/ES-IS-research)：研究假设、实验设计、原始读数与裁定记录。
+- [当前发布记录](RELEASE.md) · [发布历史](docs/releases/README.md) · [部署与源码构建](部署指南.md)
 
 ## License
 
