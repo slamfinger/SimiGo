@@ -6,6 +6,8 @@ import Dispatch
 import SimiGoRuntimeContract
 import SimiGoInferenceHost
 import SimiGoProcessSupport
+import LOCALBCore
+import SimiGoSocketTransport
 
 /// The off-Apple host: the wire layer on the socket listener, plaintext on
 /// loopback, one optional llama.cpp child and the cloud models the operator
@@ -97,6 +99,7 @@ public enum PortableHost {
         let server = HTTPServer(
             port: configuration.port,
             modelId: primary,
+            bindHost: configuration.bindHost,
             bonjourEnabled: false,
             generateHandler: { requestId, _, _, _, messages, tools, config,
                               onChunk, onToolCall, onReasoning in
@@ -127,12 +130,35 @@ public enum PortableHost {
                 configuration.upstreams.first { $0.model == requested }?.route
             })
         server.listenerBackend = .socket
-        server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
+        let scheme: String
+        if configuration.bindsLAN {
+            // A LAN bind is TLS or nothing. On a platform whose listener cannot
+            // terminate TLS the throw is the refusal — never a plaintext port on
+            // a routable address.
+            #if canImport(COpenSSL)
+            // The identity lives in this host's own managed root, not the
+            // process's: an embedded host must not read the invoking user's.
+            let root = ManagedPaths.managedRoot(env: environment)
+            let identity = try LOCALBTransportIdentityStore(rootDirectory: root)
+                .loadOrCreate()
+            server.configureLOCALBSecurityMode(.secure)
+            server.configureLOCALBTransport(identity: identity)
+            scheme = "https"
+            #else
+            throw SocketTransportError.tlsUnsupported
+            #endif
+        } else {
+            server.configureLOCALBSecurityMode(.legacyPlaintextCompat)
+            scheme = "http"
+        }
         let cloud = configuration.upstreams
             .map { "\($0.model) via \($0.route.profile.baseURL)" }
         let local = engine == nil ? [] : ["\(PortableLocalEngine.alias) via llama.cpp"]
+        // Both facts survive the merge: where it listens (scheme + bind host)
+        // and whether anything is served at all (no model is a valid host).
         let served = local + cloud
-        let summary = "simigo-server listening on http://127.0.0.1:\(configuration.port) "
+        let summary = "simigo-server listening on \(scheme)://\(configuration.bindHost):"
+            + "\(configuration.port) "
             + (served.isEmpty
                 ? "(no model; information space only)"
                 : "(" + served.joined(separator: ", ") + ")")
@@ -152,8 +178,13 @@ public enum PortableHost {
         }
 
         let port: Int
+        let bindHost: String
         let upstreams: [Upstream]
         let engine: Engine?
+
+        /// A bind address that is not this machine. Such a listener only starts
+        /// with TLS: there is no plaintext LAN mode.
+        var bindsLAN: Bool { !InferenceNodeDefaults.isLoopbackBindHost(bindHost) }
 
         init(environment: [String: String]) throws {
             func value(_ name: String) -> String {
@@ -229,6 +260,12 @@ public enum PortableHost {
                 }
             }
             self.upstreams = upstreams
+
+            // Where the listener binds. Loopback is the default and the only
+            // value that runs without TLS; anything else is a LAN bind and the
+            // host refuses to serve it unencrypted.
+            let declaredHost = setting("SIMIGO_BIND", "ListenHost")
+            self.bindHost = declaredHost.isEmpty ? "127.0.0.1" : declaredHost
 
             let rawPort = setting("SIMIGO_HTTP_PORT", "APIPort")
             let port = rawPort.isEmpty ? InferenceNodeDefaults.apiPort : Int(rawPort) ?? 0

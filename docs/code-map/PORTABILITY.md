@@ -100,7 +100,12 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   ——`APIPort`、`LLaMAModelPath`、`LlamaServerBin`；同名环境变量存在时用环境变量。宿主**只读**
   这个文件：它归 App 所有，宿主若在 App 首启前建出一个空文件，App 的一次性 plist 迁移就无处可落。
   文件存在但解析失败即拒绝启动（不静默退回默认值）。密文类不入此文件：上游 `api_key` 仍只在环境里。
-- 监听：`SIMIGO_HTTP_PORT`，缺省取 `APIPort`，再缺省 `8000`；只绑 `127.0.0.1`，明文（loopback 兼容模式）。
+- 监听：`SIMIGO_HTTP_PORT`，缺省取 `APIPort`，再缺省 `8000`。绑定地址由 `SIMIGO_BIND`
+  （或 `config.json` 的 `ListenHost`）决定，缺省 `127.0.0.1`：loopback 走明文兼容模式，行为与以前一致。
+  **非 loopback 的绑定只有 TLS**——Linux 上用托管根里的传输身份（`localb/transport-identity-*.json`，
+  没有就建一份）起 secure 模式，启动摘要打印 `https://<bind>:<port>`；Windows 上同一句
+  `SIMIGO_BIND=0.0.0.0` 会以 `tlsUnsupported` 拒绝启动（SChannel 需要 WinSDK 不提供的 SSPI 绑定，
+  见 §4 第 1 项），绝不会把端口当明文开到局域网。
 - 本地引擎：`SIMIGO_ENGINE_GGUF`（或 `LLaMAModelPath`）指向 `.gguf`；`SIMIGO_ENGINE_BIN`
   （或 `LlamaServerBin`，两者都没有时）默认
   `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，
