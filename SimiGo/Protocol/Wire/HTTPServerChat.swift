@@ -3090,11 +3090,6 @@ extension HTTPServer {
     /// next answer read its watermark.
     static let compactionAnswerIndex = -1
 
-    /// Past this size the block is built again from the settled tail instead of
-    /// appended to. The block is carried on every request, so unbounded growth is
-    /// a permanent per-turn cost, not a one-off.
-    static let forkRebuildRebaseChars = 8000
-
     /// The answer to one client compaction request, composed from IS only.
     ///
     /// The client substitutes this text for its whole history, so it is the same
@@ -3108,8 +3103,7 @@ extension HTTPServer {
         let scope = "is-rebuild:" + sessionID
         let state = Self.compactionStateLines(from: messages)
         let previous = try? db.latestRenderSnapshot(scope: scope)
-        var after = previous.flatMap { Self.coveredThrough(in: $0.resolutionJSON) } ?? 0
-        if let previous, previous.block.count >= Self.forkRebuildRebaseChars { after = 0 }
+        let after = previous.flatMap { Self.coveredThrough(in: $0.resolutionJSON) } ?? 0
         let step = try? db.forkRebuildBlock(
             sessionID: sessionID, afterTurn: after,
             maxChars: Self.forkRebuildMaxChars,
