@@ -945,12 +945,36 @@
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/DBusConnection.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/DBusConnection.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/DBusWire.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/DBusWire.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/StatusNotifier.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/StatusNotifier.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/TrayPlan.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/TrayPlan.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/TrayResponder.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/TrayResponder.swift"
     },
     {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32SettingsWindow.swift",
@@ -965,12 +989,28 @@
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift",
       "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/StatusNotifierTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/StatusNotifierTests.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayPlanTests.swift",
       "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayPlanTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayResponderTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayResponderTests.swift"
     },
     {
       "path": "Packages/SimiGoTrayEntry/Sources/SimiGoTrayEntry/main.swift",

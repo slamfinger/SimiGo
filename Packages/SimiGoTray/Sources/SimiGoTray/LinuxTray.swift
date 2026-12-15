@@ -1,0 +1,238 @@
+#if os(Linux)
+import Foundation
+import Glibc
+
+/// The Linux shell: a StatusNotifierItem on the session bus with a DBusMenu
+/// carrying the same items as the macOS menu bar app and the Windows tray.
+///
+/// It is a launcher, not a second product: it starts `simigo-server` beside
+/// itself only when nothing answers `/health`, opens the one `config.json`
+/// from the settings item, and stops the child it started on quit. A host the
+/// operator started is never ours to kill.
+public enum LinuxTray {
+    nonisolated(unsafe) private static var stopRequested = false
+
+    public static func run(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Int32 {
+        guard let address = DBusConnection.sessionAddress(environment: environment) else {
+            writeStderr(
+                "simigo-tray: no D-Bus session bus (DBUS_SESSION_BUS_ADDRESS is unset); "
+                + "run simigo-server directly and point agents at http://127.0.0.1:<port>\n")
+            return 0
+        }
+
+        let connection: DBusConnection
+        do {
+            connection = try DBusConnection(address: address)
+            try connection.authenticate()
+            _ = try connection.hello()
+        } catch {
+            writeStderr("simigo-tray: cannot reach the D-Bus session bus: \(error)\n")
+            return 0
+        }
+
+        let serviceName = StatusNotifier.serviceName(pid: getpid())
+        do {
+            let result = try connection.requestName(serviceName)
+            guard result == 1 || result == 4 else {
+                writeStderr(
+                    "simigo-tray: could not own \(serviceName) (RequestName returned \(result))\n")
+                connection.closeConnection()
+                return 1
+            }
+        } catch {
+            writeStderr("simigo-tray: could not own \(serviceName): \(error)\n")
+            connection.closeConnection()
+            return 1
+        }
+
+        guard registerWithWatcher(connection, serviceName: serviceName) else {
+            writeStderr(
+                "simigo-tray: no StatusNotifierWatcher on this session bus; "
+                + "run simigo-server directly and point agents at http://127.0.0.1:<port>\n")
+            connection.closeConnection()
+            return 0
+        }
+
+        var plan = TrayPlan.resolved(environment: environment)
+        var child = HostLauncher.ensureRunning(plan: plan, environment: environment)
+        print("simigo-tray: \(plan.baseURL)")
+
+        stopRequested = false
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGPIPE, SIG_IGN)
+        let signalSources: [DispatchSourceSignal] = [SIGINT, SIGTERM].map { signalNumber in
+            let source = DispatchSource.makeSignalSource(
+                signal: signalNumber, queue: .global())
+            source.setEventHandler {
+                stopRequested = true
+                connection.shutdownConnection()
+            }
+            source.resume()
+            return source
+        }
+
+        withExtendedLifetime(signalSources) {
+            while !stopRequested {
+                let message: DBusWire.Message
+                do {
+                    message = try connection.readMessage()
+                } catch {
+                    if stopRequested { break }
+                    writeStderr("simigo-tray: D-Bus connection closed: \(error)\n")
+                    break
+                }
+                if message.type == .methodCall {
+                    let response = TrayResponder.respond(to: message, plan: plan)
+                    do {
+                        switch response {
+                        case .reply(let signature, let body):
+                            try connection.sendReply(
+                                to: message, signature: signature, body: body)
+                        case .error(let name, let text):
+                            try connection.sendError(to: message, name: name, text: text)
+                        }
+                    } catch {
+                        writeStderr("simigo-tray: could not answer D-Bus call: \(error)\n")
+                        break
+                    }
+                }
+                if let action = TrayResponder.action(for: message) {
+                    switch action {
+                    case .copyAddress:
+                        copyToClipboard(plan.baseURL)
+                    case .restartService:
+                        plan = TrayPlan.resolved(environment: environment)
+                        child = restartHost(
+                            child: child, plan: plan, environment: environment)
+                    case .settings:
+                        openSettings(environment: environment)
+                    case .quit:
+                        stopRequested = true
+                    }
+                }
+            }
+        }
+
+        child?.terminate()
+        connection.closeConnection()
+        return 0
+    }
+
+    // MARK: - Registration
+
+    private static func registerWithWatcher(
+        _ connection: DBusConnection, serviceName: String
+    ) -> Bool {
+        for watcher in [StatusNotifier.watcherName, StatusNotifier.legacyWatcherName] {
+            do {
+                _ = try connection.call(
+                    destination: watcher,
+                    path: StatusNotifier.watcherPath,
+                    interfaceName: watcher,
+                    member: "RegisterStatusNotifierItem",
+                    signature: "s"
+                ) { encoder in
+                    encoder.writeString(serviceName)
+                }
+                return true
+            } catch {
+                continue
+            }
+        }
+        return false
+    }
+
+    // MARK: - Menu actions
+
+    private static func restartHost(
+        child: Process?, plan: TrayPlan, environment: [String: String]
+    ) -> Process? {
+        if let running = child {
+            running.terminate()
+            running.waitUntilExit()
+            return HostLauncher.ensureRunning(plan: plan, environment: environment)
+        }
+        let started = HostLauncher.ensureRunning(plan: plan, environment: environment)
+        if started == nil {
+            notify("宿主由其他进程启动，无法从这里重启。")
+        }
+        return started
+    }
+
+    private static func copyToClipboard(_ text: String) {
+        let candidates: [([String], String)] = [
+            (["wl-copy"], "wl-copy"),
+            (["xclip", "-selection", "clipboard"], "xclip"),
+            (["xsel", "--clipboard", "--input"], "xsel"),
+        ]
+        for (arguments, name) in candidates {
+            guard let executable = executableInPath(name) else { continue }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = Array(arguments.dropFirst())
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            let pipe = Pipe()
+            process.standardInput = pipe
+            do {
+                try process.run()
+                pipe.fileHandleForWriting.write(Data(text.utf8))
+                try? pipe.fileHandleForWriting.close()
+                process.waitUntilExit()
+                if process.terminationStatus == 0 { return }
+            } catch {
+                continue
+            }
+        }
+        notify(text)
+    }
+
+    /// The Linux settings item opens the one `config.json` in the desktop's
+    /// default editor. There is no second settings window to drift from it;
+    /// the restart item re-reads the file.
+    private static func openSettings(environment: [String: String]) {
+        let url = ShellSettings.configURL(environment: environment)
+        if let opener = executableInPath("xdg-open") {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: opener)
+            process.arguments = [url.path]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            if (try? process.run()) != nil { return }
+        }
+        notify("配置文件：\(url.path)")
+    }
+
+    private static func executableInPath(_ name: String) -> String? {
+        let path = ProcessInfo.processInfo.environment["PATH"]
+            ?? "/usr/local/bin:/usr/bin:/bin"
+        for directory in path.split(separator: ":") {
+            let candidate = "\(directory)/\(name)"
+            if FileManager.default.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private static func notify(_ text: String) {
+        guard let executable = executableInPath("notify-send") else {
+            writeStderr("simigo-tray: \(text)\n")
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["SimiGo", text]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
+    private static func writeStderr(_ text: String) {
+        FileHandle.standardError.write(Data(text.utf8))
+    }
+}
+#endif

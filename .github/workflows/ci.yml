@@ -908,21 +908,38 @@ jobs:
         run: swift build --package-path . --product simigo-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # The off-Apple shell (ADR 2026-12-15): a tray + native settings window,
       # shaped like the macOS menu bar app, with no browser page. Its Win32
-      # surface is guarded to Windows, so the Windows row is the one that
-      # compiles the adapter instead of an empty file; the Linux row builds the
-      # same product and runs it, which is what catches a guard break in the
-      # shared plan and settings model. Neither row claims an icon was clicked.
+      # surface is guarded to Windows and the StatusNotifierItem/DBusMenu
+      # adapter is guarded to Linux; both rows compile their real adapter and
+      # the tests exercise the D-Bus wire format against a fake session bus.
+      # Neither row claims an icon was clicked on a desktop panel.
       - name: Build the tray
         timeout-minutes: 30
         run: swift build --package-path . --product simigo-tray ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
-      - name: Run the tray where it is not the shell
+      - name: Run the tray on a machine without a session bus
         if: runner.os == 'Linux'
         timeout-minutes: 5
         shell: bash
         run: |
           set -o pipefail
-          .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
-          grep -q "the tray is the Windows shell" "$RUNNER_TEMP/tray.log"
+          # The hosted runner may already carry a session bus or a
+          # `/run/user/<uid>/bus`; remove both doors so this exercises the
+          # "no session bus" branch instead of whatever the image happens to
+          # run. `XDG_RUNTIME_DIR` wins over the `/run/user` fallback.
+          env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" \
+            .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
+          grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray.log"
+      # With a real libdbus daemon the EXTERNAL handshake, Hello and
+      # RequestName are the daemon's own code, not our fake bus. There is no
+      # StatusNotifierWatcher on the runner, so the expected stop is the
+      # explicit "no watcher" exit, not a crash after owning the name.
+      - name: Run the tray against a real session bus without a watcher
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -o pipefail
+          dbus-run-session -- .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray-bus.log"
+          grep -q "no StatusNotifierWatcher" "$RUNNER_TEMP/tray-bus.log"
       # The shell ships the way the macOS app does: one package, release build.
       # The runtime DLLs are part of it — an exe without `swiftCore.dll` starts
       # and dies, and that would read as a tray finding instead of a packaging
@@ -994,6 +1011,87 @@ jobs:
         with:
           name: SimiGo-win-x64
           path: ${{ runner.temp }}/SimiGo-win-x64
+          if-no-files-found: error
+      # The Linux shell ships the same way: one directory, two executables,
+      # release build. Unlike Windows there is no runtime directory beside the
+      # toolchain that the OS would already have, so every library ldd resolves
+      # outside the distro's /lib and /usr/lib (the Swift runtime, its
+      # Foundation, and whatever the toolchain's runtime paths own) is copied
+      # next to the binaries, which carry `$ORIGIN` on their runpath.
+      - name: Package the Linux shell
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift build -c release --product simigo-tray
+          swift build -c release --product simigo-server
+          bin="$(swift build -c release --show-bin-path)"
+          out="$RUNNER_TEMP/SimiGo-linux-x64"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cp "$bin/simigo-tray" "$bin/simigo-server" "$out/"
+          python3 - "$out" simigo-tray simigo-server <<'PY'
+          import json, os, re, shutil, subprocess, sys
+          out, exes = sys.argv[1], sys.argv[2:]
+          info = json.loads(subprocess.check_output(["swift", "-print-target-info"]))
+          roots = [os.path.realpath(p) for p in info["paths"]["runtimeLibraryPaths"]]
+          system = [os.path.realpath(p) for p in ("/lib", "/usr/lib")]
+
+          def under(path, root):
+              return path == root or path.startswith(root + os.sep)
+
+          copied = {}
+          for exe in exes:
+              text = subprocess.check_output(["ldd", os.path.join(out, exe)], text=True)
+              for line in text.splitlines():
+                  if "not found" in line:
+                      raise SystemExit(f"PACK|linux-x64|FAIL unresolved: {line.strip()}")
+                  m = re.match(r"\s*(\S+)\s+=>\s+(\S+)", line)
+                  if not m:
+                      continue
+                  needed, path = m.groups()
+                  real = os.path.realpath(path)
+                  if any(under(real, s) for s in system) and not any(under(real, r) for r in roots):
+                      continue
+                  if needed not in copied:
+                      shutil.copy2(real, os.path.join(out, needed))
+                      copied[needed] = real
+          print(f"PACK|linux-x64|{len(copied)} libs copied")
+          PY
+          # The linker also records the toolchain's runtime path, and the
+          # loader tries that first whenever Swift happens to be installed on
+          # the machine. Pin the runpath to the package directory so the copy
+          # beside the binary is what always loads.
+          if ! command -v patchelf >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq patchelf
+          fi
+          patchelf --set-rpath '$ORIGIN' "$out/simigo-tray" "$out/simigo-server"
+          # The package must load its own Swift runtime, not the runner's.
+          for exe in simigo-tray simigo-server; do
+            ldd "$out/$exe" > "$RUNNER_TEMP/ldd-$exe.log"
+            if ! awk -v out="$out/" \
+              '/libswiftCore|libFoundation/ { seen=1; if (index($0, out) == 0) bad=1 } END { exit (seen && !bad) ? 0 : 1 }' \
+              "$RUNNER_TEMP/ldd-$exe.log"; then
+              echo "PACK|linux-x64|FAIL $exe resolves runtime outside the package" >&2
+              grep -E 'libswiftCore|libFoundation' "$RUNNER_TEMP/ldd-$exe.log" >&2
+              exit 1
+            fi
+          done
+          # First run from the package itself: the tray names its reason when
+          # there is no session bus, and the host answers IS with no model.
+          env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" \
+            "$out/simigo-tray" 2>&1 | tee "$RUNNER_TEMP/tray-pkg.log"
+          grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray-pkg.log"
+          bash tools/portable_host_smoke.sh "$out/simigo-server"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz" SimiGo-linux-x64
+          ls -lh "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: SimiGo-linux-x64
+          path: ${{ runner.temp }}/SimiGo-linux-x64.tar.gz
           if-no-files-found: error
       - name: Run the portable host
         timeout-minutes: 5

@@ -294,8 +294,22 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    保存后重启本托盘启动的宿主）；端口只走 `PortableHost.resolvedPort`。绑定可用性已实测
    （`PROBE|tray|PASS`，`Shell_NotifyIconW` + `NOTIFYICONDATAW` 可从 Swift 导入），适配器随
    cross-platform 车道的 windows-latest 行编译、ubuntu-24.04 行编译并运行，车道同时出包
-   （exe + 运行时 DLL）。Linux 走 StatusNotifierItem（D-Bus），尚未实现；Linux 上今天直接跑
-   `simigo-server`。见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
+   （exe + 运行时 DLL）。
+   **Linux 壳已实现**（2026-12-16）：`LinuxTray` 在会话总线上申请
+   `org.kde.StatusNotifierItem-<pid>-1`，向 `StatusNotifierWatcher` 注册（找不到 `org.kde`
+   时回退 `org.freedesktop`），用 `DBusWire`（自有编解码，未链 libdbus）回答
+   `org.freedesktop.DBus.Properties` 与 `com.canonical.dbusmenu`（GetLayout /
+   GetGroupProperties / GetProperty / Event / AboutToShow / AboutToShowGroup）；菜单项与
+   Windows/macOS 同形，点击映射到同一个 `TrayAction`。`设置…` 用默认编辑器打开
+   `~/.simigo/config.json`；无会话总线或无 watcher 时说明原因并退出 0，不残留子进程。
+   证据：`SimiGoTrayTests` 的 `FakeDBusTests` 用真实 Unix socket 跑完整
+   握手 → Hello → RequestName → Register → GetAll → GetLayout → Event；ubuntu-24.04 车道再用
+   `dbus-run-session` 对真实 libdbus 跑 EXTERNAL/Hello/RequestName。同一条车道出包
+   `SimiGo-linux-x64.tar.gz`（两个可执行体 + 运行时库，`patchelf` 把 runpath 钉在 `$ORIGIN`，
+   `ldd` 断言运行时解析到包内）。2026-12-16 在 Parallels 的 Ubuntu 24.04 GNOME 会话里，
+   托盘已向真实 `org.kde.StatusNotifierWatcher` 注册、菜单可查、`Event` 点击退出并停掉子宿主；
+   仍未取证的是人工鼠标点击与面板图标的视觉外观。见
+   `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 
 ## 5. 未收口（现状，不是计划）
 
@@ -355,7 +369,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 ### 尚未进跨平台 target 的三项（2026-12-13 逐文件复核）
 
-1. **GUI 外壳**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
+1. **macOS GUI 外壳**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
    `BootstrapRunner` / `ExecutionStateGraph` / `CollectionLifecycle` / `MultiFormatCollection` /
    `FirstRunWizard` / `SettingsStatusViews` / `ExternalTurnSink` / `TopicSemanticsBackfill`），加
    `Headless/EnvBootstrapEntry`、`LocalBManagementEntry`、`Inference/Host/InformationSpaceRuntime`、

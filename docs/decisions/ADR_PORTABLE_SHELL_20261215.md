@@ -2,7 +2,10 @@
 
 **状态：形状与边界生效；Windows 壳已实现并随跨平台车道构建、出包（见文末「取证」）。
 同日两次修订：先定「托盘 + 本地 Web UI」，后改为「只有托盘、没有页面」，
-最终定为与 macOS 同形——托盘、设置，无浏览器页面；宿主 `/ui` 端点一并删除。**
+最终定为与 macOS 同形——托盘、设置，无浏览器页面；宿主 `/ui` 端点一并删除。
+2026-12-16：Linux 壳落地（StatusNotifierItem + DBusMenu，进程内 D-Bus 协议实现），
+设置项打开同一份 `config.json`，不再要求用户直接跑 `simigo-server`；同日出包
+`SimiGo-linux-x64.tar.gz` 并在 Ubuntu 24.04 GNOME 会话里取证（见文末「取证」）。**
 
 macOS 的壳是 `SimiGo/App`：AppKit + SwiftUI，菜单栏 + 设置窗口，依赖 Keychain、Network、
 MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）。所以 off-Apple 不是
@@ -17,7 +20,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 3. **设置只写 `config.json`。** 设置窗口编辑宿主实际读取的键（`APIPort`、`LLaMAModelPath`、
    `LlamaServerBin`），保存时把同一份 `~/.simigo/config.json` 的 `settings` 块原样保留其余键
    （`models`、`tuning`、`version` 及其它设置不动）。解析不了的文件不覆盖，报错留给操作者。
-   没有第二份配置。
+   没有第二份配置。Linux 没有第二套窗口控件，设置项用桌面默认编辑器打开同一份 `config.json`，
+   保存后由「重启服务」重新读取——仍是这一份文件、同一条边界。
 4. **交付物是一份软件包**：`simigo-tray.exe` + `simigo-server.exe` + 运行时 DLL（含传递依赖，
    API-set 契约名除外），解压即用。形态与 macOS 相同——一个可安装、可运行的构建，不是一堆散落文件。
 5. **不引第二条渲染链**：没有内嵌 WebView（Electron / Tauri / WKWebView），也没有浏览器页面；
@@ -44,6 +48,18 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   - `Win32SettingsWindow`：原生 Win32 窗口（STATIC / EDIT / BUTTON 控件），保存后写回
     `config.json` 并重启本托盘启动的宿主。
 - `simigo-tray` 入口（`Packages/SimiGoTrayEntry`）：Windows 上运行托盘；其它平台打印说明后退出 0。
+- `DBusWire` / `DBusConnection`：D-Bus 消息编解码与 EXTERNAL 鉴权的 Unix socket 连接。编码器
+  与参考实现（python `dbus-next`）逐字节对过 Hello、`a{sv}` 与 `(ia{sv}av)` 三种消息；
+  连接层由 `FakeDBusTests` 用一个假会话总线跑通握手 → Hello → RequestName →
+  RegisterStatusNotifierItem → GetAll → GetLayout → Event 点击。
+- `StatusNotifier` / `TrayResponder`：`org.kde.StatusNotifierItem` 属性（含 22×22 ARGB32 图标）
+  与 `com.canonical.dbusmenu` 菜单树。菜单项与 Windows/macOS 同形：状态、复制地址、重启服务、
+  设置…、退出；点击通过同一个 `TrayAction` 分发。
+- `LinuxTray`：在会话总线上申请 `org.kde.StatusNotifierItem-<pid>-1` 并注册到
+  `StatusNotifierWatcher`（找不到 `org.kde` 时回退 `org.freedesktop`）；无会话总线或无 watcher
+  时明确说明并退出 0，不残留子进程。`设置…` 用默认编辑器打开 `~/.simigo/config.json`；
+  `重启服务` 重新读配置并只重启本托盘启动的宿主；复制地址依次尝试 `wl-copy`/`xclip`/`xsel`，
+  失败则 `notify-send` 提示。
 
 ## 取证
 
@@ -56,11 +72,28 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   返回值当命令 id 的误用——这条车道因此不是形式上的。
 - **打包**：windows-latest 行出包 `SimiGo-win-x64`（`simigo-tray.exe` + `simigo-server.exe`
   + 传递闭包内的运行时 DLL；`api-ms-win-*` / `ext-ms-*` 由 OS 解析，不进包；缺失依赖让步骤失败）。
+- **Linux 协议与守护**：ubuntu-24.04 行编译并运行 `simigo-tray` 的 Linux 适配器；
+  `SimiGoTrayTests` 里的 `FakeDBusTests` 用真实 Unix socket 跑完整对话，`dbus-run-session`
+  再用真实 libdbus 验证 EXTERNAL 鉴权、Hello、RequestName（runner 无 watcher，按预期在
+  “no StatusNotifierWatcher” 处退出 0）。
+- **Linux 打包**：ubuntu-24.04 行出包 `SimiGo-linux-x64.tar.gz`（`simigo-tray` + `simigo-server`
+  + `ldd` 解析到 `/lib`、`/usr/lib` 之外的运行时库，含整套 Swift 运行时）。Swift 链接会同时记下
+  工具链的 runtime 路径，所以打包用 `patchelf --set-rpath '$ORIGIN'` 把运行路径只钉在包目录：
+  即使机器上装了 Swift，加载的也是包内的副本。打包后 `ldd` 断言 `libswiftCore` / `libFoundation`
+  全部解析到包内，包内 `simigo-tray` 在无会话总线时给出原因并退出 0，包内 `simigo-server` 跑一遍
+  `tools/portable_host_smoke.sh`（IS 写入、检索、结算）。
+- **真实桌面会话**：2026-12-16 在 Parallels 的 Ubuntu 24.04.3 ARM64 GNOME 桌面上从源码构建并运行
+  `simigo-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
+  `RegisteredStatusNotifierItems` 出现 `org.kde.StatusNotifierItem-<pid>-1`；`GetAll` 返回
+  `Title="SimiGo — http://127.0.0.1:8000"`、`Status=Active`、22×22 `IconPixmap`、`Menu=/MenuBar`；
+  `GetLayout` 返回与共享菜单同形的 5 项；向 `/MenuBar` 发 `Event(7, "clicked")` 后托盘退出，
+  它拉起的 `simigo-server` 同时停止。
 
 ## 未取证
 
-- **Linux 托盘**：仍走 StatusNotifierItem（D-Bus），未实现。Linux 上今天没有壳，
-  直接跑 `simigo-server`，把 Agent 指到 `http://127.0.0.1:<port>`。
+- **鼠标与视觉效果**：真实 GNOME 会话里验证的是总线注册、菜单布局与 `dbusmenu` 的 `Event`
+  点击，没有人工用鼠标点面板图标；图标在面板上的像素外观也未逐像素核对。
+- **Linux 安装脚本 / 原生包**：交付物是解压即用的 `tar.gz`；没有 deb / rpm 或开机自启安装器。
 
 ## 关联
 
