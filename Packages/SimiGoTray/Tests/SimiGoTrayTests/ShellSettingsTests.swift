@@ -102,6 +102,122 @@ final class ShellSettingsTests: XCTestCase {
                 atPath: root.appendingPathComponent("config.json").path))
     }
 
+    func testLoadReadsTheShellKeysTheAppWrites() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profiles = """
+        [{"id":"p1","name":"Cloud","baseURL":"https://api.example.com/v1","model":"m1"},
+         {"id":"p2","name":"Second","baseURL":"http://127.0.0.1:9/v1","model":"m2","wire":"responses"}]
+        """
+        try writeConfig(in: root, settings: [
+            "APIListenMode": "lan",
+            "simigo.traceDiagnostics": "1",
+            "CloudAPIProfiles": profiles,
+        ])
+
+        let settings = ShellSettings.load(environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(settings.listenMode, .lan)
+        XCTAssertEqual(settings.diagnostics, true)
+        XCTAssertEqual(settings.cloudProfiles.count, 2)
+        // A profile written before the wire field existed defaults to chat.
+        XCTAssertEqual(settings.cloudProfiles[0].wire, .chat)
+        XCTAssertEqual(settings.cloudProfiles[1].wire, .responses)
+        XCTAssertEqual(settings.cloudProfiles[1].model, "m2")
+    }
+
+    func testLoadFallsBackToTheSingularCloudProfile() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeConfig(in: root, settings: [
+            "CloudAPIProfile": """
+            {"id":"p1","name":"Cloud","baseURL":"https://api.example.com/v1","model":"m1"}
+            """,
+        ])
+
+        let settings = ShellSettings.load(environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(settings.cloudProfiles.map(\.id), ["p1"])
+        XCTAssertEqual(settings.cloudProfiles[0].wire, .chat)
+    }
+
+    func testSaveWritesExtendedKeysAndMirrorsTheLastProfile() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var settings = ShellSettings(port: 8222)
+        settings.listenMode = .lan
+        settings.diagnostics = false
+        settings.cloudProfiles = [
+            .init(id: "p1", name: " Cloud ", baseURL: " https://api.example.com/v1 ",
+                  model: " m1 ", wire: .chat),
+            .init(id: "p2", name: "Second", baseURL: "https://api.example.com/v1",
+                  model: "m2", wire: .anthropic),
+        ]
+        let env = ["SIMIGO_HOME": root.path]
+        try settings.save(environment: env)
+
+        let saved = ShellSettings.load(environment: env)
+        XCTAssertEqual(saved.listenMode, .lan)
+        XCTAssertEqual(saved.diagnostics, false)
+        XCTAssertEqual(saved.cloudProfiles, [
+            .init(id: "p1", name: "Cloud", baseURL: "https://api.example.com/v1",
+                  model: "m1", wire: .chat),
+            .init(id: "p2", name: "Second", baseURL: "https://api.example.com/v1",
+                  model: "m2", wire: .anthropic),
+        ])
+        let data = try Data(contentsOf: root.appendingPathComponent("config.json"))
+        let document = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rawSettings = try XCTUnwrap(document["settings"] as? [String: Any])
+        XCTAssertEqual(rawSettings["APIListenMode"] as? String, "lan")
+        XCTAssertEqual(rawSettings["simigo.traceDiagnostics"] as? String, "0")
+        let mirrored = try XCTUnwrap(rawSettings["CloudAPIProfile"] as? String)
+        let profile = try JSONDecoder().decode(
+            ShellSettings.CloudProfile.self, from: Data(mirrored.utf8))
+        XCTAssertEqual(profile.id, "p2")
+    }
+
+    func testCloudProfileValidationMatchesTheHostRule() throws {
+        let valid = ShellSettings.CloudProfile(
+            name: "Cloud", baseURL: "https://api.example.com/v1", model: "m")
+        XCTAssertNoThrow(try valid.validate())
+
+        let badURLs = [
+            "ftp://api.example.com/v1",
+            "http://api.example.com/v1",
+            "https://api.example.com/v1?key=1",
+            "https://api.example.com/v1#frag",
+            "https://user:pass@api.example.com/v1",
+        ]
+        for url in badURLs {
+            var profile = valid
+            profile.baseURL = url
+            XCTAssertThrowsError(try profile.validate(), url)
+        }
+        var missingModel = valid
+        missingModel.model = " "
+        XCTAssertThrowsError(try missingModel.validate())
+    }
+
+    func testAPIKeysLiveInTheCredentialStoreNotInConfig() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let env = ["SIMIGO_HOME": root.path]
+
+        XCTAssertFalse(ShellSettings.hasAPIKey(forProfileID: "p1", environment: env))
+        try ShellSettings.saveAPIKey("sk-test", forProfileID: "p1", environment: env)
+        XCTAssertTrue(ShellSettings.hasAPIKey(forProfileID: "p1", environment: env))
+        XCTAssertEqual(ShellSettings.apiKey(forProfileID: "p1", environment: env), "sk-test")
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: root.appendingPathComponent("config.json").path))
+
+        try ShellSettings.deleteAPIKey(forProfileID: "p1", environment: env)
+        XCTAssertFalse(ShellSettings.hasAPIKey(forProfileID: "p1", environment: env))
+        XCTAssertThrowsError(
+            try ShellSettings.saveAPIKey("  ", forProfileID: "p1", environment: env))
+    }
+
     // MARK: - Fixtures
 
     private func makeRoot() throws -> URL {

@@ -957,6 +957,10 @@
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxSettingsWindow.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxSettingsWindow.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift"
     },

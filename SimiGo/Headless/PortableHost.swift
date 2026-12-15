@@ -19,7 +19,12 @@ public enum PortableHost {
     public static func run(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) async throws {
-        let (server, engine, summary) = try make(environment: environment)
+        let configuration = try Configuration(environment: environment)
+        // One read per launch, matching the app: the digest/render budgets
+        // are launch-time too. The shell restarts the host after a settings save.
+        RuntimeTraceLogger.settingsOverride = { configuration.diagnostics }
+        let (server, engine, summary) = try make(
+            configuration: configuration, environment: environment)
         // A host killed without the chance to stop its child leaves
         // llama-server holding the weights; the next start would run beside it.
         // Clear those before this host's own engine exists.
@@ -92,6 +97,13 @@ public enum PortableHost {
         environment: [String: String]
     ) throws -> (server: HTTPServer, engine: PortableLocalEngine?, summary: String) {
         let configuration = try Configuration(environment: environment)
+        return try make(configuration: configuration, environment: environment)
+    }
+
+    static func make(
+        configuration: Configuration,
+        environment: [String: String]
+    ) throws -> (server: HTTPServer, engine: PortableLocalEngine?, summary: String) {
         let engine = try configuration.engine.map { engine in
             try PortableLocalEngine(
                 binary: engine.binary,
@@ -195,6 +207,8 @@ public enum PortableHost {
         let bindHost: String
         let upstreams: [Upstream]
         let engine: Engine?
+        /// `simigo.traceDiagnostics`; nil follows the build default.
+        let diagnostics: Bool?
 
         /// A bind address that is not this machine. Such a listener only starts
         /// with TLS: there is no plaintext LAN mode.
@@ -252,6 +266,12 @@ public enum PortableHost {
                     model: value("SIMIGO_UPSTREAM_MODEL"),
                     apiKey: value("SIMIGO_UPSTREAM_API_KEY"),
                     wire: value("SIMIGO_UPSTREAM_WIRE"))]
+            } else {
+                // The same `CloudAPIProfiles` table the app writes; keys stay
+                // in the credential store. A declaration without a stored key
+                // is not routed, matching the app's "missing credential".
+                upstreams = try Self.configUpstreams(
+                    file: file, environment: environment)
             }
             // No engine and no upstream is a valid host, not a half-configured
             // one: the information space needs no model. The app has always
@@ -279,7 +299,13 @@ public enum PortableHost {
             // value that runs without TLS; anything else is a LAN bind and the
             // host refuses to serve it unencrypted.
             let declaredHost = setting("SIMIGO_BIND", "ListenHost")
-            self.bindHost = declaredHost.isEmpty ? "127.0.0.1" : declaredHost
+            if !declaredHost.isEmpty {
+                self.bindHost = declaredHost
+            } else if (file["APIListenMode"] ?? "").lowercased() == "lan" {
+                self.bindHost = InferenceNodeDefaults.lanBindHost
+            } else {
+                self.bindHost = InferenceNodeDefaults.defaultBindHost
+            }
 
             let rawPort = setting("SIMIGO_HTTP_PORT", "APIPort")
             let port = rawPort.isEmpty ? InferenceNodeDefaults.apiPort : Int(rawPort) ?? 0
@@ -287,6 +313,46 @@ public enum PortableHost {
                 throw ServiceError.backendNotAvailable("SIMIGO_HTTP_PORT must be in 1...65535")
             }
             self.port = port
+
+            switch (file["simigo.traceDiagnostics"] ?? "").lowercased() {
+            case "1", "true": self.diagnostics = true
+            case "0", "false": self.diagnostics = false
+            default: self.diagnostics = nil
+            }
+        }
+
+        /// Cloud upstreams declared in the app's `config.json` (`CloudAPIProfiles`,
+        /// or the singular `CloudAPIProfile` fallback). Credentials are read from
+        /// the same store the app writes; a profile without a key is skipped, not
+        /// treated as a misconfigured host.
+        private static func configUpstreams(
+            file: [String: String],
+            environment: [String: String]
+        ) throws -> [Upstream] {
+            let decoder = JSONDecoder()
+            var profiles: [CloudAPIProfile] = []
+            if let raw = file["CloudAPIProfiles"],
+               let data = raw.data(using: .utf8),
+               let list = try? decoder.decode([CloudAPIProfile].self, from: data) {
+                profiles = list
+            } else if let raw = file["CloudAPIProfile"],
+                      let data = raw.data(using: .utf8),
+                      let one = try? decoder.decode(CloudAPIProfile.self, from: data) {
+                profiles = [one]
+            }
+            var result: [Upstream] = []
+            for profile in profiles {
+                guard (try? profile.validate()) != nil else { continue }
+                let model = profile.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !model.isEmpty else { continue }
+                guard let key = try? HostCredentialAdmin.read(
+                    credentialID: profile.id, environment: environment), !key.isEmpty
+                else { continue }
+                result.append(Upstream(
+                    model: model,
+                    route: PassthroughRoute(profile: profile, apiKey: key)))
+            }
+            return result
         }
 
         /// The non-secret half of `config.json`, read and never written.

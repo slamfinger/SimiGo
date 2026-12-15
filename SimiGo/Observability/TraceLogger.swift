@@ -109,7 +109,7 @@ nonisolated public final class RuntimeTraceLogger: @unchecked Sendable {
 
     /// The Settings toggle, injected by the shell: this file also compiles in
     /// the portable host target, which has no `AppConfig`. Unset = build default.
-    nonisolated(unsafe) static var settingsOverride: (@Sendable () -> Bool?)?
+    nonisolated(unsafe) public static var settingsOverride: (@Sendable () -> Bool?)?
 
     /// Production keeps only the readings of "how fast this turn ran, how much it
     /// ate, and how wide a fold may be": `[MLX] prefill 17408/17408`,

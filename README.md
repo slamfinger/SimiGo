@@ -33,7 +33,7 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 | 会话采集 | Markdown、Codex 日志、ChatGPT 导出、Google AI Studio、DeepSeek `conversations.json` |
 | Digest 替换 | 按内容折叠历史消息与工具调用内容；覆盖校验不足时有界回退原文 |
 | 配置与安全 | `~/.simigo/config.json` 统一管理 `settings` / `models` / `tuning`，密钥在 macOS Keychain；默认只监听回环，局域网需 TLS 与客户端凭证 |
-| 操作者界面 | macOS 菜单栏应用；Windows 托盘 + 原生设置窗口；Linux 托盘（StatusNotifierItem）。无浏览器页面，宿主不提供 `/ui`；设置只在 `config.json` |
+| 操作者界面 | macOS 菜单栏应用；Windows 托盘 + 原生 Win32 设置窗口；Linux 托盘（StatusNotifierItem）+ 原生 GTK3 设置窗口。无浏览器页面，宿主不提供 `/ui`；设置只在 `config.json`（云端 Key 在凭据存储） |
 
 ## 证据边界
 

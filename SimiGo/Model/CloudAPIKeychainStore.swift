@@ -190,4 +190,25 @@ public enum HostCredentialAdmin {
     public static func names() throws -> [String] {
         try CloudAPIKeychainStore.shared.credentialNames()
     }
+
+    /// Read a credential with an explicit managed root. The portable host
+    /// resolves its own `config.json` from an injected environment, so the
+    /// file-backed store must use that root rather than the process's.
+    static func read(
+        credentialID: String,
+        environment: [String: String]
+    ) throws -> String? {
+        #if canImport(Security)
+        if let key = try CloudAPIKeychainStore.shared.read(credentialID: credentialID) {
+            return key
+        }
+        // A host-driven or test-managed root has no Keychain entry for this
+        // id; the file store is the same fallback the off-Apple host uses.
+        return try FileSecretStore.defaultStore(environment: environment)
+            .read(credentialID)
+        #else
+        return try FileSecretStore.defaultStore(environment: environment)
+            .read(credentialID)
+        #endif
+    }
 }

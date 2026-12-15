@@ -290,8 +290,10 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 5. **外壳**：Windows 是托盘 + 原生设置窗口（2026-12-15 定形：与 macOS 同形——托盘、设置；
    无浏览器页面，`/ui` 端点已删除）。
    **Windows 壳已实现**（`Packages/SimiGoTray` + `simigo-tray`）：隐藏托盘窗口、菜单
-   （状态 / 复制地址 / 重启服务 / 设置… / 退出）与原生设置窗口（编辑 `config.json` 的宿主键，
-   保存后重启本托盘启动的宿主）；端口只走 `PortableHost.resolvedPort`。绑定可用性已实测
+   （状态 / 复制地址 / 重启服务 / 设置… / 退出）与原生设置窗口（编辑 `config.json` 的宿主键：
+   端口、本地模型与引擎、诊断日志、两个地址、配置文件路径，以及云端上游与凭据；网络模式目前
+   仅回环——SChannel TLS 未实现；保存后重启本托盘启动的宿主）；端口只走
+   `PortableHost.resolvedPort`。绑定可用性已实测
    （`PROBE|tray|PASS`，`Shell_NotifyIconW` + `NOTIFYICONDATAW` 可从 Swift 导入），适配器随
    cross-platform 车道的 windows-latest 行编译、ubuntu-24.04 行编译并运行，车道同时出包
    （exe + 运行时 DLL）。
@@ -300,8 +302,11 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    时回退 `org.freedesktop`），用 `DBusWire`（自有编解码，未链 libdbus）回答
    `org.freedesktop.DBus.Properties` 与 `com.canonical.dbusmenu`（GetLayout /
    GetGroupProperties / GetProperty / Event / AboutToShow / AboutToShowGroup）；菜单项与
-   Windows/macOS 同形，点击映射到同一个 `TrayAction`。`设置…` 用默认编辑器打开
-   `~/.simigo/config.json`；无会话总线或无 watcher 时说明原因并退出 0，不残留子进程。
+   Windows/macOS 同形，点击映射到同一个 `TrayAction`。`设置…` 打开原生 GTK3 设置窗口
+   （`LinuxSettingsWindow`，运行时 `dlopen("libgtk-3.so.0")`，不链 GTK；窗口里是端口、监听模式、
+   本地模型与引擎、诊断日志、两个地址、配置文件路径、云端上游与凭据），创建失败时回退桌面
+   默认编辑器打开 `~/.simigo/config.json`；无会话总线或无 watcher 时说明原因并退出 0，
+   不残留子进程。
    证据：`SimiGoTrayTests` 的 `FakeDBusTests` 用真实 Unix socket 跑完整
    握手 → Hello → RequestName → Register → GetAll → GetLayout → Event；ubuntu-24.04 车道再用
    `dbus-run-session` 对真实 libdbus 跑 EXTERNAL/Hello/RequestName。同一条车道出包

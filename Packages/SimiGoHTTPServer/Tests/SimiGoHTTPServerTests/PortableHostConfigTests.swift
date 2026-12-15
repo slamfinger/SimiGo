@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import SimiGoRuntimeContract
+import SimiGoInferenceHost
 @testable import SimiGoHTTPServer
 
 /// The portable host reads the same `config.json` the app writes, and the
@@ -134,6 +135,62 @@ final class PortableHostConfigTests: XCTestCase {
         XCTAssertTrue(
             summary.contains("no model; information space only"),
             "summary named a model on an IS-only host: \(summary)")
+    }
+
+    func testListenModeLANSelectsTheLANBind() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeConfig(in: root, settings: ["APIListenMode": "lan"])
+
+        let configuration = try PortableHost.Configuration(
+            environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(configuration.bindHost, InferenceNodeDefaults.lanBindHost)
+        XCTAssertTrue(configuration.bindsLAN)
+    }
+
+    func testListenModeDefaultsToLoopback() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeConfig(in: root, settings: ["APIListenMode": "localhost"])
+
+        let configuration = try PortableHost.Configuration(
+            environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(configuration.bindHost, InferenceNodeDefaults.defaultBindHost)
+        XCTAssertFalse(configuration.bindsLAN)
+    }
+
+    func testCloudProfilesComeFromConfigAndTheCredentialStore() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profiles = """
+        [{"id":"p1","name":"Cloud","baseURL":"https://api.example.com/v1","model":"m1"},
+         {"id":"p2","name":"NoKey","baseURL":"https://api.example.com/v1","model":"m2"}]
+        """
+        try writeConfig(in: root, settings: ["CloudAPIProfiles": profiles])
+        let environment = ["SIMIGO_HOME": root.path]
+        try FileSecretStore.defaultStore(environment: environment)
+            .save("sk-test", as: "p1")
+
+        let configuration = try PortableHost.Configuration(environment: environment)
+
+        XCTAssertEqual(configuration.upstreams.map(\.model), ["m1"])
+        XCTAssertEqual(
+            configuration.upstreams.first?.route.profile.baseURL,
+            "https://api.example.com/v1")
+        XCTAssertEqual(configuration.upstreams.first?.route.apiKey, "sk-test")
+    }
+
+    func testDiagnosticsOverrideComesFromConfig() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeConfig(in: root, settings: ["simigo.traceDiagnostics": "1"])
+
+        let configuration = try PortableHost.Configuration(
+            environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(configuration.diagnostics, true)
     }
 
     // MARK: - Fixtures

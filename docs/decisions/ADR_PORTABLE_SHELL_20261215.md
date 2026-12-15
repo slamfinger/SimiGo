@@ -5,7 +5,10 @@
 最终定为与 macOS 同形——托盘、设置，无浏览器页面；宿主 `/ui` 端点一并删除。
 2026-12-16：Linux 壳落地（StatusNotifierItem + DBusMenu，进程内 D-Bus 协议实现），
 设置项打开同一份 `config.json`，不再要求用户直接跑 `simigo-server`；同日出包
-`SimiGo-linux-x64.tar.gz` 并在 Ubuntu 24.04 GNOME 会话里取证（见文末「取证」）。**
+`SimiGo-linux-x64.tar.gz` 并在 Ubuntu 24.04 GNOME 会话里取证（见文末「取证」）。
+同日晚些时候设置面与 macOS 对齐：两个壳的设置窗口都编辑同一组宿主键（端口、监听模式、
+本地模型与引擎、云端上游、诊断日志），Linux 用原生 GTK3 设置窗口（运行时 dlopen，无显示或
+无 GTK 时回退桌面编辑器）。**
 
 macOS 的壳是 `SimiGo/App`：AppKit + SwiftUI，菜单栏 + 设置窗口，依赖 Keychain、Network、
 MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）。所以 off-Apple 不是
@@ -17,11 +20,14 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
    重启服务、设置…、退出。设置窗口是原生 Win32 窗口，不是内嵌 WebView，也不是浏览器页面。
 2. **"地址"是给 Agent 的那个**：`http://127.0.0.1:<port>`，OpenAI 兼容根。不是局域网绑定
    的那个（那一个要给能做 LOCALB 握手的对端），也不是任何页面路径。
-3. **设置只写 `config.json`。** 设置窗口编辑宿主实际读取的键（`APIPort`、`LLaMAModelPath`、
-   `LlamaServerBin`），保存时把同一份 `~/.simigo/config.json` 的 `settings` 块原样保留其余键
-   （`models`、`tuning`、`version` 及其它设置不动）。解析不了的文件不覆盖，报错留给操作者。
-   没有第二份配置。Linux 没有第二套窗口控件，设置项用桌面默认编辑器打开同一份 `config.json`，
-   保存后由「重启服务」重新读取——仍是这一份文件、同一条边界。
+3. **设置只写 `config.json`，设置面与 macOS 对齐。** 设置窗口编辑宿主实际读取的键
+   （`APIPort`、`APIListenMode`、`LLaMAModelPath`、`LlamaServerBin`、`CloudAPIProfiles`、
+   `simigo.traceDiagnostics`），保存时把同一份 `~/.simigo/config.json` 的 `settings` 块原样保留
+   其余键（`models`、`tuning`、`version` 及其它设置不动）。解析不了的文件不覆盖，报错留给操作者。
+   云端上游的 API Key 不进 `config.json`：存 `FileSecretStore`（`~/.simigo` 下的凭据文件，
+   与 macOS Keychain 同一条边界）。Windows 设置窗口目前只有回环监听（SChannel TLS 未实现），
+   网络模式显示为仅本机；Linux 可选仅本机 / 局域网。没有第二份配置；保存后由托盘重启它启动的
+   宿主重新读取，没有宿主可重启时由「重启服务」重新读取。
 4. **交付物是一份软件包**：`simigo-tray.exe` + `simigo-server.exe` + 运行时 DLL（含传递依赖，
    API-set 契约名除外），解压即用。形态与 macOS 相同——一个可安装、可运行的构建，不是一堆散落文件。
 5. **不引第二条渲染链**：没有内嵌 WebView（Electron / Tauri / WKWebView），也没有浏览器页面；
@@ -42,11 +48,13 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   - `TrayPlan`：端口只走 `PortableHost.resolvedPort` 一条路——托盘不能有第二个端口答案；
     配置读不出来时回落到产品默认，而不是 0。`TrayPlanTests` 钉这两条。
   - `ShellSettings`：读写 `config.json` 的宿主键，保留其余块；解析失败拒写。平台无关，
-    `ShellSettingsTests` 在三条车道上跑。
+    `ShellSettingsTests` 在三条车道上跑。云端上游的增删改与 Key 的读写也在这一层，
+    `PortableHost.Configuration` 从同一份 `config.json` + 凭据文件读上游表。
   - `Win32Tray`：隐藏窗口、托盘图标、菜单（状态 / 复制地址 / 重启服务 / 设置… / 退出）、
     拉起或连上同目录 `simigo-server.exe`。
-  - `Win32SettingsWindow`：原生 Win32 窗口（STATIC / EDIT / BUTTON 控件），保存后写回
-    `config.json` 并重启本托盘启动的宿主。
+  - `Win32SettingsWindow`：原生 Win32 窗口（STATIC / EDIT / BUTTON / CHECKBOX / COMBOBOX /
+    LISTBOX 控件）：端口、本地模型与引擎、诊断日志、两个地址、配置文件路径，以及云端上游
+    列表（增删、协议、API Key 写入凭据文件）。保存后写回 `config.json` 并重启本托盘启动的宿主。
 - `simigo-tray` 入口（`Packages/SimiGoTrayEntry`）：Windows 上运行托盘；其它平台打印说明后退出 0。
 - `DBusWire` / `DBusConnection`：D-Bus 消息编解码与 EXTERNAL 鉴权的 Unix socket 连接。编码器
   与参考实现（python `dbus-next`）逐字节对过 Hello、`a{sv}` 与 `(ia{sv}av)` 三种消息；
@@ -55,9 +63,14 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 - `StatusNotifier` / `TrayResponder`：`org.kde.StatusNotifierItem` 属性（含 22×22 ARGB32 图标）
   与 `com.canonical.dbusmenu` 菜单树。菜单项与 Windows/macOS 同形：状态、复制地址、重启服务、
   设置…、退出；点击通过同一个 `TrayAction` 分发。
+- `LinuxSettingsWindow`：原生 GTK3 设置窗口（Notebook：设置 / 版本；端口、监听模式、
+    本地模型与引擎、诊断日志、两个地址、配置文件路径、云端上游列表与编辑器）。GTK 在运行时
+    `dlopen("libgtk-3.so.0")`，包不链 GTK、无编译期头文件依赖；创建失败（无 GTK/显示）回退
+    桌面默认编辑器打开 `config.json`。所有持久化仍走 `ShellSettings`。
 - `LinuxTray`：在会话总线上申请 `org.kde.StatusNotifierItem-<pid>-1` 并注册到
   `StatusNotifierWatcher`（找不到 `org.kde` 时回退 `org.freedesktop`）；无会话总线或无 watcher
-  时明确说明并退出 0，不残留子进程。`设置…` 用默认编辑器打开 `~/.simigo/config.json`；
+  时明确说明并退出 0，不残留子进程。`设置…` 打开 `LinuxSettingsWindow`（失败回退编辑器打开
+  `~/.simigo/config.json`）；保存后重启本托盘启动的宿主；
   `重启服务` 重新读配置并只重启本托盘启动的宿主；复制地址依次尝试 `wl-copy`/`xclip`/`xsel`，
   失败则 `notify-send` 提示。
 
@@ -88,6 +101,20 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   `Title="SimiGo — http://127.0.0.1:8000"`、`Status=Active`、22×22 `IconPixmap`、`Menu=/MenuBar`；
   `GetLayout` 返回与共享菜单同形的 5 项；向 `/MenuBar` 发 `Event(7, "clicked")` 后托盘退出，
   它拉起的 `simigo-server` 同时停止。
+- **Windows 壳与设置（Parallels Windows 11）**：2026-12-16 在 Parallels Desktop 的 Windows 11
+  虚拟机里从车道产出的 `SimiGo-win-x64` 包运行 `simigo-tray.exe`。托盘拉起同目录
+  `simigo-server.exe`，`/health` 200；打开 `SimiGo 设置` 后控件带出当前配置（端口 8237、
+  本机地址 `http://127.0.0.1:8237/v1`、配置文件路径、诊断日志、网络模式“仅本机（Windows
+  暂无局域网 TLS）”）。新增云端上游 `Backup Cloud`（模型 `gpt-x`、Key）保存后
+  `config.json` 写入 `CloudAPIProfiles` 且其它键原样保留，Key 落 `secrets/<id>` 不进
+  `config.json`；端口改成 8239 保存后 `config.json` 更新、宿主在 8239 重启、8237 下线；
+  从托盘退出后它启动的 `simigo-server.exe` 也退出。
+- **Linux 设置窗口（Parallels Ubuntu 24.04 ARM64）**：同日在该 VM 里从分支源码构建
+  `simigo-tray`，Xvfb + AT-SPI 下打开 GTK 设置窗口：端口、监听模式、本机/局域网地址、
+  配置文件路径、云端上游（`Demo — demo-model (Chat Completions)` 与 Key 已保存提示）均
+  显示当前值；端口 8137 改 8139 点保存后 `config.json` 更新，宿主在 8139 重启、8137 下线；
+  经窗口新增一条云端上游并填 Key 保存后，`config.json` 写入 `CloudAPIProfiles`，Key 落
+  `secrets/<id>`。
 
 ## 未取证
 
