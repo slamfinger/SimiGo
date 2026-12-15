@@ -18,7 +18,7 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 
 **Backend / 载体**：MLX、llama.cpp、模型进程与 KV Cache 承担实际计算和物理状态；它们可以替换，但不替代 ES 的执行权威或 IS 的信息有效性判断。物理前缀 / KV 复用仍受模型、tokenizer、KV 布局、命名空间与前缀内容约束。
 
-**Digest 替换 + 增量** 把 ES 与 IS 闭合在同一份字节上：已结算轮次先变成带来源的机械摘要，替换历史消息与工具调用内容；重建只追加新结算轮、块首固定，已提交前缀不因语义增长而重写。冻结块在进程内 `ISContextLedger`，进程重启后重建一次；磁盘表 `is_render_snapshots` 只服务压缩摘要文本重建，不是 KV（[已废止 ADR](docs/decisions/ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122.md)）。块长达到 8,000 字符时整体 rebase，块首之后字节会变，边界未取证（Open Problems 第 16 条）。Digest 改变的是送入模型的上下文呈现，IS 决定信息是否仍可消费，KV 层决定物理表示是否可复用——三者配合，但不是同一项能力。
+**Digest 替换 + 增量** 把 ES 与 IS 闭合在同一份字节上：已结算轮次先变成带来源的机械摘要，替换历史消息与工具调用内容；重建只追加新结算轮、块首固定，已提交前缀不因语义增长而重写。冻结块在进程内 `ISContextLedger`，进程重启后重建一次；磁盘表 `is_render_snapshots` 只服务压缩摘要文本重建，不是 KV（[已废止 ADR](docs/decisions/ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122.md)）。Digest 改变的是送入模型的上下文呈现，IS 决定信息是否仍可消费，KV 层决定物理表示是否可复用——三者配合，但不是同一项能力。
 
 一句话：**完成 → 结算（ES/IS）→ 机械摘要 → 替换历史与工具调用内容 → 增量追加 → 下次执行检索/核验/复用。**
 

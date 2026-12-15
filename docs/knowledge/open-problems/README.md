@@ -16,7 +16,6 @@
 | 5 | Agent 类别（后台 rollout、内部记账等）的 `thread_source` 取证与检索资格 | 未关闭 | 同合同 §9；类别值及资格规则尚未完整取证 |
 | 6 | W4 校准样本污染 | 独立问题未关闭 | prefill 时间门控路线已撤销；撤销不是修复，样本污染仍需独立处理 |
 | 15 | Digest 的来源充分性无自动检查 | 未关闭 | 研究仓 R-25（2026-12-10）：L3 九格线闭合为**不可用**——digest 臂的 L3 source carrier 逐字回灌了被评分字段（`source_id / version / status / supersedes / value`），主判据由构造保证；判据脚本哈希锁在自身 9 个 case 上；`runs/` 无一份 `execution_valid=true`。因此「9/9」不得读作 digest 充分性的证据，扩样预注册作废、不执行。充分性目前**无自动检查**，也不再以该线为唯一实测路径。本仓读数只宣称渲染层字节（`tools/digest_metrics.py`），不宣称充分性。 |
-| 16 | 增量重建的 rebase 边界上，块字节布局会变化 | 未关闭 · 边界未取证 | 增量形态的块是「固定块首 + 追加新结算轮 + 状态行在末尾」；块长达到 8,000 字符时 `forkRebuildRebaseChars` 触发整体重建，重建形态把状态行放在块首之后、并按 6,000 字符上限裁掉最旧轮次——**两种形态在块首之后的字节不同**。这些字节是否落在载体已提交前缀覆盖的区间内、因而会破坏该前缀，**未取证**；这里登记的是边界未定，不是已确认的缺陷。冻结块由进程内 `ISContextLedger` 持有，进程重启后重建一次，跨进程靠 IS 语义状态重建（磁盘 KV 与磁盘渲染快照都不是产品连续性路径，见 [已废止 ADR](../../decisions/ADR_IS_RENDERING_SNAPSHOT_PERSISTENCE_20261122.md)）。 |
 | 7 | 断连→重试的前缀保留 / 冷 prefill 不匹配 | 未关闭，待安装版验收 | [取消与 prefill ADR](../../decisions/ADR_LOCAL_OFFLINE_PREFILL_AND_CANCEL_20261030.md)：build 31 detach / bounded orphan 实现已落地；真机前缀保留路径未成立 |
 
 ## 使用规则
@@ -76,3 +75,9 @@
 **已接线（2026-11-10）**。
 
 原状：`ProducerIdentity` 对非 HF blob 布局的 GGUF 只记 name+size，且 `identity.model` 对任意本地文件都是同一串全 null 绑定指纹，同名同尺寸不同字节得到同一 producer。修法：`identity(fromPath:)` / `canonicalModelIdentity(fromPath:)` 对单文件路径一律走 `GGUFModelIdentity`（按字节流式 SHA-256，HF blob 布局校验后走快路径，按 path+size+inode+mtime 缓存）；不可读文件用 `unreadable` 标记，绝不退回 name+size；`ManagedGGUFRuntime` 启动时解析一次并共享；headless G1/G3 的副本实现已删除改为委托，只剩一处公式。验收：`testProducerIdentityFollowsTheBytesOfALocalCheckpoint`、`testGGUFTokenizerIdentityIsTheContentDigestNotTheFilename`。**边界**：现行库里没有任何一条 producer 绑定使用过全 null 的本地绑定指纹（0 条），所以本次改身份没有让既有结算失效——这只说明该洞是潜在的、未被使用过，不代表旧值曾被验证正确；GGUF 的 settlement consumption 仍是 unsupported（`ManagedGGUFRuntime` 的 `settlementConsumption` 为 nil）；managed continuation 已接通，D6 四臂在真机上 4/4 通过（`346beda`，带模型调用、`cached_tokens=0`，单模型单构建）。 
+
+### 第 16 条 · 增量重建的 rebase 边界上，块字节布局会变化
+
+**已修复（2026-12-16，删除 8,000 字符尺寸门）· 已关闭。**
+
+原状：增量形态的块是「固定块首 + 追加新结算轮 + 状态行在末尾」；块长达到 8,000 字符时 `forkRebuildRebaseChars` 触发整体重建，重建形态把状态行放在块首之后、并按 6,000 字符上限裁掉最旧轮次，两种形态在块首之后的字节不同。修法：删除 `HTTPServerChat.forkRebuildRebaseChars` 与 `compactionAnswerBlock()` 里的 `after = 0` 重基分支，块只追加不重建（`rebuildCompactedSummary()` 原本即无此分支）。验收：`ForkRebuildReplacementTests` 10/10，含追加与字节不变用例（`testCompactionAnswerIsBuiltAndThenAppended`、`testCompactionAnswerWithoutNewTurnsRepeatsBytes`）。边界：仅测试层通过，未在安装版真流量复验。
