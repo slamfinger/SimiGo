@@ -1059,6 +1059,15 @@ jobs:
                       copied[needed] = real
           print(f"PACK|linux-x64|{len(copied)} libs copied")
           PY
+          # The linker also records the toolchain's runtime path, and the
+          # loader tries that first whenever Swift happens to be installed on
+          # the machine. Pin the runpath to the package directory so the copy
+          # beside the binary is what always loads.
+          if ! command -v patchelf >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq patchelf
+          fi
+          patchelf --set-rpath '$ORIGIN' "$out/simigo-tray" "$out/simigo-server"
           # The package must load its own Swift runtime, not the runner's.
           for exe in simigo-tray simigo-server; do
             ldd "$out/$exe" > "$RUNNER_TEMP/ldd-$exe.log"
