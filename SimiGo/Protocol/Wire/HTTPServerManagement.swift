@@ -730,15 +730,27 @@ extension HTTPServer {
     }
 
     /// GET /v1/simigo/is/object?id=... — verify and return one stored object.
+    /// The contract hands an Agent `?id=<item_id>`, and a search item's id for an
+    /// object is `object:<sha256>`. The object table is keyed by the bare digest, so
+    /// this door accepts both spellings: the item id an Agent already holds, and the
+    /// digest an operator reads off a log. Only the `object:` prefix is stripped —
+    /// a `turn:` / `note:` item has no object of its own and still refuses.
+    static func objectIDArgument(_ raw: String) -> String {
+        let prefix = "object:"
+        return raw.hasPrefix(prefix) ? String(raw.dropFirst(prefix.count)) : raw
+    }
+
     private func handleSimigoObjectRequest(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
-        guard let id = simigoQueryItem(request, "id"), !id.isEmpty else {
+        guard let raw = simigoQueryItem(request, "id"), !raw.isEmpty else {
             sendJSON(
-                ["error": "INVALID_REQUEST", "detail": "expected id=<sha256>"],
+                ["error": "INVALID_REQUEST",
+                 "detail": "expected id=<sha256> or id=object:<sha256>"],
                 status: 400, on: context.connection, context: context)
             return
         }
+        let id = Self.objectIDArgument(raw)
         guard let db = try? ESISDatabase(
             url: ManagedPaths.databaseURL, createIfNeeded: false, readOnly: true)
         else {
