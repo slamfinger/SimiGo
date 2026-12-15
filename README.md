@@ -39,13 +39,8 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 
 我们区分**代码已实现**、**测试覆盖**、**真实机器读数**与**跨后端验收**，不把它们互相替代。
 
-本机读数（2026-12-14 23:58 复算）：Digest 历史 **−49.4%**、被替换元素 **−64.3%**，逐日 −45.5% ~ −54.8%；下表是 22:11 快照。本机账本另记录到 **至少 10 条真实答复复用**（2026-11-20 → 12-12）与 **40 次压缩直答**（截至 2026-12-15 保留日志）；两者不是同一机制，不得合并计（[Open Problems 第 2 条](docs/knowledge/open-problems/README.md)）。
+本机读数（2026-12-14 23:58 复算）：Digest 历史 **−49.4%**、被替换元素 **−64.3%**，逐日 −45.5% ~ −54.8%；下表是 22:11 快照。
 
-- Digest 读数只证明渲染层折叠，不证明 KV 命中、TTFT 或推理成本；字符 ≠ 字节 ≠ token。
-- **来源充分性目前没有自动检查**：L3 九格线的判据由构造保证，已闭合为不可用（研究仓 R-25；[Open Problems 第 15 条](docs/knowledge/open-problems/README.md)）。
-- 闭合是结构性的，限一次进程生命周期；跨进程连续性靠 IS 的语义状态，不靠磁盘渲染快照。
-- 安装形态走过真实使用：每版打包后都装入 `/Applications` 启动并跑真实请求（当前 2.2.8 (36)）；未覆盖的是全新机器零配置首启与第三方环境。
-- 零模型调用复用分两条：`information_reuse_events`（答案复用）与 `[COMPACT_ANSWER]`（压缩请求直答），不得合并计为同一证据（[Open Problems 第 2 条](docs/knowledge/open-problems/README.md)）。
 - 渲染合同（纯函数、形状不变、易失层不落表、腿按操作分派、折与不折是结果比较）是当前产品不变量，见 [渲染是纯函数](docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)。
 - 引用研究裁定必须在本仓有落点，由 [裁定落点表](docs/knowledge/ruling-landings.tsv) 登记并由 `tools/ruling_landings.py` 校验。
 
