@@ -18,7 +18,7 @@ import SimiGoHTTPServer
 /// one popup menu. `Shell_NotifyIconW` and `NOTIFYICONDATAW` import from Swift
 /// (`PROBE|tray|PASS`, windows-latest run 49488626875), which is why this is an
 /// ordinary adapter rather than the hand-written ABI layer SChannel needs.
-enum WindowsTray {
+public enum WindowsTray {
     private static let windowClass = "SimiGoTrayWindow"
     private static let trayCallbackMessage = UINT(WM_APP) + 1
     private static let trayIconID: UINT = 1
@@ -34,7 +34,9 @@ enum WindowsTray {
     nonisolated(unsafe) private static var plan = TrayPlan(port: 8000)
     nonisolated(unsafe) private static var child: Process?
 
-    static func run(environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+    public static func run(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Int32 {
         plan = TrayPlan.resolved(environment: environment)
 
         // The host may already be running (the usual case: the operator started
@@ -273,14 +275,17 @@ private enum HostLauncher {
         var request = URLRequest(url: target)
         request.timeoutInterval = 0.75
         let semaphore = DispatchSemaphore(value: 0)
-        var healthy = false
+        // A class, not a captured `var`: the completion runs on another thread
+        // and a captured var there is an error in the Swift 6 language mode.
+        final class Answer { var healthy = false }
+        let answer = Answer()
         let task = URLSession.shared.dataTask(with: request) { _, response, _ in
-            healthy = (response as? HTTPURLResponse)?.statusCode == 200
+            answer.healthy = (response as? HTTPURLResponse)?.statusCode == 200
             semaphore.signal()
         }
         task.resume()
         _ = semaphore.wait(timeout: .now() + 1.5)
-        return healthy
+        return answer.healthy
     }
 }
 

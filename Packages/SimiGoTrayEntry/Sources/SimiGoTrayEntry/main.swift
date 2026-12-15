@@ -1,5 +1,6 @@
 #if os(Windows)
 import WinSDK
+import SimiGoTray
 // The tray owns a message loop, so `main` is spelled out instead of using
 // `@main` on a struct: the loop must run on the thread that created the window.
 exit(WindowsTray.run())
