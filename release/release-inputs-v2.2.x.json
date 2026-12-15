@@ -349,6 +349,10 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/TLSTestClient.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/WebUIRouteTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/WebUIRouteTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
       "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift"
     },
@@ -1067,6 +1071,10 @@
     {
       "path": "SimiGo/Headless/PortableLocalEngine.swift",
       "output": "SimiGo/Headless/PortableLocalEngine.swift"
+    },
+    {
+      "path": "SimiGo/Headless/WebUIAssets.swift",
+      "output": "SimiGo/Headless/WebUIAssets.swift"
     },
     {
       "path": "SimiGo/Inference/Engine/CloudAPIRuntime.swift",
@@ -1911,6 +1919,10 @@
     {
       "path": "docs/decisions/ADR_LOCAL_OFFLINE_PREFILL_AND_CANCEL_20261030.md",
       "output": "docs/decisions/ADR_LOCAL_OFFLINE_PREFILL_AND_CANCEL_20261030.md"
+    },
+    {
+      "path": "docs/decisions/ADR_PORTABLE_SHELL_20261215.md",
+      "output": "docs/decisions/ADR_PORTABLE_SHELL_20261215.md"
     },
     {
       "path": "docs/decisions/ADR_TOKEN_PREFIX_REUSE_20261122.md",
