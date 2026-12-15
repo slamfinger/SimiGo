@@ -333,12 +333,20 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostLANTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostLANTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift",
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift"
     },
     {
       "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostTLSTests.swift",
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostTLSTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/TLSTestClient.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/TLSTestClient.swift"
     },
     {
       "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
