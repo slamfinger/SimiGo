@@ -192,8 +192,10 @@ import CSChannel
 ///
 /// Same boundary as the Linux OpenSSL path: one LOCALB-issued self-signed
 /// certificate, client authentication left to the LOCALB challenge, TLS
-/// terminated here rather than in a proxy. The private key is imported into
-/// the Microsoft Software KSP as an ephemeral key and never persisted.
+/// terminated here rather than in a proxy. SChannel takes the server
+/// credential in lsass, which needs a persisted key: the private key is
+/// imported into the current user's KSP under a per-context name and deleted
+/// when the context is destroyed.
 public final class PlatformTLSContext {
     let context: OpaquePointer
 

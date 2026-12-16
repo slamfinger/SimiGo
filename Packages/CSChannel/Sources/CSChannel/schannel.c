@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #define WIN32_LEAN_AND_MEAN
 #define SECURITY_WIN32
@@ -143,6 +144,15 @@ static void set_receive_timeout(SOCKET socket, DWORD milliseconds) {
         (const char *)&timeout, (int)sizeof(timeout));
 }
 
+static void make_key_name(WCHAR *buffer, size_t capacity) {
+    static LONG counter = 0;
+    LONG sequence = InterlockedIncrement(&counter);
+    swprintf(
+        buffer, capacity, L"SimiGoLOCALB-%lu-%ld-%lu",
+        (unsigned long)GetCurrentProcessId(), (long)sequence,
+        (unsigned long)GetTickCount());
+}
+
 static void destroy_session(simigo_schannel_session *session) {
     if (!session) return;
     if (session->has_context) {
@@ -193,12 +203,28 @@ simigo_schannel_context *simigo_schannel_context_create(
         return NULL;
     }
 
-    // No key name: the Microsoft Software KSP keeps the imported key
-    // ephemeral, so it is never persisted to the key store on disk.
+    // SChannel takes a server credential in lsass, which can only open a
+    // named key the KSP stores — an ephemeral key makes
+    // AcquireCredentialsHandle fail with SEC_E_NO_CREDENTIALS. The name is
+    // unique per context and the key is deleted when the context is torn
+    // down. shortcut: a hard crash leaves the key in the user's KSP; sweep
+    // the SimiGoLOCALB- prefix if that ever becomes noisy.
+    WCHAR key_name[96];
+    make_key_name(key_name, sizeof(key_name) / sizeof(key_name[0]));
+    NCryptBuffer name_buffer;
+    name_buffer.BufferType = NCRYPTBUFFER_PKCS_KEY_NAME;
+    name_buffer.cbBuffer = (ULONG)((wcslen(key_name) + 1) * sizeof(WCHAR));
+    name_buffer.pvBuffer = (PVOID)key_name;
+    NCryptBufferDesc name_list;
+    name_list.ulVersion = NCRYPTBUFFER_VERSION;
+    name_list.cBuffers = 1;
+    name_list.pBuffers = &name_buffer;
+
     status = NCryptImportKey(
-        context->provider, 0, NCRYPT_PKCS8_PRIVATE_KEY_BLOB, NULL,
+        context->provider, 0, NCRYPT_PKCS8_PRIVATE_KEY_BLOB, &name_list,
         &context->key, (PBYTE)private_key_der, (DWORD)private_key_len,
-        NCRYPT_SILENT_FLAG);
+        NCRYPT_OVERWRITE_KEY_FLAG | NCRYPT_DO_NOT_FINALIZE_FLAG
+            | NCRYPT_SILENT_FLAG);
     if (status != ERROR_SUCCESS) {
         set_error_status(error, error_capacity,
             "NCryptImportKey failed", status);
@@ -206,11 +232,54 @@ simigo_schannel_context *simigo_schannel_context_create(
         return NULL;
     }
 
+    DWORD usage = NCRYPT_ALLOW_ALL_USAGES;
+    status = NCryptSetProperty(
+        context->key, NCRYPT_KEY_USAGE_PROPERTY, (PBYTE)&usage,
+        sizeof(usage), 0);
+    if (status != ERROR_SUCCESS) {
+        set_error_status(error, error_capacity,
+            "NCryptSetProperty(key usage) failed", status);
+        simigo_schannel_context_destroy(context);
+        return NULL;
+    }
+    status = NCryptFinalizeKey(context->key, NCRYPT_SILENT_FLAG);
+    if (status != ERROR_SUCCESS) {
+        set_error_status(error, error_capacity,
+            "NCryptFinalizeKey failed", status);
+        simigo_schannel_context_destroy(context);
+        return NULL;
+    }
+
+    // What lets lsass find that key: the provider info names the storage
+    // provider and container, the same shape a PFX import writes for a CNG
+    // key. The handle property is for this process; both properties point at
+    // the same key, so the cert context must not own the handle.
+    CRYPT_KEY_PROV_INFO prov_info;
+    memset(&prov_info, 0, sizeof(prov_info));
+    prov_info.pwszContainerName = key_name;
+    prov_info.pwszProvName = (LPWSTR)MS_KEY_STORAGE_PROVIDER;
+    prov_info.dwProvType = 0;
+    prov_info.dwFlags = 0;
+    prov_info.dwKeySpec = 0;
     if (!CertSetCertificateContextProperty(
-            context->certificate, CERT_NCRYPT_KEY_HANDLE_PROP_ID, 0,
-            (const void *)(uintptr_t)context->key)) {
-        set_error(error, error_capacity,
-            "certificate and key do not belong together");
+            context->certificate, CERT_KEY_PROV_INFO_PROP_ID, 0, &prov_info)) {
+        set_error_status(error, error_capacity,
+            "CertSetCertificateContextProperty failed",
+            (SECURITY_STATUS)GetLastError());
+        simigo_schannel_context_destroy(context);
+        return NULL;
+    }
+    CERT_KEY_CONTEXT key_context;
+    memset(&key_context, 0, sizeof(key_context));
+    key_context.cbSize = sizeof(key_context);
+    key_context.hNCryptKey = context->key;
+    key_context.dwKeySpec = CERT_NCRYPT_KEY_SPEC;
+    if (!CertSetCertificateContextProperty(
+            context->certificate, CERT_KEY_CONTEXT_PROP_ID,
+            CERT_STORE_NO_CRYPT_RELEASE_FLAG, &key_context)) {
+        set_error_status(error, error_capacity,
+            "CertSetCertificateContextProperty(key) failed",
+            (SECURITY_STATUS)GetLastError());
         simigo_schannel_context_destroy(context);
         return NULL;
     }
@@ -241,17 +310,20 @@ void simigo_schannel_context_destroy(simigo_schannel_context *context) {
         FreeCredentialsHandle(&context->credential);
         context->has_credential = 0;
     }
+    if (context->certificate) {
+        CertFreeCertificateContext(context->certificate);
+        context->certificate = NULL;
+    }
     if (context->key) {
-        NCryptFreeObject((NCRYPT_HANDLE)context->key);
+        // Delete the persisted key; on success this frees the handle too.
+        if (NCryptDeleteKey(context->key, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS) {
+            NCryptFreeObject((NCRYPT_HANDLE)context->key);
+        }
         context->key = 0;
     }
     if (context->provider) {
         NCryptFreeObject((NCRYPT_HANDLE)context->provider);
         context->provider = 0;
-    }
-    if (context->certificate) {
-        CertFreeCertificateContext(context->certificate);
-        context->certificate = NULL;
     }
     free(context);
 }

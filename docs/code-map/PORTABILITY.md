@@ -272,8 +272,11 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （`Packages/CSChannel`）：Swift 的 WinSDK 模块没有 `sspi.h` / `schannel.h`（2026-12-15
    CI 探针 `PROBE|sspi|FAIL`），所以把 SChannel 放进一个 C 目标——C 编译器能看见 Windows SDK
    头文件，Swift 侧只调用一个小的 C 接口（上下文、accept/connect、读、写、peer 证书、
-   close_notify）。私钥用 PKCS#8 DER 导入 Microsoft Software KSP 的临时键（不落盘），
-   证书上下文经 `CERT_NCRYPT_KEY_HANDLE_PROP_ID` 关联私钥；明文仍只许 loopback。
+   close_notify）。SChannel 的服务端凭证在 lsass 里拿，只能用**有名字的持久键**
+   （匿名键会让 `AcquireCredentialsHandle` 返回 `SEC_E_NO_CREDENTIALS`）：私钥用
+   PKCS#8 DER 导入当前用户的 Microsoft Software KSP，键名每个上下文唯一，
+   上下文销毁时删除；证书上下文经 `CERT_KEY_PROV_INFO_PROP_ID`（容器名 + 提供者）
+   与 `CERT_KEY_CONTEXT_PROP_ID` 关联这把键。明文仍只许 loopback。
    证据两层：`SocketTLSTests.testHandshakeAndEchoOverTLS` 是传输层的真握手 + 真回显；
    `PortableHostTLSTests` / `PortableHostLANTests` 是产品层——真 `HTTPServer`、secure 模式、
    经 TLS 取 `/v1/models` 与 `/health`，并把线上证书的 SPKI 与 LOCALB 存的 pin 逐字节比一次

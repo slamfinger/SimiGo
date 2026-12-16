@@ -9,9 +9,10 @@ extern "C" {
 #endif
 
 /// An SChannel server credential: one certificate DER, its PKCS#8 private key
-/// DER, and the SCHANNEL_CRED built from them. The private key is imported
-/// into the Microsoft Software KSP as an ephemeral key (no key name is given),
-/// so nothing is written to the key store on disk.
+/// DER, and the SCHANNEL_CRED built from them. SChannel acquires the server
+/// credential in lsass, which can only open a persisted key, so the private
+/// key is imported into the current user's Microsoft Software KSP under a
+/// unique name and deleted when the context is destroyed.
 typedef struct simigo_schannel_context simigo_schannel_context;
 
 /// One accepted connection: the security context, the per-record buffers, and
