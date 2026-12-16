@@ -1,4 +1,4 @@
-#if canImport(COpenSSL)
+#if canImport(COpenSSL) || canImport(CSChannel)
 import Foundation
 import XCTest
 import LOCALBCore

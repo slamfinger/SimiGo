@@ -20,6 +20,7 @@ enum Win32SettingsWindow {
     private static let idConfigPathLabel: Int32 = 104
     private static let idDiagnosticsCheck: Int32 = 105
     private static let idAddressLabel: Int32 = 106
+    private static let idListenMode: Int32 = 107
 
     private static let idProfileList: Int32 = 110
     private static let idProfileName: Int32 = 111
@@ -127,8 +128,10 @@ enum Win32SettingsWindow {
               style: labelStyle)
         edit("", x: 180, y: 16, w: 120, parent: parent, instance: instance,
              id: idPortEdit, style: editStyle)
-        label("网络模式：仅本机（Windows 暂无局域网 TLS）", x: 320, y: 20, w: 360,
-              parent: parent, instance: instance, style: labelStyle)
+        label("网络模式", x: 320, y: 20, w: 70, parent: parent, instance: instance,
+              style: labelStyle)
+        control("COMBOBOX", "", style: comboStyle, x: 396, y: 16, w: 160, h: 120,
+                parent: parent, id: idListenMode, instance: instance)
         label("本地模型 (GGUF)", x: 16, y: 60, w: 150, parent: parent, instance: instance,
               style: labelStyle)
         edit("", x: 180, y: 56, w: 514, parent: parent, instance: instance,
@@ -224,6 +227,13 @@ enum Win32SettingsWindow {
         guard let form else { return }
         let settings = form.settings
         setText(String(settings.port), on: GetDlgItem(window, idPortEdit))
+        let listenMode = GetDlgItem(window, idListenMode)
+        for mode in ShellSettings.ListenMode.allCases {
+            sendText(listenMode, UINT(CB_ADDSTRING), 0, mode.label)
+        }
+        let modeIndex = ShellSettings.ListenMode.allCases.firstIndex(
+            of: settings.listenMode) ?? 0
+        send(listenMode, UINT(CB_SETCURSEL), WPARAM(modeIndex), 0)
         setText(settings.modelPath, on: GetDlgItem(window, idModelEdit))
         setText(settings.engineBinary, on: GetDlgItem(window, idEngineEdit))
         send(
@@ -421,6 +431,11 @@ enum Win32SettingsWindow {
                 == LRESULT(BST_CHECKED)
         var settings = form.settings
         settings.port = port
+        let modes = ShellSettings.ListenMode.allCases
+        let modeIndex = Int(SendMessageW(
+            GetDlgItem(window, idListenMode), UINT(CB_GETCURSEL), 0, 0))
+        settings.listenMode = modes.indices.contains(modeIndex)
+            ? modes[modeIndex] : .localhost
         settings.modelPath = text(of: GetDlgItem(window, idModelEdit))
         settings.engineBinary = text(of: GetDlgItem(window, idEngineEdit))
         settings.diagnostics = diagnosticsChecked

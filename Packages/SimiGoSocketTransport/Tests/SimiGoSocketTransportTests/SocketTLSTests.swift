@@ -1,11 +1,18 @@
 import Foundation
 import XCTest
+#if canImport(COpenSSL) || canImport(CSChannel)
 #if canImport(COpenSSL)
 import COpenSSL
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Darwin)
 import Darwin
+#endif
+#endif
+#if canImport(CSChannel)
+import CSChannel
+import WinSDK
+import LOCALBCore
 #endif
 
 @testable import SimiGoSocketTransport
@@ -20,7 +27,7 @@ import SimiGoPlatformSockets
 /// nothing to leak, and the certificate is valid for the second it is needed.
 final class SocketTLSTests: XCTestCase {
     func testHandshakeAndEchoOverTLS() throws {
-        let identity = try Self.makeSelfSignedIdentity()
+        let identity = try Self.makeIdentity()
         let context = try PlatformTLSContext(
             certificateDER: identity.certificate, keyDER: identity.key)
 
@@ -52,6 +59,7 @@ final class SocketTLSTests: XCTestCase {
     }
 
     private static func tlsClient(port: UInt16, sending payload: [UInt8]) throws -> [UInt8] {
+        #if canImport(COpenSSL)
         // glibc types the socket type as `__socket_type`, Darwin as an Int32.
         #if canImport(Glibc)
         let streamType = Int32(SOCK_STREAM.rawValue)
@@ -106,17 +114,73 @@ final class SocketTLSTests: XCTestCase {
             got += Int(read)
         }
         return reply
+        #elseif canImport(CSChannel)
+        let fd = WinSDK.socket(AF_INET, Int32(SOCK_STREAM), 0)
+        guard fd != Socket.max else { throw ClientError.socket }
+        defer { PlatformSockets.close(fd) }
+        var address = sockaddr_in()
+        address.sin_family = u_short(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.S_un.S_addr = UInt32(0x0100_007f).bigEndian
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                WinSDK.connect(fd, $0, Int32(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { throw ClientError.connect }
+
+        var error = [CChar](repeating: 0, count: 256)
+        guard let session = simigo_schannel_connect(UInt(fd), &error, error.count) else {
+            throw ClientError.handshake(String(cString: error))
+        }
+        defer { simigo_schannel_session_close(session) }
+
+        let wrote = payload.withUnsafeBufferPointer { raw in
+            simigo_schannel_session_write(
+                session, raw.baseAddress, raw.count, &error, error.count)
+        }
+        guard wrote == 0 else { throw ClientError.write }
+
+        var reply = [UInt8](repeating: 0, count: payload.count)
+        var got = 0
+        while got < payload.count {
+            let read = reply.withUnsafeMutableBufferPointer { raw in
+                simigo_schannel_session_read(
+                    session, raw.baseAddress?.advanced(by: got),
+                    raw.count - got, &error, error.count)
+            }
+            guard read > 0 else { throw ClientError.read }
+            got += read
+        }
+        return reply
+        #endif
     }
 
     // MARK: - Identity
 
+    private static func makeIdentity() throws -> (certificate: [UInt8], key: [UInt8]) {
+        #if canImport(COpenSSL)
+        return try makeOpenSSLIdentity()
+        #elseif canImport(CSChannel)
+        // Windows has no OpenSSL C API here; the same store the host uses
+        // generates the P-256 identity, and its files stay in a temp root.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("socket-tls-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handle = try LOCALBTransportIdentityStore(rootDirectory: root).loadOrCreate()
+        return (handle.certificateDER, handle.privateKeyPKCS8DER)
+        #endif
+    }
+
+    #if canImport(COpenSSL)
     /// A P-256 self-signed certificate, built through the C API rather than a
     /// fixture on disk. Every call here is a function, not a macro: OpenSSL
     /// macros (`EVP_EC_gen`, `X509_get_notBefore`, `OPENSSL_free`,
     /// `MBSTRING_ASC`) are not imported into Swift, so the equivalents are
     /// `EC_KEY_*`, the `X509_getm_*` accessors, `CRYPTO_free`, and the plain
     /// `MBSTRING_FLAG | 1` value.
-    private static func makeSelfSignedIdentity() throws -> (certificate: [UInt8], key: [UInt8]) {
+    private static func makeOpenSSLIdentity() throws -> (certificate: [UInt8], key: [UInt8]) {
         guard let pkey = EVP_PKEY_new() else { throw ClientError.context }
         defer { EVP_PKEY_free(pkey) }
         guard let ecKey = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1) else {
@@ -159,6 +223,7 @@ final class SocketTLSTests: XCTestCase {
         let keyDER = Array(UnsafeBufferPointer(start: keyPointer, count: Int(keyLength)))
         return (certificateDER, keyDER)
     }
+    #endif
 
     private static func freePort() -> UInt16 {
         let descriptor = try! PlatformSockets.listen(port: 0)

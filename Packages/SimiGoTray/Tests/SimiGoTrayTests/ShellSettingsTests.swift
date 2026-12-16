@@ -34,6 +34,25 @@ final class ShellSettingsTests: XCTestCase {
         XCTAssertEqual(settings.engineBinary, "")
     }
 
+    /// The Windows and Linux settings windows offer both listen modes; the
+    /// value they write is the key `PortableHost.Configuration` reads.
+    func testLANListenModeSurvivesSaveAndLoad() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var settings = ShellSettings.load(environment: ["SIMIGO_HOME": root.path])
+        settings.listenMode = .lan
+        try settings.save(environment: ["SIMIGO_HOME": root.path])
+
+        let reloaded = ShellSettings.load(environment: ["SIMIGO_HOME": root.path])
+        XCTAssertEqual(reloaded.listenMode, .lan)
+
+        let data = try Data(contentsOf: root.appendingPathComponent("config.json"))
+        let document = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let raw = try XCTUnwrap(document["settings"] as? [String: Any])
+        XCTAssertEqual(raw["APIListenMode"] as? String, "lan")
+    }
+
     /// A save must not become a second owner of the file: `models`, `tuning`
     /// and unrelated settings keys stay exactly as they were.
     func testSavePreservesTheRestOfTheDocument() throws {

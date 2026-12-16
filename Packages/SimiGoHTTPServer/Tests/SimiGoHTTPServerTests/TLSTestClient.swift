@@ -1,9 +1,15 @@
-#if canImport(COpenSSL)
+#if canImport(COpenSSL) || canImport(CSChannel)
 import Foundation
 import XCTest
+#if canImport(COpenSSL)
 import COpenSSL
 #if canImport(Glibc)
 import Glibc
+#endif
+#elseif canImport(CSChannel)
+import CSChannel
+import WinSDK
+import LOCALBCore
 #endif
 import SimiGoPlatformSockets
 
@@ -20,12 +26,21 @@ enum TLSTestClient {
     }
 
     enum ClientError: Error {
-        case socket, connect, context, handshake(Int32), write
+        case socket, connect, context, handshake(String), write
         case reserve
     }
 
     /// One HTTP/1.1 GET over a real TLS handshake.
     static func httpGet(port: UInt16, path: String) throws -> Exchange {
+        #if canImport(COpenSSL)
+        return try openSSLHTTPGet(port: port, path: path)
+        #else
+        return try schannelHTTPGet(port: port, path: path)
+        #endif
+    }
+
+    #if canImport(COpenSSL)
+    private static func openSSLHTTPGet(port: UInt16, path: String) throws -> Exchange {
         // glibc types the socket type as `__socket_type`, Darwin as an Int32.
         #if canImport(Glibc)
         let streamType = Int32(SOCK_STREAM.rawValue)
@@ -67,7 +82,7 @@ enum TLSTestClient {
         guard SSL_set_fd(session, fd) == 1 else { throw ClientError.context }
         let handshake = SSL_connect(session)
         guard handshake == 1 else {
-            throw ClientError.handshake(SSL_get_error(session, handshake))
+            throw ClientError.handshake("SSL_connect \(SSL_get_error(session, handshake))")
         }
         let spki = try spkiSHA256Hex(of: session)
 
@@ -103,6 +118,77 @@ enum TLSTestClient {
             .joined(separator: "\r\n\r\n")
         return Exchange(response: text, body: body, spkiSHA256Hex: spki)
     }
+    #elseif canImport(CSChannel)
+    private static func schannelHTTPGet(port: UInt16, path: String) throws -> Exchange {
+        let fd = WinSDK.socket(AF_INET, Int32(SOCK_STREAM), 0)
+        guard fd != Socket.max else { throw ClientError.socket }
+        defer { PlatformSockets.close(fd) }
+        var timeout: DWORD = 5_000
+        _ = withUnsafePointer(to: &timeout) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout<DWORD>.size) { raw in
+                setsockopt(
+                    fd, SOL_SOCKET, SO_RCVTIMEO, raw,
+                    Int32(MemoryLayout<DWORD>.size))
+            }
+        }
+        var address = sockaddr_in()
+        address.sin_family = u_short(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.S_un.S_addr = UInt32(0x0100_007f).bigEndian
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                WinSDK.connect(fd, $0, Int32(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { throw ClientError.connect }
+
+        var error = [CChar](repeating: 0, count: 256)
+        guard let session = simigo_schannel_connect(UInt(fd), &error, error.count) else {
+            throw ClientError.handshake(String(cString: error))
+        }
+        defer { simigo_schannel_session_close(session) }
+
+        // The certificate on the wire, hashed the same way LOCALB hashes the
+        // stored identity: SPKI SHA-256, lowercased hex.
+        let needed = simigo_schannel_session_peer_certificate_der(session, nil, 0)
+        guard needed > 0 else { throw ClientError.context }
+        var certificateDER = [UInt8](repeating: 0, count: needed)
+        let copied = certificateDER.withUnsafeMutableBufferPointer { raw in
+            simigo_schannel_session_peer_certificate_der(
+                session, raw.baseAddress, raw.count)
+        }
+        guard copied == needed else { throw ClientError.context }
+        let spki = try LOCALBTransportIdentityStore.spkiSHA256Hex(
+            ofCertificateDER: certificateDER)
+
+        let request = "GET \(path) HTTP/1.1\r\n"
+            + "Host: 127.0.0.1:\(port)\r\n"
+            + "Connection: close\r\n\r\n"
+        let payload = Array(request.utf8)
+        let wrote = payload.withUnsafeBufferPointer { raw in
+            simigo_schannel_session_write(
+                session, raw.baseAddress, raw.count, &error, error.count)
+        }
+        guard wrote == 0 else { throw ClientError.write }
+
+        var received: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let read = chunk.withUnsafeMutableBufferPointer { raw in
+                simigo_schannel_session_read(
+                    session, raw.baseAddress, raw.count, &error, error.count)
+            }
+            if read <= 0 { break }
+            received.append(contentsOf: chunk.prefix(read))
+            if hasCompleteResponse(received) { break }
+        }
+        let text = String(decoding: received, as: UTF8.self)
+        let body = text.components(separatedBy: "\r\n\r\n")
+            .dropFirst()
+            .joined(separator: "\r\n\r\n")
+        return Exchange(response: text, body: body, spkiSHA256Hex: spki)
+    }
+    #endif
 
     /// Whether `received` already holds a whole `Content-Length` response.
     static func hasCompleteResponse(_ received: [UInt8]) -> Bool {
@@ -131,6 +217,7 @@ enum TLSTestClient {
         return Int(port)
     }
 
+    #if canImport(COpenSSL)
     private static func spkiSHA256Hex(of session: OpaquePointer) throws -> String {
         guard let certificate = SSL_get1_peer_certificate(session) else {
             throw ClientError.context
@@ -150,5 +237,6 @@ enum TLSTestClient {
         }
         return digest.map { String(format: "%02x", $0) }.joined()
     }
+    #endif
 }
 #endif

@@ -16,7 +16,8 @@ let package = Package(
     dependencies: [
         .package(path: "Packages/LOCALBCore"),
         .package(path: "Packages/CSQLite"),
-        .package(path: "Packages/COpenSSL")
+        .package(path: "Packages/COpenSSL"),
+        .package(path: "Packages/CSChannel")
     ],
     targets: [
         .target(
@@ -54,12 +55,16 @@ let package = Package(
             dependencies: [
                 "SimiGoPlatformSockets",
                 // The OS's TLS, and only where the socket listener is the
-                // backend that terminates it: Linux. Apple keeps Network.framework
-                // TLS (never linked here, so the macOS app carries no OpenSSL);
-                // Windows stays fail-closed until SChannel.
+                // backend that terminates it: Linux (system OpenSSL) and
+                // Windows (system SChannel through a C shim, because Swift's
+                // WinSDK module has no sspi.h). Apple keeps Network.framework
+                // TLS and links neither.
                 .product(
                     name: "COpenSSL", package: "COpenSSL",
-                    condition: .when(platforms: [.linux]))
+                    condition: .when(platforms: [.linux])),
+                .product(
+                    name: "CSChannel", package: "CSChannel",
+                    condition: .when(platforms: [.windows]))
             ],
             path: "SimiGo",
             sources: [
@@ -70,7 +75,17 @@ let package = Package(
         ),
         .testTarget(
             name: "SimiGoSocketTransportTests",
-            dependencies: ["SimiGoSocketTransport", "SimiGoPlatformSockets"],
+            dependencies: [
+                "SimiGoSocketTransport", "SimiGoPlatformSockets",
+                // The Windows TLS test builds its identity with the same
+                // store the host uses (no OpenSSL C API there).
+                .product(
+                    name: "LOCALBCore", package: "LOCALBCore",
+                    condition: .when(platforms: [.windows])),
+                .product(
+                    name: "CSChannel", package: "CSChannel",
+                    condition: .when(platforms: [.windows]))
+            ],
             path: "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests"
         ),
         .testTarget(
@@ -153,6 +168,12 @@ let package = Package(
                 "SimiGoPlatformSockets",
                 "SimiGoProcessSupport",
                 .product(name: "LOCALBCore", package: "LOCALBCore"),
+                // The Windows LAN listener builds its TLS context here
+                // (`PortableHost`, `HTTPServer`), so the module must be
+                // visible to this target for `canImport(CSChannel)`.
+                .product(
+                    name: "CSChannel", package: "CSChannel",
+                    condition: .when(platforms: [.windows]))
             ],
             path: "SimiGo",
             sources: [
@@ -266,7 +287,10 @@ let package = Package(
                 // OpenSSL the listener terminates it with; Linux only.
                 .product(
                     name: "COpenSSL", package: "COpenSSL",
-                    condition: .when(platforms: [.linux]))
+                    condition: .when(platforms: [.linux])),
+                .product(
+                    name: "CSChannel", package: "CSChannel",
+                    condition: .when(platforms: [.windows]))
             ],
             path: "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests"
         ),

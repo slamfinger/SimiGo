@@ -1431,7 +1431,7 @@ public final class HTTPServer: @unchecked Sendable {
         guard let endpointPort = Self.endpointPort(for: port) else {
             throw ListenerConfigurationError.invalidPort(port)
         }
-        #if !canImport(COpenSSL)
+        #if !canImport(COpenSSL) && !canImport(CSChannel)
         // Without a TLS implementation the socket backend cannot serve a LAN
         // port, and it must not fall back to plaintext there.
         if case .socket = listenerBackend, case .secure = localbSecurityMode {
@@ -1539,7 +1539,7 @@ public final class HTTPServer: @unchecked Sendable {
             throw error
         }
         #else
-        #if canImport(COpenSSL)
+        #if canImport(COpenSSL) || canImport(CSChannel)
         // Off Apple the socket listener is the only backend. TLS is terminated
         // by the platform's OpenSSL, with the same boundary the Network
         // listener offers: the LOCALB self-signed identity, its SPKI pin, and

@@ -924,6 +924,13 @@ public struct LOCALBTransportIdentityStore {
         try Self.handle(try LOCALBTransportIdentityFile.loadOrCreate(identityFile, generation: 1))
     }
 
+    /// SHA-256 of the DER-encoded SubjectPublicKeyInfo, the same fingerprint
+    /// the Apple store publishes. Callers that only see a peer certificate on
+    /// the wire (the TLS pin check) never have an identity file to load.
+    public static func spkiSHA256Hex(ofCertificateDER der: [UInt8]) throws -> String {
+        try LOCALBTransportIdentityFile.spkiSHA256Hex(ofCertificateDER: der)
+    }
+
     private static func handle(
         _ record: LOCALBTransportIdentityFile.Record
     ) throws -> LOCALBTransportIdentityHandle {
