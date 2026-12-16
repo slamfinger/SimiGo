@@ -207,7 +207,8 @@ public final class DBusConnection {
         interfaceName: String,
         member: String,
         signature: String = "",
-        body: (inout DBusWire.Encoder) -> Void = { _ in }
+        body: (inout DBusWire.Encoder) -> Void = { _ in },
+        whileWaiting: ((DBusWire.Message) throws -> Void)? = nil
     ) throws -> DBusWire.Message {
         let serial = nextSerial()
         let bytes = DBusMessageBuilder.methodCall(
@@ -230,6 +231,13 @@ public final class DBusConnection {
                 let text = (try? reader.readString()) ?? ""
                 throw DBusConnectionError(
                     "\(message.errorName ?? "D-Bus error"): \(text)")
+            }
+            // The counterpart may ask us questions before it answers this call
+            // (GNOME's watcher does: it starts the indicator proxy inside
+            // RegisterStatusNotifierItem). Dropping those requests deadlocks
+            // both sides until the default 25 s call timeout.
+            if message.type == .methodCall, let whileWaiting {
+                try whileWaiting(message)
             }
         }
     }

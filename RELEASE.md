@@ -42,7 +42,8 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 折叠按客户端数组走，折叠只看"比原文短"，渲染预算从配置读。
 
 本构建把平台可移植面推进到可运行：完整 Wire 层与便携宿主（`simigo-server`）在 Windows / Linux
-车道端到端通过，本地引擎与多上游表都能在 off-Apple 宿主上起；macOS 桌面壳仍是唯一带 GUI 的形态。
+车道端到端通过，本地引擎与多上游表都能在 off-Apple 宿主上起；Windows / Linux 也有同形外壳
+（`SimiGoTray`：托盘 + 设置窗口），交付物是 zip / tar.gz。
 MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证明的边界**在
 [发布说明](docs/releases/RELEASE_NOTES_v2.2.8.md) 里，不在本文复述。
 
@@ -55,8 +56,8 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   落位记录：2.2.8 (37) `cbc63455` 于 2026-12-15 11:39 装入 `/Applications`（备份 36），
   换包时不退出正在服务的实例，因此该实例在重启前仍是 36；重启即 37。
   2.2.8 (38) `03aebfd3` 于 12:22 装入（备份 37），修 `is/object` 接受 `object:` 前缀的 item id。
-- Windows / Linux 桌面外壳：两条车道只覆盖核心包、Wire 层与便携宿主；App 壳仍依赖 AppKit / SwiftUI。
-  外壳形状已定（2026-12-15）：**Windows 与 macOS 同形——托盘 + 设置窗口，无浏览器页面**
+- Windows / Linux 桌面外壳已落地（macOS 的 App 壳仍依赖 AppKit / SwiftUI，不在两条车道内）。
+  外壳形状（2026-12-15 定）：**Windows 与 macOS 同形——托盘 + 设置窗口，无浏览器页面**
   （宿主 `/ui` 已删除）。`Packages/SimiGoTray` + `simigo-tray` 随 cross-platform 车道编译，
   Windows 行同时出包（`simigo-tray.exe` + `simigo-server.exe` + 运行时 DLL）。
   Linux 托盘（StatusNotifierItem + DBusMenu，D-Bus 会话总线）已随同一 target 落在
@@ -64,5 +65,7 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   同一条车道出包 `SimiGo-linux-x64.tar.gz`（可执行体 + 运行时库，runpath 钉在包目录）。
   在 Ubuntu 24.04 GNOME 桌面会话里已验：向真实 watcher 注册、菜单布局、`dbusmenu` 点击退出并
   停掉子宿主；尚未取证的是人工鼠标点击与面板图标视觉外观。
+  两条车道仍缺：采集入口、引擎/模型自举（设置窗只填路径）、GGUF 分支、DPAPI / libsecret
+  凭据后端、MSI/NSIS 与 deb/rpm 安装器、自启与更新检查。
   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。

@@ -47,7 +47,8 @@ public enum LinuxTray {
             return 1
         }
 
-        guard registerWithWatcher(connection, serviceName: serviceName) else {
+        var plan = TrayPlan.resolved(environment: environment)
+        guard registerWithWatcher(connection, serviceName: serviceName, plan: plan) else {
             writeStderr(
                 "simigo-tray: no StatusNotifierWatcher on this session bus; "
                 + "run simigo-server directly and point agents at http://127.0.0.1:<port>\n")
@@ -55,7 +56,6 @@ public enum LinuxTray {
             return 0
         }
 
-        var plan = TrayPlan.resolved(environment: environment)
         var child = HostLauncher.ensureRunning(plan: plan, environment: environment)
         print("simigo-tray: \(plan.baseURL)")
 
@@ -85,15 +85,8 @@ public enum LinuxTray {
                     break
                 }
                 if message.type == .methodCall {
-                    let response = TrayResponder.respond(to: message, plan: plan)
                     do {
-                        switch response {
-                        case .reply(let signature, let body):
-                            try connection.sendReply(
-                                to: message, signature: signature, body: body)
-                        case .error(let name, let text):
-                            try connection.sendError(to: message, name: name, text: text)
-                        }
+                        try answer(message, on: connection, plan: plan)
                     } catch {
                         writeStderr("simigo-tray: could not answer D-Bus call: \(error)\n")
                         break
@@ -131,7 +124,7 @@ public enum LinuxTray {
     // MARK: - Registration
 
     private static func registerWithWatcher(
-        _ connection: DBusConnection, serviceName: String
+        _ connection: DBusConnection, serviceName: String, plan: TrayPlan
     ) -> Bool {
         for watcher in [StatusNotifier.watcherName, StatusNotifier.legacyWatcherName] {
             do {
@@ -143,6 +136,8 @@ public enum LinuxTray {
                     signature: "s"
                 ) { encoder in
                     encoder.writeString(serviceName)
+                } whileWaiting: { message in
+                    try answer(message, on: connection, plan: plan)
                 }
                 return true
             } catch {
@@ -150,6 +145,17 @@ public enum LinuxTray {
             }
         }
         return false
+    }
+
+    private static func answer(
+        _ message: DBusWire.Message, on connection: DBusConnection, plan: TrayPlan
+    ) throws {
+        switch TrayResponder.respond(to: message, plan: plan) {
+        case .reply(let signature, let body):
+            try connection.sendReply(to: message, signature: signature, body: body)
+        case .error(let name, let text):
+            try connection.sendError(to: message, name: name, text: text)
+        }
     }
 
     // MARK: - Menu actions

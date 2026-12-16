@@ -49,7 +49,8 @@
 | Inference / Policy | 9 | 3,182 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `SimiGoInferenceHost` 与 `SimiGoHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
 | Inference / Memory · Engine | 14 | 8,540 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,088 | 部分 | 依赖引擎快照类型 |
-| App | 15 | 7,467 | 不可移植 | AppKit / SwiftUI / SystemConfiguration |
+| App | 15 | 7,467 | macOS 桌面壳（不可移植） | AppKit / SwiftUI / SystemConfiguration；off-Apple 壳是 `SimiGoTray` |
+| SimiGoTray | 12 | 3,949 | **已进跨平台 target** | 托盘 + 设置窗口：Windows Win32 托盘/设置窗、Linux StatusNotifierItem/GTK 设置窗；随 cross-platform 车道编译，并在 Parallels Win11 / Ubuntu 24.04 实跑 |
 | System | 12 | 4,532 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
 Inference / Policy 的现状（2026-12-13 复核）：
@@ -369,18 +370,19 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 - Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 车道由 Windows / Linux 真跑（§1）。
   两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`SimiGoHTTPServerTests` 端到端、
   推理宿主接缝都在覆盖内；`SimiGoCollection` 的 Linux 行另由 `collection-package (ubuntu-24.04)` 真跑。
-  **仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、GUI 外壳、
+  **仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、macOS App 壳（off-Apple 壳 `SimiGoTray` 已进跨平台 target 并在两条车道实跑）、
   `SimiGo2Experimental`（MLX-only）。`LOCALBCore` 的非 Apple 运行时与 `SimiGoCollection` 的 Windows 行都已进车道。
 
-### 尚未进跨平台 target 的三项（2026-12-13 逐文件复核）
+### 进 / 未进跨平台 target 的现状（2026-12-16 复核）
 
-1. **macOS GUI 外壳**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
+1. **macOS GUI 外壳（唯一仍未进跨平台 target 的一项）**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
    `BootstrapRunner` / `ExecutionStateGraph` / `CollectionLifecycle` / `MultiFormatCollection` /
    `FirstRunWizard` / `SettingsStatusViews` / `ExternalTurnSink` / `TopicSemanticsBackfill`），加
    `Headless/EnvBootstrapEntry`、`LocalBManagementEntry`、`Inference/Host/InformationSpaceRuntime`、
    `Inference/Policy/ExecutionPolicy|ExecutionControlling|ExecutionLineage`、`Model/InferenceNodeCfg`、
-   `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。
-2. **SimiGoCollection**：Linux 与 Windows 都已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` /
+   `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。off-Apple 的壳是
+   `SimiGoTray`（托盘 + 设置窗口），已进跨平台 target，见 §2。
+2. **SimiGoCollection（已收口，2026-12-14）**：Linux 与 Windows 都已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` /
    `CollectionLease` / `CollectionCandidateInbox`）的 POSIX 调用改走 `canImport(Darwin)` /
    `canImport(Glibc)` / `canImport(WinSDK)` 门，三行车道各真跑 227 例（0 跳过）：`macos-26`、
    `ubuntu-24.04`、`windows-latest`。两处 Darwin 专有语义按 POSIX 落地：
@@ -404,7 +406,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    游标替换也会失败；租约锁锁在固定偏移的一个字节上而不是整个文件——Windows 字节锁是**强制**的，
    锁住 0 号字节会让任何其它句柄（包括同进程）读不到写在 0 号字节的 pid。
    `collection-package` 矩阵因此加上了 `windows-latest` 行——它是证据，不是编译占位。
-3. **LOCALBCore 非 Apple 运行时**：已落地（2026-12-14）。`LOCALBFileHost` 是一个文件门，三处调用
+3. **LOCALBCore 非 Apple 运行时（已收口，2026-12-14）**：`LOCALBFileHost` 是一个文件门，三处调用
    （注册表日志、锁、记录签名密钥）都走它。POSIX：`flock` / `openat(O_NOFOLLOW)` / `geteuid` / 模式位。
    Windows：`LockFileEx`（锁在锁文件的一个字节上，字节锁是强制的）、`CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)`
    （叶子是链接就拒绝，不跟随）、`CREATE_NEW`（并发首用只有一个赢家）、`FlushFileBuffers`（`fsync`）；
@@ -416,3 +418,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 桌面 MLX / llama.cpp 载体（`Inference/Engine` 6 + `Memory` 3 + `Observe` 3 文件）不算缺口：off-Apple 用
 `PortableLocalEngine`（llama.cpp 子进程）替代，见 §3「推理宿主」与 §4 第 3 项。
+
+### 剩余缺口（2026-12-16 复核）
+
+- 采集入口未进便携宿主：`CollectionLifecycle` / `MultiFormatCollection` 仍在 `SimiGo/App`，
+  `simigo-server` 没有一键导入入口。
+- 引擎/模型自举只在 CLI：`simigo-server --install-engine` 能下载钉住的 llama.cpp；两个设置窗口
+  只填路径，没有 macOS 那样的首启/下载/选模型入口。
+- 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
+- 凭据后端：目前是 `~/.simigo/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
+- 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、`.desktop`、
+  自启、签名；包未进 GitHub Release 资产，也没有更新检查。

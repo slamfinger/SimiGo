@@ -79,6 +79,26 @@ final class PortableHostConfigTests: XCTestCase {
         XCTAssertEqual(configuration.port, 8333)
     }
 
+    /// The host's `RuntimeConfig.tuning` reads the same file through the app's
+    /// `ConfigStore`. A number where the app writes a string must not make the
+    /// whole document unreadable: it used to be renamed `config.corrupt-*.json`
+    /// and the host carried on with defaults.
+    func testNumericSettingDoesNotBreakConfigStore() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "config-store-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try Data(#"{"settings":{"APIPort":8000,"APIListenMode":"lan"}}"#.utf8)
+            .write(to: root.appendingPathComponent("config.json"))
+
+        let store = ConfigStore(root: root, defaults: defaults)
+        XCTAssertEqual(store.string(for: .apiPort), "8000")
+        XCTAssertEqual(store.string(for: .apiListenMode), "lan")
+        let left = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertFalse(left.contains { $0.contains("corrupt") }, "\(left)")
+    }
+
     /// Read-only is the contract, not an implementation detail: the app owns
     /// that file. A host that created an empty one on first run would leave the
     /// app's one-time plist migration nowhere to put the operator's settings.
