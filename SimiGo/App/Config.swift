@@ -190,11 +190,38 @@ final class ConfigStore: @unchecked Sendable {
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-            settings =
-                try container.decodeIfPresent([String: String].self, forKey: .settings) ?? [:]
+            // A hand-edited port typed as 8000 instead of "8000" is what the
+            // portable host already accepts; rejecting the whole file here
+            // would rename it as corrupt and reset the operator's settings.
+            let rawSettings = try container.decodeIfPresent(
+                [String: SettingText].self, forKey: .settings)
+            settings = rawSettings?.mapValues(\.text) ?? [:]
             models =
                 try container.decodeIfPresent([String: ModelConfig].self, forKey: .models) ?? [:]
             tuning = try container.decodeIfPresent(Tuning.self, forKey: .tuning) ?? Tuning()
+        }
+
+        private struct SettingText: Decodable {
+            let text: String
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let string = try? container.decode(String.self) {
+                    text = string
+                } else if let integer = try? container.decode(Int.self) {
+                    text = String(integer)
+                } else if let double = try? container.decode(Double.self) {
+                    text = String(double)
+                } else if let boolean = try? container.decode(Bool.self) {
+                    text = boolean ? "1" : "0"
+                } else {
+                    throw DecodingError.typeMismatch(
+                        String.self,
+                        .init(
+                            codingPath: decoder.codingPath,
+                            debugDescription: "a setting is a string or a number"))
+                }
+            }
         }
     }
 

@@ -107,8 +107,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 - **Windows 壳与设置（Parallels Windows 11）**：2026-12-16 在 Parallels Desktop 的 Windows 11
   虚拟机里从车道产出的 `SimiGo-win-x64` 包运行 `simigo-tray.exe`。托盘拉起同目录
   `simigo-server.exe`，`/health` 200；打开 `SimiGo 设置` 后控件带出当前配置（端口 8237、
-  本机地址 `http://127.0.0.1:8237/v1`、配置文件路径、诊断日志、网络模式“仅本机（Windows
-  暂无局域网 TLS）”）。新增云端上游 `Backup Cloud`（模型 `gpt-x`、Key）保存后
+  本机地址 `http://127.0.0.1:8237/v1`、配置文件路径、诊断日志、网络模式“仅本机”——当时是
+  #569 之前的构建，Windows 还没有局域网 TLS）。新增云端上游 `Backup Cloud`（模型 `gpt-x`、Key）保存后
   `config.json` 写入 `CloudAPIProfiles` 且其它键原样保留，Key 落 `secrets/<id>` 不进
   `config.json`；端口改成 8239 保存后 `config.json` 更新、宿主在 8239 重启、8237 下线；
   从托盘退出后它启动的 `simigo-server.exe` 也退出。
@@ -118,6 +118,17 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   显示当前值；端口 8137 改 8139 点保存后 `config.json` 更新，宿主在 8139 重启、8137 下线；
   经窗口新增一条云端上游并填 Key 保存后，`config.json` 写入 `CloudAPIProfiles`，Key 落
   `secrets/<id>`。
+- **Windows 局域网模式（#569/#570 后复验，Parallels Windows 11）**：`config.json` 写
+  `APIListenMode=lan`、`APIPort="8000"` 后宿主监听 `0.0.0.0:8000`；`https://10.211.55.5:8000/health`
+  返回 200 `{"model":"local","status":"ok"}`，明文同端口无响应；服务端证书 DER 与
+  `localb/transport-identity-default.json` 的 `certificate` 逐字节相等；未带凭据的
+  `/v1/models` 401、`/localb/auth/challenge` 503。手写 `"APIPort": 8000`（数字）时，
+  `simigo-server` 的 `RuntimeConfig.tuning` 走 `ConfigStore`，整份文档解码失败被改名成
+  `config.corrupt-*.json` 并用默认值继续；`ConfigStore` 现在接受数字/布尔形式的设置值
+  （macOS 侧同样）。
+- **Linux 托盘重入（2026-12-16）**：GNOME 的 watcher 在 `RegisterStatusNotifierItem` 返回前
+  就会对托盘发 `GetAll`，旧实现等返回后才读总线，卡到 25 s 超时；现在注册期间也应答
+  method call（`LinuxTray.swift` / `DBusConnection.swift`）。
 
 ## 未取证
 

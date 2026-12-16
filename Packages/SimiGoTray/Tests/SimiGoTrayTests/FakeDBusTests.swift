@@ -61,17 +61,13 @@ final class FakeDBusTests: XCTestCase {
             signature: "s"
         ) { encoder in
             encoder.writeString(serviceName)
+        } whileWaiting: { message in
+            guard case .reply(let signature, let body) =
+                TrayResponder.respond(to: message, plan: plan)
+            else { return XCTFail("GetAll did not produce a reply") }
+            try connection.sendReply(to: message, signature: signature, body: body)
         }
         XCTAssertEqual(register.type, .methodReturn)
-
-        let getAll = try connection.readMessage()
-        XCTAssertEqual(getAll.member, "GetAll")
-        guard case .reply(let getAllSignature, let getAllBody) =
-            TrayResponder.respond(to: getAll, plan: plan)
-        else { return XCTFail("GetAll did not produce a reply") }
-        XCTAssertEqual(getAllSignature, "a{sv}")
-        try connection.sendReply(
-            to: getAll, signature: getAllSignature, body: getAllBody)
 
         let getLayout = try connection.readMessage()
         XCTAssertEqual(getLayout.member, "GetLayout")
@@ -188,14 +184,10 @@ final class FakeDBusTests: XCTestCase {
         guard try registerReader.readString() == serviceName else {
             throw FakeBusError("watcher registration carried the wrong service")
         }
-        try writeAll(
-            fd: descriptor,
-            DBusMessageBuilder.methodReturn(
-                serial: 102,
-                replySerial: register.serial,
-                destination: register.sender))
 
-        // The host asks for the item's properties.
+        // The host asks for the item's properties before replying to the
+        // registration, the way GNOME's watcher starts its proxy inside the
+        // call. Dropping this request stalls the tray until the 25 s timeout.
         try writeAll(
             fd: descriptor,
             DBusMessageBuilder.methodCall(
@@ -216,6 +208,13 @@ final class FakeDBusTests: XCTestCase {
         guard try propertyMapContains(getAllReply, key: "Id", value: "simigo"),
               try propertyMapContains(getAllReply, key: "Menu", value: "/MenuBar")
         else { throw FakeBusError("GetAll reply did not contain the item properties") }
+
+        try writeAll(
+            fd: descriptor,
+            DBusMessageBuilder.methodReturn(
+                serial: 102,
+                replySerial: register.serial,
+                destination: register.sender))
 
         // Then the menu layout, the way a host builds the popup.
         try writeAll(
