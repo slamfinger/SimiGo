@@ -913,49 +913,6 @@ public struct LOCALBKeychainSignerStore {
         }
         return key
     }
-
-    /// One-time adoption of a signing key written under a pre-rename service
-    /// name.
-    ///
-    /// The key material is copied under the current service name, so records
-    /// signed before the rename stay verifiable afterwards: the same 32 bytes
-    /// produce the same signature.
-    ///
-    /// The legacy item is left in place — a pre-rename build still finds its
-    /// own key — and nothing is deleted.
-    @discardableResult
-    public func adoptLegacyItem(fromLegacyService legacyService: String) throws -> Bool {
-        guard legacyService != service else { return false }
-        // The current service already holds a key: there is nothing to adopt.
-        if try readExisting() != nil { return false }
-        let legacyQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: legacyService,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var legacyResult: CFTypeRef?
-        let legacyStatus = SecItemCopyMatching(
-            try scope.queryScope(legacyQuery) as CFDictionary, &legacyResult)
-        if legacyStatus == errSecItemNotFound { return false }
-        guard legacyStatus == errSecSuccess, let legacyData = legacyResult as? Data else {
-            throw LOCALBStatus.keychainUnavailable
-        }
-        guard legacyData.count == 32 else { throw LOCALBStatus.keychainItemCorrupt }
-        let attributes: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: legacyData
-        ]
-        let addStatus = SecItemAdd(
-            try scope.addScope(LOCALBItemACL.attaching(to: attributes)) as CFDictionary, nil)
-        if addStatus == errSecSuccess { return true }
-        if addStatus == errSecDuplicateItem { return false }
-        throw LOCALBStatus.keychainUnavailable
-    }
 }
 
 #else
