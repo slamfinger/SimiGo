@@ -965,6 +965,10 @@
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/DBusWire.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/EngineBootstrap.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/EngineBootstrap.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift"
     },
@@ -1007,6 +1011,10 @@
     {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift",
       "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/EngineBootstrapTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/EngineBootstrapTests.swift"
     },
     {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift",

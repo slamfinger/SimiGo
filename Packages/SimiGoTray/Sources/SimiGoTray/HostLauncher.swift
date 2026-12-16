@@ -57,7 +57,7 @@ enum HostLauncher {
         #endif
     }
 
-    private static func serverExecutable() -> URL? {
+    static func serverExecutable() -> URL? {
         guard let directory = executableDirectory() else { return nil }
         let candidate = directory.appendingPathComponent(serverName)
         return FileManager.default.isExecutableFile(atPath: candidate.path)

@@ -37,6 +37,10 @@ enum Win32SettingsWindow {
 
     private static let idSaveButton: Int32 = 201
     private static let idCancelButton: Int32 = 202
+    private static let idEngineInstallButton: Int32 = 203
+
+    /// `WM_APP + 1`: posted by the engine-install worker thread when it is done.
+    private static let wmEngineInstallDone: UINT = UINT(0x8000) + 1
 
     /// `IDC_ARROW` is `MAKEINTRESOURCEW(32512)`.
     private static let arrowCursor = UnsafeMutablePointer<WCHAR>(bitPattern: 32512)
@@ -55,6 +59,19 @@ enum Win32SettingsWindow {
     nonisolated(unsafe) private static var window: HWND?
     nonisolated(unsafe) private static var form: FormState?
     nonisolated(unsafe) private static var classRegistered = false
+    nonisolated(unsafe) private static var engineInstallInFlight = false
+    nonisolated(unsafe) private static var engineInstallResult: EngineInstallResult?
+    private static let engineResultLock = NSLock()
+
+    private final class EngineInstallResult {
+        let message: String
+        let binary: String?
+
+        init(message: String, binary: String?) {
+            self.message = message
+            self.binary = binary
+        }
+    }
 
     static func show(instance: HINSTANCE?) {
         if let existing = window {
@@ -138,8 +155,10 @@ enum Win32SettingsWindow {
              id: idModelEdit, style: editStyle)
         label("引擎 (LlamaServerBin)", x: 16, y: 100, w: 150, parent: parent, instance: instance,
               style: labelStyle)
-        edit("", x: 180, y: 96, w: 514, parent: parent, instance: instance,
+        edit("", x: 180, y: 96, w: 380, parent: parent, instance: instance,
              id: idEngineEdit, style: editStyle)
+        control("BUTTON", "安装引擎", style: buttonStyle, x: 568, y: 96, w: 120, h: 26,
+                parent: parent, id: idEngineInstallButton, instance: instance)
 
         control("BUTTON", "诊断日志（协议、digest 管线、提示形状、工具治理）",
                 style: checkStyle, x: 16, y: 132, w: 540, h: 24,
@@ -329,6 +348,8 @@ enum Win32SettingsWindow {
                     deleteProfile(in: hwnd)
                 case idProfileDeleteKey:
                     deleteProfileKey(in: hwnd)
+                case idEngineInstallButton:
+                    startEngineInstall(in: hwnd)
                 default:
                     break
                 }
@@ -342,7 +363,57 @@ enum Win32SettingsWindow {
             }
             return 0
         default:
+            if message == wmEngineInstallDone, let hwnd {
+                finishEngineInstall(in: hwnd)
+                return 0
+            }
             return DefWindowProcW(hwnd, message, wParam, lParam)
+        }
+    }
+
+    // MARK: - Engine install
+
+    private static func startEngineInstall(in window: HWND) {
+        guard !engineInstallInFlight else { return }
+        guard let server = HostLauncher.serverExecutable() else {
+            showError("找不到同目录的 simigo-server，无法安装引擎。", in: window)
+            return
+        }
+        engineInstallInFlight = true
+        setText("安装中…", on: GetDlgItem(window, idEngineInstallButton))
+        let target = window
+        Thread {
+            let result: EngineInstallResult
+            do {
+                let binary = try EngineBootstrap.install(serverExecutable: server)
+                result = EngineInstallResult(
+                    message: "引擎已安装：\n\(binary)", binary: binary)
+            } catch {
+                result = EngineInstallResult(
+                    message: "引擎安装失败：\n\(error.localizedDescription)", binary: nil)
+            }
+            engineResultLock.lock()
+            engineInstallResult = result
+            engineResultLock.unlock()
+            _ = PostMessageW(target, wmEngineInstallDone, 0, 0)
+        }.start()
+    }
+
+    private static func finishEngineInstall(in window: HWND) {
+        engineInstallInFlight = false
+        setText("安装引擎", on: GetDlgItem(window, idEngineInstallButton))
+        engineResultLock.lock()
+        let result = engineInstallResult
+        engineInstallResult = nil
+        engineResultLock.unlock()
+        guard let result else { return }
+        if let binary = result.binary {
+            setText(binary, on: GetDlgItem(window, idEngineEdit))
+        }
+        result.message.withWide { body in
+            windowTitle.withWide { caption in
+                _ = MessageBoxW(window, body, caption, UINT(MB_OK))
+            }
         }
     }
 

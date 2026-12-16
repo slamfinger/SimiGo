@@ -423,8 +423,9 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 - 采集入口未进便携宿主：`CollectionLifecycle` / `MultiFormatCollection` 仍在 `SimiGo/App`，
   `simigo-server` 没有一键导入入口。
-- 引擎/模型自举只在 CLI：`simigo-server --install-engine` 能下载钉住的 llama.cpp；两个设置窗口
-  只填路径，没有 macOS 那样的首启/下载/选模型入口。
+- 模型文件仍只能填路径（或自己下载 GGUF）：两个设置窗口的「安装引擎」调用
+  `simigo-server --install-engine` 下载钉住的 llama.cpp 并回填 `LlamaServerBin`；
+  没有 macOS 那样的首启向导 / 模型下载入口。
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
 - 凭据后端：目前是 `~/.simigo/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
 - 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、`.desktop`、

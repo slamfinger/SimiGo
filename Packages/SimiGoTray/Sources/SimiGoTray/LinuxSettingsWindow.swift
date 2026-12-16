@@ -60,10 +60,14 @@ final class LinuxSettingsWindow {
         let signalConnectData: @convention(c) (
             Raw?, UnsafePointer<CChar>?, Raw?, Raw?, Raw?, Int32
         ) -> UInt
+        /// `g_idle_add`, from GLib: the one thread-safe way back onto the GTK
+        /// main loop after the engine install finishes on a worker thread.
+        let idleAdd: @convention(c) (Raw?, Raw?) -> UInt32
 
         static func load() -> GTK? {
             guard let gtk = dlopen("libgtk-3.so.0", RTLD_NOW),
-                  let gobject = dlopen("libgobject-2.0.so.0", RTLD_NOW)
+                  let gobject = dlopen("libgobject-2.0.so.0", RTLD_NOW),
+                  let glib = dlopen("libglib-2.0.so.0", RTLD_NOW)
             else { return nil }
 
             func symbol<T>(_ handle: Raw, _ name: String, as type: T.Type) -> T? {
@@ -110,7 +114,8 @@ final class LinuxSettingsWindow {
                 let mainRun = symbol(gtk, "gtk_main", as: (@convention(c) () -> Void).self),
                 let mainQuit = symbol(gtk, "gtk_main_quit", as: (@convention(c) () -> Void).self),
                 let signalConnectData = symbol(gobject, "g_signal_connect_data", as: (@convention(c) (
-                    Raw?, UnsafePointer<CChar>?, Raw?, Raw?, Raw?, Int32) -> UInt).self)
+                    Raw?, UnsafePointer<CChar>?, Raw?, Raw?, Raw?, Int32) -> UInt).self),
+                let idleAdd = symbol(glib, "g_idle_add", as: (@convention(c) (Raw?, Raw?) -> UInt32).self)
             else { return nil }
 
             return GTK(
@@ -140,7 +145,8 @@ final class LinuxSettingsWindow {
                 widgetSetSensitive: widgetSetSensitive,
                 widgetShowAll: widgetShowAll, widgetDestroy: widgetDestroy,
                 mainRun: mainRun, mainQuit: mainQuit,
-                signalConnectData: signalConnectData)
+                signalConnectData: signalConnectData,
+                idleAdd: idleAdd)
         }
     }
 
@@ -155,6 +161,7 @@ final class LinuxSettingsWindow {
         var listenCombo: Raw?
         var modelEntry: Raw?
         var engineEntry: Raw?
+        var engineStatus: Raw?
         var diagnosticsCheck: Raw?
         var addressLabel: Raw?
         var profileCombo: Raw?
@@ -165,6 +172,7 @@ final class LinuxSettingsWindow {
         var profileKey: Raw?
         var profileStatus: Raw?
         var editingID: String?
+        var installingEngine = false
 
         init(gtk: GTK, settings: ShellSettings, environment: [String: String],
              onSaved: @escaping () -> Void) {
@@ -215,6 +223,7 @@ final class LinuxSettingsWindow {
             connect(window, "destroy") { _, data in
                 guard let data else { return }
                 let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.windowDestroyed()
                 controller.gtk.mainQuit()
             }
 
@@ -275,8 +284,22 @@ final class LinuxSettingsWindow {
             modelEntry = gtk.entryNew()
             addRow("本地模型 (GGUF)", modelEntry)
 
+            let engineRow = gtk.boxNew(0, 8)
             engineEntry = gtk.entryNew()
-            addRow("引擎 (LlamaServerBin)", engineEntry)
+            gtk.boxPackStart(engineRow, engineEntry, 1, 1, 0)
+            let installEngineButton = button("安装引擎")
+            gtk.boxPackStart(engineRow, installEngineButton, 0, 0, 0)
+            addRow("引擎 (LlamaServerBin)", engineRow)
+            connect(installEngineButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.installEngine()
+            }
+
+            engineStatus = gtk.labelNew("")
+            engineStatus.map { gtk.labelSetLineWrap($0, 1) }
+            gtk.gridAttach(grid, engineStatus, 0, row, 2, 1)
+            row += 1
 
             addressLabel = gtk.labelNew("")
             gtk.gridAttach(grid, addressLabel, 0, row, 2, 1)
@@ -499,6 +522,58 @@ final class LinuxSettingsWindow {
             setLabel(profileStatus, "Key 已删除；保存设置后这条云端路由下线。")
         }
 
+        // MARK: Engine
+
+        private func windowDestroyed() {
+            window = nil
+            engineEntry = nil
+            engineStatus = nil
+        }
+
+        func installEngine() {
+            guard !installingEngine else { return }
+            guard let server = HostLauncher.serverExecutable() else {
+                setLabel(engineStatus, "找不到同目录的 simigo-server，无法安装引擎。")
+                return
+            }
+            installingEngine = true
+            setLabel(engineStatus, "正在安装引擎（下载钉住的 llama.cpp）…")
+            let environment = self.environment
+            let gtk = self.gtk
+            Thread {
+                let outcome: EngineInstallOutcome
+                do {
+                    let binary = try EngineBootstrap.install(
+                        serverExecutable: server, environment: environment)
+                    outcome = EngineInstallOutcome(
+                        controller: self, message: "引擎已安装：\(binary)", binary: binary)
+                } catch {
+                    outcome = EngineInstallOutcome(
+                        controller: self,
+                        message: "安装失败：\(error.localizedDescription)", binary: nil)
+                }
+                let raw = Unmanaged.passRetained(outcome).toOpaque()
+                let callback = unsafeBitCast(Controller.engineInstallIdle, to: Raw.self)
+                _ = gtk.idleAdd(callback, raw)
+            }.start()
+        }
+
+        func applyEngineInstall(message: String, binary: String?) {
+            installingEngine = false
+            setLabel(engineStatus, message)
+            if let binary, text(of: engineEntry).isEmpty {
+                setText(engineEntry, binary)
+            }
+        }
+
+        private static let engineInstallIdle: @convention(c) (Raw?) -> Int32 = { raw in
+            guard let raw else { return 0 }
+            let outcome = Unmanaged<EngineInstallOutcome>.fromOpaque(raw).takeRetainedValue()
+            outcome.controller.applyEngineInstall(
+                message: outcome.message, binary: outcome.binary)
+            return 0
+        }
+
         // MARK: Save
 
         private func saveAll() {
@@ -524,6 +599,20 @@ final class LinuxSettingsWindow {
             settings = updated
             onSaved()
             if let window { gtk.widgetDestroy(window) }
+        }
+    }
+
+    /// Carried from the engine-install worker thread onto the GTK main loop
+    /// by `g_idle_add`; retains the controller until the idle callback runs.
+    private final class EngineInstallOutcome {
+        let controller: Controller
+        let message: String
+        let binary: String?
+
+        init(controller: Controller, message: String, binary: String?) {
+            self.controller = controller
+            self.message = message
+            self.binary = binary
         }
     }
 
