@@ -52,6 +52,37 @@ final class SocketTLSTests: XCTestCase {
         wait(for: [served], timeout: 10)
     }
 
+    /// The shell's health probe: a LAN-mode host speaks TLS on loopback too,
+    /// so a plaintext GET cannot tell whether it is up.
+    func testHealthProbeAnswersOverTLS() throws {
+        let identity = try Self.makeIdentity()
+        let context = try PlatformTLSContext(
+            certificateDER: identity.certificate, keyDER: identity.key)
+
+        let port = Self.freePort()
+        let listener = try SocketWireListener(
+            bindHost: "127.0.0.1", port: port, tls: context)
+        let served = expectation(description: "health served")
+        listener.setNewConnectionHandler { connection in
+            connection.receive(minimum: 1, maximum: 1024) { data, _, error in
+                guard let data, !data.isEmpty, error == nil else {
+                    served.fulfill()
+                    return
+                }
+                let response = Data((
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+                        + "Connection: close\r\n\r\nok").utf8)
+                connection.send(response, isComplete: true) { _ in served.fulfill() }
+            }
+        }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+
+        XCTAssertTrue(PlatformTLSHealthProbe.healthy(port: port))
+        wait(for: [served], timeout: 10)
+        XCTAssertFalse(PlatformTLSHealthProbe.healthy(port: Self.freePort()))
+    }
+
     // MARK: - Client
 
     private enum ClientError: Error {

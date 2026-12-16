@@ -19,6 +19,20 @@ final class TrayPlanTests: XCTestCase {
         XCTAssertEqual(plan.healthURL, "http://127.0.0.1:8123/health")
     }
 
+    /// LAN mode binds TLS on every interface: the loopback address the tray
+    /// hands out and the URL it probes both have to follow the scheme.
+    func testLANModeMovesTheAddressAndTheHealthProbeToHTTPS() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeConfig(in: root, port: 8123, listenMode: "lan")
+
+        let plan = TrayPlan.resolved(environment: ["SIMIGO_HOME": root.path])
+
+        XCTAssertEqual(plan.listenMode, .lan)
+        XCTAssertEqual(plan.baseURL, "https://127.0.0.1:8123")
+        XCTAssertEqual(plan.healthURL, "https://127.0.0.1:8123/health")
+    }
+
     /// An unreadable file falls back to the product default, not to port 0: a
     /// tray pointing an agent at `:0` is worse than the address a fresh install
     /// uses.
@@ -42,10 +56,10 @@ final class TrayPlanTests: XCTestCase {
         return root
     }
 
-    private func writeConfig(in root: URL, port: Int) throws {
-        let document: [String: Any] = [
-            "version": 3, "settings": ["APIPort": "\(port)"],
-        ]
+    private func writeConfig(in root: URL, port: Int, listenMode: String? = nil) throws {
+        var settings: [String: Any] = ["APIPort": "\(port)"]
+        if let listenMode { settings["APIListenMode"] = listenMode }
+        let document: [String: Any] = ["version": 3, "settings": settings]
         try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted])
             .write(to: root.appendingPathComponent("config.json"))
     }
