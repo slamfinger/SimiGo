@@ -960,6 +960,14 @@ jobs:
           Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Path $out | Out-Null
           Copy-Item (Join-Path $bin 'vericarry-tray.exe'), (Join-Path $bin 'vericarry-server.exe') $out
+          # SwiftPM writes bundled resources beside the release binaries; the
+          # exes read the query segmentation tables through `Bundle.module`.
+          # Without them the package starts and dies on its first IS request.
+          $bundles = @(Get-ChildItem $bin -Directory | Where-Object { $_.Name -like '*.resources' })
+          foreach ($bundle in $bundles) { Copy-Item $bundle.FullName $out -Recurse }
+          if (@(Get-ChildItem $out -Directory | Where-Object { $_.Name -like '*.resources' }).Count -eq 0) {
+            throw "no SwiftPM resource bundles copied from $bin"
+          }
           # Only what the two executables actually import, walked transitively
           # with dumpbin. Copying the whole toolchain bin shipped 300 MB for two
           # binaries. The runtime DLLs are not beside `swift.exe` on this image
@@ -1003,9 +1011,17 @@ jobs:
               $pending.Enqueue($target)
             }
           }
-          $files = Get-ChildItem $out
+          $files = Get-ChildItem $out -File
           $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1)
           Write-Host "PACK|win-x64|$($files.Count) files|$mb MB"
+      # The package is what users run, so exercise its IS path from the
+      # unpacked directory instead of only from `.build/debug`, whose nearby
+      # resource bundle masked the package's missing one.
+      - name: Run the packaged Windows host
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: bash tools/portable_host_smoke.sh "$RUNNER_TEMP/VeriCarry-win-x64/vericarry-server.exe"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -1031,6 +1047,16 @@ jobs:
           rm -rf "$out"
           mkdir -p "$out"
           cp "$bin/vericarry-tray" "$bin/vericarry-server" "$out/"
+          # Same resource bundle as Windows; `Bundle.module` falls back to the
+          # build directory while the runner still has it, so copy it into the
+          # package and fail if SwiftPM stopped emitting one.
+          shopt -s nullglob
+          cp -R "$bin"/*.resources "$out/" || true
+          bundles=("$out"/*.resources)
+          if [ ${#bundles[@]} -eq 0 ]; then
+            echo "PACK|linux-x64|FAIL no SwiftPM resource bundles copied from $bin" >&2
+            exit 1
+          fi
           python3 - "$out" vericarry-tray vericarry-server <<'PY'
           import json, os, re, shutil, subprocess, sys
           out, exes = sys.argv[1], sys.argv[2:]
