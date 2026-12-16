@@ -1,4 +1,4 @@
-# SimiGo v2.2.6 (build 55) 打包记录
+# VeriCarry v2.2.6 (build 55) 打包记录
 
 **性质**：本轮打包与本机验证的读数，不是推断。每条写明已证/未证。
 
@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| DMG | `SimiGo-v2.2.6-55-2a059aeb.dmg` |
+| DMG | `VeriCarry-v2.2.6-55-2a059aeb.dmg` |
 | 大小 | 23,902,813 bytes |
 | DMG SHA-256 | `1c7b7abd94f57913f8c198bab42d462897c92237ec44dc7b44e29701efb74c49` |
 | 版本 | CFBundleShortVersionString 2.2.6 / CFBundleVersion 55 |
@@ -18,15 +18,15 @@
 
 - 分支 `main`，提交 `8c40a6f9`（含 #171 / #181 / #184）
 - 版本 bump 提交 `2fcb3d0 chore(build): build 55`（54 → 55；MARKETING_VERSION 仍 2.2.6）
-- 构建：`xcodebuild -scheme SimiGo -configuration Release -derivedDataPath build/release-v2.1 ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO build` → BUILD SUCCEEDED
+- 构建：`xcodebuild -scheme VeriCarry -configuration Release -derivedDataPath build/release-v2.1 ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO build` → BUILD SUCCEEDED
 
 ## 已验证
 
 - `hdiutil verify` → VALID（CRC32 4D0456A0）
-- 挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过
-- DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`
+- 挂载后 `codesign --verify --deep --strict VeriCarry.app` → 通过
+- DMG 内含 `VeriCarry.app`、`Applications` 软链接、`安装VeriCarry.app`
 - `redact_binary_paths.py`：leftover forbidden literals: none
-- 迁移演练 `tools/migration_drill.sh --new build/release-v2.1/.../SimiGo.app`（全程副本库，未碰 `~/.simigo/simigo.sqlite3`）：全部判据通过
+- 迁移演练 `tools/migration_drill.sh --new build/release-v2.1/.../VeriCarry.app`（全程副本库，未碰 `~/.vericarry/vericarry.sqlite3`）：全部判据通过
   - 旧包(54)打开副本：停在 schema 35，7 张表行数 7629|3156|37903|6|3448|9915|1408 不变
   - 新包(55)打开：升到 schema 36，行数不变
   - 旧包再开 36 库：拒绝，`migration head 36 != declared 35`
@@ -42,12 +42,12 @@
 
 | 项 | 结果 |
 | --- | --- |
-| `/Applications/SimiGo.app` 版本 | 2.2.6 (55) |
+| `/Applications/VeriCarry.app` 版本 | 2.2.6 (55) |
 | 真库 `schema_migrations` 最高版本 | **36**（35 于 816094374 写入，36 于 816183848 写入） |
 | `pragma table_info(settlements)` | 新增 `result_contract_id`(11)、`result_contract_digest`(12) |
 | `pragma integrity_check` | ok |
 | 行数（迁移前副本 → 真库） | chat_messages 7629→7631、turn_digests 3156→3157、is_objects 37903→37904、spaces 6、space_turns 3448、keywords 9915→9916、settlements 1408（增量为安装后本轮对话写入，无丢失） |
-| 迁移前备份 | `~/.simigo/simigo.zip`（内含 21:22 的库）：版本 35、无新列、integrity ok，可回滚 |
+| 迁移前备份 | `~/.vericarry/vericarry.zip`（内含 21:22 的库）：版本 35、无新列、integrity ok，可回滚 |
 | `bootstrap-report.json` | `migrate-schema` ok（schemaVersion=36）；`reconcile-roots` **failed**，issueCount=1 |
 
 ### reconcile-roots 失败的原因（已定位）
@@ -81,13 +81,13 @@
 | `BootstrapTests.swift` | 新增：68.6 MB 的根（>旧 64 MiB 上限）在默认预算下 reconcile 为 ok；预算压到 1 字节时仍报 `failedRoots=1` |
 
 提交：`2f82100`（修复）、`057b502`（build 56）。
-`swift test`（SimiGoRuntime，含新增用例）：**397 通过，0 失败**。
+`swift test`（VeriCarryRuntime，含新增用例）：**397 通过，0 失败**。
 
 ## 产物
 
 | 项 | 值 |
 | --- | --- |
-| DMG | `SimiGo-v2.2.6-56-ec82a386.dmg` |
+| DMG | `VeriCarry-v2.2.6-56-ec82a386.dmg` |
 | 大小 | 23,904,022 B |
 | DMG SHA-256 | `f2840c6c47ec20803647051256b0de97b30ddf2ee9dd3c425ddf074aae62d1f2` |
 | 版本 | 2.2.6 (56) |
@@ -96,7 +96,7 @@
 
 ## 已验证（副本库上的真实启动）
 
-真库 `.backup` 到 `SIMIGO_HOME` 副本，用 build 56 二进制启动一次（不碰真库），
+真库 `.backup` 到 `VERICARRY_HOME` 副本，用 build 56 二进制启动一次（不碰真库），
 读 `manifests/bootstrap-report.json`：
 
 ```
@@ -117,13 +117,13 @@ reconcile-roots  ok  roots=2 settled=2 fresh=0 missing=0 unlocatable=0
 
 ## 装上 56 之后的真机读数（22:16–22:18）
 
-- `/Applications/SimiGo.app` = 2.2.6 (56)，进程在跑，8000 是 MLX 模型服务
-- `~/.simigo/manifests/bootstrap-report.json`（22:16:47）：
+- `/Applications/VeriCarry.app` = 2.2.6 (56)，进程在跑，8000 是 MLX 模型服务
+- `~/.vericarry/manifests/bootstrap-report.json`（22:16:47）：
   `schemaVersion=36`、**`issueCount=0`**、`reconcile-roots ok`
   （`roots=2 settled=0 fresh=2`——两个根在 10 分钟内已扫过，按设计跳过）
 - `roots.last_scanned_at` 两条都刷新到 22:15:39/22:15:40；
   `external_files` 的 `last_seen_at` 也在同一刻刷新
-- 当场强制核对（MCP `simigo_is_reconcile`，跳过 fresh 窗口）：
+- 当场强制核对（MCP `vericarry_is_reconcile`，跳过 fresh 窗口）：
   `root_count=2 settled_roots=2 failed_roots=0 scanned=3249 reused=285
   changed=0 removed=0`，1.6 秒返回
 - `settlements` 仍 1408 行，`result_contract_id` 仍全 NULL（没有新结算）

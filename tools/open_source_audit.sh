@@ -28,7 +28,7 @@ check "no tracked signing team or private email" \
 check "no tracked model-weight artifacts" \
   bash -c '! git ls-files | grep -Ei "\.(safetensors|gguf|bin|pth|ckpt|weights)$"'
 check "no tracked packaged app or DMG" \
-  bash -c '! git ls-files | grep -Ei "(^|/)(SimiGo\.app|.*\.dmg)$"'
+  bash -c '! git ls-files | grep -Ei "(^|/)(VeriCarry\.app|.*\.dmg)$"'
 check "required code and documentation licenses" \
   bash -c 'test -s LICENSE && test -s LICENSE-DOCS'
 check "third-party notice exists" \
@@ -40,11 +40,11 @@ check "security policy exists" \
 check "continuous integration workflow exists" \
   bash -c 'test -s .github/workflows/ci.yml'
 check "public runtime package exists" \
-  bash -c 'test -s Packages/SimiGoRuntime/Package.swift'
-check "Xcode project has no SimiGo-Lab build dependency" \
-  bash -c '! grep -q "SimiGo-Lab" SimiGo.xcodeproj/project.pbxproj'
+  bash -c 'test -s Packages/VeriCarryRuntime/Package.swift'
+check "Xcode project has no VeriCarry-Lab build dependency" \
+  bash -c '! grep -q "VeriCarry-Lab" VeriCarry.xcodeproj/project.pbxproj'
 check "runtime dependency pins mlx-swift-lm revision" \
-  bash -c '! grep -E "mlx-swift-lm|release/v2.0-beta-ml" Packages/SimiGoRuntime/Package.swift SimiGo.xcodeproj/project.pbxproj | grep -E "branch(:| =)"'
+  bash -c '! grep -E "mlx-swift-lm|release/v2.0-beta-ml" Packages/VeriCarryRuntime/Package.swift VeriCarry.xcodeproj/project.pbxproj | grep -E "branch(:| =)"'
 check "binary research artifact privacy audit" \
   python3 tools/release_artifact_audit.py
 

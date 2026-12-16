@@ -14,7 +14,7 @@ final class LOCALBTLSTransportIntegrationTests: XCTestCase {
 
     private func makeStore() -> LOCALBTransportIdentityStore {
         LOCALBTransportIdentityStore(
-            service: "com.simigo.tests.localb-tls.\(UUID().uuidString)",
+            service: "com.vericarry.tests.localb-tls.\(UUID().uuidString)",
             account: "tls",
             keychainPath: scratchKeychainPath
         )

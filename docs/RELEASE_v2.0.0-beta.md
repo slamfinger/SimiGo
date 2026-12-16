@@ -1,4 +1,4 @@
-# SimiGo v2.0.0-beta — Release Notes
+# VeriCarry v2.0.0-beta — Release Notes
 
 > **历史发行记录**：本文描述 2026-09 阶段的 beta 候选及当时证据，不代表当前可下载版本、当前支持版本或当前 main 的功能状态。当前发行状态见仓库根目录 [README](../README.md) 与 [RELEASE.md](../RELEASE.md)。
 
@@ -33,11 +33,11 @@ Lifecycle + Performance convergence 验证的下一 beta 增量。不是"性能�
 OversizedRuntimeE2E、GenerationLifecycleRace 全部实跑）。全程矩阵见
 `ES-IS-research:docs/research/experiments/PERF_CONVERGENCE_20260929.md`。
 
-**引擎依赖 provenance**：`SimiGo2Experimental` 为本地包
-（`../SimiGo-Lab/simigo2-experimental`，无 revision pin）。beta.4 binary
+**引擎依赖 provenance**：`VeriCarry2Experimental` 为本地包
+（`../VeriCarry-Lab/vericarry2-experimental`，无 revision pin）。beta.4 binary
 的引擎源码锚 = **Lab @ `8fb16dd`**。纪律说明：最初锚定为 `3d902f2`
 （Gate 时刻源码），但 Lab 在 17:45-19:02 新增了 cyber-tiel 跨后端 probe
-（4 个文件，纯新增于 SimiGo2Experimental target，+1472 行）；为满足
+（4 个文件，纯新增于 VeriCarry2Experimental target，+1472 行）；为满足
 「provenance 必须指向实际被 Gate 验证的引擎源码」，对 `8fb16dd` 精确
 重跑 Full Gate——**111 executed / 8 skipped / 0 failures @380.0s**，
 PASS。构建期间 Lab 工作树冻结。`mlx-swift-lm` 依赖按 Package.resolved
@@ -106,17 +106,17 @@ OpenAI 兼容 API 正常服务，swap 全程平坦、压力绿、确定性可复
   （restore-replay 确定性）、TTFT/延迟符合预期（~11 s/token）。
 - 严格 Execution State 自测：restore-replay 确定性、生命周期记录、
   INV-1（96-192 转移逐转移审计）全部 PASS。
-- 引擎回归：SimiGo-Lab 87/87 测试 PASS。
+- 引擎回归：VeriCarry-Lab 87/87 测试 PASS。
 
 ## 安装
 
-1. 将 `SimiGo-v2.0.0-beta.app` 拷入 /Applications。
+1. 将 `VeriCarry-v2.0.0-beta.app` 拷入 /Applications。
 2. 菜单栏选择模型目录（超规模模型自动识别，日志出现
    `[V2] oversized model detected`）。
 3. 启动服务后按 v1.7 相同方式调用 API。
 4. 依赖说明（2026-09-27 更新：远端分支切换已兑现）：v2.0-beta 的引擎包
-   SimiGo2Experimental + SimiGoRuntimeContract 来自兄弟克隆的 SimiGo-Lab
-   仓库（Xcode 本地包引用，`../SimiGo-Lab/simigo2-experimental`）；引擎对
+   VeriCarry2Experimental + VeriCarryRuntimeContract 来自兄弟克隆的 VeriCarry-Lab
+   仓库（Xcode 本地包引用，`../VeriCarry-Lab/vericarry2-experimental`）；引擎对
    `mlx-swift-lm` 的依赖已切至公开远端分支
    `slamfinger/mlx-swift-lm@release/v2.0-beta-ml`（Package.resolved 钉住
    6d01a13c）。从源码构建需双仓兄弟克隆，见 `部署指南.md` 第六节。

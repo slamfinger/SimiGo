@@ -1,4 +1,4 @@
-SimiGo
+VeriCarry
 Copyright 2026 Mr.Simi (slamfinger)
 
 This repository uses layered licensing:
@@ -9,7 +9,7 @@ This repository uses layered licensing:
 2. Creative Commons Attribution 4.0 International (`LICENSE-DOCS`) applies to
    documentation, research specifications, contracts, evidence records, and
    other non-source research artifacts.
-3. The SimiGo name, logo, and official-product identity are not licensed by
+3. The VeriCarry name, logo, and official-product identity are not licensed by
    either code or documentation license. See TRADEMARKS.md.
 
 This repository does not distribute model weights. Models referenced by tests

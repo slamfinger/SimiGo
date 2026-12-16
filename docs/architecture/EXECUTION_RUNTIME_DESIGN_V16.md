@@ -1,6 +1,6 @@
 <!-- Historical archive notice -->
 
-> **历史设计规格（2026-09-19）**：本文件记录 V1.6 阶段能力规格与分片实施计划，不是当前 Runtime 实现说明、当前开发计划或实施授权。部分计划状态与现行代码已发生变化；当前行为应以产品源码、Packages/SimiGoRuntime 和当前测试为准。请勿按本文旧基线执行迁移。
+> **历史设计规格（2026-09-19）**：本文件记录 V1.6 阶段能力规格与分片实施计划，不是当前 Runtime 实现说明、当前开发计划或实施授权。部分计划状态与现行代码已发生变化；当前行为应以产品源码、Packages/VeriCarryRuntime 和当前测试为准。请勿按本文旧基线执行迁移。
 
 # V1.6 Execution Runtime 设计规格（2026-09-19）
 
@@ -10,7 +10,7 @@
 
 ## 1. 定位与原则
 
-> SimiGo = macOS 上面向本地 LLM 的 **Execution Runtime**。
+> VeriCarry = macOS 上面向本地 LLM 的 **Execution Runtime**。
 
 1. **先定义能力，不定义实现**：Execution API 先立协议面，实现逐步
    迁移；Fork 能力当前实现 = 磁盘 checkpoint，未来 = 上游原语
@@ -77,7 +77,7 @@ Executor              执行：现有 generateUsingChatSession 路径
 | 片 | 内容 | 行为变化 | 验收 |
 |---|---|---|---|
 | **S1（本轮）** | executionID 生成 + `[EXEC] begin` + 完成行 `exec=` 字段 | 零（log-only） | 单测全绿；trace 出现配对 begin/exec |
-| **S2（已完成 2026-09-19）** | ExecutionFacts / ExecutionDecision 类型声明 + 判定纯函数簇（rollforwardRisk/conditionalRestoreGate/estimates/compat/diff/render 对账族，17 函数）搬家至 `ExecutionPolicy.swift`，函数体逐字节不变；NativeMLX 调用点与单测引用改指 ExecutionPolicy | 零 | SimiGoTests 60 执行 0 失败（含 RiskDetector/Compatible/RenderCompatible 测试族）；bench 冒烟随下次 app 部署补 |
+| **S2（已完成 2026-09-19）** | ExecutionFacts / ExecutionDecision 类型声明 + 判定纯函数簇（rollforwardRisk/conditionalRestoreGate/estimates/compat/diff/render 对账族，17 函数）搬家至 `ExecutionPolicy.swift`，函数体逐字节不变；NativeMLX 调用点与单测引用改指 ExecutionPolicy | 零 | VeriCarryTests 60 执行 0 失败（含 RiskDetector/Compatible/RenderCompatible 测试族）；bench 冒烟随下次 app 部署补 |
 | **S3（已完成 2026-09-19）** | ConditionalRestoreConfiguration 配置面（三 flag 合并，`current()` 唯一读取入口，generate 每请求一次性快照，决策与 checkpoint save 门全程只消费快照） | 零（默认值=现值，路径逐条等价） | ExecutionPolicyGateTests：默认等价 + 4 路径 A/B 一致 + 快照冻结隔离，全绿 |
 | **S4（已完成 2026-09-19）** | ExecutionControlling 协议面落地为薄封装（fork 复用 BranchFork v1） | 零 | 五动作映射表写入文件头（红线=零新语义）；headless 委托证明（未加载实例各动作错误透传）；fork/restore 端到端回归走 BranchFork 既有测试族 |
 | **S5（已完成 2026-09-19）** | ExecutionLineage 有界血统日志（128 FIFO）+ ExecutionStatus/ExecutionRecord/BranchForkEvent 模型；[EXEC] end（status=completed/failed/cancelled）+ [EXEC] checkpoint + [EXEC] fork（parent/child 真值=storageKey）；五身份分离红线遵守 | 零（log-only+内存记录） | ExecutionLineageTests 5/5（失败链 begin→running→failed→completedAt/容量淘汰/checkpoint 关联/fork 真值）+ headless generate-failure 回归 |

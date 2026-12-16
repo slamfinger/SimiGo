@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Regenerate an App-test xctestrun with the three SimiGo roots redirected.
+"""Regenerate an App-test xctestrun with the three VeriCarry roots redirected.
 
-Why this exists: `SimiGoTests` resolves the managed root to the real `~/.simigo`
+Why this exists: `VeriCarryTests` resolves the managed root to the real `~/.vericarry`
 (IS WAL/SHM, `logs/native_mlx_trace.log`) unless
 the roots are overridden. Only a run with all three roots pointing into a fresh
 isolation root is evidence about the suite; anything else writes user state.
@@ -16,8 +16,8 @@ anywhere else would point the test host at a non-existent bundle and "pass" by
 testing nothing. `--out` outside the base's directory is rejected.
 
 Real-engine inputs: the gated GGUF suites (`GGUFManagedEntryRealModelE2ETests`,
-`GGUFContinuationD6InvalidationTests`) skip unless `SIMIGO_GGUF_E2E_MODEL` and
-`SIMIGO_GGUF_E2E_BIN` are present, so without a way to inject them an isolated run
+`GGUFContinuationD6InvalidationTests`) skip unless `VERICARRY_GGUF_E2E_MODEL` and
+`VERICARRY_GGUF_E2E_BIN` are present, so without a way to inject them an isolated run
 reports green while executing nothing. `--gguf-model` / `--gguf-bin` inject the
 pair. Unlike the three roots they are READ-ONLY inputs and legitimately live
 outside the isolation root (a checkpoint is gigabytes; copying it per run is not
@@ -27,7 +27,7 @@ rejected: a half-injected run would skip every real-engine case and still look
 like a pass.
 
 usage:
-  make_isolated_xctestrun.py --app <.../Debug/SimiGo.app> --isolation-root <dir>
+  make_isolated_xctestrun.py --app <.../Debug/VeriCarry.app> --isolation-root <dir>
       [--base-xctestrun PATH] [--out PATH] [--record PATH] [--secure-localb]
       [--gguf-model PATH --gguf-bin PATH]
       [--continuation-model MLX_MODEL_DIR]
@@ -36,10 +36,10 @@ exit: 0 ok · 2 unexpected plist differences · 3 unusable input
 """
 import argparse, glob, hashlib, json, os, plistlib, sys, time
 
-INJECT_ROOTS = ("SIMIGO_HOME", "SIMIGO_CACHE_ROOT", "SIMIGO_STATE_GRAPH_STORE")
+INJECT_ROOTS = ("VERICARRY_HOME", "VERICARRY_CACHE_ROOT", "VERICARRY_STATE_GRAPH_STORE")
 INJECT_ENVIRONMENT_KEYS = (
-    "SIMIGO_TRANSPORT", "SIMIGO_GGUF_E2E_MODEL", "SIMIGO_GGUF_E2E_BIN",
-    "CONTINUATION_MODEL_PATH", "SIMIGO_REQUEST_BUDGET_MS")
+    "VERICARRY_TRANSPORT", "VERICARRY_GGUF_E2E_MODEL", "VERICARRY_GGUF_E2E_BIN",
+    "CONTINUATION_MODEL_PATH", "VERICARRY_REQUEST_BUDGET_MS")
 ISOLATED_BASENAME = "xctestrun_isolated.xctestrun"
 
 
@@ -84,15 +84,15 @@ def main():
     ap.add_argument("--record")
     ap.add_argument(
         "--secure-localb", action="store_true",
-        help="inject SIMIGO_TRANSPORT=secure into each XCTest target process")
+        help="inject VERICARRY_TRANSPORT=secure into each XCTest target process")
     ap.add_argument(
         "--gguf-model",
         help="absolute path to an existing .gguf checkpoint; injected as "
-             "SIMIGO_GGUF_E2E_MODEL so the gated real-engine suites run instead of skipping")
+             "VERICARRY_GGUF_E2E_MODEL so the gated real-engine suites run instead of skipping")
     ap.add_argument(
         "--gguf-bin",
         help="absolute path to an executable llama-server; injected as "
-             "SIMIGO_GGUF_E2E_BIN (must be supplied together with --gguf-model)")
+             "VERICARRY_GGUF_E2E_BIN (must be supplied together with --gguf-model)")
     ap.add_argument(
         "--continuation-model",
         help="absolute path to a local MLX model directory; injected as "
@@ -107,8 +107,8 @@ def main():
     iso = os.path.abspath(a.isolation_root)
     if not os.path.isdir(app):
         die("app bundle missing: %s" % app)
-    if not os.path.isfile(os.path.join(app, "Contents/MacOS/SimiGo")):
-        die("not a SimiGo.app test host: %s" % app)
+    if not os.path.isfile(os.path.join(app, "Contents/MacOS/VeriCarry")):
+        die("not a VeriCarry.app test host: %s" % app)
     if not os.path.isdir(iso):
         die("isolation root missing: %s" % iso)
 
@@ -130,42 +130,42 @@ def main():
         die("--out must sit beside the base xctestrun (__TESTROOT__ resolves there)")
 
     env = {
-        "SIMIGO_HOME": os.path.join(iso, "home"),
-        "SIMIGO_CACHE_ROOT": os.path.join(iso, "cache"),
-        "SIMIGO_STATE_GRAPH_STORE": os.path.join(iso, "state-graph", "reference-graph-v1.json"),
+        "VERICARRY_HOME": os.path.join(iso, "home"),
+        "VERICARRY_CACHE_ROOT": os.path.join(iso, "cache"),
+        "VERICARRY_STATE_GRAPH_STORE": os.path.join(iso, "state-graph", "reference-graph-v1.json"),
     }
     if a.secure_localb:
-        env["SIMIGO_TRANSPORT"] = "secure"
+        env["VERICARRY_TRANSPORT"] = "secure"
     if a.gguf_model:
-        env["SIMIGO_GGUF_E2E_MODEL"] = os.path.abspath(a.gguf_model)
-        env["SIMIGO_GGUF_E2E_BIN"] = os.path.abspath(a.gguf_bin)
+        env["VERICARRY_GGUF_E2E_MODEL"] = os.path.abspath(a.gguf_model)
+        env["VERICARRY_GGUF_E2E_BIN"] = os.path.abspath(a.gguf_bin)
     if a.continuation_model:
         env["CONTINUATION_MODEL_PATH"] = os.path.abspath(a.continuation_model)
     # Lane opt-ins that a suite checks for itself. Forwarded only when set in the
     # calling shell, so an ordinary run never silently enters a manual lane.
-    for key in ("SIMIGO_REQUEST_BUDGET_MS",):
+    for key in ("VERICARRY_REQUEST_BUDGET_MS",):
         if os.environ.get(key):
             env[key] = os.environ[key]
     for key, val in env.items():
         if key in INJECT_ROOTS:
             if not os.path.isabs(val) or os.path.commonpath([os.path.abspath(val), iso]) != iso:
                 die("%s resolves outside the isolation root: %s" % (key, val))
-        elif key == "SIMIGO_TRANSPORT":
+        elif key == "VERICARRY_TRANSPORT":
             if val != "secure":
-                die("unsupported SIMIGO_TRANSPORT value for isolated LOCALB tests: %s" % val)
-        elif key == "SIMIGO_GGUF_E2E_MODEL":
+                die("unsupported VERICARRY_TRANSPORT value for isolated LOCALB tests: %s" % val)
+        elif key == "VERICARRY_GGUF_E2E_MODEL":
             if not os.path.isfile(val) or not val.endswith(".gguf"):
-                die("SIMIGO_GGUF_E2E_MODEL must be an absolute path to an existing .gguf file: %s" % val)
-        elif key == "SIMIGO_GGUF_E2E_BIN":
+                die("VERICARRY_GGUF_E2E_MODEL must be an absolute path to an existing .gguf file: %s" % val)
+        elif key == "VERICARRY_GGUF_E2E_BIN":
             if not os.path.isfile(val) or not os.access(val, os.X_OK):
-                die("SIMIGO_GGUF_E2E_BIN must be an absolute path to an executable file: %s" % val)
+                die("VERICARRY_GGUF_E2E_BIN must be an absolute path to an executable file: %s" % val)
         elif key == "CONTINUATION_MODEL_PATH":
             weights = glob.glob(os.path.join(val, "*.safetensors"))
             if not os.path.isdir(val) or not os.path.isfile(os.path.join(val, "config.json")) or not weights:
                 die("CONTINUATION_MODEL_PATH must be an MLX model directory with config.json and safetensors: %s" % val)
-        elif key == "SIMIGO_REQUEST_BUDGET_MS":
+        elif key == "VERICARRY_REQUEST_BUDGET_MS":
             if val != "0":
-                die("SIMIGO_REQUEST_BUDGET_MS is injectable only as 0 (the off "
+                die("VERICARRY_REQUEST_BUDGET_MS is injectable only as 0 (the off "
                     "switch); the live gate is the default: %s" % val)
         else:
             die("unsupported injected XCTest environment key: %s" % key)

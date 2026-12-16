@@ -33,7 +33,7 @@ Stop adapting. Reasons:
    Nail-Qwen3.6-35B-A3B (MoE, ~3.4B active, 6.79 GFLOP/token) — 7.5× the
    per-token compute for the same serving profile.
 2. **Its headline advantage does not apply.** The model's value proposition
-   is thinking-token economy (−58.5%, 9.18× vs its own base); SimiGo serves
+   is thinking-token economy (−58.5%, 9.18× vs its own base); VeriCarry serves
    with `thinkOff=true`.
 3. **The checkpoint is exotic by its author's own documentation**: requires
    a supplied architecture patch + pinned Python runtime even for
@@ -48,7 +48,7 @@ The user deleted the local HF cache (`models--ukisai--Swift-1.5-4bit-MLX`).
 - Composite-VLM routing stays (correct, zero-cost infrastructure).
 - v2.1.5 stays as released (eager decode on the VLM stack is the safer
   default for this lineage).
-- If a future mainstream Qwen3.5/3.8-family VLM matters for SimiGo, the
+- If a future mainstream Qwen3.5/3.8-family VLM matters for VeriCarry, the
   right path is porting upstream's proven Qwen35 VLM implementation (with
   its component infra), not patching this lineage's wrapper against an
   author-patched checkpoint.

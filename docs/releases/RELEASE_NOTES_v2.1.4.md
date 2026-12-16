@@ -1,10 +1,10 @@
-# SimiGo v2.1.4 — Swift-1.5 Vision-Tower Prefix Fix
+# VeriCarry v2.1.4 — Swift-1.5 Vision-Tower Prefix Fix
 
 Date: 2026-10-15  
 Build: 14  
 Tag: `v2.1.4`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.4.dmg`
+Asset: `VeriCarry-v2.1.4.dmg`
 
 ## Highlights
 

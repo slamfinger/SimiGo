@@ -3,8 +3,8 @@
 **状态（2026-12-13 更新）：分支协议只在进程内存中工作。**
 Runtime：`forkSessionBranch` / `deleteSessionBranch` / `listSessionBranches`；
 协议：`POST /v1/branches/{fork,delete,list}` + chat 请求 `fork_from_branch` 内联触发。
-回归：`SimiGoTests/BranchFork/BranchForkTests.swift`。
-**磁盘 `~/.simigo/branch-checkpoints/` 持久化已退役**：它是研究期的可选恢复臂，
+回归：`VeriCarryTests/BranchFork/BranchForkTests.swift`。
+**磁盘 `~/.vericarry/branch-checkpoints/` 持久化已退役**：它是研究期的可选恢复臂，
 曾默认关闭，现已从产品移除（没有可再启用的开关）。ES/IS 是连续性的唯一权威，
 进程重启后分支从已结算锚点重建。
 下文关于磁盘存储的设计记录仅作历史说明。**
@@ -18,13 +18,13 @@ Runtime：`forkSessionBranch` / `deleteSessionBranch` / `listSessionBranches`；
 
 ### 1. 什么时候 fork —— 显式触发，不做隐式
 
-由客户端请求显式触发（OpenAI 兼容扩展字段，如 chat 请求的 `metadata.simigo_fork_from`）。
+由客户端请求显式触发（OpenAI 兼容扩展字段，如 chat 请求的 `metadata.vericarry_fork_from`）。
 不做隐式自动 fork：自动分叉会让 cacheEff/mode 语义复杂化，与遥测诚实红线冲突。
 
 ### 2. 由什么协议触发 —— 两个最小面
 
-- `POST /v1/chat/completions` 请求可选 `simigo_branch`（logicalBranchId，AgentExecutionKey
-  已支持寻址）+ `simigo_fork_from`（源分支）。
+- `POST /v1/chat/completions` 请求可选 `vericarry_branch`（logicalBranchId，AgentExecutionKey
+  已支持寻址）+ `vericarry_fork_from`（源分支）。
 - Runtime 新增 `forkSession(source:target:)`：源 checkpoint → 目标 logicalBranchId 注册。
 
 ### 3. 快照获取路径 —— 已切官方内存 fork

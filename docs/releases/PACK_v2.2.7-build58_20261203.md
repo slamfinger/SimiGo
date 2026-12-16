@@ -1,4 +1,4 @@
-# SimiGo v2.2.7 (build 58) 打包记录
+# VeriCarry v2.2.7 (build 58) 打包记录
 
 **性质**：本轮打包与本机验证的读数，不是推断。每条写明已证/未证。
 
@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| DMG | `SimiGo-v2.2.7-58-e907df8f.dmg` |
+| DMG | `VeriCarry-v2.2.7-58-e907df8f.dmg` |
 | 大小 | 25,467,560 bytes |
 | DMG SHA-256 | `2762aec74b2b6457c321c782e435f391b3a7e0c40c78e21bf67479191ac3e772` |
 | 版本 | CFBundleShortVersionString 2.2.7 / CFBundleVersion 58 |
@@ -28,11 +28,11 @@
 ## 已验证
 
 - `hdiutil verify` → VALID
-- 挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过；`flags=0x2(adhoc)`，TeamIdentifier 未设置（与 build 57 同形）
+- 挂载后 `codesign --verify --deep --strict VeriCarry.app` → 通过；`flags=0x2(adhoc)`，TeamIdentifier 未设置（与 build 57 同形）
 - `redact_binary_paths.py`：家目录前缀与用户名各 3,028 处等长擦除，leftover forbidden literals: none
-- DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`
+- DMG 内含 `VeriCarry.app`、`Applications` 软链接、`安装VeriCarry.app`
 - **产物级点验**：DMG 内可执行文件里字符串「选择模型」出现 **0 次**（build 57 的二进制里还有）——这个按钮确实不在发出去的包里了，不只是源码删了
-- `swift test --package-path Packages/SimiGoRuntime`：690 tests / 0 failures（#408 分支上）
+- `swift test --package-path Packages/VeriCarryRuntime`：690 tests / 0 failures（#408 分支上）
 - `xcodebuild -configuration Debug build`：BUILD SUCCEEDED
 
 ## 未证

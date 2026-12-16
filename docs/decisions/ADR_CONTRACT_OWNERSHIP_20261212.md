@@ -16,8 +16,8 @@
 
 ## 实现锚点
 
-- `SimiGo/Protocol/Wire/HTTPServerChat.swift` 的 `ownerConsumptionContract(_:)`：读 `contract@owner` 的 note，返回 `(claim, noteID)`；缺失返回 `nil`，不抛错。
-- `SimiGo/App/Settings.swift`：设置页显示该 note，并标出它是唯一副本。
+- `VeriCarry/Protocol/Wire/HTTPServerChat.swift` 的 `ownerConsumptionContract(_:)`：读 `contract@owner` 的 note，返回 `(claim, noteID)`；缺失返回 `nil`，不抛错。
+- `VeriCarry/App/Settings.swift`：设置页显示该 note，并标出它是唯一副本。
 
 ## 边界
 

@@ -6,7 +6,7 @@
 
 ## 核心定位转变
 
-> SimiGo = macOS 上面向本地 LLM 的 **Execution Runtime**。
+> VeriCarry = macOS 上面向本地 LLM 的 **Execution Runtime**。
 > 不是聊天 UI，不是 Agent Framework，不是 KV 优化器。
 
 ## 路线四阶段
@@ -23,7 +23,7 @@
 ## 关键原则
 
 - **先定义能力，不定义实现**：Execution Fork abstraction 的当前实现 =
-  磁盘 checkpoint fork，未来 = upstream native fork——SimiGo 不自造
+  磁盘 checkpoint fork，未来 = upstream native fork——VeriCarry 不自造
   SharedKVNode/COWKV
 - **KV 退位**：KV 从主角降为 Execution 的底层状态一部分
 - **Session ≠ Execution**：一个 Session 多个 execution 是 V1.6 的概念

@@ -5,7 +5,7 @@
 > **来源**：研究仓 `ES-IS-research` 裁定 R-33（2026-12-11）、R-43（2026-12-12）、R-44（2026-12-13）。本条只落**结论**，不复制实验证据；证据原件在研究仓（`ES-IS-research:docs/decisions/RULINGS.md` 对应行与 `docs/research/digest/`）。落点登记见 [裁定落点表](../ruling-landings.tsv)。
 
 **Status:** 当前不变量
-**Anchored at:** `SimiGo` main，2026-12-14
+**Anchored at:** `VeriCarry` main，2026-12-14
 
 ## Statement
 
@@ -37,7 +37,7 @@
 ## 证据
 
 - 裁定：R-33 / R-43 / R-44（研究仓 `ES-IS-research:docs/decisions/RULINGS.md`）。
-- 实现锚点：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/MechanicalDigest.swift`（`Operation`、`best`、`shorter`、`searchDigest`、`commandDigest`、`headTailDigest`）；`SimiGo/Protocol/Wire/HTTPServerChat.swift`（`elementFoldedMessages`、`digestSubstitutedMessages`）；`SimiGo/App/Config.swift` 与 `SimiGo/App/StatusBarCoordinator.swift`（预算读取与信任边界夹取）。
+- 实现锚点：`Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/MechanicalDigest.swift`（`Operation`、`best`、`shorter`、`searchDigest`、`commandDigest`、`headTailDigest`）；`VeriCarry/Protocol/Wire/HTTPServerChat.swift`（`elementFoldedMessages`、`digestSubstitutedMessages`）；`VeriCarry/App/Config.swift` 与 `VeriCarry/App/StatusBarCoordinator.swift`（预算读取与信任边界夹取）。
 - 读数与证据原件在研究仓；本条不复制。
 
 ## 关联

@@ -1,11 +1,11 @@
-# SimiGo v2.0 Beta — Execution State Technical Freeze
+# VeriCarry v2.0 Beta — Execution State Technical Freeze
 
 Date: 2026-09-29  
 Status: **Release candidate frozen; final audit required; release tag not created.**
 
 ## Freeze decision
 
-SimiGo v2.0 Beta has completed the initial engineering validation of
+VeriCarry v2.0 Beta has completed the initial engineering validation of
 Execution State as a runtime abstraction for inference lifecycle management.
 
 This is a deliberate scope freeze, not a claim that Execution State has been
@@ -75,7 +75,7 @@ testGenerationGateBlocksDeleteLifecycleUntilGenerationCompletes PASS
 
 ### Regression receipt
 
-Current SimiGo scheme:
+Current VeriCarry scheme:
 
 ```text
 90 selected / 0 failures / 8 environment-gated skips
@@ -141,7 +141,7 @@ The next phase is release validation, not feature development:
 
 Use:
 
-> SimiGo v2.0 Beta: an initial engineering implementation of Execution State
+> VeriCarry v2.0 Beta: an initial engineering implementation of Execution State
 > for inference runtimes.
 
 Core question:
@@ -162,6 +162,6 @@ Upstream work should expose only validated backend primitives, for example:
 - representation identity / save receipt;
 - cooperative cancellation.
 
-SimiGo remains the Execution State / runtime-policy layer. Upstream remains the
+VeriCarry remains the Execution State / runtime-policy layer. Upstream remains the
 backend-primitive layer. The two boundaries must not be merged into one
 architecture proposal.

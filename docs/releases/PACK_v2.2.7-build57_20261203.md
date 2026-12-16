@@ -1,4 +1,4 @@
-# SimiGo v2.2.7 (build 57) 打包记录
+# VeriCarry v2.2.7 (build 57) 打包记录
 
 **性质**：本轮打包与本机验证的读数，不是推断。每条写明已证/未证。
 
@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| DMG | `SimiGo-v2.2.7-57-70a4b486.dmg` |
+| DMG | `VeriCarry-v2.2.7-57-70a4b486.dmg` |
 | 大小 | 25,474,054 bytes |
 | DMG SHA-256 | `09e052e13fa39664c399b4c9bd169a9f1d1d85f0524cab41403f58ebfb79f085` |
 | 版本 | CFBundleShortVersionString 2.2.7 / CFBundleVersion 57 |
@@ -28,10 +28,10 @@
 ## 已验证
 
 - `hdiutil verify` → VALID
-- 挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过
+- 挂载后 `codesign --verify --deep --strict VeriCarry.app` → 通过
 - `redact_binary_paths.py`：leftover forbidden literals: none（家目录前缀与用户名各 3,028 处等长擦除）
-- DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`
-- `swift test --package-path Packages/SimiGoRuntime`：690 tests / 0 failures（#410 分支上）
+- DMG 内含 `VeriCarry.app`、`Applications` 软链接、`安装VeriCarry.app`
+- `swift test --package-path Packages/VeriCarryRuntime`：690 tests / 0 failures（#410 分支上）
 
 ## 未证
 

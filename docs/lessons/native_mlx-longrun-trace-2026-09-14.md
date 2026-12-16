@@ -2,7 +2,7 @@
 
 **日期：** 2026-09-15
 **模型：** peculiar-ragdoll/Cyber-Tiel-Coder-35B-A3B-MLX-oQ4e-MTP
-**数据源：** `~/.simigo/logs/native_mlx_trace.log.txt`（tail -f 捕获，5538 行）
+**数据源：** `~/.vericarry/logs/native_mlx_trace.log.txt`（tail -f 捕获，5538 行）
 **覆盖窗口：** 2026-09-14 16:04:24 → 2026-09-15 11:35:44（约 19.5 h）
 
 ## 背景

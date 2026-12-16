@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the portable host binary on this machine and read its model list.
 #
-# The lanes build `SimiGoHTTPServer` as a library and test it in-process. This
+# The lanes build `VeriCarryHTTPServer` as a library and test it in-process. This
 # checks the product shape: the executable links on this OS, binds the loopback
 # socket backend and answers `/v1/models` from the wire layer. No upstream is
 # contacted (`/v1/models` reads the declared table), so the run needs no network,
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 binary=${1:-}
 if [ -z "$binary" ]; then
-  binary=.build/debug/simigo-server
+  binary=.build/debug/vericarry-server
   [ -f "$binary" ] || binary=$binary.exe
 fi
 if [ ! -x "$binary" ]; then
@@ -22,13 +22,13 @@ fi
 
 port=$(( (RANDOM % 20000) + 20000 ))
 log=$(mktemp)
-# A host with no `SIMIGO_HOME` reads the operator's own `~/.simigo/config.json`.
+# A host with no `VERICARRY_HOME` reads the operator's own `~/.vericarry/config.json`.
 # On a machine that has one, that file declares a model and both phases below
 # would start it — the run would then test the operator's setup instead of what
 # this script declares, and on a developer box it fails on a model the lane
 # never mentioned. The home is made once and used by both phases.
-home=$(mktemp -d 2>/dev/null || mktemp -d -t simigo-home)
-export SIMIGO_HOME="$home"
+home=$(mktemp -d 2>/dev/null || mktemp -d -t vericarry-home)
+export VERICARRY_HOME="$home"
 pid=
 cleanup() {
   if [ -n "$pid" ]; then
@@ -47,8 +47,8 @@ trap cleanup EXIT
 # The first declared upstream is advertised as `local`; the second keeps its own
 # name. Both point at the discard port, so a routing bug that reaches upstream
 # fails the run instead of hanging on a real endpoint.
-SIMIGO_HTTP_PORT=$port \
-SIMIGO_UPSTREAMS="[{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"smoke-first\",\"api_key\":\"k\"},{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"smoke-second\",\"api_key\":\"k\"}]" \
+VERICARRY_HTTP_PORT=$port \
+VERICARRY_UPSTREAMS="[{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"smoke-first\",\"api_key\":\"k\"},{\"base_url\":\"http://127.0.0.1:9/v1\",\"model\":\"smoke-second\",\"api_key\":\"k\"}]" \
   "$binary" >"$log" 2>&1 &
 pid=$!
 # Keep the kill out of the log as a job-control message; the pid stays valid.
@@ -97,7 +97,7 @@ rm -f "$log" 2>/dev/null || true
 
 log=$(mktemp)
 port=$(( (RANDOM % 20000) + 20000 ))
-SIMIGO_HOME=$home SIMIGO_HTTP_PORT=$port "$binary" >"$log" 2>&1 &
+VERICARRY_HOME=$home VERICARRY_HTTP_PORT=$port "$binary" >"$log" 2>&1 &
 pid=$!
 disown "$pid" 2>/dev/null || true
 
@@ -136,7 +136,7 @@ esac
 search=
 deadline=$((SECONDS + 30))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  search=$(curl -sS -m 10 "http://127.0.0.1:$port/v1/simigo/search?query=smoke" 2>/dev/null || true)
+  search=$(curl -sS -m 10 "http://127.0.0.1:$port/v1/vericarry/search?query=smoke" 2>/dev/null || true)
   case $search in
     *'"status":"settled"'*) break ;;
   esac
@@ -157,7 +157,7 @@ round=
 deadline=$((SECONDS + 30))
 while [ "$SECONDS" -lt "$deadline" ]; do
   round=$(curl -sS -m 15 -X POST \
-    "http://127.0.0.1:$port/v1/simigo/chats/rounds" \
+    "http://127.0.0.1:$port/v1/vericarry/chats/rounds" \
     -H 'content-type: application/json' \
     -d "{\"request_id\":\"${marker}\",\"user\":\"冒烟 ${marker}：远端宿主能否写入轮次\",\"assistant\":\"可以：轮次写入不需要模型调用，它只写库。\"}" \
     2>/dev/null || true)
@@ -176,7 +176,7 @@ found=
 deadline=$((SECONDS + 20))
 while [ "$SECONDS" -lt "$deadline" ]; do
   found=$(curl -sS -m 10 \
-    "http://127.0.0.1:$port/v1/simigo/search?query=$marker" 2>/dev/null || true)
+    "http://127.0.0.1:$port/v1/vericarry/search?query=$marker" 2>/dev/null || true)
   case $found in
     *'"kind":"turn"'*) break ;;
   esac
@@ -195,7 +195,7 @@ settle=
 deadline=$((SECONDS + 30))
 while [ "$SECONDS" -lt "$deadline" ]; do
   settle=$(curl -sS -m 15 -X POST \
-    "http://127.0.0.1:$port/v1/simigo/es/settle" \
+    "http://127.0.0.1:$port/v1/vericarry/es/settle" \
     -H 'content-type: application/json' \
     -d "{\"request_id\":\"${marker}-settle\",\"query\":\"${marker} 结算\",\"output\":\"${marker} 的结算答案\",\"dependencies\":[]}" \
     2>/dev/null || true)

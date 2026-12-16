@@ -52,7 +52,7 @@ prefixMismatch 时不再以「最新 commit」为对照，而是按入站转录�
 
 **C. 客户端契约文档化（规范层）**
 在 README_base 增补铁律：客户端不得改写已提交消息（append-only 契约），
-子代理会话须使用独立 session id。SimiGo 侧配套：改写型分叉打
+子代理会话须使用独立 session id。VeriCarry 侧配套：改写型分叉打
 `transcriptRewrite` 遥测标签（可证明事实，不估算）。
 - 优点：零行为风险，把「每次改写=每轮全量重渲」的代价显式化。
 - 风险：不约束第三方客户端（zcode-cli 现状即违反）。

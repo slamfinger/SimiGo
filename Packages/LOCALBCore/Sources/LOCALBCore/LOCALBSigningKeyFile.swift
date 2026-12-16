@@ -6,19 +6,19 @@ import Darwin
 import Glibc
 #endif
 
-/// Where a managed LOCALB file lives: an isolated `SIMIGO_HOME` first, then the
-/// production root `<home>/.simigo`. One rule for every store in this package,
+/// Where a managed LOCALB file lives: an isolated `VERICARRY_HOME` first, then the
+/// production root `<home>/.vericarry`. One rule for every store in this package,
 /// so a redirected root cannot leave one identity behind in real user state.
 enum LOCALBManagedRoot {
     static func directory(
         env: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        if let home = env["SIMIGO_HOME"], !home.isEmpty {
+        if let home = env["VERICARRY_HOME"], !home.isEmpty {
             return URL(
                 fileURLWithPath: (home as NSString).standardizingPath, isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".simigo", isDirectory: true)
+            .appendingPathComponent(".vericarry", isDirectory: true)
     }
 
     static func file(

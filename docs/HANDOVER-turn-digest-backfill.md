@@ -14,7 +14,7 @@
 | `keywords` | 去重后的词表 |
 | `turn_keywords` | 轮次与词的关联 |
 
-**不用本地大模型。** 不要调 `http://127.0.0.1:8000`——那是 SimiGo 自己的服务，
+**不用本地大模型。** 不要调 `http://127.0.0.1:8000`——那是 VeriCarry 自己的服务，
 调它会把摘要写成一对假问答（历史上这样产生过 796 行，已经标成 `internal`）。
 摘要由你用自己的模型写，脚本只负责读写数据库。
 
@@ -85,7 +85,7 @@ python3 tools/backfill_turn_digests.py --ingest /tmp/dg_batch.done.jsonl \
 自动：
 
 ```sh
-sqlite3 "file:$HOME/.simigo/simigo.sqlite3?mode=ro" \
+sqlite3 "file:$HOME/.vericarry/vericarry.sqlite3?mode=ro" \
   "SELECT COUNT(*) FROM chat_turn_ledger l WHERE NOT EXISTS (
      SELECT 1 FROM turn_digests d
       WHERE d.session_id=l.session_id AND d.turn_index=l.turn_index);"
@@ -109,7 +109,7 @@ sqlite3 "file:$HOME/.simigo/simigo.sqlite3?mode=ro" \
 - `turn_digests.created_at` 是「2001-01-01 起秒数」的 `%.17g`，不是 Unix 秒。不要自己写时间。
 - 库可能被 App 持有：脚本已设 `busy_timeout=30000`；不要并发跑两个 ingest。
 - 不要删改任何历史行；有疑问就留下不写，比写错好。
-- 改库前先备份：`sqlite3 ~/.simigo/simigo.sqlite3 ".backup ~/backups/xxx.sqlite3"`。
+- 改库前先备份：`sqlite3 ~/.vericarry/vericarry.sqlite3 ".backup ~/backups/xxx.sqlite3"`。
 
 ## 七、不要做的事
 

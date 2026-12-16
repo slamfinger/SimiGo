@@ -1,8 +1,8 @@
 # IS 外部轮次数据契约（2026-10-30）
 
 **性质**：外部轮次的数据层合同与检索资格规则；当前产品调用方是 Qoder 采集桥（§3.1.1）。
-它不是云端代理能力说明：SimiGo 不代任何外部 provider 发请求。
-**权威实现**：`Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabase.swift`。
+它不是云端代理能力说明：VeriCarry 不代任何外部 provider 发请求。
+**权威实现**：`Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabase.swift`。
 **阅读边界（2026-11-05 复核）**：
 
 - §1–5 是**来源无关**的存储合同：它约束「怎么把一条外部轮次写进 IS」，不约束「外部轮次从哪个口进来」。代码入口与合同测试仍在；2026-11-06 起产品侧调用方是采集桥（§3.1.1）。
@@ -44,7 +44,7 @@
 （`ESISDatabase.swift:3069` 起，条件在 `:3076`）。在途文本可以被记录，
 但不会因为「已经在数据库里」就成为另一个并发请求的已结算知识。
 
-## 2. Schema（迁移 v16，`simigo-external-turn-provenance-v16`）
+## 2. Schema（迁移 v16，`vericarry-external-turn-provenance-v16`）
 
 `chat_messages` 新增列，全部追加、不重写历史行：
 
@@ -80,14 +80,14 @@
 
 ### 3.1.1 采集入口（2026-11-06 起的产品调用方）
 
-> 本地 agent（Qoder 等）的会话是它**用自己的云端 API** 产生的：SimiGo 没有发那个请求，
+> 本地 agent（Qoder 等）的会话是它**用自己的云端 API** 产生的：VeriCarry 没有发那个请求，
 > 也没有那次执行的状态。因此采集桥按外部轮次合同落库，**不借 ES 结算通道**——事后给一次
 > 外部调用补一个 ES，就是把观测冒充执行。
 
 入口是**一次性导入**：选目录 → 扫到不再读出字节 → 释放 lease 结束。它不是常驻 tail；
 之后的新会话由 agent 自己走 MCP（§3 方式 B）进 IS。
 
-`SimiGo/App/ExternalTurnSink.swift`：
+`VeriCarry/App/ExternalTurnSink.swift`：
 
 判据是**答案完整 + 问答绑定成立**，不是「归因是否完美」：采集的是已经结束的历史，
 `recorded` 原本的用途（防止在途文本被并发请求当成记忆）在这里不存在。
@@ -114,7 +114,7 @@
 - `request_id` = `SourceIdentity.operationKey`（源类型 / 会话 / 轮次 / 消息 / 修订的摘要），
   重投同一候选只会读回既有行，不追加。
 - `source_provider` = `qoder`。
-- 采集器只读 transcript；写入面仅 `$SIMIGO_HOME/simigo.sqlite3` 的 `chat_messages` /
+- 采集器只读 transcript；写入面仅 `$VERICARRY_HOME/vericarry.sqlite3` 的 `chat_messages` /
   `information_items` 行，不写 `is_objects` 之外的新载体，也不新增路由。
 - 非轮次事件（基线、无答案闭合、解析失败、孤儿、压缩）没有问答对，不写 IS：它们是采集器的
   诊断，不是信息。
@@ -123,7 +123,7 @@
 
 > **历史机制（已删除）**：以下转发流程随云端代理一并移除。当前源码树中不存在
 > `forwardToRemote`、不存在 `HTTPServerRemoteIS.swift` 的提取/捕获路径；
-> `SimiGoTests/RemoteISForwardingTests.swift` 随之退出。本节保留为历史行为的描述，
+> `VeriCarryTests/RemoteISForwardingTests.swift` 随之退出。本节保留为历史行为的描述，
 > 供读历史 `source_kind='external'` 行时对照。
 
 对 `POST /v1/chat/completions`、`/chat/completions`、`/v1/completions`、
@@ -164,8 +164,8 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 不会成为可检索知识。
 
 **调用通道边界**：当前 `/v1/chat/completions` 本地受管路径仍解析
-`metadata.simigo_request_scope` / `client_metadata.simigo_request_scope` /
-`X-SimiGo-Request-Scope`，并将结果用于本地聊天轮次的 `commitChatTurn`。
+`metadata.vericarry_request_scope` / `client_metadata.vericarry_request_scope` /
+`X-VeriCarry-Request-Scope`，并将结果用于本地聊天轮次的 `commitChatTurn`。
 这不等于旧代理的外部轮次捕获仍存在：这些字段不会因此调用
 `recordExternalTurn` / `recordExternalResponse`，也不恢复云端 API 转发。
 本节测试直接调用外部轮次数据层 API，不能证明外部 Agent 可通过 HTTP 将结果写入这组
@@ -205,17 +205,17 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 
 ## 6. 端到端链路（历史机制；当前保留数据层合同测试）
 
-**已退出**：`SimiGoTests/RemoteISForwardingTests.swift` 曾用真实 `HTTPServer` + 真实
+**已退出**：`VeriCarryTests/RemoteISForwardingTests.swift` 曾用真实 `HTTPServer` + 真实
 `forwardToRemote` + loopback 桩上游验证转发链路（完整回答提交、流式 `[DONE]` 提交、
 `finish_reason='length'` 不提交、internal 声明不获检索资格）。该文件与被测的转发路径
 一并删除，不再有 E2E 覆盖。
 
-**仍保留**：`Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalTurnContractTests.swift`
+**仍保留**：`Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalTurnContractTests.swift`
 （数据层合同测试）覆盖数据层后果 —— 记录/结算两行、`verified_at`、并发不变量、
 内部记账不被提升。这些是历史外部轮次存储合同的兼容性守卫。
 
-数据层测试不写真实 `~/.simigo`；App 层的隔离注入条件
-（`SIMIGO_HOME` / `SIMIGO_CACHE_ROOT` / `SIMIGO_STATE_GRAPH_STORE` 缺失即 `XCTSkip`）
+数据层测试不写真实 `~/.vericarry`；App 层的隔离注入条件
+（`VERICARRY_HOME` / `VERICARRY_CACHE_ROOT` / `VERICARRY_STATE_GRAPH_STORE` 缺失即 `XCTSkip`）
 同样适用于其余 App 侧套件。
 
 ## 7. 未覆盖面（当前实现的已知空洞）
@@ -234,7 +234,7 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 ## 8. 未关闭项
 
 - **采集桥这条生产调用链的 E2E 尚未取得**：§1–5 的合同由源码与隔离数据层测试支持，
-  采集侧有 `SimiGoTests/ExternalTurnSinkTests.swift`（三档落库、重投不追加、
+  采集侧有 `VeriCarryTests/ExternalTurnSinkTests.swift`（三档落库、重投不追加、
   跨会话可引用）；但「真实 Qoder transcript → 采集器 → sink → 检索命中」的整链
   安装版读数还没取。§9–11 的窗口读数验的是相邻的本地受管路径，**不能代替这条链的验收**。
   在取得该读数之前，不得声称 collection → IS 已端到端验收。缺的是证据，不是链路。
@@ -250,7 +250,7 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 `CODEX_HOME`（`build/a30/codex_home_capture`）让**真实 Codex 客户端**
 `/Applications/Codex.app/Contents/Resources/codex`（0.133.0）直接发请求，
 记录原始头部与请求体到 `build/a30/capture/requests*.jsonl`。不经过模型、
-不经过安装版、不写真实 `~/.codex` 与 `~/.simigo`。
+不经过安装版、不写真实 `~/.codex` 与 `~/.vericarry`。
 
 **实际发出的通道（两次捕获完全一致）**
 
@@ -268,7 +268,7 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 | 体 `store` | `false` |
 
 **没有的东西**：核心二进制与 `app.asar` 里都**不存在**
-`simigo_request_scope` / `x-simigo` / `request_scope`（grep 计数 0）。
+`vericarry_request_scope` / `x-vericarry` / `request_scope`（grep 计数 0）。
 即 Codex Desktop 当前版本**不会**作 §3.3 意义上的 internal 声明；任何
 「把 Codex 后台轮判为内部记账」都不能依赖客户端声明，只能来自服务端可
 观测通道（`originator`、`x-codex-turn-metadata.thread_source`、UA）或
@@ -292,12 +292,12 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
   `subAgentCompact` / `subAgentThreadSpawn` / `subAgentOther`。
 - wire 实测值：`user`、`subagent`。
 - 含义：**客户端自带的来源分类里就存在 `internal`**。因此「内部记账」这类
-  轮次可以由 `thread_source` 直接区分，不需要 SimiGo 自造声明头；但该值
+  轮次可以由 `thread_source` 直接区分，不需要 VeriCarry 自造声明头；但该值
   在真实后台轮上的出现仍需安装版窗口取证（§8）。
 
 **尚未取得**：后台 rollout / 内部记账两类在真实客户端上的 `thread_source`
 取值（需触发 Codex 自身的后台轮），以及服务端收到什么、IS 存了什么、检索
-注入了什么（需装 a30 包 + 手动起服务 + `SIMIGO_TRACE_CLIENT_HEADERS=1`）。
+注入了什么（需装 a30 包 + 手动起服务 + `VERICARRY_TRACE_CLIENT_HEADERS=1`）。
 `build/a30/candidate_identity.json` 为对应安装包身份。
 - W4 预算门与 #138 样本污染是独立问题，本文不涉及、也不因本文改动而关闭。
 
@@ -305,7 +305,7 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 
 安装 a30（exe `0ff340bc…`）、菜单栏起服务后，出现一次真实客户端窗口。原始证据在
 `build/a30/evidence/live-20261030-0350/`（日志快照 + 只读库快照 + README）。
-该窗口**未开** `SIMIGO_TRACE_CLIENT_HEADERS`，故只有服务端侧，没有客户端请求头。
+该窗口**未开** `VERICARRY_TRACE_CLIENT_HEADERS`，故只有服务端侧，没有客户端请求头。
 
 | 问题 | 读数 |
 | --- | --- |
@@ -370,7 +370,7 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 新增三条事实（需裁定，不在本文范围内自行关闭）：
 
 1. **后台轮与用户轮同权已实证**：rollout 分析（262→265）按普通轮 `committed` 并签发 VALID 结算，
-   与用户轮（261→264）无差别；客户端不声明 `simigo_request_scope`（#139），服务端不读
+   与用户轮（261→264）无差别；客户端不声明 `vericarry_request_scope`（#139），服务端不读
    `thread_source` → 检索资格当前只由 `turn_state` 一道门决定。
 2. **检索结果跨会话共享**：「你好」的两条 demand（`19be…` Qoder、`3633…` 后续复用）均无需新候选即可
    `RESOLVED`；demand id = SHA256(query + keywords + 候选集摘要 + stale)、不含 session
@@ -423,6 +423,6 @@ HTTP 状态不在 2xx 时不结算。流式捕获上限 8 MiB，超限则不结�
 这正是路线 02 要补的合同，不是本窗口的既有行为。
 
 **未覆盖面**：ZCode/Qoder 各自的 scope 归因为推断（前者带显式会话名与 5 条消息，后者无身份、
-26.4k 脚手架与既往 Qoder 读数接近）；确认需一次 `SIMIGO_TRACE_CLIENT_HEADERS=1` 窗口。
+26.4k 脚手架与既往 Qoder 读数接近）；确认需一次 `VERICARRY_TRACE_CLIENT_HEADERS=1` 窗口。
 复快照时（13:56）Qoder 258 与标题生成 260 均无 committed；258 已于 14:01:01 结算（§11.3），
 260 仍 `pending`（与 §10 第 1 条同源）。

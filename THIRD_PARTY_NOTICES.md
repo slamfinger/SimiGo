@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-SimiGo depends on third-party software. Those components are not relicensed by
+VeriCarry depends on third-party software. Those components are not relicensed by
 this repository. The SPDX identifiers below record the license found in each
 pinned dependency at the time of the v2.1 packaging audit.
 
@@ -32,6 +32,6 @@ users must verify the exact source/build they install.
 
 ## Models and data
 
-No model weights are distributed with SimiGo. Tests that require a local model
-are environment-gated and skip when `SIMIGO_FORK_MODEL` is absent. Every model
+No model weights are distributed with VeriCarry. Tests that require a local model
+are environment-gated and skip when `VERICARRY_FORK_MODEL` is absent. Every model
 remains governed solely by its upstream license.

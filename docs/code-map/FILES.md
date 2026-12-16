@@ -1,4 +1,4 @@
-# SimiGo 代码文件说明（FILES）
+# VeriCarry 代码文件说明（FILES）
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
@@ -6,10 +6,10 @@
 
 **口径**：产品源码 192 个 Swift 文件 / 99,917 行（排除 `*Tests*`、`tools/` 与 4 个 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
-**范围**：`SimiGo/` 与 `Packages/*/Sources`；`Packages/SimiGoCollection/Sources/QoderTurns/main.swift` 单独成节。
+**范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## SimiGoRuntimeContract（37 文件 / 30,181 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（37 文件 / 30,181 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -49,7 +49,7 @@
 - **TurnDigest.swift**（933）— 轮摘要：prompt/parse/sourceSHA256/staleSource 分类。
 - **WindowsFileSystem.swift**（309）— Windows 上的 fd→HANDLE 映射与 POSIX 形状的文件调用（`LibC` 门的非 Apple 实现）。
 
-## SimiGo2Experimental（17 文件 / 2,704 行）— MLX 载体（执行状态、分段引擎、内存前缀身份）
+## VeriCarry2Experimental（17 文件 / 2,704 行）— MLX 载体（执行状态、分段引擎、内存前缀身份）
 
 - **ChatTemplateGeneration.swift**（104）— 用 checkpoint 自带 chat 模板（tokenizer_config / chat_template.jinja）构造生成提示。
 - **ContinuityCoordinator.swift**（271）— 续接协调器：E1 生命周期语义＋后端表示绑定。
@@ -72,9 +72,9 @@
 ## ExternalBrain（2 文件 / 278 行）— 网关后的可选外部网页来源
 
 - **ExternalBrain.swift**（77）— 外部引用与来源证明的值类型：记录网关「何时打开过该 URL」的声明，不重新抓取或校验页面。
-- **GatewayExternalSource.swift**（201）— 网关 `POST /v1/research` 的零依赖客户端（请求固定带 `X-SimiGo-Request-Scope: internal`，外部检索不落成本产品会话轮）。
+- **GatewayExternalSource.swift**（201）— 网关 `POST /v1/research` 的零依赖客户端（请求固定带 `X-VeriCarry-Request-Scope: internal`，外部检索不落成本产品会话轮）。
 
-## SimiGoCollection（22 文件 / 8,035 行）— 会话采集与独立导出 target
+## VeriCarryCollection（22 文件 / 8,035 行）— 会话采集与独立导出 target
 
 - **Adapters/AIStudioSource.swift**（305）— AI Studio 会话目录适配器：定位/解析/判卷（TranscriptSource 实现）。
 - **Adapters/ChatGPTSource.swift**（226）— ChatGPT 导出目录适配器。
@@ -99,9 +99,9 @@
 - **TranscriptTailer.swift**（1,850）— 尾随采集机：TranscriptPathAccess 硬化读（O_NOFOLLOW/openat/inode）＋OversizedScan 大文件窗口＋游标 save-verify。
 - **TurnAccumulator.swift**（724）— 增量轮重建：6 项 fail-closed RetentionLimits＋compaction 断链降级。
 
-## QoderTurns（1 文件 / 164 行）— 单文件轮次重建工具（simigo-qoder-turns）
+## QoderTurns（1 文件 / 164 行）— 单文件轮次重建工具（vericarry-qoder-turns）
 
-- **main.swift**（164）— 一次性轮次重建：读单个 Qoder 转写文件到 EOF，flush 未闭合轮并输出采集器会发出的 JSON 事件（含轮内 `simigo_chat_round` 调用的行区间归属）。
+- **main.swift**（164）— 一次性轮次重建：读单个 Qoder 转写文件到 EOF，flush 未闭合轮并输出采集器会发出的 JSON 事件（含轮内 `vericarry_chat_round` 调用的行区间归属）。
 
 ## LOCALBCore（8 文件 / 6,127 行）— 局域网信任域（vendored，swift-crypto）
 
@@ -114,22 +114,22 @@
 - **LOCALBSigningKeyFile.swift**（141）— 无 Keychain 时的记录签名密钥文件：32 字节、单独创建（并发首用只有一个赢家）、每次读复核。
 - **LOCALBTransportIdentityStore.swift**（900）— 传输身份存取：Keychain 作用域（scoped query/add/delete）＋isolatedDefault 兼容别名。
 
-## SimiGoHeadless（4 文件 / 400 行）— 无头 OpenAI 兼容中继（loopback，零第三方依赖）
+## VeriCarryHeadless（4 文件 / 400 行）— 无头 OpenAI 兼容中继（loopback，零第三方依赖）
 
-- **HeadlessConfiguration.swift**（61）— `simigo-headless` 的环境配置解析（上游 base URL / key / model / 端口）与错误类型。
+- **HeadlessConfiguration.swift**（61）— `vericarry-headless` 的环境配置解析（上游 base URL / key / model / 端口）与错误类型。
 - **HeadlessRunner.swift**（20）— 中继主体：装配配置与 loopback 服务器并运行；可执行 target 只留 `main`。
 - **LoopbackHTTPServer.swift**（188）— 无平台依赖的 loopback HTTP/1.1 服务器：手写请求解析与响应写出，socket 只经 `PlatformSockets`。
 - **OpenAIRelay.swift**（131）— `/v1/models`、`chat/completions`、`responses`、`messages` 到上游的 OpenAI 兼容转发。
 
-## SimiGoHeadlessEntry（1 文件 / 12 行）— simigo-headless 入口
+## VeriCarryHeadlessEntry（1 文件 / 12 行）— vericarry-headless 入口
 
-- **SimiGoHeadlessMain.swift**（12）— `simigo-headless` 的 @main 入口。
+- **VeriCarryHeadlessMain.swift**（12）— `vericarry-headless` 的 @main 入口。
 
-## SimiGoServerEntry（1 文件 / 16 行）— simigo-server 入口
+## VeriCarryServerEntry（1 文件 / 16 行）— vericarry-server 入口
 
-- **SimiGoServerMain.swift**（17）— `simigo-server` 的 @main 入口（调用 `PortableHost.run`）。
+- **VeriCarryServerMain.swift**（17）— `vericarry-server` 的 @main 入口（调用 `PortableHost.run`）。
 
-## SimiGo/Protocol/Transport（5 文件 / 4,819 行）— 传输接缝：socket 唯一持有层
+## VeriCarry/Protocol/Transport（5 文件 / 4,819 行）— 传输接缝：socket 唯一持有层
 
 - **HTTPServer.swift**（4,160）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
 - **HTTPServerWireRelay.swift**（237）— 同线格式转发：WireTurn 描述一轮，上游字节原样回写。
@@ -137,7 +137,7 @@
 - **SocketTransport.swift**（168）— 无 Network 的第二传输：`SocketWireListener` / `SocketWireConnection`，只收 loopback、无 TLS。
 - **WireTransport.swift**（57）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## SimiGo/Protocol/Wire（10 文件 / 15,778 行）— 四个 wire 面＋管理面
+## VeriCarry/Protocol/Wire（10 文件 / 15,778 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
 - **ExternalResearch.swift**（121）— 外部信息来源（#389）的产品接线：没有网关配置就不列这个工具。
@@ -150,7 +150,7 @@
 - **ResponsesPassthrough.swift**（553）— 同 wire 上游透传：只读不重编码。
 - **StreamTokenFilter.swift**（210）— 流式 token 过滤（`NativeSHA256.hexDigest` 指纹，单流单任务）。
 
-## SimiGo/Protocol/Context（7 文件 / 1,796 行）— 规范消息层与摘要前缀压实
+## VeriCarry/Protocol/Context（7 文件 / 1,796 行）— 规范消息层与摘要前缀压实
 
 - **AgentShapeProfile.swift**（59）— 不是提问的开场白：按来源分类，供替换门判断。
 - **DigestPrefixCompaction.swift**（334）— 形态②压实生产者（纯函数）：按渲染后轮大小累计触发检查点＋关键锚（数字/单位）＋有界 brief，与渲染门/引擎/KV 解耦。
@@ -160,7 +160,7 @@
 - **TurnLifecycle.swift**（164）— 一轮生成给线适配器的接口：轮记录、字节出口、结算方式。
 - **VolatileElementSessions.swift**（117）— 易失元素会话记忆：首用户指纹＋元素键。
 
-## SimiGo/Protocol/Continuation（9 文件 / 1,583 行）— 准入、结算与分支
+## VeriCarry/Protocol/Continuation（9 文件 / 1,583 行）— 准入、结算与分支
 
 - **BranchLifecycle.swift**（56）— 分支生命周期小件。
 - **ContinuationAdmission.swift**（80）— 续接准入小件。
@@ -172,7 +172,7 @@
 - **SettlementEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
 - **SettlementEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettlement`），载体中立。
 
-## SimiGo/Inference/Engine（8 文件 / 6,198 行）— 推理载体（MLX / llama.cpp / 云端）
+## VeriCarry/Inference/Engine（8 文件 / 6,198 行）— 推理载体（MLX / llama.cpp / 云端）
 
 - **CloudAPIRuntime.swift**（437）— 云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度。
 - **GGUFEngineClient.swift**（292）— GGUF 引擎客户端（llama-server 交互）。
@@ -183,13 +183,13 @@
 - **NativeMLXResidency.swift**（312）— MLX 驻留（驻留后端实现）。
 - **OversizedRuntime.swift**（399）— 超大上下文运行时（stopGeneration 单调意图＋双 stall 重检）。
 
-## SimiGo/Inference/Memory（3 文件 / 486 行）— 进程内前缀池与会话缓存元数据
+## VeriCarry/Inference/Memory（3 文件 / 486 行）— 进程内前缀池与会话缓存元数据
 
 - **NativeMLXPrefixPool.swift**（124）— 内存前缀池协调（进程内捕获；不落盘）。
 - **PrefixMemoryPool.swift**（329）— 内存前缀池（boundaryHash 快查＋contentDigest 全验双层）。
 - **SessionCacheMetadata.swift**（33）— 会话 KV 指纹的转写元数据（进程内，跨 wire 边界传值）。
 
-## SimiGo/Inference/Policy（9 文件 / 2,855 行）— 门、预算、治理与宿主接缝
+## VeriCarry/Inference/Policy（9 文件 / 2,855 行）— 门、预算、治理与宿主接缝
 
 - **ExecutionControlling.swift**（100）— 执行控制面。
 - **ExecutionLineage.swift**（94）— 执行谱系。
@@ -201,17 +201,17 @@
 - **RuntimeHost.swift**（450）— 宿主接缝：`ServiceError` ＋ `protocol Runtime` ＋ `ProcessRuntime` ＋ 五个子进程 helper；不 import AppKit。
 - **ToolGovernance.swift**（441）— 工具调用治理（状态机＋retention/hard cap＋事件发射）。
 
-## SimiGo/Inference/Host（1 文件 / 220 行）— 无模型的 ES/IS 宿主
+## VeriCarry/Inference/Host（1 文件 / 220 行）— 无模型的 ES/IS 宿主
 
 - **InformationSpaceRuntime.swift**（220）— IS 运行时装配。
 
-## SimiGo/Inference/Observe（3 文件 / 845 行）— 执行状态投影与进度观测
+## VeriCarry/Inference/Observe（3 文件 / 845 行）— 执行状态投影与进度观测
 
 - **ExecutionStateProjection.swift**（88）— 执行状态投影。
 - **NativeMLXObservation.swift**（193）— MLX 观测（observation 结构）。
 - **SlotProgressMonitor.swift**（568）— 槽位进度监视。
 
-## SimiGo/App（15 文件 / 7,498 行）— macOS UI 壳
+## VeriCarry/App（15 文件 / 7,498 行）— macOS UI 壳
 
 - **BackendSelection.swift**（17）— 后端选择小件。
 - **BootstrapRunner.swift**（70）— 启动引导跑器（loadLegacyGraph 用 lstat 区分 ENOENT 与 I/O 错）。
@@ -229,14 +229,14 @@
 - **TopicSemanticsBackfill.swift**（42）— `--backfill-topic-semantics` 一次性回放：给已有摘要但无语义的历史轮补打标；新轮由 `TopicSemanticCoordinator` 在摘要时写。
 - **TurnDigestScheduler.swift**（1,502）— 摘要调度器：repairLoop 共享骨架＋DigestGenerationGate(limit:1)＋durable ledger refill＋重试分类（有界 badFormat 重试×3＋repeat_penalty）。
 
-## SimiGo/Headless（4 文件 / 1,188 行）— Apple 侧无头入口（产品引导与 LOCALB 管理）
+## VeriCarry/Headless（4 文件 / 1,188 行）— Apple 侧无头入口（产品引导与 LOCALB 管理）
 
 - **EnvBootstrapEntry.swift**（144）— 环境引导无头入口。
 - **LocalBManagementEntry.swift**（686）— LOCALB 管理无头入口。
 - **PortableHost.swift**（277）— 非 Apple 宿主：socket 监听＋loopback 明文＋可选 llama.cpp 子进程＋云端模型；无路由或无引擎即拒绝，不冒名降级。
 - **PortableLocalEngine.swift**（69）— 无头宿主的 llama.cpp 子进程：loopback、单模型单槽；不做孤进程清扫与健康重启（归 App 壳）。
 
-## SimiGo/System（12 文件 / 4,576 行）— 系统集成、进程与端口共用层
+## VeriCarry/System（12 文件 / 4,576 行）— 系统集成、进程与端口共用层
 
 - **BackendConfig.swift**（60）— 本地引擎启动配置（可移植）：可执行文件四级解析（custom/shell/managed bin）＋解析来源，供 `ProcessRuntime` 与引擎身份账本使用。
 - **Detector.swift**（340）— 探测器。
@@ -251,7 +251,7 @@
 - **ProcessTermination.swift**（126）— 单进程与进程树终止共用层（含 Linux 僵尸态判定）。
 - **Service.swift**（1,192）— macOS 装配壳（启动路径/端口/清理）；宿主接缝已移到 RuntimeHost.swift。
 
-## SimiGo/Model（10 文件 / 2,889 行）— 模型身份、目录发现、配置与类型
+## VeriCarry/Model（10 文件 / 2,889 行）— 模型身份、目录发现、配置与类型
 
 - **CloudAPIKeychainStore.swift**（131）— 云 API 凭据的 Keychain 存取（唯一触碰 Security 的云配置件；secret 不进 UserDefaults、profile JSON 与日志）。
 - **CloudAPIProfile.swift**（154）— 非机密云 API 配置；凭据在 Keychain，按 credentialID 引用。
@@ -264,12 +264,12 @@
 - **ProducerIdentity.swift**（421）— 生产者身份（weights/tokenizer identity；digest 与 byteCount 同描述符版本）。
 - **TypesBridge.swift**（237）— 类型桥（JSONValue.messageText/argumentsJSON/CFBoolean 守卫）。
 
-## SimiGo/Lifecycle（2 文件 / 1,276 行）— 运行时生命周期
+## VeriCarry/Lifecycle（2 文件 / 1,276 行）— 运行时生命周期
 
 - **RuntimeLifecycle.swift**（520）— 运行时生命周期。
 - **RuntimeTuning.swift**（756）— 运行时调参门（配置读取＋DEBUG override）。
 
-## SimiGo/Observability（3 文件 / 484 行）— 运行状态与 trace
+## VeriCarry/Observability（3 文件 / 484 行）— 运行状态与 trace
 
 - **RuntimeLog.swift**（45）— 运行时日志行与级别；wire 层经此记录，不必命名 AppKit 的 `Service`。
 - **RuntimeStateReporter.swift**（172）— 运行时状态报告（可判定快照，日志-状态分离）。

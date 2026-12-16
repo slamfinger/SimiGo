@@ -7,15 +7,15 @@
 > 其中仍然成立的原则以 v5.0 白皮书为准；与现状冲突的细节（自研 Revision 池、
 > Predictive Admission、PrefillScheduler、Raw Tool Parser 等）以本文为当时证据。
 
-# SimiGo 架构指引
+# VeriCarry 架构指引
 
 > **本地高性能 AI Inference Runtime + Local/LAN 共享推理节点**
 >
-> External Agent 决定做什么，SimiGo 负责把模型算出来。
+> External Agent 决定做什么，VeriCarry 负责把模型算出来。
 
-本文档是 SimiGo 的**唯一权威架构参考**，整合并取代原《架构白皮书 v4.5 Stable Foundation Baseline》《架构收敛》《BatchedDecode 实验轨》三份文档。全文以**铁律编号（1–99）**作为稳定引用锚点——代码评审、架构裁决均以其为准绳。
+本文档是 VeriCarry 的**唯一权威架构参考**，整合并取代原《架构白皮书 v4.5 Stable Foundation Baseline》《架构收敛》《BatchedDecode 实验轨》三份文档。全文以**铁律编号（1–99）**作为稳定引用锚点——代码评审、架构裁决均以其为准绳。
 
-SimiGo 是运行在 Apple Silicon Mac 上的本地推理运行时：以菜单栏应用形态常驻，对外暴露 **OpenAI 兼容 API**（Chat Completions / Text Completions / Responses，Streaming / Non-Streaming），底层基于 **MLX** 完成真正的推理执行。
+VeriCarry 是运行在 Apple Silicon Mac 上的本地推理运行时：以菜单栏应用形态常驻，对外暴露 **OpenAI 兼容 API**（Chat Completions / Text Completions / Responses，Streaming / Non-Streaming），底层基于 **MLX** 完成真正的推理执行。
 
 | | |
 |---|---|
@@ -23,7 +23,7 @@ SimiGo 是运行在 Apple Silicon Mac 上的本地推理运行时：以菜单栏
 | 架构基线 | **v4.5 Stable Foundation Baseline**（长期稳定参考架构，非过渡版本） |
 | 平台 | macOS（Apple Silicon），SwiftUI 菜单栏应用（`LSUIElement`） |
 | 核心依赖 | [mlx-swift](https://github.com/ml-explore/mlx-swift) 0.31.6 · [mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm) 3.31.4 · [swift-transformers](https://github.com/huggingface/swift-transformers) 1.3.3 |
-| 测试 | `SimiGoTests`，21 用例（`xcodebuild test` 驱动） |
+| 测试 | `VeriCarryTests`，21 用例（`xcodebuild test` 驱动） |
 | 其他文档 | [部署指南.md](../../部署指南.md)（LAN 节点部署手册） |
 
 ---
@@ -48,7 +48,7 @@ SimiGo 是运行在 Apple Silicon Mac 上的本地推理运行时：以菜单栏
 
 ## 1.1 产品边界
 
-SimiGo **负责**：
+VeriCarry **负责**：
 
 ```text
 Protocol · Tokenization · Prefill · Decode · Physical KV · Prefix Reuse
@@ -57,14 +57,14 @@ Inference Execution Scheduling · Long-Context Resource Governance
 Tool Call Parsing / Normalization / Streaming
 ```
 
-SimiGo **不负责**：
+VeriCarry **不负责**：
 
 ```text
 Agent Planning · Agent Memory · Agent Decision
 Tool Executor · Shell / SSH · Skill / Plugin Execution
 ```
 
-核心边界：**Agent Runtime ≠ Inference Runtime**（铁律 2）。Tool Call 的执行属于外部 Agent / Tool Executor；SimiGo 只负责把模型输出解析、归一化、去重、审计后流式送达。
+核心边界：**Agent Runtime ≠ Inference Runtime**（铁律 2）。Tool Call 的执行属于外部 Agent / Tool Executor；VeriCarry 只负责把模型输出解析、归一化、去重、审计后流式送达。
 
 ## 1.2 基线定义与演化管道
 
@@ -137,7 +137,7 @@ gateKey    = AgentId / SessionId / LogicalBranchId → Generation 串行化粒�
 
 1. 任何修改 `sessionCaches[storageKey]` 的代码，必须假设同 Session 的其他 branch 正在并发读写同一结构——Mutex 只保证数据结构不撕裂，不保证业务语义的 branch isolation（如 DegenerationState、Tool Semantic Progress 的跨 branch 可见性）。
 2. 未来引入真正的 branch 并行（Batched Decode / 多 branch 并发生成）前，必须先为 SessionLogicalState 定义逐字段的并发契约，否则该字段必须收敛为 branch 私有。
-3. 该不变量已由 `SimiGoTests/AgentExecutionKeyTests.swift` 以契约测试锚定（`testKeysDifferOnlyByBranch` 验证 storageKey 相同 / gateKey 不同）。
+3. 该不变量已由 `VeriCarryTests/AgentExecutionKeyTests.swift` 以契约测试锚定（`testKeysDifferOnlyByBranch` 验证 storageKey 相同 / gateKey 不同）。
 
 ### Logical State 层
 
@@ -273,7 +273,7 @@ Physical KV 复用必须满足 `requestedToolFingerprint == revision.toolFingerp
 
 ## 3.2 双路径架构
 
-Tool Call 是**模型输出**（铁律 17）。SimiGo 可以 Parse / Normalize / Stream / Deduplicate / Audit，但**不执行 Tool**。
+Tool Call 是**模型输出**（铁律 17）。VeriCarry 可以 Parse / Normalize / Stream / Deduplicate / Audit，但**不执行 Tool**。
 
 | 路径 | 来源 | 处理 |
 |---|---|---|
@@ -292,7 +292,7 @@ Tool Call 是**模型输出**（铁律 17）。SimiGo 可以 Parse / Normalize /
 
 | 规则 | 内容 |
 |---|---|
-| **Arguments 语义**（铁律 18/74） | `{}` 是合法零参数 Tool Call，不得因参数为空删除；但 `{ "name": "get_status" }` 缺失 arguments **不是**合法的自动补空——`Missing arguments ≠ Empty arguments`，SimiGo 不得自行猜测 |
+| **Arguments 语义**（铁律 18/74） | `{}` 是合法零参数 Tool Call，不得因参数为空删除；但 `{ "name": "get_status" }` 缺失 arguments **不是**合法的自动补空——`Missing arguments ≠ Empty arguments`，VeriCarry 不得自行猜测 |
 | **Fail-Fast**（铁律 19/73） | 历史 Tool Call / Result 出现 Invalid function name、Malformed arguments、Invalid type、Invalid protocol shape、Unparseable JSON 时必须 Fail-Fast；不得猜测 name、猜测 arguments、把 malformed JSON 转成 `{}`、静默丢弃 Tool Call |
 | **Dedup**（铁律 69） | 同一 Generation Round 内 Structured 与 Raw Fallback 共用 `attemptedToolSignatures`（Tool Name + Canonical Arguments）；语义相同只 forward 一次，重复项记录 `[TOOL DEDUP]` |
 | **Partial Dispatch**（铁律 21） | 必须保留 `attemptedSignatures` 作为本轮后续比较基线；不得把部分派发伪造成 all tools forwarded，也不得自动生成虚假 Tool Result |
@@ -427,7 +427,7 @@ inferenceCacheLimit  = 4 GiB
 
 ## 5.2 Predictive Admission Control
 
-SimiGo 不采用单纯 RSS 作为 Admission 基础，而是保留 Runtime 自有物理账本：
+VeriCarry 不采用单纯 RSS 作为 Admission 基础，而是保留 Runtime 自有物理账本：
 
 ```text
 Projected Memory = Current Resident KV Bytes + Projected KV Delta + Execution Working Set + Safety Margin
@@ -644,7 +644,7 @@ Phase 1（✅）并发观测基建：`[GENERATION START] decodeStreams=N`、Stat
 
 ## 8.1 Observability 事件集
 
-主 Trace：`~/.simigo/logs/native_mlx_trace.log`，必须能够证明 Runtime 实际发生了什么。
+主 Trace：`~/.vericarry/logs/native_mlx_trace.log`，必须能够证明 Runtime 实际发生了什么。
 
 | 域 | 事件前缀 |
 |---|---|
@@ -778,7 +778,7 @@ Responses State ≠ Physical KV State        Tool Execution ≠ Inference Runtim
 ## v4.5 核心铁律（1–64）
 
 1. **v4.5 是稳定基线，不为实验能力反复重构 Core。**
-2. **SimiGo 是 Inference Runtime，不是 Agent Runtime。**
+2. **VeriCarry 是 Inference Runtime，不是 Agent Runtime。**
 3. **HTTPServer 是 Protocol Gateway，不进入 Physical KV Core。**
 4. **Agent / Session / LogicalBranch 是逻辑身份；Request 是一次生成。**
 5. **SessionId 唯一，不等于 Physical KV 必须隔离。**
@@ -793,7 +793,7 @@ Responses State ≠ Physical KV State        Tool Execution ≠ Inference Runtim
 14. **Commit 必须保存真实生成 Token。**
 15. **Physical KV Revision 是计算结果，包含逻辑状态和物理状态的双层属性。它不是 Session 所有权。**
 16. **Tool Fingerprint 只参与 Physical KV 语义兼容。**
-17. **Tool Call 属于模型输出，SimiGo 不执行 Tool。**
+17. **Tool Call 属于模型输出，VeriCarry 不执行 Tool。**
 18. **`{}` 是合法零参数 Tool Call，不得猜测参数。**
 19. **历史协议损坏必须 Fail-Fast。**
 20. **Degeneration State 属于 Logical Branch，不属于 Physical KV。**
@@ -893,7 +893,7 @@ Responses State ≠ Physical KV State        Tool Execution ≠ Inference Runtim
 ## 11.1 代码结构（三平面映射）
 
 ```text
-SimiGo/
+VeriCarry/
 ├── App/            # SwiftUI 菜单栏入口、设置、模型选择
 ├── Protocol/       # HTTPServer + Chat/Completions/Responses 三个 API 域（Protocol Gateway）
 ├── Inference/      # NativeMLX 三平面核心：Gate、Scheduler、KV、Stream Filter、Lifecycle Gates
@@ -901,7 +901,7 @@ SimiGo/
 ├── Model/          # 模型类型与节点配置
 ├── Observability/  # TraceLogger（native_mlx_trace.log）
 └── System/         # 服务编排、进程/环境管理
-SimiGoTests/        # 单元测试（21 用例）
+VeriCarryTests/        # 单元测试（21 用例）
 ```
 
 ## 11.2 构建与测试
@@ -910,10 +910,10 @@ SimiGoTests/        # 单元测试（21 用例）
 
 ```bash
 # 构建
-xcodebuild build -project SimiGo.xcodeproj -scheme SimiGo -destination 'platform=macOS'
+xcodebuild build -project VeriCarry.xcodeproj -scheme VeriCarry -destination 'platform=macOS'
 
 # 运行单元测试
-xcodebuild test -project SimiGo.xcodeproj -scheme SimiGo -destination 'platform=macOS'
+xcodebuild test -project VeriCarry.xcodeproj -scheme VeriCarry -destination 'platform=macOS'
 ```
 
 当前测试矩阵：`SessionGenerationGateTests`（同 Key 串行 / 跨 Key 并行 / shutdown 拒绝 / 千轮 acquire-shutdown 压测钉死 drain 不变量）、`AgentExecutionKeyTests`（身份归一化 + 双 Key 契约）、`PhysicalTokenRecorderTests`（并发计数守恒回归）、`RuntimeTuningContractTests`（准入预算常量契约）。生命周期 17 场景实机矩阵为下一阶段工作（见 6.5）。

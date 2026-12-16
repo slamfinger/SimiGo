@@ -55,7 +55,7 @@ python3 ../ES-IS-research/docs/research/experiments/esis-gap-closure-20261110/ri
 - **Prerequisites**: python3 standard library only (argparse/json/os/shutil/sqlite3/subprocess/sys/tempfile). No third-party dependency, no model, no App build, no running instance. Self-contained in a temp directory.
 - **Verified reading (2026-11-14, run on a clean path in this repo)**: `EXIT=0`, final line `SELFCHECK PASS`; all four configurations (epsilon+delta / beta+gamma / epsilon+alpha / blind) classify red/green as expected.
 - **What it proves**: the probe's own reading and classification logic can go red and green — including a falsification arm: `blind` (still returns a value after the control file changes) → positive control does not fire → `E2: void`; the probe refuses to count a run that cannot observe withdrawal as a pass.
-- **What it does NOT prove (key boundary)**: the self-check uses a **stub CLI**; it validates the **probe**, not SimiGo's real system behavior. It must not be used to claim "ES/IS compositionality has been verified on the real system." This is the only zero-prerequisite reproducible artifact in the 30-minute entry; its role is to let an outside reader confirm with their own hands that this set of criteria self-falsifies — not a product demo.
+- **What it does NOT prove (key boundary)**: the self-check uses a **stub CLI**; it validates the **probe**, not VeriCarry's real system behavior. It must not be used to claim "ES/IS compositionality has been verified on the real system." This is the only zero-prerequisite reproducible artifact in the 30-minute entry; its role is to let an outside reader confirm with their own hands that this set of criteria self-falsifies — not a product demo.
 
 ### Tier 1 · Formal compositionality run (requires building the contract CLI; still no model)
 
@@ -70,8 +70,8 @@ python3 .../compose_probe/compose_probe.py --cli <path-to-contract-cli-binary> [
 ### Tier 2 · Full carrier-independence chain / C2 matrix (heavy prerequisites; not a 30-minute clean checkout)
 
 - Carrier arm `rig/baseline/carrier_driver.py`: SIGKILL the process → cold start → explicit consumption; expected `consumed / model_calls=0 / new objects / value equality`.
-- C2 driver `experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113_evidence/c2_driver_20261113.py`: `POST 127.0.0.1:8000/v1/chat/completions` + `X-SimiGo-Agent` + reads `~/.simigo/logs/native_mlx_trace.log`.
-- **Prerequisites (all required)**: a built product App + user-supplied local model weights + a running instance + isolated `SIMIGO_HOME`/`SIMIGO_CACHE_ROOT`/port/experiment DB. The carrier arm's latency readings are contaminated by a parallel production instance (`contaminated=true`); structural assertions are unaffected.
+- C2 driver `experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113_evidence/c2_driver_20261113.py`: `POST 127.0.0.1:8000/v1/chat/completions` + `X-VeriCarry-Agent` + reads `~/.vericarry/logs/native_mlx_trace.log`.
+- **Prerequisites (all required)**: a built product App + user-supplied local model weights + a running instance + isolated `VERICARRY_HOME`/`VERICARRY_CACHE_ROOT`/port/experiment DB. The carrier arm's latency readings are contaminated by a parallel production instance (`contaminated=true`); structural assertions are unaffected.
 - **Conclusion**: this tier is **not** a clean-checkout 30-minute demo. Packaging the full chain into a zero-build reproducible artifact is **open work** under the P2 hard precondition, and is not promised by this entry.
 
 **Honest scope (must appear in the public text)**:

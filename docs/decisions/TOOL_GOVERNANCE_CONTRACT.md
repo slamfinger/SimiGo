@@ -5,7 +5,7 @@
 
 ## 定位与边界
 
-Tool Governance 是 **SimiGo Runtime 层能力**，不属于任何 backend：
+Tool Governance 是 **VeriCarry Runtime 层能力**，不属于任何 backend：
 
 ```text
                 Agent Runtime

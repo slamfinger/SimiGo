@@ -10,7 +10,7 @@
   （ObjC 运行时 fatal，疑似向已释放实例发消息）
 - 崩溃历史：同签名家族 .ips 在 Sep 18 17:05 / 19:48 / 23:28 与 Sep 13 03:14
   均有出现——**反复发生的既有问题**，非本晚首发
-- 证据：`~/Library/Logs/DiagnosticReports/SimiGo-2026-09-19-033926.ips`
+- 证据：`~/Library/Logs/DiagnosticReports/VeriCarry-2026-09-19-033926.ips`
   （已拷贝至 V17_RUNTIME_MATRIX/evidence/）
 
 ## 事件 B：服务全局挂起（04:03:03 后）
@@ -21,9 +21,9 @@
 - 关键观测：trace 中**无该请求的 `[EXEC] begin`**——请求从未进入 generate()；
   卡点在 HTTPServer 请求处理层（generate 之前）
 - sample（5s，17 线程）：主线程正常 AppKit 事件循环；MLX C++ 线程池全部
-  空闲等待；**未捕获任何 SimiGo Swift 处理线程**——处理该连接的 Swift
+  空闲等待；**未捕获任何 VeriCarry Swift 处理线程**——处理该连接的 Swift
   任务要么不存在要么 sample 未覆盖 Swift 并发线程池
-- 证据：`evidence/simigo_hang_sample_0418.txt`（full sample）
+- 证据：`evidence/vericarry_hang_sample_0418.txt`（full sample）
 - 恢复：SIGTERM→SIGKILL 重启后服务需手动开启（正常行为）
 
 ## 初步判读（待复现验证）
@@ -77,7 +77,7 @@ _dispatch_call_block_and_release
 
 **判读**：卡死点在系统级 os_state/logd 子系统——处理请求的线程进入
 os_state "for self" 请求并 `dispatch_sync` 等待主队列/主事件，而主
-runloop 处于不投递该事件的模式/状态 → 同步等待永挂。该路径与 SimiGo
+runloop 处于不投递该事件的模式/状态 → 同步等待永挂。该路径与 VeriCarry
 业务代码的直接关系待查（疑点：请求处理线程上的某个 os_log/trace 调用
 触发 logd 状态捕获），但**机制本身是系统框架交互**，非业务逻辑死锁。
 
@@ -87,13 +87,13 @@ runloop 处于不投递该事件的模式/状态 → 同步等待永挂。该路
 
 ## 根因确认与第一修复（2026-09-19 12:xx）
 
-**根因确认**：`HTTPServer.queue`（com.simigo.httpserver.connections）
+**根因确认**：`HTTPServer.queue`（com.vericarry.httpserver.connections）
 是全部连接共享的**串行** DispatchQueue——连接 I/O 回调与其上的卡死
 （os_state dispatch_sync 等主事件）阻塞整条队列 → 所有连接 I/O 与
 监听回调冻结 → 服务全局无响应。与三次复现签名完全吻合。
 
 **修复**：accept 时改为**每连接独立串行队列**
-（`com.simigo.httpserver.conn.<key>`）——连接内回调顺序保留（串行），
+（`com.vericarry.httpserver.conn.<key>`）——连接内回调顺序保留（串行），
 连接间隔离（单连接卡死不再扩散）。listener 回调仍走原共享队列
 （轻量低频）。残余风险：卡死连接自身仍挂（客户端超时兜底），
 请求级 watchdog 留 V1.6.1 后续项。
@@ -195,7 +195,7 @@ os_state for-self dispatch_sync 等主事件永挂——该队列属系统统一
   `Task.sleep`**，否则会被同一故障面吞掉。
 - 修复改为专用 `DispatchSourceTimer`（独立 queue，30s 周期），不依赖
   Swift cooperative pool。
-- 证据：`evidence/simigo_hang_sample_release_taskwatchdog.txt`、
+- 证据：`evidence/vericarry_hang_sample_release_taskwatchdog.txt`、
   `evidence/release_taskwatchdog_regression.log`。
 
 ## Dispatch watchdog 首轮结果（2026-09-19 13:01）
@@ -209,7 +209,7 @@ os_state for-self dispatch_sync 等主事件永挂——该队列属系统统一
 - 第三轮修复：watchdog 终止 stale connection 后立即
   `cancel` 旧 `NWListener` 并重建 listener。
 - 回归证据：`evidence/release_dispatch_watchdog_regression.log`、
-  `evidence/simigo_sample_after_dispatch_watchdog.txt`。
+  `evidence/vericarry_sample_after_dispatch_watchdog.txt`。
 
 ## Listener 立即重建结果（2026-09-19 13:10）
 
@@ -218,7 +218,7 @@ os_state for-self dispatch_sync 等主事件永挂——该队列属系统统一
 - listener 立即重建日志出现，但随后 `/health` 变为 connection refused；
   判读为旧 `NWListener` 异步释放端口期间，新 listener 未能稳定接管。
 - 第四轮修复：listener 重建延后 3 秒，先等待端口释放。
-- 已将最新 Release 构建同步部署到 `/Applications/SimiGo.app`；生产回归
+- 已将最新 Release 构建同步部署到 `/Applications/VeriCarry.app`；生产回归
   待第四轮复跑。
 
 ## 根因精确定位（2026-09-19 13:32）
@@ -251,7 +251,7 @@ try? JSONSerialization.data(withJSONObject: json["tools"]!)
 
 ## 最终回归通过（2026-09-19 13:40）
 
-- Release 构建 + `/Applications/SimiGo.app` 生产路径复跑 10K 档完整矩阵。
+- Release 构建 + `/Applications/VeriCarry.app` 生产路径复跑 10K 档完整矩阵。
 - 关键的 `tools=null` warm-setup 请求不再冻结，正常完成并进入后续测量。
 - 全流程通过：`build r1/r2 → warm setup → warm → restore → rebuild →
   cold`，结束后 `/health` 仍为 200。
@@ -264,7 +264,7 @@ try? JSONSerialization.data(withJSONObject: json["tools"]!)
 
 - 撤除临时 accept 队列隔离、watchdog、listener 重建；仅保留
   `tools=null` 的类型守卫与回归测试。
-- Release 构建 + `/Applications/SimiGo.app` 复跑 10K 档完整矩阵通过。
+- Release 构建 + `/Applications/VeriCarry.app` 复跑 10K 档完整矩阵通过。
 - `tools=null` warm-setup 正常完成；warm cacheEff=1.00 / promptTime=0.2s；
   restore=24.6s；rebuild=24.4s；cold=25.4s；footprint=22.0G。
 - 回归后 `/health` 保持 200。

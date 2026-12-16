@@ -19,15 +19,15 @@
 - [停止适配 Swift-1.5 模型](DECISION_SWIFT15_NO_ADAPT.md)：用户接受的模型适配终止决策；仅约束该模型方向，不是通用模型兼容政策。
 - [Tool Governance Contract](TOOL_GOVERNANCE_CONTRACT.md)：2026-09-12 定稿的 v1 契约定义稿。它记录当时的协议目标；是否以及哪些部分已进入当前产品实现，必须对照源码与测试，不应把“契约定稿”读作当前端到端验收。
 - [Branch-Fork Protocol](BRANCH_FORK_PROTOCOL_DRAFT.md)：v1 已实现并随 v1.4 发布；文件仍保留 v2 内存后端等未决设计，故标题中的 DRAFT 只适用于后续部分。
-- [信任边界：单机可信 与 多人多权限（2026-11-12）](TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md)：Owner 裁定。固定「单人本机 + 局域网 + 生产环境可信」为当前语义前提，`result_contract` 不承担防伪；多人多权限所需的是 SimiGo 侧的认证与写闸，不属于 IS 语义，现状未做、未实现。
+- [信任边界：单机可信 与 多人多权限（2026-11-12）](TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md)：Owner 裁定。固定「单人本机 + 局域网 + 生产环境可信」为当前语义前提，`result_contract` 不承担防伪；多人多权限所需的是 VeriCarry 侧的认证与写闸，不属于 IS 语义，现状未做、未实现。
 
 ## 提案与待复核材料
 
 - [信息空间缺口账：四项 → 五项（2026-11-13）](IS_GAP_LEDGER_20261113.md)：设置页缺口数的当前口径。第五项「有摘要、无归属」独立于其余四项，因为归属写入撞锁失败时摘要已经落库，前四项都看不见。
-- [归属重试监视器：启动与终止（2026-11-13）](ROOM_ASSIGNMENT_RETRY_MONITOR_20261113.md)：退避到点由 SimiGo 进程里的轮询叫醒，不是 IS 自主调度；欠账清空即停表，等下一次启动、摘要写入或手动重放再起。
+- [归属重试监视器：启动与终止（2026-11-13）](ROOM_ASSIGNMENT_RETRY_MONITOR_20261113.md)：退避到点由 VeriCarry 进程里的轮询叫醒，不是 IS 自主调度；欠账清空即停表，等下一次启动、摘要写入或手动重放再起。
 
 - [RELEASE_NOTES_v2.2.7 修订提案（局域网 / API 段落，2026-11-13）](RELEASE_NOTES_v2.2.7_修订提案.md)：对 `docs/releases/RELEASE_NOTES_v2.2.7.md` 的四段修订提案（A 替换 §4.6「本地 HTTP」条、B 新增 §4.6.1 局域网模式与调用凭证、C §七 已知限制增补两条、D 一句话口径）。落位时抽验：A/B 的关键句在现行 release notes 中命中（含 `:134` 的 §4.6.1），C 的两条限制只见其一（`:203`），D 未见逐字命中；**逐段对账未做**，故此件按提案原件保留，不读作「已并入」。2026-11-16 归仓：此前只在 Codex 窗内 outputs 目录。
-- [上游 llama.cpp PR #30970 评论本地修订稿（2026-11-13）](30970_COMMENT_REVISED_LOCAL.md)：就 `--slot-attach` 的后续方向提问——是否以 per-memory 能力查询（比照 `llama_memory_can_shift()` 经 memory 对象分派的形状，拆成 `can_share_cells` + `can_attach_at_checkpoint`）取代服务端架构名排除表。**本地稿：是否已发出未取证**，不构成上游立场，也不改变本仓实现。载体 fork 仓 `~/Documents/SimiGo-llamacpp-fork-lab` 在 2026-11-16 归仓范围外（见研究仓 `REPATRIATION_RECORD_V0.1_20261116.md` §5.6）。
+- [上游 llama.cpp PR #30970 评论本地修订稿（2026-11-13）](30970_COMMENT_REVISED_LOCAL.md)：就 `--slot-attach` 的后续方向提问——是否以 per-memory 能力查询（比照 `llama_memory_can_shift()` 经 memory 对象分派的形状，拆成 `can_share_cells` + `can_attach_at_checkpoint`）取代服务端架构名排除表。**本地稿：是否已发出未取证**，不构成上游立场，也不改变本仓实现。载体 fork 仓 `~/Documents/VeriCarry-llamacpp-fork-lab` 在 2026-11-16 归仓范围外（见研究仓 `REPATRIATION_RECORD_V0.1_20261116.md` §5.6）。
 - [入站转录归一化提案](TRANSCRIPT_NORMALIZATION_PROPOSAL_20261016.md)：DRAFT；未获批不构成实施授权。
 - [2.2.6(37) 发布自证记录（2026-11-10）](RELEASE_STAGING_20261110.md)：历史发版门禁处置登记，逐条分列「已证」与「未证」。对应历史构建，不代表当前发布状态；当前发布身份以根 [RELEASE.md](../../RELEASE.md) 为准。
 - [Runtime Reliability Backlog](RUNTIME_RELIABILITY_BACKLOG.md)：2026-09-11 的历史优先级快照。P0 封口记录为 DONE / VERIFIED / DEFERRED；其余条目不能直接当作当前 backlog，须重新对照现行代码和产品问题索引。

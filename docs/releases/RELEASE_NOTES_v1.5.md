@@ -1,4 +1,4 @@
-# SimiGo v1.5 发布说明
+# VeriCarry v1.5 发布说明
 
 日期：2026-09-19
 依赖基准：mlx-swift-lm `dc3ca6197171`（Package.resolved pin）、mlx-swift

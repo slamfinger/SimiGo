@@ -10,7 +10,7 @@
 - **本地 HTTP**（默认 8000）：默认只绑定回环 `127.0.0.1`，仅本机可访问。
 - 路由：`/health`、`/v1/models`、`/v1/chat/completions`、`/v1/completions`、`/v1/responses`、
   `/v1/branches/{fork,list,delete}`、
-  `/v1/simigo/{env,roots,search,is/{status,settlement,dependency,file,object,reconcile}}`、`/mcp`。
+  `/v1/vericarry/{env,roots,search,is/{status,settlement,dependency,file,object,reconcile}}`、`/mcp`。
   未列出的路由一律拒绝（fail-closed）。
 - 每条路由有固定权限：推理 → `P-INFERENCE`；检索、根目录、`/mcp` → `P-SRS-WRITE`；
   结算 / 依赖 / 对象 / 状态读 → `P-INFO-READ`；分支三条 → `P-BRANCH-CONTROL`。
@@ -24,11 +24,11 @@
 - **传输**：非回环连接上的明文一律被拒（在监听层拒绝，不是策略层放行后再拦）；必须走 TLS。
   明文连接不具备任何配对 / 证明资格。
 - **凭证**：受保护路由的请求必须携带
-  `x-simigo-localb-client-key-id`、`x-simigo-localb-challenge`（32 字节）、
-  `x-simigo-localb-proof-v2`（64 字节签名）。服务端先确认传输是 TLS，再查客户端公钥注册表，
+  `x-vericarry-localb-client-key-id`、`x-vericarry-localb-challenge`（32 字节）、
+  `x-vericarry-localb-proof-v2`（64 字节签名）。服务端先确认传输是 TLS，再查客户端公钥注册表，
   最后按路由权限表裁决；权限从不取自请求头、查询参数或 JSON 字段。
 - **注册表**：客户端公钥的登记是追加式账本（`.localb-registry.events`）加一份离线 checkpoint
-  （`~/.simigo/localb/trusted-checkpoint.json`）；可登记、可改状态（`ACTIVE` / `REVOKED`），
+  （`~/.vericarry/localb/trusted-checkpoint.json`）；可登记、可改状态（`ACTIVE` / `REVOKED`），
   凭证带过期与 TLS SPKI 钉。
 - **本版的实际范围**：产品路径目前只登记宿主自举生成的那一把客户端键（`LOCALBHostBootstrap`，
   generation 1），首次激活还需要在库外记录 checkpoint。**给第二台设备发证需要往注册表追加一把

@@ -85,7 +85,7 @@ public struct LOCALBRegistryStore {
     private let journalURL: URL
     private let lockURL: URL
 
-    private static let eventDomain = Array("SIMIGO_PERSISTENT_SRS_LOCALB_REGISTRY_EVENT_V1".utf8)
+    private static let eventDomain = Array("VERICARRY_PERSISTENT_SRS_LOCALB_REGISTRY_EVENT_V1".utf8)
     private static let zeroHash = [UInt8](repeating: 0, count: 32)
     private static let maxJournalBytes = 64 * 1_048_576
     private static let maxEventBytes = 1_048_576

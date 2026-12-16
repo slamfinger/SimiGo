@@ -5,7 +5,7 @@
 
 ## 1. 产物与源码的对应关系（原先缺的那条链）
 
-02:02 打出的 `SimiGo-v2.2.6-37-fa230358.dmg` 找不到构建目录：DerivedData 里只有
+02:02 打出的 `VeriCarry-v2.2.6-37-fa230358.dmg` 找不到构建目录：DerivedData 里只有
 前一天的 Release（`ce3512ff`）与一颗 Debug（`af90f934`），那颗 build 目录已随临时
 worktree 一起清掉。本轮在 `build/release-v2.1` 用当前 HEAD 重编，得到的二进制
 sha256 前八位正是 `fa230358`——同一路径、同一份源码、同一颗字节。产物与源码的
@@ -19,7 +19,7 @@ sha256 前八位正是 `fa230358`——同一路径、同一份源码、同一�
 
 - 二进制 121,407,584 字节，比不带插桩时大 45 MB；
 - 每个函数的覆盖记录名是 `___profc_<#filePath>:<函数>`，把
-  `~/Documents/SimiGo-new-root/...` 的绝对家目录形式原样写进
+  `~/Documents/VeriCarry-new-root/...` 的绝对家目录形式原样写进
   `__llvm_prf_names`：实测家目录前缀与用户名各 38,312 处。
 
 处置：Release 用 `ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO` 重编，
@@ -39,13 +39,13 @@ sha256 前八位正是 `fa230358`——同一路径、同一份源码、同一�
 
 ## 4. staging 门：两条判定，一条已知偏离
 
-- **`SimiGo.app` 目录（真正要发布的字节）**：`release_staging_audit.py` → **PASS**
+- **`VeriCarry.app` 目录（真正要发布的字节）**：`release_staging_audit.py` → **PASS**
   （19 个文件，raw + 容器解码 + 规则集）。
 - **整个 DMG 卷**：**FAIL**，唯一命中 `symlink in staging directory: Applications`。
 
 这条不是缺陷而是设计：`Applications` 是安装器的拖放目标，软链接指向审计没读过的
 字节，规则因此 fail-closed。**本记录不改规则**，只登记偏离：整卷审计的结论对
-`SimiGo.app` 与 `安装SimiGo.app` 有效，对那个软链接的指向目标无效（它不发布任何
+`VeriCarry.app` 与 `安装VeriCarry.app` 有效，对那个软链接的指向目标无效（它不发布任何
 字节，只是 `ln -s /Applications`）。若将来要整卷通过，需要 owner 决定是否给该
 软链接开白名单——那是改审计契约，不在这份记录的处置范围内。
 
@@ -61,17 +61,17 @@ sha256 前八位正是 `fa230358`——同一路径、同一份源码、同一�
 
 | 项 | 值 |
 |---|---|
-| DMG | `SimiGo-v2.2.6-37-f4a85c02.dmg`，23,693,227 B，sha256 `ea19707f14a57cb106f0…` |
-| 可执行文件 | `SimiGo.app/Contents/MacOS/SimiGo`，76,064,256 B，sha256 前八位 `f4a85c02` |
+| DMG | `VeriCarry-v2.2.6-37-f4a85c02.dmg`，23,693,227 B，sha256 `ea19707f14a57cb106f0…` |
+| 可执行文件 | `VeriCarry.app/Contents/MacOS/VeriCarry`，76,064,256 B，sha256 前八位 `f4a85c02` |
 | 版本 | CFBundleShortVersionString 2.2.6 / CFBundleVersion 37 |
 | 签名 | adhoc（`Signature=adhoc`，`TeamIdentifier=not set`），未公证 |
 | 结构校验 | `hdiutil verify` → VALID；`codesign --verify --deep --strict` → 通过 |
-| 载荷审计 | `SimiGo.app` → PASS；整卷仅 `Applications` 软链接一处 |
+| 载荷审计 | `VeriCarry.app` → PASS；整卷仅 `Applications` 软链接一处 |
 
 ## 7. 未证（不要当成已证）
 
-- 没有跑 app 层测试（`SimiGoTests` 只证编译），`swift test --package-path
-  Packages/SimiGoRuntime` 本轮也没重跑（最后一次 305 绿在 T5 之后）。
+- 没有跑 app 层测试（`VeriCarryTests` 只证编译），`swift test --package-path
+  Packages/VeriCarryRuntime` 本轮也没重跑（最后一次 305 绿在 T5 之后）。
 - 没有在装好的 Release 版上跑冒烟（首启向导、引擎自举、MCP 12 工具）；当前 8000
   端口上跑的是 Debug 版。
 - 擦除只做结构核对（长度不变、命中清零、偏移落在 `__cstring`、签名重验通过），

@@ -1,10 +1,10 @@
-# SimiGo v2.1.2 — Composite VLM Checkpoint Support
+# VeriCarry v2.1.2 — Composite VLM Checkpoint Support
 
 Date: 2026-10-15  
 Build: 12  
 Tag: `v2.1.2`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.2.dmg`
+Asset: `VeriCarry-v2.1.2.dmg`
 
 ## Highlights
 
@@ -22,7 +22,7 @@ startup through the text-only loader:
 
 Both now route through the vendor's `VLMModelFactory`, whose registry already
 implements `qwen3_5` and `gemma4` (vision tower loaded alongside; `Qwen3VL`
-and `Gemma4` processors registered). SimiGo remains text-only at the protocol
+and `Gemma4` processors registered). VeriCarry remains text-only at the protocol
 level — the capability contract still reports `vision: unsupported`.
 
 Routing is decided by **weight-key layout**, not by `architectures`:
@@ -50,5 +50,5 @@ loading; a `[MLX] loadRoute vlm=` trace line records the decision.
   (routes text, unchanged).
 - First device load of both models happens on real hardware per standing
   hosted-test policy — watch for `[MLX] loadRoute vlm=true` followed by
-  `NativeMLX ready` in `~/.simigo/logs/native_mlx_trace.log`.
+  `NativeMLX ready` in `~/.vericarry/logs/native_mlx_trace.log`.
 - DMG `hdiutil verify` VALID; embedded app version 2.1.2 (12).

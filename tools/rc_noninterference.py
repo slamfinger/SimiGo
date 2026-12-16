@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Snapshot protected user resources so a test run can PROVE non-interference.
 
-Only paths under `--real-root` (defaults: the managed `~/.simigo` root and the App
+Only paths under `--real-root` (defaults: the managed `~/.vericarry` root and the App
 Support state directory) can ever be reported as a user-state write. `--reference-root`
 entries (default: the HF cache) are fingerprinted to show they did not move, but are
 not counted as user state.
@@ -79,8 +79,8 @@ def main():
         sys.stderr.write("rc_noninterference: HOME is not an absolute path; refusing\n")
         sys.exit(3)
 
-    real = a.real_root or [os.path.join(home, ".simigo"),
-                           os.path.join(home, "Library", "Application Support", "SimiGo")]
+    real = a.real_root or [os.path.join(home, ".vericarry"),
+                           os.path.join(home, "Library", "Application Support", "VeriCarry")]
     ref = a.reference_root or [os.environ.get("HF_HOME", os.path.join(home, ".cache", "huggingface"))]
 
     roots = []

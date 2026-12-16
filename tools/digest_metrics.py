@@ -2,12 +2,12 @@
 """Digest replacement readings, from the trace the runtime already writes.
 
 Source: one `[ELEMENT_PREFIX]` line per managed request that entered the
-fold rendering, in `~/.simigo/logs/native_mlx_trace.log*` (rotated). The
+fold rendering, in `~/.vericarry/logs/native_mlx_trace.log*` (rotated). The
 runtime writes it where the folded array is assembled, so the numbers are what
 the request carried at that point -- not a reconstruction.
 
 Prerequisite: the line is diagnostic-level. A Release build drops it unless
-diagnostics are on (Settings, or `SIMIGO_TRACE_DIAGNOSTICS=1`). Without them
+diagnostics are on (Settings, or `VERICARRY_TRACE_DIAGNOSTICS=1`). Without them
 this tool finds nothing and says so.
 
 What the two pairs mean:
@@ -182,7 +182,7 @@ def amount(value, unit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--logs", default=os.path.expanduser("~/.simigo/logs"))
+    parser.add_argument("--logs", default=os.path.expanduser("~/.vericarry/logs"))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 

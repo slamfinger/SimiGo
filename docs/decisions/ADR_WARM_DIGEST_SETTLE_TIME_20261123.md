@@ -34,7 +34,7 @@ swap 压力，摘要补齐即消解。owner 据此裁定改设计。
 - **直调 `generateHandler`**（进程内引擎入口），不走 loopback、不二次
   过 HTTP admission。生命周期按 G1G3 先例：先
   `RuntimeLifecycleCoordinator.register`，生成后 `finish`。
-- **常量 digest 会话键 `simigo-turn-digest`**：与所有聊天会话 KV 分离，
+- **常量 digest 会话键 `vericarry-turn-digest`**：与所有聊天会话 KV 分离，
   不碰聊天前缀；所有暖摘要共用一条 lane，模板+简报前缀跨轮可复用。
 - 配置镜像回环产出器的三个覆盖（temperature 0.2 / maxTokens 600 /
   repeatPenalty 1.15），其余落模型 baseConfig。
@@ -54,7 +54,7 @@ swap 压力，摘要补齐即消解。owner 据此裁定改设计。
   （引擎逐 token 检查取消），task group 等取消完成才返回——下一个请求
   不会撞上停了一半的引擎。
 - 任何失败（格式/写库/超时/引擎）都不抛：**兜底 job 已在队列里**，异步
-  drain 原样接管。`SIMIGO_DIGEST_WARM=0` 只关暖路径（诊断 A/B）。
+  drain 原样接管。`VERICARRY_DIGEST_WARM=0` 只关暖路径（诊断 A/B）。
 
 ### 兜底竞态修复（TurnDigestScheduler.generate）
 
