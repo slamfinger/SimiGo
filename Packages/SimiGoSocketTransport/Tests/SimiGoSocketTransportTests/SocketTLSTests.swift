@@ -121,7 +121,8 @@ final class SocketTLSTests: XCTestCase {
         var address = sockaddr_in()
         address.sin_family = u_short(AF_INET)
         address.sin_port = port.bigEndian
-        address.sin_addr.S_un.S_addr = UInt32(0x0100_007f).bigEndian
+        // Network order: 127.0.0.1 is 0x7f000001 as a host-order value.
+        address.sin_addr.S_un.S_addr = UInt32(0x7f00_0001).bigEndian
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 WinSDK.connect(fd, $0, Int32(MemoryLayout<sockaddr_in>.size))
