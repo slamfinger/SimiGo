@@ -341,6 +341,10 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/FileSecretStoreTests.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/ModelInstallerTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/ModelInstallerTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableCollectionTests.swift",
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableCollectionTests.swift"
     },
@@ -993,6 +997,10 @@
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/ModelBootstrap.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/ModelBootstrap.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift"
     },
@@ -1035,6 +1043,10 @@
     {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift",
       "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ModelBootstrapTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ModelBootstrapTests.swift"
     },
     {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift",
@@ -1171,6 +1183,10 @@
     {
       "path": "SimiGo/Headless/LocalBManagementEntry.swift",
       "output": "SimiGo/Headless/LocalBManagementEntry.swift"
+    },
+    {
+      "path": "SimiGo/Headless/ModelInstaller.swift",
+      "output": "SimiGo/Headless/ModelInstaller.swift"
     },
     {
       "path": "SimiGo/Headless/PortableCollection.swift",

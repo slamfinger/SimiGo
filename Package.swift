@@ -188,6 +188,7 @@ let package = Package(
                 "App/TopicSemanticCoordinator.swift",
                 "App/TurnDigestScheduler.swift",
                 "Headless/EngineInstaller.swift",
+                "Headless/ModelInstaller.swift",
                 "Headless/PortableCollection.swift",
                 "Headless/PortableHost.swift",
                 "Headless/PortableLocalEngine.swift",

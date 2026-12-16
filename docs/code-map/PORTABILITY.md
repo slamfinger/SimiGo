@@ -425,9 +425,10 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   （`MultiFormatCollection` 经 `PortableCollection` 暴露，格式识别 / 去重 / 入库规则与
   macOS 设置窗同一份），两个设置窗口也有「采集目录」+「采集」调用这条命令。
   `CollectionLifecycle`（后台会话根采集桥）仍在 App 层，未进便携宿主。
-- 模型文件仍只能填路径（或自己下载 GGUF）：两个设置窗口的「安装引擎」调用
-  `simigo-server --install-engine` 下载钉住的 llama.cpp 并回填 `LlamaServerBin`；
-  没有 macOS 那样的首启向导 / 模型下载入口。
+- 模型下载：`simigo-server --install-model <url>` 从直链取回 `.gguf` 到
+  `~/.simigo/models/<name>`（curl 断点续传、`.partial` 完成后改名、校验 GGUF 魔数、
+  已有完整文件复用，`SIMIGO_MODEL_REINSTALL=1` 强制重下）；两个设置窗口的
+  「模型 URL」+「下载模型」调用同一条命令并回填 `LLaMAModelPath`。没有 macOS 那样的首启向导。
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
 - 凭据后端：目前是 `~/.simigo/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
 - 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、`.desktop`、
