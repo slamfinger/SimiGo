@@ -102,12 +102,18 @@ def main():
     if os.path.exists(CATALOG):
         with open(CATALOG) as f:
             doc = json.load(f)
+    # The marker key is read in BOTH spellings: the file in the wild carries
+    # the CamelCase form, this tool writes the lower-case one. Reading only one
+    # of them silently disables the pruning of previously managed slugs, and a
+    # stale entry is a permanent 400 on every turn once the model is gone.
     managed = set(doc.get("_vericarry_managed_slugs", []))
+    managed |= set(doc.get("_VeriCarry_managed_slugs", []))
     kept = [m for m in doc.get("models", [])
             if m.get("slug") not in managed and not ours(m)]
     fresh = build(entries)
     doc["models"] = kept + fresh
     doc["_vericarry_managed_slugs"] = [m["slug"] for m in fresh]
+    doc.pop("_VeriCarry_managed_slugs", None)
     with open(CATALOG, "w") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)
     print("kept %d hand-curated, wrote %d from /v1/models -> %s"
