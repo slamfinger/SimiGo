@@ -6,6 +6,12 @@ import VeriCarryRuntimeContract
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // One-time adoption of the pre-rename local profile. It runs FIRST:
+        // every later step (the server, the settings, the bootstrap) opens the
+        // authoritative database, and a renamed build that opens it before the
+        // legacy profile is adopted would create a fresh empty database that
+        // then looks authoritative.
+        LegacyProfileAdoptionRunner.runIfNeeded()
         // A live 700 MB DB costs 1.9 s per full integrity_check; the server opens a
         // connection per request. The product process memoizes: full-check a carrier
         // every 5 minutes, other opens probe page 1. Contract tests keep full checks.

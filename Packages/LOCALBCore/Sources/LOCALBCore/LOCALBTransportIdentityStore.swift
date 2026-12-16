@@ -550,9 +550,17 @@ public struct LOCALBTransportIdentityStore {
     // MARK: - Internals
 
     private func readIndexEnvelope() throws -> IndexEnvelope? {
+        try readIndexEnvelope(service: service)
+    }
+
+    /// The index of one service name.
+    ///
+    /// The service is a parameter so the one-time adoption can read the index
+    /// a pre-rename build wrote, under the name it wrote it with.
+    private func readIndexEnvelope(service queriedService: String) throws -> IndexEnvelope? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: queriedService,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
@@ -564,6 +572,45 @@ public struct LOCALBTransportIdentityStore {
             throw LOCALBStatus.keychainUnavailable
         }
         return try Self.decodeIndex(data)
+    }
+
+    /// One-time adoption of a transport identity written under a pre-rename
+    /// service name.
+    ///
+    /// The identity is three items: the index (a generic password whose data
+    /// carries the generation, the key tag and the certificate label), the
+    /// private key (found by that tag) and the certificate (found by that
+    /// label). The key and the certificate are addressed by an OPAQUE
+    /// tag/label, so the identity is adopted by re-pointing the index under
+    /// the current service: the private key and the certificate stay the same
+    /// bytes, so the SPKI fingerprint survives and every already paired client
+    /// stays paired.
+    ///
+    /// The legacy index item is left in place — a pre-rename build still finds
+    /// its own identity — and the legacy items are never deleted.
+    @discardableResult
+    public func adoptLegacyIdentity(fromLegacyService legacyService: String) throws -> Bool {
+        guard legacyService != service else { return false }
+        // The current service already has an index: there is nothing to adopt.
+        if try readIndexEnvelope() != nil { return false }
+        guard let envelope = try readIndexEnvelope(service: legacyService) else { return false }
+        // An index that points at an absent key or certificate is partial
+        // state, not an identity: it is never adopted.
+        _ = try verifyDeliveryChain(
+            certificateDER: envelope.certificateDER,
+            keyTag: envelope.keyTag)
+        let attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecValueData as String: try Self.encodeIndex(envelope)
+        ]
+        let status = SecItemAdd(
+            try scopedAdd(LOCALBItemACL.attaching(to: attributes)) as CFDictionary, nil)
+        if status == errSecSuccess { return true }
+        if status == errSecDuplicateItem { return false }
+        throw LOCALBStatus.keychainUnavailable
     }
 
     private func readExisting() throws -> LOCALBTransportIdentityHandle? {

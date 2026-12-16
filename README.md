@@ -59,6 +59,7 @@ VeriCarry 为本地与云端 Agent 提供持久化的信息空间与执行连续
 
 - **下载**：前往 [GitHub Releases](https://github.com/slamfinger/VeriCarry/releases)；以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小与 SHA-256。主分支版本号不等于正式发布。
 - **首次启动**：在 `~/.vericarry` 下初始化信息空间、配置和运行目录；已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
+- **从 SimiGo 升级**：改名前后的本地档案名字不同（根目录、数据库文件、Keychain service、HTTP 路由）。改名后的构建会在启动时一次性接管旧档案，历史、配置与 LOCALB 身份随之迁移；规则、失败关闭边界与收据见 [从 SimiGo 升级](docs/UPGRADE-LEGACY-PROFILE.md)。
 - **接入 Agent**：本机使用 OpenAI-compatible API 与 `/v1/vericarry/*` 路由；局域网客户端使用注册的客户端凭证。端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
 - **配置**：`~/.vericarry/config.json` 分 `settings` / `models` / `tuning`；缺失字段用代码默认值，云端密钥不写入该文件。便携宿主 `vericarry-server` 读同一份 `settings`，环境变量优先且只读不写。
 

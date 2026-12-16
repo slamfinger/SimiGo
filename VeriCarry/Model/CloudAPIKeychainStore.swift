@@ -14,7 +14,11 @@ import Security
 nonisolated final class CloudAPIKeychainStore: Sendable {
     static let shared = CloudAPIKeychainStore()
 
-    private let service = "com.vericarry.cloud-api"
+    /// The current service name. The pre-rename name is only ever READ from,
+    /// by the one-time adoption below.
+    private static let serviceName = "com.vericarry.cloud-api"
+
+    private let service = CloudAPIKeychainStore.serviceName
 
     enum StoreError: LocalizedError, Sendable {
         case keychainStatus(OSStatus)
@@ -116,6 +120,54 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
             .compactMap { $0[kSecAttrAccount as String] as? String }
             .sorted()
     }
+
+    /// One-time adoption of credentials saved under the pre-rename service
+    /// name.
+    ///
+    /// The credential is copied under the current service name, so a key
+    /// entered before the rename keeps working afterwards. The legacy item is
+    /// left in place, and the current one always wins: an operator who
+    /// already re-entered the key under the new name keeps that one.
+    ///
+    /// Returns the credential ids that were adopted.
+    @discardableResult
+    static func adoptLegacyCredentials(
+        fromLegacyService legacyService: String
+    ) -> [String] {
+        guard legacyService != serviceName else { return [] }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: legacyService,
+            kSecReturnAttributes as String: true,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+        var adopted: [String] = []
+        for item in items {
+            guard let account = item[kSecAttrAccount as String] as? String,
+                  let data = item[kSecValueData as String] as? Data
+            else { continue }
+            let currentQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: serviceName,
+                kSecAttrAccount as String: account
+            ]
+            var existing: CFTypeRef?
+            let existingStatus = SecItemCopyMatching(currentQuery as CFDictionary, &existing)
+            if existingStatus == errSecSuccess { continue }
+            guard existingStatus == errSecItemNotFound else { continue }
+            var addItem = currentQuery
+            addItem[kSecValueData as String] = data
+            if SecItemAdd(addItem as CFDictionary, nil) == errSecSuccess {
+                adopted.append(account)
+            }
+        }
+        return adopted
+    }
 }
 
 #else
@@ -169,6 +221,14 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
     func credentialNames() throws -> [String] {
         try store.names()
     }
+
+    /// Off Apple the credential store is one file per credential id under the
+    /// managed root, so it travels with the root adoption: there is no
+    /// service name to re-point.
+    @discardableResult
+    static func adoptLegacyCredentials(
+        fromLegacyService legacyService: String
+    ) -> [String] { [] }
 }
 
 #endif

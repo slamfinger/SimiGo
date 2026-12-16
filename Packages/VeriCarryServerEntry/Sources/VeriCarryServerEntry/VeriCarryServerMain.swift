@@ -41,6 +41,9 @@ struct VeriCarryServerMain {
                 print("vericarry-server: model installed at \(model.path)")
                 return
             }
+            // One-time adoption of the pre-rename local profile, before any
+            // command touches the managed root or the credential store.
+            LegacyProfileAdoptionRunner.runIfNeeded()
             if try runCollectionCommand() { return }
             if try await runCredentialCommand() { return }
             try await PortableHost.run()

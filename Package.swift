@@ -184,6 +184,7 @@ let package = Package(
             sources: [
                 "App/BackendSelection.swift",
                 "App/Config.swift",
+                "App/LegacyProfileAdoptionRunner.swift",
                 "App/MultiFormatCollection.swift",
                 "App/TopicSemanticCoordinator.swift",
                 "App/TurnDigestScheduler.swift",

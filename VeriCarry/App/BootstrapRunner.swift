@@ -20,6 +20,11 @@ enum BootstrapRunner {
         reportURL: URL = ManagedPaths.manifests.appendingPathComponent("bootstrap-report.json")
     ) -> BootstrapReport? {
         do {
+            // The authoritative database is opened below, and opening it
+            // CREATES it when it is missing. The legacy profile must be
+            // adopted first, or a renamed build would mint an empty
+            // database that then hides the history it should have taken over.
+            LegacyProfileAdoptionRunner.runIfNeeded()
             let db = try ESISDatabase(url: dbURL)
             let legacy: Data?
             do {
