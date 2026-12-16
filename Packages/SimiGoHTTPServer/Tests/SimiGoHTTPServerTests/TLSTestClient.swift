@@ -150,13 +150,14 @@ enum TLSTestClient {
 
         // The certificate on the wire, hashed the same way LOCALB hashes the
         // stored identity: SPKI SHA-256, lowercased hex.
-        let needed = simigo_schannel_session_peer_certificate_der(session, nil, 0)
+        let needed = Int(
+            simigo_schannel_session_peer_certificate_der(session, nil, 0))
         guard needed > 0 else { throw ClientError.context }
         var certificateDER = [UInt8](repeating: 0, count: needed)
-        let copied = certificateDER.withUnsafeMutableBufferPointer { raw in
+        let copied = Int(certificateDER.withUnsafeMutableBufferPointer { raw in
             simigo_schannel_session_peer_certificate_der(
                 session, raw.baseAddress, raw.count)
-        }
+        })
         guard copied == needed else { throw ClientError.context }
         let spki = try LOCALBTransportIdentityStore.spkiSHA256Hex(
             ofCertificateDER: certificateDER)
@@ -174,10 +175,10 @@ enum TLSTestClient {
         var received: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
-            let read = chunk.withUnsafeMutableBufferPointer { raw in
+            let read = Int(chunk.withUnsafeMutableBufferPointer { raw in
                 simigo_schannel_session_read(
                     session, raw.baseAddress, raw.count, &error, error.count)
-            }
+            })
             if read <= 0 { break }
             received.append(contentsOf: chunk.prefix(read))
             if hasCompleteResponse(received) { break }

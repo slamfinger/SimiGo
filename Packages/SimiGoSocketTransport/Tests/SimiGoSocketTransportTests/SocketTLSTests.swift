@@ -144,11 +144,11 @@ final class SocketTLSTests: XCTestCase {
         var reply = [UInt8](repeating: 0, count: payload.count)
         var got = 0
         while got < payload.count {
-            let read = reply.withUnsafeMutableBufferPointer { raw in
+            let read = Int(reply.withUnsafeMutableBufferPointer { raw in
                 simigo_schannel_session_read(
                     session, raw.baseAddress?.advanced(by: got),
                     raw.count - got, &error, error.count)
-            }
+            })
             guard read > 0 else { throw ClientError.read }
             got += read
         }

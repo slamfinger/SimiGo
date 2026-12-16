@@ -253,10 +253,10 @@ public final class PlatformTLSSession: @unchecked Sendable {
         guard maximum > 0 else { return 0 }
         var chunk = [UInt8](repeating: 0, count: maximum)
         var error = [CChar](repeating: 0, count: 256)
-        let count = chunk.withUnsafeMutableBufferPointer { raw in
+        let count = Int(chunk.withUnsafeMutableBufferPointer { raw in
             simigo_schannel_session_read(
                 session, raw.baseAddress, raw.count, &error, error.count)
-        }
+        })
         if count <= 0 { return nil }
         buffer.append(contentsOf: chunk.prefix(count))
         return count
@@ -274,13 +274,14 @@ public final class PlatformTLSSession: @unchecked Sendable {
     /// The peer certificate exactly as it came off the wire (tests use it to
     /// check the SPKI pin against the stored identity).
     public func peerCertificateDER() -> [UInt8]? {
-        let needed = simigo_schannel_session_peer_certificate_der(session, nil, 0)
+        let needed = Int(
+            simigo_schannel_session_peer_certificate_der(session, nil, 0))
         guard needed > 0 else { return nil }
         var der = [UInt8](repeating: 0, count: needed)
-        let copied = der.withUnsafeMutableBufferPointer { raw in
+        let copied = Int(der.withUnsafeMutableBufferPointer { raw in
             simigo_schannel_session_peer_certificate_der(
                 session, raw.baseAddress, raw.count)
-        }
+        })
         guard copied == needed else { return nil }
         return der
     }
