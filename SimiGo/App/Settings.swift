@@ -57,7 +57,7 @@ struct Settings: View {
     /// (lock-protected; can interrupt a running generation); the UI only presses it.
     @State private var repairStop = TurnDigestScheduler.DigestStop()
     /// Library rooms. Directory rooms appear in the working-directory row above, so
-    /// list only internal rooms without directories (SimiGo / Information Space / local
+    /// list only internal rooms without directories (VeriCarry / Information Space / local
     /// inference / other); store each directory’s room in `rootRoomTitles` for its row.
     @State private var rooms: [RoomSummary] = []
     @State private var rootRoomTitles: [String: String] = [:]
@@ -99,7 +99,7 @@ struct Settings: View {
         let info = Bundle.main.infoDictionary
         let marketing = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "SimiGo v\(marketing) (build \(build))"
+        return "VeriCarry v\(marketing) (build \(build))"
     }()
 
 
@@ -934,7 +934,7 @@ struct Settings: View {
     private var contractBox: some View {
         sectionBox("IS 消费契约") {
             VStack(alignment: .leading, spacing: 8) {
-                // SimiGo composes the body and delivers it in the instruction block, so
+                // VeriCarry composes the body and delivers it in the instruction block, so
                 // the panel reports only presence and version, plus a human appendix.
                 if let note = contractNote {
                     HStack(spacing: 6) {
@@ -1333,8 +1333,8 @@ struct Settings: View {
             cloudAPIEditingID = profile.id
             cloudAPICredentialSaved = true
             cloudAPIStatus = svc.isRunning
-                ? "已保存；SimiGo 正在用这把 Key 探测供应商模型，探测结果会出现在模型列表里。"
-                : "已保存；启动 SimiGo 服务后 SimiGo 会用这把 Key 探测供应商模型。"
+                ? "已保存；VeriCarry 正在用这把 Key 探测供应商模型，探测结果会出现在模型列表里。"
+                : "已保存；启动 VeriCarry 服务后 VeriCarry 会用这把 Key 探测供应商模型。"
             return true
         } catch {
             cloudAPIStatus = "配置保存失败：\(error.localizedDescription)"

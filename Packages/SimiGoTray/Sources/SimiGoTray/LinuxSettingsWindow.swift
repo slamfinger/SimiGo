@@ -222,7 +222,7 @@ final class LinuxSettingsWindow {
         func build() -> Raw? {
             guard let window = gtk.windowNew(0) else { return nil }
             self.window = window
-            "SimiGo 设置".withCString { gtk.windowSetTitle(window, $0) }
+            "VeriCarry 设置".withCString { gtk.windowSetTitle(window, $0) }
             gtk.windowSetDefaultSize(window, 760, 780)
             gtk.windowSetPosition(window, 1)
             gtk.containerSetBorderWidth(window, 12)
@@ -431,7 +431,7 @@ final class LinuxSettingsWindow {
             diagnosticsCheck = gtk.checkButtonNewWithLabel(
                 "诊断日志（协议、digest 管线、提示形状、工具治理）")
             gtk.gridAttach(grid, diagnosticsCheck, 0, 0, 1, 1)
-            let info = gtk.labelNew("SimiGo 便携宿主（Windows / Linux）")
+            let info = gtk.labelNew("VeriCarry 便携宿主（Windows / Linux）")
             gtk.gridAttach(grid, info, 0, 1, 1, 1)
             let tabLabel = gtk.labelNew("版本")
             _ = gtk.notebookAppendPage(notebook, grid, tabLabel)

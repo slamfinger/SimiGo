@@ -12,7 +12,7 @@ import WinSDK
 /// values take effect. A file that does not parse is reported, never replaced.
 enum Win32SettingsWindow {
     private static let windowClass = "SimiGoSettingsWindow"
-    private static let windowTitle = "SimiGo 设置"
+    private static let windowTitle = "VeriCarry 设置"
 
     private static let idPortEdit: Int32 = 101
     private static let idModelEdit: Int32 = 102

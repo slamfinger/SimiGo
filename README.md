@@ -1,4 +1,8 @@
-# SimiGo
+# VeriCarry
+
+> **名称说明**：本项目目前将 **VeriCarry** 作为暂定产品名称（此前使用 **SimiGo**）。为维持现有用户与集成兼容性，
+> API 路径、配置目录、可执行文件名、Swift 模块名和当前发行产物中仍可能保留 `SimiGo` / `simigo` 标识；
+> 它们是兼容性标识，不代表产品品牌仍使用旧名称。VeriCarry 尚属暂定名称，商标可用性尚未获得法律确认。
 
 > **做完的工作结算成信息，下一轮接着用，不重算。**
 >
@@ -8,7 +12,7 @@
 
 一次模型调用会结束，一个会话可以关闭，模型进程和它的 KV Cache 也可以被释放。但已经完成、已经结算的工作，不应该因此消失。
 
-SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性运行时：把结果连同来源、版本、依赖与有效性依据结算保存，让后续执行重新检索、核验并消费，而不必把全部历史重新塞进上下文。**它不是推理引擎，也不是 Agent Planner**；模型负责推理，Agent 负责规划和工具调用，SimiGo 管理它们周围的信息与执行生命周期。
+VeriCarry 为本地与云端 Agent 提供持久化的信息空间与执行连续性运行时：把结果连同来源、版本、依赖与有效性依据结算保存，让后续执行重新检索、核验并消费，而不必把全部历史重新塞进上下文。**它不是推理引擎，也不是 Agent Planner**；模型负责推理，Agent 负责规划和工具调用，SimiGo 管理它们周围的信息与执行生命周期。
 
 ## 它是什么
 
@@ -73,4 +77,4 @@ SimiGo 为本地与云端 Agent 提供持久化的信息空间与执行连续性
 
 ## License
 
-源码与参考实现采用 Apache-2.0；文档采用 CC-BY-4.0；SimiGo 名称与官方品牌不随源码许可授予。模型权重不随本仓库分发。详见 [LICENSE](LICENSE)、[LICENSE-DOCS](LICENSE-DOCS)、[NOTICE](NOTICE)、[OPEN_SOURCE.md](OPEN_SOURCE.md)。
+源码与参考实现采用 Apache-2.0；文档采用 CC-BY-4.0；VeriCarry 暂定名称与官方品牌标识不随源码许可授予。模型权重不随本仓库分发。详见 [LICENSE](LICENSE)、[LICENSE-DOCS](LICENSE-DOCS)、[NOTICE](NOTICE)、[OPEN_SOURCE.md](OPEN_SOURCE.md)。
