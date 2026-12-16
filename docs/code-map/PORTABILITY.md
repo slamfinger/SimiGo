@@ -294,6 +294,9 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （`PROBE|tray|PASS`，`Shell_NotifyIconW` + `NOTIFYICONDATAW` 可从 Swift 导入），适配器随
    cross-platform 车道的 windows-latest 行编译、ubuntu-24.04 行编译并运行，车道同时出包
    （exe + 运行时 DLL）。
+   局域网模式下监听在每个接口都终止 TLS，所以 `TrayPlan` 的 scheme 与 `HostLauncher` 的
+   `/health` 探测都随监听模式切到 `https`，探测走 `PlatformTLSHealthProbe`
+   （与监听同一套 OpenSSL / SChannel）。
    **Linux 壳已实现**（2026-12-16）：`LinuxTray` 在会话总线上申请
    `org.kde.StatusNotifierItem-<pid>-1`，向 `StatusNotifierWatcher` 注册（找不到 `org.kde`
    时回退 `org.freedesktop`），用 `DBusWire`（自有编解码，未链 libdbus）回答

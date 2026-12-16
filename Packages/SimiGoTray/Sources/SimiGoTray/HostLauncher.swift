@@ -3,6 +3,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import SimiGoSocketTransport
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -19,7 +20,7 @@ enum HostLauncher {
     static func ensureRunning(
         plan: TrayPlan, environment: [String: String]
     ) -> Process? {
-        if isHealthy(port: plan.port) { return nil }
+        if isHealthy(plan: plan) { return nil }
         guard let executable = serverExecutable() else {
             FileHandle.standardError.write(
                 Data("simigo-tray: \(serverName) is not beside this executable\n".utf8))
@@ -39,7 +40,7 @@ enum HostLauncher {
         }
         let deadline = Date().addingTimeInterval(30)
         while Date() < deadline {
-            if isHealthy(port: plan.port) { return process }
+            if isHealthy(plan: plan) { return process }
             if !process.isRunning { break }
             Thread.sleep(forTimeInterval: 0.5)
         }
@@ -75,7 +76,17 @@ enum HostLauncher {
         return Bundle.main.executableURL?.deletingLastPathComponent()
     }
 
-    private static func isHealthy(port: Int) -> Bool {
+    private static func isHealthy(plan: TrayPlan) -> Bool {
+        switch plan.listenMode {
+        case .localhost:
+            return plaintextHealthy(port: plan.port)
+        case .lan:
+            // LAN mode terminates TLS on every interface, loopback included.
+            return PlatformTLSHealthProbe.healthy(port: UInt16(plan.port))
+        }
+    }
+
+    private static func plaintextHealthy(port: Int) -> Bool {
         #if os(Windows)
         guard let target = URL(string: "http://127.0.0.1:\(port)/health") else {
             return false

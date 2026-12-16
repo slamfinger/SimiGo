@@ -20,20 +20,26 @@ public struct TrayPlan: Equatable, Sendable {
     }
 
     public let port: Int
+    public let listenMode: ShellSettings.ListenMode
 
-    public init(port: Int) {
+    public init(port: Int, listenMode: ShellSettings.ListenMode = .localhost) {
         self.port = port
+        self.listenMode = listenMode
     }
 
-    /// The address the operator hands to an agent: loopback, plaintext, the
-    /// OpenAI-compatible root. Never the LAN bind the host may also have — that
-    /// one is for peers that can do the LOCALB handshake, not for a menu item.
+    /// A LAN bind terminates TLS in-process on every interface, loopback
+    /// included — there is no plaintext port left to hand out.
+    public var scheme: String { listenMode == .lan ? "https" : "http" }
+
+    /// The address the operator hands to an agent: the loopback root the host
+    /// serves. Never the LAN bind address — that one is for peers that can do
+    /// the LOCALB handshake, not for a menu item.
     public var baseURL: String {
-        "http://127.0.0.1:\(port)"
+        "\(scheme)://127.0.0.1:\(port)"
     }
 
     public var healthURL: String {
-        "http://127.0.0.1:\(port)/health"
+        "\(baseURL)/health"
     }
 
     /// One process, one port: the tray copies whatever the host resolved, not a
@@ -41,6 +47,8 @@ public struct TrayPlan: Equatable, Sendable {
     public static func resolved(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> TrayPlan {
-        TrayPlan(port: PortableHost.resolvedPort(environment: environment))
+        TrayPlan(
+            port: PortableHost.resolvedPort(environment: environment),
+            listenMode: ShellSettings.load(environment: environment).listenMode)
     }
 }

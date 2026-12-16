@@ -18,8 +18,10 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 
 1. **壳的形状跟 macOS 相同：托盘 + 菜单 + 设置窗口。** 托盘菜单：状态（地址）、复制地址、
    重启服务、设置…、退出。设置窗口是原生 Win32 窗口，不是内嵌 WebView，也不是浏览器页面。
-2. **"地址"是给 Agent 的那个**：`http://127.0.0.1:<port>`，OpenAI 兼容根。不是局域网绑定
-   的那个（那一个要给能做 LOCALB 握手的对端），也不是任何页面路径。
+2. **"地址"是给 Agent 的那个**：回环的 OpenAI 兼容根，`http://127.0.0.1:<port>`；切到局域网
+   模式后监听在每个接口（含回环）都终止 TLS，托盘给出的地址与它的健康探测随之变成
+   `https://127.0.0.1:<port>`（`TrayPlan.scheme`）。不是局域网绑定地址的那个（那一个要给
+   能做 LOCALB 握手的对端），也不是任何页面路径。
 3. **设置只写 `config.json`，设置面与 macOS 对齐。** 设置窗口编辑宿主实际读取的键
    （`APIPort`、`APIListenMode`、`LLaMAModelPath`、`LlamaServerBin`、`CloudAPIProfiles`、
    `simigo.traceDiagnostics`），保存时把同一份 `~/.simigo/config.json` 的 `settings` 块原样保留

@@ -185,8 +185,77 @@ public final class PlatformTLSSession: @unchecked Sendable {
     }
 }
 
+/// Loopback liveness probe for the shell: a host in LAN mode serves TLS on
+/// every interface, so the tray's plaintext `/health` request no longer
+/// reaches it. One handshake, one GET, a `200` status line.
+public enum PlatformTLSHealthProbe {
+    public static func healthy(port: UInt16) -> Bool {
+        #if canImport(Glibc)
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+        let fd = socket(AF_INET, Int32(SOCK_STREAM), 0)
+        #endif
+        guard fd >= 0 else { return false }
+        defer { PlatformSockets.close(fd) }
+
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        _ = setsockopt(
+            fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+            socklen_t(MemoryLayout<timeval>.size))
+        _ = setsockopt(
+            fd, SOL_SOCKET, SO_SNDTIMEO, &timeout,
+            socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = 0x0100_007f  // 127.0.0.1
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return false }
+
+        guard let context = SSL_CTX_new(TLS_client_method()) else { return false }
+        defer { SSL_CTX_free(context) }
+        // The host's identity is self-signed on purpose; a liveness probe is
+        // not where a pin gets checked.
+        SSL_CTX_set_verify(context, SSL_VERIFY_NONE, nil)
+        guard let session = SSL_new(context) else { return false }
+        defer {
+            _ = SSL_shutdown(session)
+            SSL_free(session)
+        }
+        guard SSL_set_fd(session, fd) == 1 else { return false }
+        guard SSL_connect(session) == 1 else { return false }
+
+        let request = "GET /health HTTP/1.1\r\n"
+            + "Host: 127.0.0.1:\(port)\r\n"
+            + "Connection: close\r\n\r\n"
+        let payload = Array(request.utf8)
+        var sent = 0
+        while sent < payload.count {
+            let wrote = payload.withUnsafeBytes { raw -> Int32 in
+                SSL_write(
+                    session, raw.baseAddress!.advanced(by: sent),
+                    Int32(payload.count - sent))
+            }
+            guard wrote > 0 else { return false }
+            sent += Int(wrote)
+        }
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let read = buffer.withUnsafeMutableBytes { raw -> Int32 in
+            SSL_read(session, raw.baseAddress, Int32(raw.count))
+        }
+        guard read > 0 else { return false }
+        let head = String(decoding: buffer.prefix(Int(read)), as: UTF8.self)
+        return head.hasPrefix("HTTP/1.1 200") || head.hasPrefix("HTTP/1.0 200")
+    }
+}
+
 #elseif canImport(CSChannel)
 import CSChannel
+import WinSDK
 
 /// TLS for the socket listener on Windows, terminated in-process by SChannel.
 ///
@@ -298,6 +367,68 @@ public final class PlatformTLSSession: @unchecked Sendable {
         simigo_schannel_session_close(session)
         PlatformSockets.shutdown(fd)
         PlatformSockets.close(fd)
+    }
+}
+
+/// Loopback liveness probe for the shell: a host in LAN mode serves TLS on
+/// every interface, so the tray's plaintext `/health` request no longer
+/// reaches it. One handshake, one GET, a `200` status line.
+public enum PlatformTLSHealthProbe {
+    public static func healthy(port: UInt16) -> Bool {
+        let fd = WinSDK.socket(AF_INET, Int32(SOCK_STREAM), 0)
+        guard fd != Socket.max else { return false }
+        defer { PlatformSockets.close(fd) }
+
+        var timeout: DWORD = 2_000
+        _ = withUnsafePointer(to: &timeout) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout<DWORD>.size) { raw in
+                setsockopt(
+                    fd, SOL_SOCKET, SO_RCVTIMEO, raw,
+                    Int32(MemoryLayout<DWORD>.size))
+            }
+        }
+        _ = withUnsafePointer(to: &timeout) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout<DWORD>.size) { raw in
+                setsockopt(
+                    fd, SOL_SOCKET, SO_SNDTIMEO, raw,
+                    Int32(MemoryLayout<DWORD>.size))
+            }
+        }
+        var address = sockaddr_in()
+        address.sin_family = u_short(AF_INET)
+        address.sin_port = port.bigEndian
+        // Network order: 127.0.0.1 is 0x7f000001 as a host-order value.
+        address.sin_addr.S_un.S_addr = UInt32(0x7f00_0001).bigEndian
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                WinSDK.connect(fd, $0, Int32(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return false }
+
+        var error = [CChar](repeating: 0, count: 256)
+        guard let session = simigo_schannel_connect(
+            UInt(fd), &error, error.count) else { return false }
+        defer { simigo_schannel_session_close(session) }
+
+        let request = "GET /health HTTP/1.1\r\n"
+            + "Host: 127.0.0.1:\(port)\r\n"
+            + "Connection: close\r\n\r\n"
+        let payload = Array(request.utf8)
+        let wrote = payload.withUnsafeBufferPointer { raw in
+            simigo_schannel_session_write(
+                session, raw.baseAddress, raw.count, &error, error.count)
+        }
+        guard wrote == 0 else { return false }
+
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let read = Int(buffer.withUnsafeMutableBufferPointer { raw in
+            simigo_schannel_session_read(
+                session, raw.baseAddress, raw.count, &error, error.count)
+        })
+        guard read > 0 else { return false }
+        let head = String(decoding: buffer.prefix(read), as: UTF8.self)
+        return head.hasPrefix("HTTP/1.1 200") || head.hasPrefix("HTTP/1.0 200")
     }
 }
 

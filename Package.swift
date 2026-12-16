@@ -257,7 +257,12 @@ let package = Package(
         // everywhere so a guard break fails on the Linux row too.
         .target(
             name: "SimiGoTray",
-            dependencies: ["SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoRuntimeContract"],
+            dependencies: [
+                "SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoRuntimeContract",
+                // The LAN-mode health probe speaks TLS through the same layer
+                // the listener terminates it with.
+                "SimiGoSocketTransport",
+            ],
             path: "Packages/SimiGoTray/Sources/SimiGoTray"
         ),
         .executableTarget(
