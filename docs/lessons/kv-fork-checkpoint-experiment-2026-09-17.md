@@ -4,8 +4,8 @@
 **模型：** peculiar-ragdoll/Nail-Qwen3.6-35B-A3B-MLX（`model_type: qwen3_5_moe`，快照 31a0106）
 **依赖：** mlx-swift-lm `5ba0bc1`（vendor 快照谱系，Package.resolved 钉扎）
 **载体（已退役）：** 早期 `BranchForkCapabilityTests` 的 checkpoint 执行代码与
-`SIMIGO_FORK_EXP` 入口已从产品仓移除；产品回归现在只保留
-`SimiGoTests/BranchFork/BranchForkTests.swift` 的分支协议用例（`SIMIGO_FORK_MODEL` 触发）。
+`VERICARRY_FORK_EXP` 入口已从产品仓移除；产品回归现在只保留
+`VeriCarryTests/BranchFork/BranchForkTests.swift` 的分支协议用例（`VERICARRY_FORK_MODEL` 触发）。
 内存版 `KVCache.copy()` 专测归档在 ES-IS-research `tools/legacy/`，不再随产品编译。
 
 ## 背景
@@ -35,7 +35,7 @@ fork-no-rewind 遥测已证明：qwen3_5_moe 的 GDN 层（MambaCache，30 层�
 
 从 checkpoint 恢复的会话是 raw-cache + fragment-continuation：**没有 token 账本**，
 官方 PromptCacheReusePolicy 无可对照对象 → 不发 `mode` 字符串，`cachedPromptTokens=0`、
-`cacheEff=0.00`（官方原值透传，SimiGo 不估算）。分叉零重算的物理证据只能由
+`cacheEff=0.00`（官方原值透传，VeriCarry 不估算）。分叉零重算的物理证据只能由
 `cacheTokens`（载入后账本长度）、`promptTokens`（本轮实际预填 delta）、TTFT 三项承担。
 若未来要让恢复路径进入命中率统计，需官方在 fragment 路径补账本语义——升级候选，非本地可修。
 
@@ -44,7 +44,7 @@ fork-no-rewind 遥测已证明：qwen3_5_moe 的 GDN 层（MambaCache，30 层�
 模型：`mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit`（`model_type: qwen3_moe`，48 层
 全标准 attention、全层 `isTrimmable=true`）。FFN 是 MoE，但对照组比较的是 **cache 结构**，
 故命名取「Dense-cache / all-attention」，避免把 FFN 稀疏性与 cache 可裁剪性混为一谈。
-同一测试二进制，`SIMIGO_FORK_MODEL` 覆盖即可切换，断言按 config `model_type` 参数化。
+同一测试二进制，`VERICARRY_FORK_MODEL` 覆盖即可切换，断言按 config `model_type` 参数化。
 
 | 指标 | GDN 混合（qwen3_5_moe） | Dense cache（qwen3_moe） |
 |---|---|---|

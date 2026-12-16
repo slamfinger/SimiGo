@@ -384,16 +384,16 @@ final class LOCALBPairingCoordinatorTests: XCTestCase {
         XCTAssertThrowsError(try makeHTTPRequest(method: "post")) { error in
             XCTAssertEqual(error as? LOCALBStatus, .invalidProtectedRequest)
         }
-        XCTAssertThrowsError(try makeHTTPRequest(authority: "SIMIGO.LOCAL:8080")) { error in
+        XCTAssertThrowsError(try makeHTTPRequest(authority: "VERICARRY.LOCAL:8080")) { error in
             XCTAssertEqual(error as? LOCALBStatus, .invalidProtectedRequest)
         }
-        XCTAssertThrowsError(try makeHTTPRequest(authority: "simigo.local:08080")) { error in
+        XCTAssertThrowsError(try makeHTTPRequest(authority: "vericarry.local:08080")) { error in
             XCTAssertEqual(error as? LOCALBStatus, .invalidProtectedRequest)
         }
-        XCTAssertThrowsError(try makeHTTPRequest(authority: "simigo.local:65536")) { error in
+        XCTAssertThrowsError(try makeHTTPRequest(authority: "vericarry.local:65536")) { error in
             XCTAssertEqual(error as? LOCALBStatus, .invalidProtectedRequest)
         }
-        XCTAssertThrowsError(try makeHTTPRequest(authority: "simigo.local:abc")) { error in
+        XCTAssertThrowsError(try makeHTTPRequest(authority: "vericarry.local:abc")) { error in
             XCTAssertEqual(error as? LOCALBStatus, .invalidProtectedRequest)
         }
         XCTAssertThrowsError(try makeHTTPRequest(authority: "999.1.1.1:8080")) { error in

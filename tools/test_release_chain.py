@@ -43,7 +43,7 @@ import release_sanitize as sanitize  # noqa: E402
 import release_staging_audit as staging  # noqa: E402
 
 HOME = "/" + "Users/" + "alice"
-CLEAN_DOC = "# SimiGo\n\nProduct documentation.\n"
+CLEAN_DOC = "# VeriCarry\n\nProduct documentation.\n"
 LEAKY_DOC = "home: " + HOME + "/notes\n"
 # Assembled, never written out: this file must not carry the temp-path pattern.
 FOLDER_PREFIX = "/" + "private/var/folders/"

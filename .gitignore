@@ -21,7 +21,7 @@ __pycache__/
 *.dmg
 
 # 发布物走 GitHub Release 附件，app 二进制不入 git 树
-SimiGo.app/
+VeriCarry.app/
 default.profraw
 
 # Model weights and local model stores are never repository assets
@@ -31,8 +31,8 @@ default.profraw
 *.pth
 *.weights
 models/
-SimiGo-v*-*.dmg
-SimiGo-v*-Installer.pkg
+VeriCarry-v*-*.dmg
+VeriCarry-v*-Installer.pkg
 
 # Research archive: imported evidence only; never commit runtime/build artifacts or key material
 research/_artifacts/

@@ -1,5 +1,5 @@
 #define _CRT_SECURE_NO_WARNINGS
-#include "simigo_schannel.h"
+#include "vericarry_schannel.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +52,7 @@
 #define SECPKG_ATTR_REMOTE_CERT_CONTEXT 83
 #endif
 
-struct simigo_schannel_context {
+struct vericarry_schannel_context {
     PCCERT_CONTEXT certificate;
     NCRYPT_PROV_HANDLE provider;
     NCRYPT_KEY_HANDLE key;
@@ -60,7 +60,7 @@ struct simigo_schannel_context {
     int has_credential;
 };
 
-struct simigo_schannel_session {
+struct vericarry_schannel_session {
     CtxtHandle context;
     int has_context;
     /// Owned only by client sessions (tests); server sessions borrow the
@@ -68,7 +68,7 @@ struct simigo_schannel_session {
     /// keeps open until after this session is closed.
     CredHandle credential;
     int owns_credential;
-    simigo_schannel_context *server_context;
+    vericarry_schannel_context *server_context;
     SOCKET socket;
     SecPkgContext_StreamSizes sizes;
     unsigned char *incoming;
@@ -148,12 +148,12 @@ static void make_key_name(WCHAR *buffer, size_t capacity) {
     static LONG counter = 0;
     LONG sequence = InterlockedIncrement(&counter);
     swprintf(
-        buffer, capacity, L"SimiGoLOCALB-%lu-%ld-%lu",
+        buffer, capacity, L"VeriCarryLOCALB-%lu-%ld-%lu",
         (unsigned long)GetCurrentProcessId(), (long)sequence,
         (unsigned long)GetTickCount());
 }
 
-static void destroy_session(simigo_schannel_session *session) {
+static void destroy_session(vericarry_schannel_session *session) {
     if (!session) return;
     if (session->has_context) {
         DeleteSecurityContext(&session->context);
@@ -168,7 +168,7 @@ static void destroy_session(simigo_schannel_session *session) {
     free(session);
 }
 
-simigo_schannel_context *simigo_schannel_context_create(
+vericarry_schannel_context *vericarry_schannel_context_create(
     const unsigned char *certificate_der, size_t certificate_len,
     const unsigned char *private_key_der, size_t private_key_len,
     char *error, size_t error_capacity) {
@@ -177,8 +177,8 @@ simigo_schannel_context *simigo_schannel_context_create(
         set_error(error, error_capacity, "certificate and key DER are required");
         return NULL;
     }
-    simigo_schannel_context *context =
-        (simigo_schannel_context *)calloc(1, sizeof(*context));
+    vericarry_schannel_context *context =
+        (vericarry_schannel_context *)calloc(1, sizeof(*context));
     if (!context) {
         set_error(error, error_capacity, "out of memory");
         return NULL;
@@ -190,7 +190,7 @@ simigo_schannel_context *simigo_schannel_context_create(
     if (!context->certificate) {
         set_error(error, error_capacity,
             "certificate is not a DER X.509 certificate");
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
 
@@ -199,7 +199,7 @@ simigo_schannel_context *simigo_schannel_context_create(
     if (status != ERROR_SUCCESS) {
         set_error_status(error, error_capacity,
             "NCryptOpenStorageProvider failed", status);
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
 
@@ -208,7 +208,7 @@ simigo_schannel_context *simigo_schannel_context_create(
     // AcquireCredentialsHandle fail with SEC_E_NO_CREDENTIALS. The name is
     // unique per context and the key is deleted when the context is torn
     // down. shortcut: a hard crash leaves the key in the user's KSP; sweep
-    // the SimiGoLOCALB- prefix if that ever becomes noisy.
+    // the VeriCarryLOCALB- prefix if that ever becomes noisy.
     WCHAR key_name[96];
     make_key_name(key_name, sizeof(key_name) / sizeof(key_name[0]));
     NCryptBuffer name_buffer;
@@ -228,7 +228,7 @@ simigo_schannel_context *simigo_schannel_context_create(
     if (status != ERROR_SUCCESS) {
         set_error_status(error, error_capacity,
             "NCryptImportKey failed", status);
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
 
@@ -239,14 +239,14 @@ simigo_schannel_context *simigo_schannel_context_create(
     if (status != ERROR_SUCCESS) {
         set_error_status(error, error_capacity,
             "NCryptSetProperty(key usage) failed", status);
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
     status = NCryptFinalizeKey(context->key, NCRYPT_SILENT_FLAG);
     if (status != ERROR_SUCCESS) {
         set_error_status(error, error_capacity,
             "NCryptFinalizeKey failed", status);
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
 
@@ -266,7 +266,7 @@ simigo_schannel_context *simigo_schannel_context_create(
         set_error_status(error, error_capacity,
             "CertSetCertificateContextProperty failed",
             (SECURITY_STATUS)GetLastError());
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
     CERT_KEY_CONTEXT key_context;
@@ -280,7 +280,7 @@ simigo_schannel_context *simigo_schannel_context_create(
         set_error_status(error, error_capacity,
             "CertSetCertificateContextProperty(key) failed",
             (SECURITY_STATUS)GetLastError());
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
 
@@ -297,14 +297,14 @@ simigo_schannel_context *simigo_schannel_context_create(
     if (status != SEC_E_OK) {
         set_error_status(error, error_capacity,
             "AcquireCredentialsHandle failed", status);
-        simigo_schannel_context_destroy(context);
+        vericarry_schannel_context_destroy(context);
         return NULL;
     }
     context->has_credential = 1;
     return context;
 }
 
-void simigo_schannel_context_destroy(simigo_schannel_context *context) {
+void vericarry_schannel_context_destroy(vericarry_schannel_context *context) {
     if (!context) return;
     if (context->has_credential) {
         FreeCredentialsHandle(&context->credential);
@@ -329,7 +329,7 @@ void simigo_schannel_context_destroy(simigo_schannel_context *context) {
 }
 
 static int handshake(
-    simigo_schannel_session *session, int is_server,
+    vericarry_schannel_session *session, int is_server,
     char *error, size_t error_capacity) {
     ULONG flags;
     if (is_server) {
@@ -483,15 +483,15 @@ static int handshake(
     return 0;
 }
 
-simigo_schannel_session *simigo_schannel_accept(
-    simigo_schannel_context *context, uintptr_t socket_value,
+vericarry_schannel_session *vericarry_schannel_accept(
+    vericarry_schannel_context *context, uintptr_t socket_value,
     char *error, size_t error_capacity) {
     if (!context || !context->has_credential) {
         set_error(error, error_capacity, "SChannel context is not valid");
         return NULL;
     }
-    simigo_schannel_session *session =
-        (simigo_schannel_session *)calloc(1, sizeof(*session));
+    vericarry_schannel_session *session =
+        (vericarry_schannel_session *)calloc(1, sizeof(*session));
     if (!session) {
         set_error(error, error_capacity, "out of memory");
         return NULL;
@@ -513,10 +513,10 @@ simigo_schannel_session *simigo_schannel_accept(
     return session;
 }
 
-simigo_schannel_session *simigo_schannel_connect(
+vericarry_schannel_session *vericarry_schannel_connect(
     uintptr_t socket_value, char *error, size_t error_capacity) {
-    simigo_schannel_session *session =
-        (simigo_schannel_session *)calloc(1, sizeof(*session));
+    vericarry_schannel_session *session =
+        (vericarry_schannel_session *)calloc(1, sizeof(*session));
     if (!session) {
         set_error(error, error_capacity, "out of memory");
         return NULL;
@@ -553,7 +553,7 @@ simigo_schannel_session *simigo_schannel_connect(
 }
 
 static int decrypt_more(
-    simigo_schannel_session *session, char *error, size_t error_capacity) {
+    vericarry_schannel_session *session, char *error, size_t error_capacity) {
     for (;;) {
         if (session->incoming_length == 0) {
             if (ensure_capacity(
@@ -665,8 +665,8 @@ static int decrypt_more(
     }
 }
 
-int simigo_schannel_session_read(
-    simigo_schannel_session *session, unsigned char *buffer, size_t capacity,
+int vericarry_schannel_session_read(
+    vericarry_schannel_session *session, unsigned char *buffer, size_t capacity,
     char *error, size_t error_capacity) {
     if (!session || !session->has_context) {
         set_error(error, error_capacity, "TLS session is not open");
@@ -691,8 +691,8 @@ int simigo_schannel_session_read(
     return (int)count;
 }
 
-int simigo_schannel_session_write(
-    simigo_schannel_session *session, const unsigned char *buffer, size_t length,
+int vericarry_schannel_session_write(
+    vericarry_schannel_session *session, const unsigned char *buffer, size_t length,
     char *error, size_t error_capacity) {
     if (!session || !session->has_context) {
         set_error(error, error_capacity, "TLS session is not open");
@@ -755,8 +755,8 @@ int simigo_schannel_session_write(
     return 0;
 }
 
-int simigo_schannel_session_peer_certificate_der(
-    simigo_schannel_session *session, unsigned char *buffer, size_t capacity) {
+int vericarry_schannel_session_peer_certificate_der(
+    vericarry_schannel_session *session, unsigned char *buffer, size_t capacity) {
     if (!session || !session->has_context) return -1;
     PCCERT_CONTEXT remote = NULL;
     SECURITY_STATUS status = QueryContextAttributesW(
@@ -770,7 +770,7 @@ int simigo_schannel_session_peer_certificate_der(
     return length;
 }
 
-void simigo_schannel_session_close(simigo_schannel_session *session) {
+void vericarry_schannel_session_close(vericarry_schannel_session *session) {
     if (!session) return;
     if (session->closed) return;
     session->closed = 1;

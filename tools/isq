@@ -6,11 +6,11 @@
        isq --get <object_id前缀|rowid>  # 对象全文（ISQ_GET_MAX 默认 200000 字符）
 两路:  ① project_notes（判断/账本，取命中上下文）  ② is_objects_fts（文件/会话原文，trigram）
 只读：file:...?mode=ro；不产生 settlement。
-安装：cp tools/isq ~/.simigo/bin/isq && chmod +x ~/.simigo/bin/isq
+安装：cp tools/isq ~/.vericarry/bin/isq && chmod +x ~/.vericarry/bin/isq
 """
 import os, re, sqlite3, sys
 
-DB = os.environ.get("SIMIGO_IS_DB", os.path.expanduser("~/.simigo/simigo.sqlite3"))
+DB = os.environ.get("VERICARRY_IS_DB", os.path.expanduser("~/.vericarry/vericarry.sqlite3"))
 LIM = int(os.environ.get("ISQ_LIMIT", "4"))
 CH = int(os.environ.get("ISQ_CHARS", "220"))
 

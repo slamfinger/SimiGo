@@ -113,7 +113,7 @@ def png_compressed_itxt_bytes(private_path: bytes = HOME_BYTES) -> bytes:
 
 def write_tree(root: Path) -> None:
     (root / "docs").mkdir(parents=True)
-    (root / "README.md").write_text("# SimiGo\n\nProduct documentation.\n", encoding="utf-8")
+    (root / "README.md").write_text("# VeriCarry\n\nProduct documentation.\n", encoding="utf-8")
     (root / "docs" / "clean.md").write_text("Nothing sensitive here.\n", encoding="utf-8")
 
 

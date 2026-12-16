@@ -14,7 +14,7 @@
   ],
   "excluded": [
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.xlsx",
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.xlsx",
       "sha256": "80b43c2a261920f4acd05f3ccebd8ed902cf349fed8729898c93baf0ed414c85",
       "bytes": 4862,
       "reason": "non-UTF-8 source: redaction of it cannot be proven",
@@ -34,7 +34,7 @@
       "release_branch_whole_tree_scan_required": true
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1-resaved.docx",
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1-resaved.docx",
       "sha256": "68bfe6d7ceb1a0a4976bf775e456554aa16b5c90c2e2c764f8de48fe2ef4344d",
       "bytes": 36618,
       "reason": "non-UTF-8 source: redaction of it cannot be proven",
@@ -54,7 +54,7 @@
       "release_branch_whole_tree_scan_required": true
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.docx",
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.docx",
       "sha256": "360d264c92f128ec824bb46a14b01f4caa3b52f2add4c8671247b7f391d66e16",
       "bytes": 36618,
       "reason": "non-UTF-8 source: redaction of it cannot be proven",
@@ -75,8 +75,8 @@
     },
     {
       "path": "tools/open_source_audit.sh",
-      "sha256": "bd1aa13abed45fa7f3b6c2379c6e70f2d03283e30670e7e45415d32cf5b85b01",
-      "bytes": 1964,
+      "sha256": "a17ea73ced538a15f63dada5225e438b487971f8e9c81b00e91e13c441d5079d",
+      "bytes": 1985,
       "reason": "audit rule carrier: its split literals are the scan patterns",
       "file_type": "shell script",
       "repository_privacy_scan": {

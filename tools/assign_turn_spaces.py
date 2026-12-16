@@ -34,14 +34,14 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 
-DB = os.path.expanduser("~/.simigo/simigo.sqlite3")
+DB = os.path.expanduser("~/.vericarry/vericarry.sqlite3")
 
 # 会话型房间：(space_id, 标题, 轴, 判别词正则)。判别词只收有区分度的，别收
 # 「修复」「编译」这种满库都有的词，否则每个房间都被命中。
 # 这里只放产品自己的轴，不放任何客户/项目目录名（那些从库里读）。
 ROOMS = [
-    ("space-room-simigo", "SimiGo", "project",
-     r"simigo|SettingsView|HTTPServer|McpClient|chat_round"),
+    ("space-room-vericarry", "VeriCarry", "project",
+     r"vericarry|SettingsView|HTTPServer|McpClient|chat_round"),
     ("space-room-local-inference", "本地推理", "nature",
      r"NativeMLX|^MLX$|mlx-swift|GGUF|llama|量化|显存|KVCache|^KV$|MoE|^MTP$"),
     ("space-room-is", "信息空间", "nature",
@@ -68,8 +68,8 @@ def directory_rules(con):
 # 一个会话要够这么多条判别词命中，才有资格给「没命中的轮次」当默认房间。
 # 少了就会出这种事：整场 201 轮只碰上 1 个「信息空间」，全场被判成信息空间。
 MAJORITY_MIN_HITS = 3
-# 还要占本会话轮数的 10%。否则一个 475 轮的会话碰上 17 次 SimiGo（3.6%），
-# 就把那 475 轮全判进 SimiGo——那不是内容归属，是顺带提了一句。
+# 还要占本会话轮数的 10%。否则一个 475 轮的会话碰上 17 次 VeriCarry（3.6%），
+# 就把那 475 轮全判进 VeriCarry——那不是内容归属，是顺带提了一句。
 MAJORITY_MIN_SHARE = 0.10
 
 

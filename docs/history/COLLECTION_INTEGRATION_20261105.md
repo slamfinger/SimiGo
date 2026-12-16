@@ -1,6 +1,6 @@
 # Qoder Collection 主线整合记录（2026-11-05）
 
-> 本文保存整合提交、候选快照与验证范围的历史事实。当前 package 行为与边界以 [Packages/SimiGoCollection/README.md](../../Packages/SimiGoCollection/README.md) 为准。
+> 本文保存整合提交、候选快照与验证范围的历史事实。当前 package 行为与边界以 [Packages/VeriCarryCollection/README.md](../../Packages/VeriCarryCollection/README.md) 为准。
 
 ## 整合身份
 

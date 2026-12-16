@@ -35,7 +35,7 @@ final class LOCALBTransportIdentityFileTests: XCTestCase {
         let certificate = try Certificate(derEncoded: made.record.certificateDER)
         // Self-signed: issuer and subject are the same name.
         XCTAssertEqual("\(certificate.issuer)", "\(certificate.subject)")
-        XCTAssertTrue("\(certificate.subject)".contains("SimiGo LOCALB Transport g1"))
+        XCTAssertTrue("\(certificate.subject)".contains("VeriCarry LOCALB Transport g1"))
         // The stored key is the certificate's key, not merely a key.
         let key = try P256.Signing.PrivateKey(derRepresentation: Data(made.record.keyDER))
         XCTAssertEqual(certificate.publicKey, Certificate.PublicKey(key.publicKey))

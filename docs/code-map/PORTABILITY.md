@@ -1,7 +1,7 @@
 # 移植地图：Windows / Linux
 
 **快照**：2026-12-13 现树。
-**用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
+**用途**：回答"要在 Windows 或 Linux 上跑 VeriCarry，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
 
@@ -13,14 +13,14 @@
 第二条是硬条件：`Network.framework` 没有 Linux/Windows 实现，`MLX` 只有 Apple 载体，
 `Security` 是 Keychain。三者都不能靠编译开关绕过去，只能换成别的实现。
 
-下文说"Windows / Ubuntu 车道"，指 `SimiGoCore cross-platform tests`（Swift 6.1.3，
+下文说"Windows / Ubuntu 车道"，指 `VeriCarryCore cross-platform tests`（Swift 6.1.3，
 `x86_64-unknown-windows-msvc` / `x86_64-unknown-linux-gnu`）。它按 target 逐个
 `swift test --filter`，只有被选中的 target 才会被编译和执行；根包里没有的东西不在它的覆盖内。
-最近记录：`SimiGoHTTPServer`（完整 Wire 层）已在 windows-latest 与 ubuntu-24.04 车道真实编译，
-并通过 `SimiGoHTTPServerTests` 端到端（models / chat completion / 本地引擎 / 上游路由）。最近一次为
+最近记录：`VeriCarryHTTPServer`（完整 Wire 层）已在 windows-latest 与 ubuntu-24.04 车道真实编译，
+并通过 `VeriCarryHTTPServerTests` 端到端（models / chat completion / 本地引擎 / 上游路由）。最近一次为
 #533 的 run 49063256007。
 
-同两条车道还链接**可执行体**并实跑它：`swift build --product simigo-server` 之后由
+同两条车道还链接**可执行体**并实跑它：`swift build --product vericarry-server` 之后由
 `tools/portable_host_smoke.sh` 启动进程、经 socket 后端读 `/v1/models` 后杀掉（#538）。这条检查
 不接触任何上游（`/v1/models` 只读已声明的上游表），所以它证明的是"这个平台能链接、能起监听、
 能应答"，而不是某个模型能推理。run 49138333663：windows-latest 与 ubuntu-24.04 均 PASS。
@@ -29,35 +29,35 @@
 
 | 模块 | 文件 | 行 | 判定 | 卡在哪 |
 |---|---:|---:|---|---|
-| SimiGoRuntimeContract | 38 | 30,381 | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
+| VeriCarryRuntimeContract | 38 | 30,381 | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
 | ExternalBrain | 2 | 278 | **可移植** | 无；8 例在两条车道原生执行 |
-| SimiGoHeadless | 4 | 400 | **可移植** | 独立 loopback HTTP / OpenAI 兼容网关；raw socket 无第三方依赖；6 例在两条车道原生执行 |
+| VeriCarryHeadless | 4 | 400 | **可移植** | 独立 loopback HTTP / OpenAI 兼容网关；raw socket 无第三方依赖；6 例在两条车道原生执行 |
 | ProcessRunner | 1 | — | **可移植** | 子进程 `PATH` 分隔符与键名大小写按平台处理；已纳入根包测试 |
 | ProcessTermination | 1 | — | **可移植** | 单进程与进程树终止共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | ProcessInspection | 1 | — | **可移植** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | PlatformSockets | 1 | — | **可移植** | loopback socket 共用层；Windows Winsock / POSIX 分支在两条车道原生执行 |
-| Protocol / Transport（socket 切片） | 3 | 524 | **可移植（Linux / Windows 均有 TLS）** | `WireTransport.swift` + `SocketTransport.swift` + `PlatformTLS.swift`，根包 `SimiGoSocketTransport` 目标；明文只收 loopback；Linux 用系统 OpenSSL、Windows 用系统 SChannel（经 `Packages/CSChannel` 的 C 垫片）在进程内终止 TLS（§4 第 1 项）。TLS 用例在 Linux 与 Windows 两条车道原生执行 |
-| Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
-| Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
-| Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
-| SimiGoCollection | 22 | 8,035 | **可移植** | `PlatformFile.swift` 是唯一文件门：POSIX 走 `openat` / `O_NOFOLLOW` / `flock`，Windows 走 `CreateFileW` / `LockFileEx` / `MoveFileExW`；`collection-package` 三行车道各真跑 227 例 |
+| Protocol / Transport（socket 切片） | 3 | 524 | **可移植（Linux / Windows 均有 TLS）** | `WireTransport.swift` + `SocketTransport.swift` + `PlatformTLS.swift`，根包 `VeriCarrySocketTransport` 目标；明文只收 loopback；Linux 用系统 OpenSSL、Windows 用系统 SChannel（经 `Packages/CSChannel` 的 C 垫片）在进程内终止 TLS（§4 第 1 项）。TLS 用例在 Linux 与 Windows 两条车道原生执行 |
+| Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `VeriCarryModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
+| Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `VeriCarryInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
+| Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `VeriCarryInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
+| VeriCarryCollection | 22 | 8,035 | **可移植** | `PlatformFile.swift` 是唯一文件门：POSIX 走 `openat` / `O_NOFOLLOW` / `flock`，Windows 走 `CreateFileW` / `LockFileEx` / `MoveFileExW`；`collection-package` 三行车道各真跑 227 例 |
 | LOCALBCore | 8 | 6,127 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
 | Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
-| Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS 在 Linux 由系统 OpenSSL、在 Windows 由系统 SChannel 进程内终止 |
-| Protocol / Wire | 10 | 15,818 | **已随 `SimiGoHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行 |
-| Inference / Policy | 9 | 3,182 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `SimiGoInferenceHost` 与 `SimiGoHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
+| Protocol / Transport | 5 | 4,832 | **已随 `VeriCarryHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS 在 Linux 由系统 OpenSSL、在 Windows 由系统 SChannel 进程内终止 |
+| Protocol / Wire | 10 | 15,818 | **已随 `VeriCarryHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行 |
+| Inference / Policy | 9 | 3,182 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `VeriCarryInferenceHost` 与 `VeriCarryHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
 | Inference / Memory · Engine | 14 | 8,540 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,088 | 部分 | 依赖引擎快照类型 |
-| App | 15 | 7,467 | macOS 桌面壳（不可移植） | AppKit / SwiftUI / SystemConfiguration；off-Apple 壳是 `SimiGoTray` |
-| SimiGoTray | 12 | 3,949 | **已进跨平台 target** | 托盘 + 设置窗口：Windows Win32 托盘/设置窗、Linux StatusNotifierItem/GTK 设置窗；随 cross-platform 车道编译，并在 Parallels Win11 / Ubuntu 24.04 实跑 |
+| App | 15 | 7,467 | macOS 桌面壳（不可移植） | AppKit / SwiftUI / SystemConfiguration；off-Apple 壳是 `VeriCarryTray` |
+| VeriCarryTray | 12 | 3,949 | **已进跨平台 target** | 托盘 + 设置窗口：Windows Win32 托盘/设置窗、Linux StatusNotifierItem/GTK 设置窗；随 cross-platform 车道编译，并在 Parallels Win11 / Ubuntu 24.04 实跑 |
 | System | 12 | 4,532 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
 Inference / Policy 的现状（2026-12-13 复核）：
 
 - `RuntimeHost.swift` / `ToolGovernance.swift` / `LifecycleGates.swift` / `RequestBudget.swift`：已随
-  `SimiGoInferenceHost` / `SimiGoHTTPServer` 编译，Windows / Linux 车道覆盖。`RuntimeConfig.tuning.*`
-  与 `StreamTokenFilter.swift` 都在 `SimiGoHTTPServer` 的 sources 内，不再是阻塞项。
+  `VeriCarryInferenceHost` / `VeriCarryHTTPServer` 编译，Windows / Linux 车道覆盖。`RuntimeConfig.tuning.*`
+  与 `StreamTokenFilter.swift` 都在 `VeriCarryHTTPServer` 的 sources 内，不再是阻塞项。
 - `ExecutionPolicy.swift` / `ExecutionControlling.swift` / `ExecutionLineage.swift`：仍在 App 壳
   （依赖外壳配置单例与 `@MainActor` 图），未进跨平台 target。
 
@@ -66,25 +66,25 @@ Inference / Policy 的现状（2026-12-13 复核）：
 
 ### libc：`LibC.swift` 是唯一的门
 
-`Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift` 是 ES/IS 核心唯一
+`Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/LibC.swift` 是 ES/IS 核心唯一
 import `Darwin`/`Glibc` 的地方：系统调用包装、错误分类和 `FileStat` 时间戳字段的平台差异。
 Windows 的 `WindowsFileSystem.swift` 把合成描述符映射到真实 `HANDLE`，保留逐组件禁重解析点、
 句柄身份校验、位置独立读取和跨线程安全。SQLite 经 `Packages/CSQLite`（独立包，契约与采集桥共用）
 模块映射到 macOS/Linux 的 `sqlite3` 或 Windows SDK 的 `winsqlite3`。
 
 根目录 `Package.swift` 是独立的 Contract 包，同时纳入零依赖的 `ExternalBrain` 网关客户端、
-进程三件套（`SimiGoProcessSupport`）、`PlatformSockets` loopback 层、`SimiGoSocketTransport`、
-`SimiGoInferenceHost`、`SimiGoModelIdentity` 和 `simigo-headless` 可执行文件，不依赖 MLX。
-桌面外壳与推理载体不在这个核心包内；`HTTPServer` 与 Wire 层以 `SimiGoHTTPServer` 目标随根包编译（`SIMIGO_CORE_PACKAGE`），由 `simigo-server` 使用。
+进程三件套（`VeriCarryProcessSupport`）、`PlatformSockets` loopback 层、`VeriCarrySocketTransport`、
+`VeriCarryInferenceHost`、`VeriCarryModelIdentity` 和 `vericarry-headless` 可执行文件，不依赖 MLX。
+桌面外壳与推理载体不在这个核心包内；`HTTPServer` 与 Wire 层以 `VeriCarryHTTPServer` 目标随根包编译（`VERICARRY_CORE_PACKAGE`），由 `vericarry-server` 使用。
 
-### 无头网关：`simigo-headless`
+### 无头网关：`vericarry-headless`
 
-`Packages/SimiGoHeadless` 是独立入口，只监听 `127.0.0.1`，把 OpenAI / Anthropic 兼容请求转发到远端上游：
+`Packages/VeriCarryHeadless` 是独立入口，只监听 `127.0.0.1`，把 OpenAI / Anthropic 兼容请求转发到远端上游：
 
 - `GET /health`、`GET /v1/models`。
 - `POST /v1/chat/completions`、`POST /v1/responses`、`POST /v1/messages`。
-- `SIMIGO_UPSTREAM_BASE_URL` 与 `SIMIGO_UPSTREAM_API_KEY` 必填；`SIMIGO_UPSTREAM_MODEL` 可强制覆盖模型，
-  `SIMIGO_HEADLESS_PORT` 默认 `8787`。
+- `VERICARRY_UPSTREAM_BASE_URL` 与 `VERICARRY_UPSTREAM_API_KEY` 必填；`VERICARRY_UPSTREAM_MODEL` 可强制覆盖模型，
+  `VERICARRY_HEADLESS_PORT` 默认 `8787`。
 - 客户端 `Authorization` 不透传，上游密钥只从环境读取；非 loopback 上游禁止明文 HTTP。
 - 请求头上限 64 KiB、正文上限 1 MiB；拒绝重复 `Content-Length` 和 `Transfer-Encoding`。
 - 保留非流式上游状态码和响应体；流式响应按 chunk 原样转发上游字节。
@@ -92,43 +92,43 @@ Windows 的 `WindowsFileSystem.swift` 把合成描述符映射到真实 `HANDLE`
 shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连接池。它不含 TLS 监听、GUI、MCP、
 本地推理或 ES/IS 持久化，不能替代桌面 Transport。6 个网关测试随根包在 macOS、Windows / Ubuntu 车道执行。
 
-### 便携宿主：`simigo-server`
+### 便携宿主：`vericarry-server`
 
-`Packages/SimiGoServerEntry` 把 `HTTPServer` 和 Wire 层放到 socket 监听上，是 off-Apple 的完整宿主；
+`Packages/VeriCarryServerEntry` 把 `HTTPServer` 和 Wire 层放到 socket 监听上，是 off-Apple 的完整宿主；
 它读环境变量与 `<托管根>/config.json`，环境变量优先（见下）。
 
 - 配置来源两处，环境变量优先：先读 `<托管根>/config.json` 的 `settings`，键名与 App 相同
   ——`APIPort`、`LLaMAModelPath`、`LlamaServerBin`；同名环境变量存在时用环境变量。宿主**只读**
   这个文件：它归 App 所有，宿主若在 App 首启前建出一个空文件，App 的一次性 plist 迁移就无处可落。
   文件存在但解析失败即拒绝启动（不静默退回默认值）。密文类不入此文件：上游 `api_key` 仍只在环境里。
-- 监听：`SIMIGO_HTTP_PORT`，缺省取 `APIPort`，再缺省 `8000`。绑定地址由 `SIMIGO_BIND`
+- 监听：`VERICARRY_HTTP_PORT`，缺省取 `APIPort`，再缺省 `8000`。绑定地址由 `VERICARRY_BIND`
   （或 `config.json` 的 `ListenHost`）决定，缺省 `127.0.0.1`：loopback 走明文兼容模式，行为与以前一致。
   **非 loopback 的绑定只有 TLS**——Linux 与 Windows 都用托管根里的传输身份
   （`localb/transport-identity-*.json`，没有就建一份）起 secure 模式，启动摘要打印
   `https://<bind>:<port>`；Windows 的 TLS 由进程内 SChannel 终止（见 §4 第 1 项），
   绝不会把端口当明文开到局域网。
-- 本地引擎：`SIMIGO_ENGINE_GGUF`（或 `LLaMAModelPath`）指向 `.gguf`；`SIMIGO_ENGINE_BIN`
+- 本地引擎：`VERICARRY_ENGINE_GGUF`（或 `LLaMAModelPath`）指向 `.gguf`；`VERICARRY_ENGINE_BIN`
   （或 `LlamaServerBin`，两者都没有时）默认
-  `~/.simigo/bin/llama-server`（Windows 为 `llama-server.exe`）；`SIMIGO_ENGINE_CTX` 默认 8192，
-  `SIMIGO_ENGINE_NGL` 默认 99。子进程用 `--alias local` 起在随机 loopback 端口，`/v1/models`
+  `~/.vericarry/bin/llama-server`（Windows 为 `llama-server.exe`）；`VERICARRY_ENGINE_CTX` 默认 8192，
+  `VERICARRY_ENGINE_NGL` 默认 99。子进程用 `--alias local` 起在随机 loopback 端口，`/v1/models`
   只公布 `local`。Darwin / Linux 上 `SIGINT` / `SIGTERM` 先停子进程再退出；Windows 依赖控制台把
   Ctrl-C 送给子进程，宿主自己不接管。启动子进程前先跑 `EngineOrphanSweep`：被 `-9` 打死的上一个
   宿主留下的 `llama-server` 会占着权重，不清掉新引擎就会和它并存。
-- 上游表：`SIMIGO_UPSTREAMS` 是 JSON 数组或 `@path`。每项
+- 上游表：`VERICARRY_UPSTREAMS` 是 JSON 数组或 `@path`。每项
   `{base_url, model, api_key, wire}`，`wire` 取 `chat` / `responses` / `anthropic`，缺省 `chat`；
   写错直接拒绝启动。每个 `model` 出现在 `/v1/models` 并按自己的上游转发。
 - 无模型也是合法宿主：既没有引擎、也没有上游时照常启动，监听 id 是信息空间伪路由
-  `simigo-information-space`，`/v1/models` 仍只公布 `local`，推理入口一律以
+  `vericarry-information-space`，`/v1/models` 仍只公布 `local`，推理入口一律以
   `backendNotAvailable` 拒绝（`this host serves no model: the information space needs none`），
-  `/v1/simigo/*` 与轮次写入照常工作——它们不需要模型调用。启动摘要写
+  `/v1/vericarry/*` 与轮次写入照常工作——它们不需要模型调用。启动摘要写
   `(no model; information space only)`。这条正是全新 Windows / Linux 安装的第一种形态：
   信息空间先起来，权重后补。
   证据是同一条冒烟脚本：除 `/v1/models` 外，它还写一条轮次、用该轮的标记词检索到
   `kind=turn` 命中、并提交一次结算（`validity=valid`）——空索引不算证据，写得进、查得出、
-  结得账才算。脚本在两相里都显式给临时 `SIMIGO_HOME`：不设的话，宿主会读操作者自己的
+  结得账才算。脚本在两相里都显式给临时 `VERICARRY_HOME`：不设的话，宿主会读操作者自己的
   `config.json`，测的是他的机器而不是脚本声明的东西。
-- 单上游旧形式：`SIMIGO_UPSTREAM_BASE_URL` + `SIMIGO_UPSTREAM_MODEL` +
-  `SIMIGO_UPSTREAM_API_KEY`（`SIMIGO_UPSTREAM_WIRE` 可选），等价于表里一项。
+- 单上游旧形式：`VERICARRY_UPSTREAM_BASE_URL` + `VERICARRY_UPSTREAM_MODEL` +
+  `VERICARRY_UPSTREAM_API_KEY`（`VERICARRY_UPSTREAM_WIRE` 可选），等价于表里一项。
 - 拒绝而不是降级：上游重名、上游占用 `local` 别名（有引擎时）、未知 `wire`、非 loopback 的明文
   `base_url` 都在启动时报错。分支 fork / delete 仍拒绝：它们需要本地分支存储。
 - 凭据：非 Apple 没有 Keychain，`CloudAPIKeychainStore` 落到 `FileSecretStore`——
@@ -137,7 +137,7 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   硬链接、名字越界或撞 Windows 设备名（`CON`/`NUL`/`COM1`…）一律拒绝，而不是 `chmod` 修复。
   写入走"同目录临时文件（创建即 0600）→ fsync → 改名"，不用截断写：崩溃时留下的是旧文件或
   没有文件，不会留下读起来像凭据的半截 key。名字统一小写：Windows 与常见 macOS 卷不区分大小写。
-  命令行入口 `simigo-server --set-credential <id>`（值从 stdin 读，不进 argv）／
+  命令行入口 `vericarry-server --set-credential <id>`（值从 stdin 读，不进 argv）／
   `--delete-credential <id>`／`--list-credentials`（只列名，不列值）。
   边界就是 LOCALB 记录签名密钥已在用的那一条：同一用户的其他进程与管理员可读，与
   `~/.aws/credentials`、`gh` 的 `hosts.yml` 同级；DPAPI / libsecret 将来替换的是后端，
@@ -161,37 +161,37 @@ Network）。`NWListener` / `NWConnection` / `NWProtocolTLS` / `sec_identity_cre
 明文监听只接受 `127.0.0.1` / `localhost` / `::1`；带 TLS 上下文的监听可以绑定局域网地址，
 TLS 在 Linux 由 OpenSSL、在 Windows 由 SChannel 进程内终止，不降级成明文。
 
-默认值已有编译调用方：`simigo-server` 的 `PortableHost` 显式设 `.socket`。App 运行时的
+默认值已有编译调用方：`vericarry-server` 的 `PortableHost` 显式设 `.socket`。App 运行时的
 四个构造点（`NativeMLX`、`OversizedRuntime`、`ManagedGGUFRuntime`、`InformationSpaceRuntime`）
 都不设置 `listenerBackend`，仍走 `.network`。
 接缝也还差一步才平台中立：`start()` 仍直接命名 `NetworkTransport.SecurityMode` /
 `Configuration` / `Failure`，三者都定义在 `import Network` + `import Security` 的文件里，
 TLS 分支带 `SecIdentity`。
 
-`SimiGo/System/PlatformSockets.swift` 是根包与 llama.cpp 载体共用的 loopback socket 层，
+`VeriCarry/System/PlatformSockets.swift` 是根包与 llama.cpp 载体共用的 loopback socket 层，
 只绑定 `127.0.0.1`。Windows 使用 Winsock，且不启用允许重复活跃绑定的 `SO_REUSEADDR`；
 POSIX 沿用 `SO_REUSEADDR`，Linux 发送使用 `MSG_NOSIGNAL`，Darwin 使用 `SO_NOSIGPIPE`。
 `ManagedGGUFRuntime.nextLoopbackPort()` 通过它申请内核临时端口，不再直写 Darwin `sockaddr_in`。
-`PlatformSocketsTests`（1 例）与 `SimiGoSocketTransportTests`（3 例：bind、拒绝非 loopback
+`PlatformSocketsTests`（1 例）与 `VeriCarrySocketTransportTests`（3 例：bind、拒绝非 loopback
 主机、经 URLSession 完成一次请求以覆盖 accept / receive / send）在 Windows / Ubuntu 车道原生执行。
 经 `HTTPServer` 走 socket 后端的 `SocketTransportHTTPTests` 是 App 宿主测试，由 macOS P0/P1
 lane 选中；Windows / Linux 上还没有等价物。
 
-### UI：`SimiGo/App` 是唯一的壳
+### UI：`VeriCarry/App` 是唯一的壳
 
-AppKit / SwiftUI / 状态栏都在这一层。独立无头入口在 `Packages/SimiGoHeadless`。
+AppKit / SwiftUI / 状态栏都在这一层。独立无头入口在 `Packages/VeriCarryHeadless`。
 
 ### 子进程环境：`ProcessRunner`
 
-根包直接从 `SimiGo/System/ProcessRunner.swift` 编译该文件，桌面调用方保持不变。Windows 使用
+根包直接从 `VeriCarry/System/ProcessRunner.swift` 编译该文件，桌面调用方保持不变。Windows 使用
 `;` 分隔 `PATH`，保留环境原有 `Path` 键名并大小写无关地去重；POSIX 保持 `:` 与 `PATH`。
-缺少或为空 `PATH` 时只写入 SimiGo 托管目录，不隐式加入当前目录。`HF_ENDPOINT` 仍优先使用
+缺少或为空 `PATH` 时只写入 VeriCarry 托管目录，不隐式加入当前目录。`HF_ENDPOINT` 仍优先使用
 调用方显式值，空值才回退到镜像。`ProcessRunner.prependingToPath` 供 GGUF 启动按顺序前置引擎目录；
 Windows 不再写入 Homebrew 的 macOS 路径。根包测试覆盖上述分支；Windows 分支由 CI 原生执行。
 
 ### 进程终止：`ProcessTermination`
 
-根包直接从 `SimiGo/System/ProcessTermination.swift` 编译该文件，桌面 `ProcessRuntime` 已统一调用它。
+根包直接从 `VeriCarry/System/ProcessTermination.swift` 编译该文件，桌面 `ProcessRuntime` 已统一调用它。
 单进程终止在 Windows 上使用 `OpenProcess` + `TerminateProcess`，POSIX 使用 `SIGKILL`；进程树终止在
 Windows 上调用系统目录解析出的 `taskkill.exe /PID <pid> /T /F`，POSIX 使用 `pkill -9 -P <pid>`。
 调用均不拼接 shell；PID 0、负数和当前进程被拒绝，当前进程仍可查询存活状态。桌面停止与启动超时清理
@@ -205,27 +205,27 @@ shortcut: POSIX `pkill -P` 只覆盖直接子进程；引擎会派生孙进程�
 
 ### 孤儿引擎清扫：`EngineOrphanSweep`
 
-根包从 `SimiGo/System/EngineOrphanSweep.swift` 编译该文件：`Service` 在每次本地加载前调用，
-`simigo-server` 在启动自己的引擎前调用一次。它只读
+根包从 `VeriCarry/System/EngineOrphanSweep.swift` 编译该文件：`Service` 在每次本地加载前调用，
+`vericarry-server` 在启动自己的引擎前调用一次。它只读
 `ProcessInspection.processTable()`，因此两端共用同一张进程表：POSIX 走 `ps -axo pid=,ppid=,command=`，
 Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变——不是自己的子进程、父进程不是活着的
-宿主（`SimiGo` 或 `simigo-server`，避免第二个实例把第一个实例的引擎当孤儿杀掉）。终止走
+宿主（`VeriCarry` 或 `vericarry-server`，避免第二个实例把第一个实例的引擎当孤儿杀掉）。终止走
 `ProcessTermination`：POSIX 先 `SIGTERM` 再等 2 秒后 `SIGKILL`，Windows 直接
 `TerminateProcess`，随后用 `isRunning` 复核。4 个测试（孤儿被终止、自己的子进程不动、选择规则、
-`simigo-server` 也是活宿主）随根包执行；Windows 分支由 CI 原生编译并运行同一组测试。
+`vericarry-server` 也是活宿主）随根包执行；Windows 分支由 CI 原生编译并运行同一组测试。
 
 ### 推理宿主：`RuntimeHost`
 
 `Inference/Policy/RuntimeHost.swift`（`Runtime` 协议 + `ProcessRuntime`）现在随根包的
-`SimiGoInferenceHost` 目标编译，macOS 应用仍编译同一份文件。为此把三处仅属于外壳的依赖改成注入：
+`VeriCarryInferenceHost` 目标编译，macOS 应用仍编译同一份文件。为此把三处仅属于外壳的依赖改成注入：
 
 - UI 日志走 `log: (String, HostLogLevel) -> Void`，`BackendConfig` 的 macOS 查找链走
   `shellResolution` 闭包，引擎身份账本走 `recordLaunch` 闭包。默认值在无外壳宿主上是静默。
-- `gatewayBackend`（`HTTPServer.Backend`）只在有 wire 层时存在：该目标用 `SIMIGO_CORE_PACKAGE`
+- `gatewayBackend`（`HTTPServer.Backend`）只在有 wire 层时存在：该目标用 `VERICARRY_CORE_PACKAGE`
   定义排除它，`#if` 而不是 `canImport(Network)`，因为 macOS 上 Network 可导入但 HTTPServer 不在包里。
-- `AsyncLock` 移到 `SimiGoRuntimeContract`（两个包都编译该目录），MLX 目标不再因一个锁被迫参与。
+- `AsyncLock` 移到 `VeriCarryRuntimeContract`（两个包都编译该目录），MLX 目标不再因一个锁被迫参与。
 
-`BackendConfig` 的 `executableResolution` 在无外壳时解析 `~/.simigo/bin/llama-server[.exe]`，
+`BackendConfig` 的 `executableResolution` 在无外壳时解析 `~/.vericarry/bin/llama-server[.exe]`，
 与自举安装目录一致；macOS 的顺序（AppConfig → Homebrew/系统 → 默认路径）原样保留在
 `Service.swift` 的 `shellResolution` 里。3 个宿主测试（缺失可执行文件被报告且启动被记账、
 参数模板不重算、未启动时 stop 安全）随根包执行。
@@ -236,7 +236,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 ## 4. 换平台要补的五件事
 
 1. **HTTP 监听器与 Wire 层**：loopback 明文的第二份监听器已合并（`SocketTransport.swift`），
-   `HTTPServer` 与 Wire 层已进根包 `SimiGoHTTPServer`，`simigo-server` 在两条车道上跑它。
+   `HTTPServer` 与 Wire 层已进根包 `VeriCarryHTTPServer`，`vericarry-server` 在两条车道上跑它。
    已编译并跑端到端（见 §1、§5）。socket 模式的 TLS 与 LAN 身份已落地：Linux 由系统 OpenSSL、
    Windows 由系统 SChannel（`Packages/CSChannel`）进程内终止，明文仍只许 loopback。`start()` 对
    `NetworkTransport.*` 的命名已在 `#if canImport(Network)` 守卫内，不再是阻塞项。
@@ -245,24 +245,24 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    并可脱离 MLX 与 wire 层单独编译；外壳相关的三件事已改为注入（见 §3）。剩下的 macOS 路径在
    `EnvManager` 的安装/构建流程，不在接缝里。
 
-   非 Apple 的引擎来源已单独落地：`simigo-server --install-engine` 按钉住的官方预编译资产安装
+   非 Apple 的引擎来源已单独落地：`vericarry-server --install-engine` 按钉住的官方预编译资产安装
    （`Headless/EngineInstaller.swift`，b13171；linux-x64 `.tar.gz`、win-x64 `.zip`，各带 sha256，
    摘要不符即拒绝）。解包在 `staging/engine/attempt-<uuid>/`，只把含 `llama-server` 的那个目录摊平进
    `bin/`，因此 `libllama-server-impl.so` / `llama-server-impl.dll` 这类旁挂库跟着到位——这是
-   `llama-server` 本身只有 30 KB / 10 KB 的原因。**临时目录（`SIMIGO_HOME`）里的实跑证据**：
+   `llama-server` 本身只有 30 KB / 10 KB 的原因。**临时目录（`VERICARRY_HOME`）里的实跑证据**：
    ubuntu-24.04 与本机 macOS 均为 `bin/llama-server`，windows-latest 为 `bin/llama-server.exe`，
    三条车道 run 49148186945。macOS 不走这条路：它按钉住的源码自建。
 
    引擎装好之后**真跑一次推理**也已进车道：`tools/portable_local_inference_smoke.sh` 用安装好的
-   引擎加一份钉住摘要的 88 MB SmolLM2-135M Q2_K（`741ad12b…14fb9`），`SIMIGO_HOME` 指向全新临时目录
+   引擎加一份钉住摘要的 88 MB SmolLM2-135M Q2_K（`741ad12b…14fb9`），`VERICARRY_HOME` 指向全新临时目录
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
    ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
-   llama.cpp 子进程出字"，不是吞吐数字：车道显式 `SIMIGO_ENGINE_NGL=0`。
+   llama.cpp 子进程出字"，不是吞吐数字：车道显式 `VERICARRY_ENGINE_NGL=0`。
 3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有）。
 
    **LOCALB 的 TLS 传输身份**（2026-12-15）：非 Apple 上不再 fail-closed，改为一份私有文件
    `localb/transport-identity-<scope>.json`，内容是自签 P-256 证书（ECDSA-SHA256，与 Apple 侧
-   `createVerifiedIdentity` 同形：CN `SimiGo LOCALB Transport g<n> …`，十年有效）加它的 PKCS#8 私钥。
+   `createVerifiedIdentity` 同形：CN `VeriCarry LOCALB Transport g<n> …`，十年有效）加它的 PKCS#8 私钥。
    边界沿用记录签名密钥那条：私有目录、创建即 `0600`、每次读复核（普通文件、链接数为 1、无组/其他写位；
    Windows 复核重解析点与链接数），证书与私钥不配对、文件被改、被他人可写都按 corrupt 拒绝，绝不原地修复。
    作用域与 Apple 的 keychain 文件一致：给了 `keychainPath` 就派生独立的身份文件，两个不同的路径是两份身份。
@@ -287,7 +287,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （`Inference/Engine/ManagedGGUFRuntime.swift` + `GGUFEngineClient.swift`）。
 5. **外壳**：Windows 是托盘 + 原生设置窗口（2026-12-15 定形：与 macOS 同形——托盘、设置；
    无浏览器页面，`/ui` 端点已删除）。
-   **Windows 壳已实现**（`Packages/SimiGoTray` + `simigo-tray`）：隐藏托盘窗口、菜单
+   **Windows 壳已实现**（`Packages/VeriCarryTray` + `vericarry-tray`）：隐藏托盘窗口、菜单
    （状态 / 复制地址 / 重启服务 / 设置… / 退出）与原生设置窗口（编辑 `config.json` 的宿主键：
    端口、网络模式（仅本机 / 局域网）、本地模型与引擎、诊断日志、两个地址、配置文件路径，
    以及云端上游与凭据；保存后重启本托盘启动的宿主）；端口只走
@@ -306,12 +306,12 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    Windows/macOS 同形，点击映射到同一个 `TrayAction`。`设置…` 打开原生 GTK3 设置窗口
    （`LinuxSettingsWindow`，运行时 `dlopen("libgtk-3.so.0")`，不链 GTK；窗口里是端口、监听模式、
    本地模型与引擎、诊断日志、两个地址、配置文件路径、云端上游与凭据），创建失败时回退桌面
-   默认编辑器打开 `~/.simigo/config.json`；无会话总线或无 watcher 时说明原因并退出 0，
+   默认编辑器打开 `~/.vericarry/config.json`；无会话总线或无 watcher 时说明原因并退出 0，
    不残留子进程。
-   证据：`SimiGoTrayTests` 的 `FakeDBusTests` 用真实 Unix socket 跑完整
+   证据：`VeriCarryTrayTests` 的 `FakeDBusTests` 用真实 Unix socket 跑完整
    握手 → Hello → RequestName → Register → GetAll → GetLayout → Event；ubuntu-24.04 车道再用
    `dbus-run-session` 对真实 libdbus 跑 EXTERNAL/Hello/RequestName。同一条车道出包
-   `SimiGo-linux-x64.tar.gz`（两个可执行体 + 运行时库，`patchelf` 把 runpath 钉在 `$ORIGIN`，
+   `VeriCarry-linux-x64.tar.gz`（两个可执行体 + 运行时库，`patchelf` 把 runpath 钉在 `$ORIGIN`，
    `ldd` 断言运行时解析到包内）。2026-12-16 在 Parallels 的 Ubuntu 24.04 GNOME 会话里，
    托盘已向真实 `org.kde.StatusNotifierWatcher` 注册、菜单可查、`Event` 点击退出并停掉子宿主；
    仍未取证的是人工鼠标点击与面板图标的视觉外观。见
@@ -324,24 +324,24 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   定义在 `Transport/WireTransport.swift`，`NW*` 与 `Security` 只在 `NetworkTransport.swift`；
   `HTTPServer.swift` 没有 `import Network`，也不再 `import Synchronization`（原是死导入）和
   `import Crypto`（唯一用点改走 `NativeSHA256.hexDigest`，与 #504 对 `RequestBudget` 的处理同一条路）。
-- `HTTPServer.swift` 与 `HTTPServerWireRelay.swift` **已随 `SimiGoHTTPServer` 在 windows-latest 与
-  ubuntu-24.04 车道编译，并通过 `SimiGoHTTPServerTests` 端到端**。2026-12-12 列为"进车道前还差"的依赖，
+- `HTTPServer.swift` 与 `HTTPServerWireRelay.swift` **已随 `VeriCarryHTTPServer` 在 windows-latest 与
+  ubuntu-24.04 车道编译，并通过 `VeriCarryHTTPServerTests` 端到端**。2026-12-12 列为"进车道前还差"的依赖，
   现已全部收编或守卫（2026-12-13 复核）：
   - 传输：`start()` / `startPlaintextCompatListener()` 对 `NetworkTransport.SecurityMode` / `Configuration` /
     `Failure` 的命名都在 `#if canImport(Network)` 守卫内；非 Apple 平台走 `.socket`：loopback 明文，
     secure 模式（LAN 绑定）在 Linux 用进程内 OpenSSL、在 Windows 用进程内 SChannel 终止 TLS。
   - 外壳配置：`RuntimeConfig.tuning.*` 与 `RuntimeTuning` 随 `App/Config.swift` / `Lifecycle/RuntimeTuning.swift`
-    进了 `SimiGoHTTPServer`，只依赖 Foundation。
-  - 类型：`InferenceNodeDefaults` 已在 `Model/InferenceNodeCore.swift`（`SimiGoInferenceHost`）；
+    进了 `VeriCarryHTTPServer`，只依赖 Foundation。
+  - 类型：`InferenceNodeDefaults` 已在 `Model/InferenceNodeCore.swift`（`VeriCarryInferenceHost`）；
     `SessionCacheMetadata` 在 `Inference/Memory/SessionCacheMetadata.swift`；`InferenceNodeCfg.swift`（AppKit）仍只在 App 壳。
   - Inference 侧：`RequestAdmissionScheduler`、`RequestBudgetController`、`PassthroughRoute`
-    都在 `SimiGoHTTPServer` 的 sources 内。
+    都在 `VeriCarryHTTPServer` 的 sources 内。
   - 观测与目录：`RuntimeLifecycleCoordinator`、`RuntimeStateReporter`、`ModelHubCatalog` 也在 sources 内。
-  - `HTTPServer` 的 `route` / `resolveThreadId` / `corsHeaders` / relay 辅助都在 `SimiGoHTTPServer` 一起编译。
+  - `HTTPServer` 的 `route` / `resolveThreadId` / `corsHeaders` / relay 辅助都在 `VeriCarryHTTPServer` 一起编译。
   - `LOCALBCore`：独立包，`swift test --package-path Packages/LOCALBCore` 在 macOS、ubuntu、windows 三行车道各自跑；非 Apple 运行时见 §4 第 3 项。
 - Wire 层读请求靠一个此前只在 Darwin 上验证过的前提：`JSONSerialization` 把 JSON 布尔表示成带 `CFBoolean`
   类型 ID 的 `NSNumber`。`JSONValue.any` 有 19 处调用靠它区分 `true` / `false` 与 `0` / `1`，另有 6 处
-  直接写 `CFGetTypeID` 判断。`TypesBridge.swift` 因此进根包（`SimiGoInferenceHost`），`JSONValueTests`
+  直接写 `CFGetTypeID` 判断。`TypesBridge.swift` 因此进根包（`VeriCarryInferenceHost`），`JSONValueTests`
   把 `JSONSerialization` 与 `JSONDecoder` 两条读入路径钉在两条车道上。
 - `CoreFoundation` 在 macOS / Linux 是独立模块；在 Windows 既没有这个模块（CI 实测 `no such module`），
   `Foundation` 也不提供 `CFGetTypeID` 这类函数（实测 `cannot find … in scope`）。所以 `JSONValue.any` 的
@@ -352,11 +352,11 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   进 Windows 车道时都要按这两种方式之一处理。
 - 加密已换到 swift-crypto 的 `Crypto`：13 个产品文件 import `Crypto`，App 目标显式链接 `Crypto`
   （4.5.2，经 `Package.resolved` 钉住）。产品里仍有 3 个文件写 `CryptoKit`：`InformationLoop` /
-  `DeclarativeResult`（`canImport` 守卫）与 Apple-only 的 `SimiGo2Experimental/PrefixIdentity`；
-  只剩 macOS 专用测试包 `SimiGoTests` 无条件用 CryptoKit。
+  `DeclarativeResult`（`canImport` 守卫）与 Apple-only 的 `VeriCarry2Experimental/PrefixIdentity`；
+  只剩 macOS 专用测试包 `VeriCarryTests` 无条件用 CryptoKit。
 - 模型内容身份已过门：`Model/GGUFModelIdentity.swift` 不再直接 `import Darwin`，摘要走
   `NativeSHA256.Hasher`（Apple 用 CryptoKit，其他平台用包内可移植实现），文件系统走
-  `LibC.stat` / `open` / `fstat` / `read` / `close`。该文件随根包 `SimiGoModelIdentity`
+  `LibC.stat` / `open` / `fstat` / `read` / `close`。该文件随根包 `VeriCarryModelIdentity`
   目标编译，Windows 与 Linux 车道原生编译并运行 4 个身份用例（摘要等于字节摘要、同字节两次
   解析一致、重写后身份改变、目录被拒），加 1 个分块摘要用例。门的公开面因此扩到
   `LibC` 的文件调用与 `FileStat` 字段，Windows 侧新增 `LibC.stat`（跟随符号链接，与
@@ -366,23 +366,23 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   - App 1：`BootstrapRunner.swift`（`lstat` 判 legacy 图是否存在）
   - System 1：`EnvManager.swift`（`rename` 原子落位引擎二进制）
   - Collection 4 个文件已改走 `canImport(Darwin)` / `canImport(Glibc)` 门，Linux 由车道真跑；Windows 见下
-  - `SimiGoRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
+  - `VeriCarryRuntimeContract/LibC.swift` 是唯一允许直接 import Darwin 的门。
 - Contract 已在 macOS 27 工具链完成全量 XCTest；Windows/Linux 车道由 Windows / Linux 真跑（§1）。
-  两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`SimiGoHTTPServerTests` 端到端、
-  推理宿主接缝都在覆盖内；`SimiGoCollection` 的 Linux 行另由 `collection-package (ubuntu-24.04)` 真跑。
-  **仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、macOS App 壳（off-Apple 壳 `SimiGoTray` 已进跨平台 target 并在两条车道实跑）、
-  `SimiGo2Experimental`（MLX-only）。`LOCALBCore` 的非 Apple 运行时与 `SimiGoCollection` 的 Windows 行都已进车道。
+  两条车道编译并执行的是根包里的 target：`HTTPServer`、Wire 层、`VeriCarryHTTPServerTests` 端到端、
+  推理宿主接缝都在覆盖内；`VeriCarryCollection` 的 Linux 行另由 `collection-package (ubuntu-24.04)` 真跑。
+  **仍未覆盖**：桌面 MLX 载体（off-Apple 用 llama.cpp 子进程替代）、macOS App 壳（off-Apple 壳 `VeriCarryTray` 已进跨平台 target 并在两条车道实跑）、
+  `VeriCarry2Experimental`（MLX-only）。`LOCALBCore` 的非 Apple 运行时与 `VeriCarryCollection` 的 Windows 行都已进车道。
 
 ### 进 / 未进跨平台 target 的现状（2026-12-16 复核）
 
-1. **macOS GUI 外壳（唯一仍未进跨平台 target 的一项）**：`SimiGo/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
+1. **macOS GUI 外壳（唯一仍未进跨平台 target 的一项）**：`VeriCarry/App` 的 11 个文件（`MenuApp` / `Settings` / `StatusBarCoordinator` /
    `BootstrapRunner` / `ExecutionStateGraph` / `CollectionLifecycle` / `MultiFormatCollection` /
    `FirstRunWizard` / `SettingsStatusViews` / `ExternalTurnSink` / `TopicSemanticsBackfill`），加
    `Headless/EnvBootstrapEntry`、`LocalBManagementEntry`、`Inference/Host/InformationSpaceRuntime`、
    `Inference/Policy/ExecutionPolicy|ExecutionControlling|ExecutionLineage`、`Model/InferenceNodeCfg`、
    `System/Service|Detector`。都是 AppKit / SwiftUI / SystemConfiguration 依赖。off-Apple 的壳是
-   `SimiGoTray`（托盘 + 设置窗口），已进跨平台 target，见 §2。
-2. **SimiGoCollection（已收口，2026-12-14）**：Linux 与 Windows 都已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` /
+   `VeriCarryTray`（托盘 + 设置窗口），已进跨平台 target，见 §2。
+2. **VeriCarryCollection（已收口，2026-12-14）**：Linux 与 Windows 都已过。4 个文件（`TranscriptTailer` / `RootFileIdentity` /
    `CollectionLease` / `CollectionCandidateInbox`）的 POSIX 调用改走 `canImport(Darwin)` /
    `canImport(Glibc)` / `canImport(WinSDK)` 门，三行车道各真跑 227 例（0 跳过）：`macos-26`、
    `ubuntu-24.04`、`windows-latest`。两处 Darwin 专有语义按 POSIX 落地：
@@ -421,15 +421,15 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 ### 剩余缺口（2026-12-16 复核）
 
-- 采集入口已进便携宿主：`simigo-server --collect <dir>` 一次性扫描导出目录
+- 采集入口已进便携宿主：`vericarry-server --collect <dir>` 一次性扫描导出目录
   （`MultiFormatCollection` 经 `PortableCollection` 暴露，格式识别 / 去重 / 入库规则与
   macOS 设置窗同一份），两个设置窗口也有「采集目录」+「采集」调用这条命令。
   `CollectionLifecycle`（后台会话根采集桥）仍在 App 层，未进便携宿主。
-- 模型下载：`simigo-server --install-model <url>` 从直链取回 `.gguf` 到
-  `~/.simigo/models/<name>`（curl 断点续传、`.partial` 完成后改名、校验 GGUF 魔数、
-  已有完整文件复用，`SIMIGO_MODEL_REINSTALL=1` 强制重下）；两个设置窗口的
+- 模型下载：`vericarry-server --install-model <url>` 从直链取回 `.gguf` 到
+  `~/.vericarry/models/<name>`（curl 断点续传、`.partial` 完成后改名、校验 GGUF 魔数、
+  已有完整文件复用，`VERICARRY_MODEL_REINSTALL=1` 强制重下）；两个设置窗口的
   「模型 URL」+「下载模型」调用同一条命令并回填 `LLaMAModelPath`。没有 macOS 那样的首启向导。
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
-- 凭据后端：目前是 `~/.simigo/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
+- 凭据后端：目前是 `~/.vericarry/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
 - 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、`.desktop`、
   自启、签名；包未进 GitHub Release 资产，也没有更新检查。

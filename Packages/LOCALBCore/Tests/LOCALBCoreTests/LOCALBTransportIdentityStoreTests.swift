@@ -9,7 +9,7 @@ import XCTest
 
 final class LOCALBTransportIdentityStoreTests: XCTestCase {
     /// Tests NEVER use the default keychain path: the default is the REAL
-    /// managed file store (~/.simigo/localb), and a default-constructed store
+    /// managed file store (~/.vericarry/localb), and a default-constructed store
     /// would pollute it (the historical source of leaked test items in user
     /// keychains). One throwaway file keychain PER TEST (stores constructed by
     /// different makeStore() calls inside the same test share it, so reload
@@ -19,7 +19,7 @@ final class LOCALBTransportIdentityStoreTests: XCTestCase {
 
     private func makeStore() -> LOCALBTransportIdentityStore {
         LOCALBTransportIdentityStore(
-            service: "com.simigo.tests.localb-transport.\(UUID().uuidString)",
+            service: "com.vericarry.tests.localb-transport.\(UUID().uuidString)",
             account: "tls",
             keychainPath: scratchKeychainPath
         )
@@ -319,7 +319,7 @@ final class LOCALBTransportIdentityStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let keychainPath = dir.appendingPathComponent("transport.keychain-db").path
         let store = LOCALBTransportIdentityStore(
-            service: "com.simigo.tests.localb-scope.\(UUID().uuidString)",
+            service: "com.vericarry.tests.localb-scope.\(UUID().uuidString)",
             account: "tls",
             keychainPath: keychainPath)
         let identity = try store.loadOrCreate()
@@ -353,17 +353,17 @@ final class LOCALBTransportIdentityStoreTests: XCTestCase {
         }
     }
 
-    /// Scoping follows the managed roots: an isolated `SIMIGO_HOME` first, then
+    /// Scoping follows the managed roots: an isolated `VERICARRY_HOME` first, then
     /// the production managed root. The login Keychain is never the default:
     /// its per-signature ACLs refused every re-signed build (2026-10-26
     /// real-domain failure, CSSMERR_CSP_OPERATION_AUTH_DENIED).
     func testDefaultKeychainPathFollowsManagedRoots() {
         let home = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".simigo/localb/transport-identity.keychain-db").path
+            .appendingPathComponent(".vericarry/localb/transport-identity.keychain-db").path
         XCTAssertEqual(LOCALBTransportIdentityStore.defaultScopedKeychainPath(env: [:]), home)
         XCTAssertEqual(
             LOCALBTransportIdentityStore.defaultScopedKeychainPath(
-                env: ["SIMIGO_HOME": ""]),
+                env: ["VERICARRY_HOME": ""]),
             home)
         // Derived, never literal: the tracked-tree privacy audit rejects any
         // home-shaped path, so the isolated root comes from the temp directory.
@@ -371,14 +371,14 @@ final class LOCALBTransportIdentityStoreTests: XCTestCase {
             .appendingPathComponent("localb-scope-\(UUID().uuidString)", isDirectory: true)
         XCTAssertEqual(
             LOCALBTransportIdentityStore.defaultScopedKeychainPath(
-                env: ["SIMIGO_HOME": isoRoot.path]),
+                env: ["VERICARRY_HOME": isoRoot.path]),
             isoRoot.appendingPathComponent("localb", isDirectory: true)
                 .appendingPathComponent("transport-identity.keychain-db").path)
         XCTAssertEqual(
             LOCALBKeychainScope.scopedDefault(
                 fileName: "production-signer.keychain-db", env: [:]),
             FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".simigo/localb/production-signer.keychain-db").path)
+                .appendingPathComponent(".vericarry/localb/production-signer.keychain-db").path)
     }
 
     private func indexQueryDict(for store: LOCALBTransportIdentityStore) -> [String: Any] {

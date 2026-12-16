@@ -20,7 +20,7 @@ model=${2:-}
 [ -f "$engine" ] || { echo "SMOKE|engine|FAIL missing: $engine" >&2; exit 1; }
 [ -f "$model" ] || { echo "SMOKE|model|FAIL missing: $model" >&2; exit 1; }
 
-binary=.build/debug/simigo-server
+binary=.build/debug/vericarry-server
 [ -f "$binary" ] || binary=$binary.exe
 [ -f "$binary" ] || { echo "SMOKE|binary|FAIL missing: $binary" >&2; exit 1; }
 
@@ -37,14 +37,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A fresh SIMIGO_HOME: an empty IS cannot answer from a settled result, so a
+# A fresh VERICARRY_HOME: an empty IS cannot answer from a settled result, so a
 # 200 here means the engine produced the text.
-SIMIGO_HOME=$home \
-SIMIGO_HTTP_PORT=$port \
-SIMIGO_ENGINE_BIN=$engine \
-SIMIGO_ENGINE_GGUF=$model \
-SIMIGO_ENGINE_CTX=1024 \
-SIMIGO_ENGINE_NGL=0 \
+VERICARRY_HOME=$home \
+VERICARRY_HTTP_PORT=$port \
+VERICARRY_ENGINE_BIN=$engine \
+VERICARRY_ENGINE_GGUF=$model \
+VERICARRY_ENGINE_CTX=1024 \
+VERICARRY_ENGINE_NGL=0 \
   "$binary" >"$log" 2>&1 &
 pid=$!
 disown "$pid" 2>/dev/null || true

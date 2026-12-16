@@ -3,15 +3,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "SimiGoCore",
+    name: "VeriCarryCore",
     platforms: [.macOS("15.0")],
     products: [
-        .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"]),
+        .library(name: "VeriCarryRuntimeContract", targets: ["VeriCarryRuntimeContract"]),
         .library(name: "ExternalBrain", targets: ["ExternalBrain"]),
-        .library(name: "SimiGoHTTPServer", targets: ["SimiGoHTTPServer"]),
-        .executable(name: "simigo-headless", targets: ["SimiGoHeadlessEntry"]),
-        .executable(name: "simigo-server", targets: ["SimiGoServerEntry"]),
-        .executable(name: "simigo-tray", targets: ["SimiGoTrayEntry"])
+        .library(name: "VeriCarryHTTPServer", targets: ["VeriCarryHTTPServer"]),
+        .executable(name: "vericarry-headless", targets: ["VeriCarryHeadlessEntry"]),
+        .executable(name: "vericarry-server", targets: ["VeriCarryServerEntry"]),
+        .executable(name: "vericarry-tray", targets: ["VeriCarryTrayEntry"])
     ],
     dependencies: [
         .package(path: "Packages/LOCALBCore"),
@@ -21,13 +21,13 @@ let package = Package(
         // The export adapters (ChatGPT / AI Studio / DeepSeek / Markdown /
         // Codex / flat exports). The portable host imports through the same
         // adapters as the macOS app, so the rules live in one package.
-        .package(path: "Packages/SimiGoCollection")
+        .package(path: "Packages/VeriCarryCollection")
     ],
     targets: [
         .target(
-            name: "SimiGoRuntimeContract",
+            name: "VeriCarryRuntimeContract",
             dependencies: [.product(name: "CSQLite", package: "CSQLite")],
-            path: "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract",
+            path: "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract",
             resources: [.copy("Resources/segmentation")],
             linkerSettings: [
                 .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux])),
@@ -36,11 +36,11 @@ let package = Package(
         ),
         .target(
             name: "ExternalBrain",
-            path: "Packages/SimiGoRuntime/Sources/ExternalBrain"
+            path: "Packages/VeriCarryRuntime/Sources/ExternalBrain"
         ),
         .target(
-            name: "SimiGoPlatformSockets",
-            path: "SimiGo/System",
+            name: "VeriCarryPlatformSockets",
+            path: "VeriCarry/System",
             exclude: [
                 "Detector.swift", "EngineIdentityLedger.swift", "EngineOrphanSweep.swift",
                 "EnvManager.swift", "ProcessInspection.swift", "ProcessRunner.swift", "ProcessTermination.swift",
@@ -55,9 +55,9 @@ let package = Package(
             // The second transport: no Network, no AppKit. The app target only
             // reaches it on Apple platforms, so this slice is what makes the
             // Windows and Linux lanes compile it.
-            name: "SimiGoSocketTransport",
+            name: "VeriCarrySocketTransport",
             dependencies: [
-                "SimiGoPlatformSockets",
+                "VeriCarryPlatformSockets",
                 // The OS's TLS, and only where the socket listener is the
                 // backend that terminates it: Linux (system OpenSSL) and
                 // Windows (system SChannel through a C shim, because Swift's
@@ -70,7 +70,7 @@ let package = Package(
                     name: "CSChannel", package: "CSChannel",
                     condition: .when(platforms: [.windows]))
             ],
-            path: "SimiGo",
+            path: "VeriCarry",
             sources: [
                 "Protocol/Transport/WireTransport.swift",
                 "Protocol/Transport/SocketTransport.swift",
@@ -78,9 +78,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "SimiGoSocketTransportTests",
+            name: "VeriCarrySocketTransportTests",
             dependencies: [
-                "SimiGoSocketTransport", "SimiGoPlatformSockets",
+                "VeriCarrySocketTransport", "VeriCarryPlatformSockets",
                 // The Windows TLS test builds its identity with the same
                 // store the host uses (no OpenSSL C API there).
                 .product(
@@ -90,16 +90,16 @@ let package = Package(
                     name: "CSChannel", package: "CSChannel",
                     condition: .when(platforms: [.windows]))
             ],
-            path: "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests"
+            path: "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests"
         ),
         .testTarget(
-            name: "SimiGoPlatformSocketsTests",
-            dependencies: ["SimiGoPlatformSockets"],
-            path: "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests"
+            name: "VeriCarryPlatformSocketsTests",
+            dependencies: ["VeriCarryPlatformSockets"],
+            path: "Packages/VeriCarryPlatformSockets/Tests/VeriCarryPlatformSocketsTests"
         ),
         .target(
-            name: "SimiGoProcessSupport",
-            path: "SimiGo/System",
+            name: "VeriCarryProcessSupport",
+            path: "VeriCarry/System",
             exclude: [
                 "Detector.swift", "EngineIdentityLedger.swift",
                 "EnvManager.swift", "PlatformSockets.swift", "Service.swift",
@@ -110,14 +110,14 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "SimiGoProcessSupportTests",
-            dependencies: ["SimiGoPlatformSockets", "SimiGoProcessSupport"],
-            path: "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests"
+            name: "VeriCarryProcessSupportTests",
+            dependencies: ["VeriCarryPlatformSockets", "VeriCarryProcessSupport"],
+            path: "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests"
         ),
         .target(
-            name: "SimiGoInferenceHost",
-            dependencies: ["SimiGoRuntimeContract", "SimiGoProcessSupport"],
-            path: "SimiGo",
+            name: "VeriCarryInferenceHost",
+            dependencies: ["VeriCarryRuntimeContract", "VeriCarryProcessSupport"],
+            path: "VeriCarry",
             sources: [
                 "Inference/Policy/ToolGovernance.swift",
                 "Inference/Policy/RuntimeHost.swift",
@@ -133,27 +133,27 @@ let package = Package(
             // This target is the host without the macOS wire layer: no
             // `HTTPServer`, so `Runtime.gatewayBackend` has no type to name,
             // and the process helpers are a module rather than same-target files.
-            swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
+            swiftSettings: [.define("VERICARRY_CORE_PACKAGE")]
         ),
         .testTarget(
-            name: "SimiGoInferenceHostTests",
-            dependencies: ["SimiGoInferenceHost"],
-            path: "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests"
+            name: "VeriCarryInferenceHostTests",
+            dependencies: ["VeriCarryInferenceHost"],
+            path: "Packages/VeriCarryInferenceHost/Tests/VeriCarryInferenceHostTests"
         ),
         // Model content identity: pure Foundation + Crypto + the libc gate, so
         // the Windows and Linux lanes compile and hash through the same code
         // the app runs. No shell, no AppKit, no wire layer.
         .target(
-            name: "SimiGoModelIdentity",
-            dependencies: ["SimiGoRuntimeContract"],
-            path: "SimiGo",
+            name: "VeriCarryModelIdentity",
+            dependencies: ["VeriCarryRuntimeContract"],
+            path: "VeriCarry",
             sources: ["Model/GGUFModelIdentity.swift"],
-            swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
+            swiftSettings: [.define("VERICARRY_CORE_PACKAGE")]
         ),
         .testTarget(
-            name: "SimiGoModelIdentityTests",
-            dependencies: ["SimiGoModelIdentity", "SimiGoRuntimeContract"],
-            path: "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests"
+            name: "VeriCarryModelIdentityTests",
+            dependencies: ["VeriCarryModelIdentity", "VeriCarryRuntimeContract"],
+            path: "Packages/VeriCarryModelIdentity/Tests/VeriCarryModelIdentityTests"
         ),
         // The HTTP/Wire server layer itself: the 13 wire seeds plus the portable
         // closure they name. It depends on the sibling root targets instead of
@@ -162,16 +162,16 @@ let package = Package(
         // Apple the settlement authority, the Keychain and the TLS listener are
         // absent and their entry points fail closed.
         .target(
-            name: "SimiGoHTTPServer",
+            name: "VeriCarryHTTPServer",
             dependencies: [
-                "SimiGoRuntimeContract",
+                "VeriCarryRuntimeContract",
                 "ExternalBrain",
-                "SimiGoInferenceHost",
-                "SimiGoModelIdentity",
-                "SimiGoSocketTransport",
-                "SimiGoPlatformSockets",
-                "SimiGoProcessSupport",
-                .product(name: "SimiGoCollection", package: "SimiGoCollection"),
+                "VeriCarryInferenceHost",
+                "VeriCarryModelIdentity",
+                "VeriCarrySocketTransport",
+                "VeriCarryPlatformSockets",
+                "VeriCarryProcessSupport",
+                .product(name: "VeriCarryCollection", package: "VeriCarryCollection"),
                 .product(name: "LOCALBCore", package: "LOCALBCore"),
                 // The Windows LAN listener builds its TLS context here
                 // (`PortableHost`, `HTTPServer`), so the module must be
@@ -180,7 +180,7 @@ let package = Package(
                     name: "CSChannel", package: "CSChannel",
                     condition: .when(platforms: [.windows]))
             ],
-            path: "SimiGo",
+            path: "VeriCarry",
             sources: [
                 "App/BackendSelection.swift",
                 "App/Config.swift",
@@ -242,14 +242,14 @@ let package = Package(
                 "System/EnvPathHelpers.swift",
                 "System/FileSHA256.swift",
             ],
-            swiftSettings: [.define("SIMIGO_CORE_PACKAGE")]
+            swiftSettings: [.define("VERICARRY_CORE_PACKAGE")]
         ),
         // The host entry is only the `main` shell; the wiring lives in
         // `PortableHost` so this target cannot grow a second copy of it.
         .executableTarget(
-            name: "SimiGoServerEntry",
-            dependencies: ["SimiGoHTTPServer"],
-            path: "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry",
+            name: "VeriCarryServerEntry",
+            dependencies: ["VeriCarryHTTPServer"],
+            path: "Packages/VeriCarryServerEntry/Sources/VeriCarryServerEntry",
             linkerSettings: [
                 // The Linux package carries the Swift runtime beside the binary.
                 .unsafeFlags(
@@ -264,37 +264,37 @@ let package = Package(
         // adapter is guarded to Windows; the plan and settings model compile
         // everywhere so a guard break fails on the Linux row too.
         .target(
-            name: "SimiGoTray",
+            name: "VeriCarryTray",
             dependencies: [
-                "SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoRuntimeContract",
+                "VeriCarryHTTPServer", "VeriCarryInferenceHost", "VeriCarryRuntimeContract",
                 // The LAN-mode health probe speaks TLS through the same layer
                 // the listener terminates it with.
-                "SimiGoSocketTransport",
+                "VeriCarrySocketTransport",
             ],
-            path: "Packages/SimiGoTray/Sources/SimiGoTray"
+            path: "Packages/VeriCarryTray/Sources/VeriCarryTray"
         ),
         .executableTarget(
-            name: "SimiGoTrayEntry",
-            dependencies: ["SimiGoTray"],
-            path: "Packages/SimiGoTrayEntry/Sources/SimiGoTrayEntry",
+            name: "VeriCarryTrayEntry",
+            dependencies: ["VeriCarryTray"],
+            path: "Packages/VeriCarryTrayEntry/Sources/VeriCarryTrayEntry",
             linkerSettings: [
                 .linkedLibrary("user32", .when(platforms: [.windows])),
                 .linkedLibrary("shell32", .when(platforms: [.windows])),
-                // Same layout as simigo-server: runtime libs sit next to the tray.
+                // Same layout as vericarry-server: runtime libs sit next to the tray.
                 .unsafeFlags(
                     ["-Xlinker", "-rpath", "-Xlinker", "$ORIGIN"],
                     .when(platforms: [.linux])),
             ]
         ),
         .testTarget(
-            name: "SimiGoTrayTests",
-            dependencies: ["SimiGoTray"],
-            path: "Packages/SimiGoTray/Tests/SimiGoTrayTests"
+            name: "VeriCarryTrayTests",
+            dependencies: ["VeriCarryTray"],
+            path: "Packages/VeriCarryTray/Tests/VeriCarryTrayTests"
         ),
         .testTarget(
-            name: "SimiGoHTTPServerTests",
+            name: "VeriCarryHTTPServerTests",
             dependencies: [
-                "SimiGoHTTPServer", "SimiGoInferenceHost", "SimiGoPlatformSockets",
+                "VeriCarryHTTPServer", "VeriCarryInferenceHost", "VeriCarryPlatformSockets",
                 .product(name: "LOCALBCore", package: "LOCALBCore"),
                 // The secure-mode test speaks TLS to the listener with the same
                 // OpenSSL the listener terminates it with; Linux only.
@@ -305,39 +305,39 @@ let package = Package(
                     name: "CSChannel", package: "CSChannel",
                     condition: .when(platforms: [.windows]))
             ],
-            path: "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests"
+            path: "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests"
         ),
         .testTarget(
-            name: "SimiGoRuntimeContractTests",
+            name: "VeriCarryRuntimeContractTests",
             dependencies: [
-                "SimiGoRuntimeContract",
+                "VeriCarryRuntimeContract",
                 .product(name: "CSQLite", package: "CSQLite"),
             ],
-            path: "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests"
+            path: "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests"
         ),
         .testTarget(
             name: "ExternalBrainTests",
             dependencies: ["ExternalBrain"],
-            path: "Packages/SimiGoRuntime/Tests/ExternalBrainTests"
+            path: "Packages/VeriCarryRuntime/Tests/ExternalBrainTests"
         ),
         // The relay lives in a library so the tests link it without pulling in
         // an entry point; the executable is only the `main` shell. On Windows a
         // test bundle that links an executable target fails with `duplicate
         // symbol: main`.
         .target(
-            name: "SimiGoHeadless",
-            dependencies: ["SimiGoPlatformSockets"],
-            path: "Packages/SimiGoHeadless/Sources/SimiGoHeadless"
+            name: "VeriCarryHeadless",
+            dependencies: ["VeriCarryPlatformSockets"],
+            path: "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless"
         ),
         .executableTarget(
-            name: "SimiGoHeadlessEntry",
-            dependencies: ["SimiGoHeadless"],
-            path: "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry"
+            name: "VeriCarryHeadlessEntry",
+            dependencies: ["VeriCarryHeadless"],
+            path: "Packages/VeriCarryHeadless/Sources/VeriCarryHeadlessEntry"
         ),
         .testTarget(
-            name: "SimiGoHeadlessTests",
-            dependencies: ["SimiGoHeadless"],
-            path: "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests"
+            name: "VeriCarryHeadlessTests",
+            dependencies: ["VeriCarryHeadless"],
+            path: "Packages/VeriCarryHeadless/Tests/VeriCarryHeadlessTests"
         )
     ]
 )

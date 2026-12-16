@@ -7,7 +7,7 @@ Date: 2026-09-27
 
 ## Purpose
 
-D1 defines the consistency boundary for one SimiGo Runtime turn. It deliberately does not introduce distributed transactions, persistent WAL, global rollback, or a transaction coordinator.
+D1 defines the consistency boundary for one VeriCarry Runtime turn. It deliberately does not introduce distributed transactions, persistent WAL, global rollback, or a transaction coordinator.
 
 ## State layers
 

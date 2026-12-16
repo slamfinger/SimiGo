@@ -1,4 +1,4 @@
-# SimiGo v2.2.8 发布说明
+# VeriCarry v2.2.8 发布说明
 
 ## 一、版本
 
@@ -8,26 +8,26 @@
 | 版本性质 | 正式发布（平台可移植面到端到端；MCP 关闭；折叠与复用去门） |
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `SimiGo-v2.2.8-33-a6886d7b.dmg` |
+| 产物 | `VeriCarry-v2.2.8-33-a6886d7b.dmg` |
 | 大小 | 23,911,388 bytes |
 | DMG SHA-256 | `c840266a08fea3f5ba201dd4a525ef9b64532bd755ea3aa77a47918689f8f21c` |
 | 可执行文件 SHA-256 前八位 | `a6886d7b` |
 | 签名 | ad-hoc，未公证；首次打开需在「系统设置 → 隐私与安全性」放行 |
 
-DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
+DMG 内 `VeriCarry.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 产品是什么、安装形态与能力面，见 [v2.2.7 说明](RELEASE_NOTES_v2.2.7.md)。本文件写这个
 构建比 2.2.7 (3) 多实现了什么。
 
 ## 二、一处配置
 
-设置散落在各处的问题在本版收口：`~/.simigo/config.json` 成为唯一入口。
+设置散落在各处的问题在本版收口：`~/.vericarry/config.json` 成为唯一入口。
 
 - **安装即生成**：首启向导落位时写出 `config.json`；缺项按内置默认补齐，已有值不动。
 - **硬编码参数外置**：窗口、预填、并发、检索、摘要、预算等常量改为从配置读取，改完重启生效。
 - **大模型参数搬进来**：以前写在 plist 里的模型参数，现在由 `config.json` 承载并统一读写。
 - **外部依赖自举**：`hf` 不再要求本机已装 Homebrew —— 有 brew 就用 brew，没有就用受管虚拟环境
-  装 `huggingface_hub[cli]`，与 llama.cpp 一样落到 `~/.simigo/bin`。
+  装 `huggingface_hub[cli]`，与 llama.cpp 一样落到 `~/.vericarry/bin`。
 
 ## 三、产品仓只留产品代码
 
@@ -39,7 +39,7 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 - 消费契约挂进 agent 的指令块（#434），交付点收敛为一处（#435）。
 - 拆掉三道曾把正常请求挡在门外的判据：`unknown_tool`、`session_id`、复用准入。
-  工具是否可用是 agent 使用者的职责，SimiGo 不再替客户端判定。
+  工具是否可用是 agent 使用者的职责，VeriCarry 不再替客户端判定。
 - 本地模型代称统一：客户端写 `local` 即接当前已加载的模型；换模型不再切断云端转发（#409）。
 - 原行检索只在共享两个查询词时准入（#465），相关度排序、时间携带、关键词作为数据处理（#483）。
 
@@ -81,7 +81,7 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
   这是「按代码路径改对了」，不是「抓到了现场」。
 - **安装版复验已做（本机）**：每次打包后都装进 `/Applications` 启动并跑真实请求，不是只在
   构建目录里跑。当前安装实例为 2.2.8 (36)（备份 35），进程自 2026-12-14 00:31 起服务，
-  `~/.simigo/logs/native_mlx_trace.log` 里是该实例写下的 `[DIGEST_*]`／`[ELEMENT_PREFIX]` 行。
+  `~/.vericarry/logs/native_mlx_trace.log` 里是该实例写下的 `[DIGEST_*]`／`[ELEMENT_PREFIX]` 行。
   仍未做的是全新机器上的零配置首启与第三方用户环境。
 - ad-hoc 签名、未公证；换机器首次打开要放行。
 - Real MLX governed KV restore 在本版按预注册跳过，未在本版执行。
@@ -102,9 +102,9 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 - 协议 / 传输 / 推理宿主的依赖边界拆开（#495–#513）：`Network`、`Security`、MLX 都退到守卫内，
   libc 收敛到 `LibC.swift` 一门，Windows 的文件层补上（#490），摘要换 swift-crypto（#496）。
-- 完整 Wire 层（`SimiGoHTTPServer`）与便携宿主（`simigo-server`）在 windows-latest 与 ubuntu-24.04
+- 完整 Wire 层（`VeriCarryHTTPServer`）与便携宿主（`vericarry-server`）在 windows-latest 与 ubuntu-24.04
   车道真编译并跑端到端：models、chat completion、本地引擎、上游路由（#533 的 run 49063256007）。
-- 便携宿主支持本地 llama.cpp 引擎（`SIMIGO_ENGINE_GGUF`，别名 `local`）与多上游表
+- 便携宿主支持本地 llama.cpp 引擎（`VERICARRY_ENGINE_GGUF`，别名 `local`）与多上游表
   （`chat` / `responses` / `anthropic` 三种 wire）；启动子进程前先清扫被 `-9` 打死留下的孤儿引擎
   （#533）。分支 fork / delete 仍拒绝——它们需要本地分支存储。
 - 现状与缺口按模块记在 `docs/code-map/PORTABILITY.md`（#527 刷新）。
@@ -122,7 +122,7 @@ DMG 内 `SimiGo.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 ### 折叠与替换：去门，预算进配置
 
 - 位置折叠按 R-33 首次到达（#508）；一条腿是一次操作而不是一段文本（#531）。
-- 尺寸门槛删除：折与不折只看"比原文短"，渲染预算从 `~/.simigo/config.json` 读（#534）。
+- 尺寸门槛删除：折与不折只看"比原文短"，渲染预算从 `~/.vericarry/config.json` 读（#534）。
 - 压缩标尺改量渲染后的轮（问句 + 折叠指针 + digest 头），不再按原始 leg 字节（#528）。
 
 ### 构建

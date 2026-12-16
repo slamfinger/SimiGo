@@ -152,7 +152,7 @@ def main():
     parser.add_argument("--repo-root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     parser.add_argument(
         "--research-root",
-        default=os.environ.get("SIMIGO_RESEARCH_ROOT", ""),
+        default=os.environ.get("VERICARRY_RESEARCH_ROOT", ""),
         help="checkout of ES-IS-research; optional, enables the ledger cross-check",
     )
     args = parser.parse_args()

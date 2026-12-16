@@ -1,7 +1,7 @@
 # Agent 接入说明（首版支持范围）
 
 > **MCP 已于 2026-12-12 关闭（owner 裁定）**：`POST /mcp` 与 `GET /mcp` 现在固定返回
-> `410 mcp_retired`，Codex、Qoder、ZCode 等 Agent 一律走 `/v1/simigo/*` HTTP 路由 +
+> `410 mcp_retired`，Codex、Qoder、ZCode 等 Agent 一律走 `/v1/vericarry/*` HTTP 路由 +
 > 信息空间消费协议。本文中所有 MCP 段落保留为历史记录，不再是可用接入方式；
 > 现行端点以 `contract@owner`（IS 消费协议）为准。
 >
@@ -15,62 +15,62 @@
 > 隔离根内由测试跑通，安装版运行时取证留给后续发行。
 >
 > 2026-11-03 的源码变更：产品云端 provider 代理与外部轮次自动捕获路径已删除。信息空间宿主可在不加载模型时提供 `/mcp`；App 启动拉起宿主、模型服务接管 API 端口、停止后宿主回落这条生命周期在源码层成立，安装版读数按 build 分别记录，本文不复述也不外推。
-> 本文描述 2026-11-05 主线源码树的接入合同，不表示所有客户端 / wire 已完成安装版 E2E。当时带自有云端 API 的 Agent 经 MCP 显式调用 SimiGo，产品不代理其模型请求。
+> 本文描述 2026-11-05 主线源码树的接入合同，不表示所有客户端 / wire 已完成安装版 E2E。当时带自有云端 API 的 Agent 经 MCP 显式调用 VeriCarry，产品不代理其模型请求。
 >
 > **现行状态（2026-12-14）**：MCP 已关闭（见上文）；云端上游路由已恢复——产品可配置
-> chat / responses / anthropic 三种 wire 的云端上游，受管请求进入 SimiGo 的信息检索、
+> chat / responses / anthropic 三种 wire 的云端上游，受管请求进入 VeriCarry 的信息检索、
 > 上下文与结算路径，云端 API 不获得本地 KV 或 ES 快照续接权限。本页 MCP 段落与
 > “不代理云端请求”一句都属于 2026-11-05 快照，读现行行为请以根目录
 > [README.md](../README.md) 与 [RELEASE.md](../RELEASE.md) 为准。
 
 ## 1. 什么算「接入」
 
-接入指请求经过 SimiGo 的受管入口，或执行生命周期经过 SimiGo 的 MCP 接口：
+接入指请求经过 VeriCarry 的受管入口，或执行生命周期经过 VeriCarry 的 MCP 接口：
 
 | 路径 | 调用方式 | 身份与 ES/IS 归属 |
 | --- | --- | --- |
 | 1. 本机 Agent 使用本地模型 | 本机推理 Runtime 原生直连 ES/IS，不经过 HTTP/MCP | 固定 `owner` |
-| 2. 本机 Agent 使用内置 API/MCP | SimiGo Agent API → MCP；Qoder、Codex、ZCode 等本机 MCP Client 也属于此类 | 固定 `owner`，本机 Agent 共用同一身份空间 |
-| 3. LAN 外部 Client | 通过 SimiGo API 或 MCP，经服务端认证接入 | 注册凭证映射为稳定 `client_id`，不同 Client 的 ES/IS 隔离 |
+| 2. 本机 Agent 使用内置 API/MCP | VeriCarry Agent API → MCP；Qoder、Codex、ZCode 等本机 MCP Client 也属于此类 | 固定 `owner`，本机 Agent 共用同一身份空间 |
+| 3. LAN 外部 Client | 通过 VeriCarry API 或 MCP，经服务端认证接入 | 注册凭证映射为稳定 `client_id`，不同 Client 的 ES/IS 隔离 |
 
 统一的是身份和接入管理，不是执行通道。路径 1 保留 Runtime 原生执行；路径 2 的 loopback API/MCP 固定使用 `owner`；路径 3 由 HTTP ingress 解析统一 Bearer，API 与 MCP 共用同一个 `client_id`。身份不由模型供应商、`clientInfo`、provider、session ID 或 JSON-RPC `_meta` 决定。
 
-**不构成接入**：Agent 完全绕过 SimiGo Runtime、API 与 MCP 执行模型或持久化 ES/IS；SimiGo 无法仅凭「它用的是本地模型」接管这类执行。
+**不构成接入**：Agent 完全绕过 VeriCarry Runtime、API 与 MCP 执行模型或持久化 ES/IS；VeriCarry 无法仅凭「它用的是本地模型」接管这类执行。
 
 ## 2. 方式 A：本地模型 OpenAI-compatible 入口
 
 ### 2.1 端点
 
-- Base URL：`http://127.0.0.1:<APIPort>/v1`（默认 `8000`，设置项 `APIPort`，环境变量 `SIMIGO_PORT`）
+- Base URL：`http://127.0.0.1:<APIPort>/v1`（默认 `8000`，设置项 `APIPort`，环境变量 `VERICARRY_PORT`）
 - 本地监听默认绑定 `127.0.0.1`；不要在未加 TLS 的情况下暴露到回环之外。
 
 | 路由 | 类别 | 行为 |
 | --- | --- | --- |
 | `POST /v1/chat/completions`、`/chat/completions` | 受管 | 生成前解析 ES demand → 检索 IS → 命中即 0 调用复用；成功后原子结算 |
 | `POST /v1/responses` | 受管 | 同上；另有显式消费（`settlement_consumption`，非流式 opt-in）与受管续跑字段 |
-| `POST /v1/completions`、`/completions` | **声明的兼容旁路** | 不做 ES 前置、不做 IS 复用、不写结算；wire 上始终带 `simigo: {"managed": false, "reason": "legacy_text_completions"}` |
-| `GET /v1/models`、`GET /v1/models/<id>` | 只读 | 列模型；列表响应顶层带 `simigo` 自举声明（§2.1.1） |
+| `POST /v1/completions`、`/completions` | **声明的兼容旁路** | 不做 ES 前置、不做 IS 复用、不写结算；wire 上始终带 `vericarry: {"managed": false, "reason": "legacy_text_completions"}` |
+| `GET /v1/models`、`GET /v1/models/<id>` | 只读 | 列模型；列表响应顶层带 `vericarry` 自举声明（§2.1.1） |
 
 `/v1/completions` 的旁路是声明行为而非遗漏：它的 prompt 是续写文本，不是信息需求。
 把 `managed=false` 写进响应体，使这个边界可从外部核验。
 
-### 2.1.1 自举发现：`GET /v1/models` 的 `simigo` 对象（#149）
+### 2.1.1 自举发现：`GET /v1/models` 的 `vericarry` 对象（#149）
 
-`GET /v1/models` 仍是标准模型列表；响应顶层另有一个 `simigo` 对象，供 Agent 在第一次
-请求前发现「这是 SimiGo、能保留什么、如何声明作用域」。忽略该键的客户端看到的 `data`
+`GET /v1/models` 仍是标准模型列表；响应顶层另有一个 `vericarry` 对象，供 Agent 在第一次
+请求前发现「这是 VeriCarry、能保留什么、如何声明作用域」。忽略该键的客户端看到的 `data`
 与模型对象与之前完全相同。
 
 | 键 | 内容 |
 | --- | --- |
 | `schema_version` | 自举协议版本（当前 `1`），与数据库 schema 无关 |
-| `capabilities` | `es`、`is`（含 `search` 与 `mcp` 路由）、`memory_kv_cache`、`external_api_intake`（兼容入口；受管 Chat / Responses 由 SimiGo 自行结算，常规路径不依赖 MCP） |
-| `request_scopes` | 声明键（`metadata.simigo_request_scope`、`client_metadata.simigo_request_scope`、header `X-SimiGo-Request-Scope`）、内部值（`internal` / `internal_operation` / `internal-op`）、默认 `ordinary`，以及三条 wire 的受管状态 |
+| `capabilities` | `es`、`is`（含 `search` 与 `mcp` 路由）、`memory_kv_cache`、`external_api_intake`（兼容入口；受管 Chat / Responses 由 VeriCarry 自行结算，常规路径不依赖 MCP） |
+| `request_scopes` | 声明键（`metadata.vericarry_request_scope`、`client_metadata.vericarry_request_scope`、header `X-VeriCarry-Request-Scope`）、内部值（`internal` / `internal_operation` / `internal-op`）、默认 `ordinary`，以及三条 wire 的受管状态 |
 | `carrier` | `kv_cache.mode = memory`（KV 只在进程内存中，不落盘）；`information_space` 为磁盘对象存储 |
 | `runtime_status` | `health`（`ok` / `unavailable`）与 `observed_at`（ISO-8601 观测时间） |
 
 边界：
 
-- **只发现，不授权。** `simigo` 不读取 ES/IS，不返回计数、路径、数据库位置、PID 或
+- **只发现，不授权。** `vericarry` 不读取 ES/IS，不返回计数、路径、数据库位置、PID 或
   校准数据；它不是第二套结算或检索权威。
 - `runtime_status` 是探针结果快照。`observed_at` 是判断它是否过期的唯一依据；不要把
   上一次读到的 `ok` 当作当前可用性。
@@ -79,13 +79,13 @@
 - **不要假设所有 OpenAI 客户端都会请求 `/v1/models`。** 不读模型列表的客户端仍可
   直接调用受管路由，或走 §3 的 MCP；本文档与 MCP 配置是兼容补充，不是唯一的自举渠道。
 
-**历史状态（2026-11-05 主线快照）：** 当时受管推理只由本地引擎（MLX 或 llama.cpp）承接；SimiGo 尚未恢复产品 Cloud API 上游代理，带自有云端 API 的 Agent 需通过方式 B 的 MCP 兼容入口显式提交结果。
+**历史状态（2026-11-05 主线快照）：** 当时受管推理只由本地引擎（MLX 或 llama.cpp）承接；VeriCarry 尚未恢复产品 Cloud API 上游代理，带自有云端 API 的 Agent 需通过方式 B 的 MCP 兼容入口显式提交结果。
 
 **当前分支状态（2026-11-28 双后端路由）：** 受管治理已扩展到本地 Runtime 与 OpenAI-compatible Cloud API 两条上游。两者共用同一认证 Client 命名空间、IS demand 检索、Brief、来源上下文、权威结算与 Digest 路径；差异限于模型身份、KV 表示和缓存读数。本地 Runtime 保有其已实现的 ES/KV 能力；Cloud API 不获得本地 KV、branch 或 ES 快照续接权限。该分支的具体行为见 §4。
 
 ### 2.1.2 Agent 形状：一套内置规则，一个判定，一行日志
 
-SimiGo 的核心只认规则（需求、摘要、结算），不为某个客户端写分支，表里也没有客户端名。
+VeriCarry 的核心只认规则（需求、摘要、结算），不为某个客户端写分支，表里也没有客户端名。
 三家已测客户端（codex / qoder / zcode）在替换上的差异只有一个变量：**哪一块是这一轮的问题**；
 其余（折叠 assistant/tool、carrier 不替换、注入落在问题块）是同一个机制。
 
@@ -118,7 +118,7 @@ SimiGo 的核心只认规则（需求、摘要、结算），不为某个客户�
 `/v1/models` 的本地一侧只公布 `local`，它是「本机当前加载的那个」的别名：
 `state`（`loaded`/`loading`/`on_disk`）、`serves`（真实权重 id）与 `engine` 随行。
 本机只服务一个引擎，磁盘上的其余权重是「切换」，不是第二个模型，因此不逐条公布；
-Agent 导入列表时只会看到 `local` 和云端模型。请求里写 `local` 即可，SimiGo 解析它，
+Agent 导入列表时只会看到 `local` 和云端模型。请求里写 `local` 即可，VeriCarry 解析它，
 客户端不必猜模型名。
 
 本机可装载哪些权重由设置面板登记与选择，扫描不绑定某一个目录：
@@ -133,8 +133,8 @@ Agent 导入列表时只会看到 `local` 和云端模型。请求里写 `local`
 `dflash`、`mtp` 是它的兄弟文件，不算模型）。
 
 换本地模型就是换引擎：MLX 与 llama.cpp 互斥、旧引擎先卸载，代价是一次冷 prefill；
-操作者在设置面板选中后由 SimiGo 完成切换，Agent 不承担 load/poll。云端模型名
-（不带 `/`，无前缀）不是切换，只是把请求交给 SimiGo 已注册的转发路由。
+操作者在设置面板选中后由 VeriCarry 完成切换，Agent 不承担 load/poll。云端模型名
+（不带 `/`，无前缀）不是切换，只是把请求交给 VeriCarry 已注册的转发路由。
 
 ### 2.2 每轮自动发生什么
 
@@ -150,8 +150,8 @@ Agent 导入列表时只会看到 `local` 和云端模型。请求里写 `local`
 作用域决定「同一问题」的判定范围。解析顺序（JSON 字段优先，其次 header）：
 
 - **会话**：`session_id` → `conversation_id` → `client_metadata.session_id` → `metadata.session_id`
-  → header `x-simigo-session` → header `x-session-id`
-- **Agent**：`agent_id` → header `x-simigo-agent` → header `x-agent-id` → `agent`
+  → header `x-vericarry-session` → header `x-session-id`
+- **Agent**：`agent_id` → header `x-vericarry-agent` → header `x-agent-id` → `agent`
   → `metadata.agent_id` → `metadata.agent`
 - **Responses 线程**：`thread_id` → `threadId` → `client_metadata.thread_id` → `metadata.thread_id`
   → header `x-codex-turn-metadata`（其内 `thread_id` 字段）
@@ -204,20 +204,20 @@ digest 基线之前返回：透传就是全部处理。不记账，否则会留�
 这类轮次仍然前置检索并结算。Responses 的复用短路同样跳过工具续轮：请求尾部（最后一条
 user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项时 `isToolContinuation`
 为真，两条 Responses 路径都直接进入生成
-（`SimiGo/Protocol/Wire/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
+（`VeriCarry/Protocol/Wire/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
 
 > 原缺陷 **D-1**（Responses 在工具续轮上仍可命中复用，返回不带 `function_call` 的旧文本、
 > 截断工具循环）已由上述守卫关闭。原始登记与三选项分析保留在
-> `ES-IS-research:` 的 simigo-es-is-realmodel-20261026 运行记录（`STAGE1-GAP-MATRIX-20261028.md`，未随仓收录） §4.8 / §4.16。
+> `ES-IS-research:` 的 vericarry-es-is-realmodel-20261026 运行记录（`STAGE1-GAP-MATRIX-20261028.md`，未随仓收录） §4.8 / §4.16。
 
 ### 2.5 线上可核验的标记
 
 | 路径 | 标记 |
 | --- | --- |
-| Chat 非流式 | 响应体顶层 `simigo: {answer_reuse: true, model_calls: 0, settlement_id, demand_id, source_state_id}` |
-| Chat 流式 | 首个 `chat.completion.chunk` 的 `delta.content` 带结算文本，同一 chunk 顶层带上述 `simigo` 块；随后 `finish_reason: "stop"` 与 `data: [DONE]`，不发模型输出 |
-| Responses（流式/非流式） | `response.simigo` 同形；流式合成 `response.created → output_item.* → response.completed` |
-| Completions | `simigo: {managed: false, reason: "legacy_text_completions"}` |
+| Chat 非流式 | 响应体顶层 `vericarry: {answer_reuse: true, model_calls: 0, settlement_id, demand_id, source_state_id}` |
+| Chat 流式 | 首个 `chat.completion.chunk` 的 `delta.content` 带结算文本，同一 chunk 顶层带上述 `vericarry` 块；随后 `finish_reason: "stop"` 与 `data: [DONE]`，不发模型输出 |
+| Responses（流式/非流式） | `response.vericarry` 同形；流式合成 `response.created → output_item.* → response.completed` |
+| Completions | `vericarry: {managed: false, reason: "legacy_text_completions"}` |
 
 复用是**读**：不写新结算、不建新的 ES 状态；只追加一条 assistant 会话行和一条
 `information_reuse_events` 消费边（`model_calls = 0`）。
@@ -226,8 +226,8 @@ user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项
 
 | 环境变量 | 默认 | 作用 |
 | --- | --- | --- |
-| `SIMIGO_IS_ANSWER_REUSE` | 开（`!= "0"`） | 置 `0` 关闭复用短路，用于证明读数来自模型而非 IS |
-| `SIMIGO_IS_CONTEXT_FREEZE` | 开（`!= "0"`） | 置 `0` 恢复每轮新鲜注入块（诊断前缀漂移用） |
+| `VERICARRY_IS_ANSWER_REUSE` | 开（`!= "0"`） | 置 `0` 关闭复用短路，用于证明读数来自模型而非 IS |
+| `VERICARRY_IS_CONTEXT_FREEZE` | 开（`!= "0"`） | 置 `0` 恢复每轮新鲜注入块（诊断前缀漂移用） |
 
 > 「默认开」与已登记的裁定 R1-A（「默认关闭」）不一致，默认态**尚未裁定**。在裁定前不要
 > 按默认关闭撰写对外说明。
@@ -236,15 +236,15 @@ user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项
 
 - **明文回环监听**：受管路由不要求 LOCALB 证明（Owner 裁定 2026-10-26）。这是本地工具面，
   响应带 `unprotected-by-LOCALB` 语义。任何非回环暴露都必须走 TLS。
-- **TLS 监听**：保留完整 B3 证明链。签名请求**不接受**用 header 选身份（`x-simigo-agent`、
+- **TLS 监听**：保留完整 B3 证明链。签名请求**不接受**用 header 选身份（`x-vericarry-agent`、
   `x-session-id`、`x-codex-turn-metadata` 等一律拒绝）；身份只能来自签名 JSON 字段。
 - **信任前提**：当前按「单机、单人、局域网、生产环境可信」运行；多人多权限所需的是
-  SimiGo 侧的认证与写闸，不属于 IS 语义。裁定见
+  VeriCarry 侧的认证与写闸，不属于 IS 语义。裁定见
   `docs/decisions/TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md`。
 
 ### 2.8 `reasoning_content`（#148）
 
-开启 thinking 的 GGUF 模型会在引擎 SSE 里输出 `delta.reasoning_content`。SimiGo 把它
+开启 thinking 的 GGUF 模型会在引擎 SSE 里输出 `delta.reasoning_content`。VeriCarry 把它
 原样转到 Chat 响应的独立字段：
 
 | wire | 形态 |
@@ -258,9 +258,9 @@ user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项
 - 不进入普通聊天 `content`、不进入 IS 结算、不进入 IS 检索索引、不作为 ES 已完成结果。
 - 默认不持久化：推理只在本次响应生命周期内存在，会话账本、结算与检索都只保存答案。
   复用轮没有新的引擎推理，因此重放不带该字段，也不会补造一个。
-- 独立长度上限 64 KiB（65,536 字符）。超过后保留前缀并在 `simigo.reasoning` 标记：
+- 独立长度上限 64 KiB（65,536 字符）。超过后保留前缀并在 `vericarry.reasoning` 标记：
   `{"truncated": true, "limit_chars": 65536}`；流式与非流式同形。
-- 推理截断不改变答案自己的终止判定：`finish_reason` 与 `simigo.completion=capped`
+- 推理截断不改变答案自己的终止判定：`finish_reason` 与 `vericarry.completion=capped`
   仍由引擎的终止原因决定；截断的推理不会被当成完整交付，完整答案也不因此改判。
 
 Responses 与 `/v1/completions` 目前不暴露该字段：Responses 的 reasoning item 合同尚未
@@ -274,15 +274,15 @@ Responses 与 `/v1/completions` 目前不暴露该字段：Responses 的 reasoni
 - **路径 1：本机本地模型**直接由本机推理 Runtime 进入 ES/IS，固定使用 `owner`；
   不经过 HTTP 或 MCP，Runtime 执行、结算与续接通道保持原生。
 - **路径 2：本机 Agent API/MCP**通过 loopback 地址（`127.0.0.1` / `localhost`）接入，
-  固定进入 `owner`。SimiGo 内置 Agent、Qoder、Codex、ZCode 等共用同一个 owner 空间；
+  固定进入 `owner`。VeriCarry 内置 Agent、Qoder、Codex、ZCode 等共用同一个 owner 空间；
   `clientInfo`、`provider`、`session_id` 与 MCP `_meta` 均不能改变身份。
 - **路径 3：LAN 外部 Client**通过服务端 TLS listener，并在 API 或 MCP HTTP 请求上发送
   `Authorization: Bearer <token>`。凭证只由 loopback 管理入口
-  `POST /v1/simigo/clients` 创建（token 仅返回一次），服务端只保存 SHA-256 digest；
+  `POST /v1/vericarry/clients` 创建（token 仅返回一次），服务端只保存 SHA-256 digest；
   对外返回的 64 位十六进制 `client_id` 就是稳定 ES/IS 命名空间。
   同一 token 用于 `/v1/*` 和 `/mcp` 会得到同一个 `client_id`；不同 Client 的
   ES、IS demands、settlements、chat sessions 与项目简报彼此隔离。撤销通过本机
-  `POST /v1/simigo/clients/revoke`，body 为 `{"client_id":"<client_id>"}`。
+  `POST /v1/vericarry/clients/revoke`，body 为 `{"client_id":"<client_id>"}`。
 - MCP `initialize` 只协商协议，不签发、返回或重放身份；`tools/call.params._meta`
   不参与身份解析。所有 LAN API/MCP 请求共用同一 HTTP Bearer ingress，凭证缺失、
   未知或已撤销均拒绝访问；本机 Agent 必须使用 loopback 地址进入 owner。
@@ -290,22 +290,22 @@ Responses 与 `/v1/completions` 目前不暴露该字段：Responses 的 reasoni
   `client_id` 命名空间中运行。注册在本机的 host-file roots 仍归 `owner`，外部 Client
   不能枚举、登记或搜索这些文件。无 Client 归属检查的全局环境、roots、carrier
   status、dependency、file/object 和 branch lifecycle HTTP 路由，以及 MCP
-  `simigo_is_status`、roots、reconcile 工具，仅对 `owner` 开放。Settlement read
+  `vericarry_is_status`、roots、reconcile 工具，仅对 `owner` 开放。Settlement read
   与 reuse declaration 按 settlement 所属 Client 单独校验。
 - LOCALB 签名请求授权仍按路由权限独立执行：它验证请求与权限，不创建或选择
   `client_id`，LOCALB `clientKeyID` 也不等同于 ES/IS Client 身份。LAN 客户端仍须
   满足对应路由的 LOCALB 权限要求，并验证服务端 TLS 证书。
 - **独立信息空间宿主**：App 启动流程可自动拉起一个**不加载模型**的监听器
-  （`modelId = simigo-information-space`，占用同一个 API 端口）；模型服务启动时接管该端口，
+  （`modelId = vericarry-information-space`，占用同一个 API 端口）；模型服务启动时接管该端口，
   停止模型后自动回落到宿主。宿主持有 HTTP listener、`POST /mcp` 与 IS 读路由，不需要先加载
   MLX / llama.cpp，也不需要云端后端配置。其推理路由一律拒绝（`backendNotAvailable`）。
-  本机 Agent 可在不加载 SimiGo 本地模型时使用该宿主；模型调用仍由 Agent 自己执行。
+  本机 Agent 可在不加载 VeriCarry 本地模型时使用该宿主；模型调用仍由 Agent 自己执行。
 - 协议：JSON-RPC 2.0，无状态 Streamable-HTTP 子集；单条、批量、通知均可；
   通知返回 `202`。`initialize` 返回 `protocolVersion: "2025-06-18"`，能力只有 `tools`。
 - 方法与 HTTP 路由共用同一个 `ESISDatabase` / `InformationLoop`，不存在第二套
   数据库或第二套结算权威。
-- 复用契约声明另有一条 HTTP 兄弟路由 `POST /v1/simigo/is/declare-reuse`（body 就是条款
-  JSON，见 §3.7），与 MCP 工具 `simigo_is_declare_reuse` 落到**同一个库调用**，因此不存在
+- 复用契约声明另有一条 HTTP 兄弟路由 `POST /v1/vericarry/is/declare-reuse`（body 就是条款
+  JSON，见 §3.7），与 MCP 工具 `vericarry_is_declare_reuse` 落到**同一个库调用**，因此不存在
   第二套声明权威。该路由属 SRS-write：明文回环免证明；TLS 下配对的读客户端默认只带
   `.inference` + `.informationRead`（`LOCALBRegistryStore` 的配对默认权限），签不到这条请求。
 
@@ -313,34 +313,34 @@ Responses 与 `/v1/completions` 目前不暴露该字段：Responses 的 reasoni
 
 | 工具 | 必填 | 作用 |
 | --- | --- | --- |
-| `simigo_is_search` | `query` | 解析需求并返回摘要校验过的可引用片段；相同需求复用已结算结果 |
-| `simigo_is_status` | — | 载体状态：schema 版本、对象数、索引/依赖条目、完整性计数 |
-| `simigo_roots_list` | — | 列出已登记的工作根 |
-| `simigo_root_register` | `path` | 登记绝对目录并建索引（只存定位符 + 摘要 + 大小，不复制文件字节） |
-| `simigo_is_reconcile` | — | 重新推导已登记根的有效性；根缺失只标记，不清空索引 |
-| `simigo_is_settlement` | `settlement_id` | 读回一条结算：payload、`payload_sha256`、有效性、绑定、依赖修订 |
-| `simigo_is_declare_reuse` | `settlement_id`、`contract_id`、`demand_class`、`contract_version`、`query` | 声明**一条**结算可被逐字消费的复用条款；未声明者消费一律 `contract_undeclared`（见 §3.7） |
-| `simigo_es_begin` | `state_id`（新执行须为 UUID）；`model`、`tokenizer` 可选，仅记录为溯源 | 开始（或恢复）一次执行；不记录任何结果 |
-| `simigo_es_settle` | `state_id`、`output`；`model`、`tokenizer` 可选，仅记录为溯源 | 提交外部结果，按同一结果合同封装；不比较引擎身份 |
-| `simigo_es_fail` | `state_id`、`detail` | 追加式记录失败；**永不产生结算**，也不改变执行状态 |
-| `simigo_es_discard` | `state_id` | 退役一个 active 且未结算的执行（→ `discarded`）；默认 `es_list` 不再列出，可用 `include_discarded=true` 审计；被丢弃者不可 resume/settle/当父状态；已结算历史不可丢弃 |
-| `simigo_chat_round` | `request_id`、`user`、`assistant`；`session_id` 可选（缺省落到该身份的 `rounds-*` 作用域） | 把外部模型写的一轮问答以 external 来源写入会话，并在同一次调用里提升为 `committed`；幂等键是（session, request） |
-| `simigo_external_research` | `query`（可选 `max_sources` 1–10） | 经本地网关 `POST /v1/research` 取一次外部材料，带出处写入 IS（`source_kind=external-web`）；仅在配置网关时出现；不增加 `chat_messages` 行 |
+| `vericarry_is_search` | `query` | 解析需求并返回摘要校验过的可引用片段；相同需求复用已结算结果 |
+| `vericarry_is_status` | — | 载体状态：schema 版本、对象数、索引/依赖条目、完整性计数 |
+| `vericarry_roots_list` | — | 列出已登记的工作根 |
+| `vericarry_root_register` | `path` | 登记绝对目录并建索引（只存定位符 + 摘要 + 大小，不复制文件字节） |
+| `vericarry_is_reconcile` | — | 重新推导已登记根的有效性；根缺失只标记，不清空索引 |
+| `vericarry_is_settlement` | `settlement_id` | 读回一条结算：payload、`payload_sha256`、有效性、绑定、依赖修订 |
+| `vericarry_is_declare_reuse` | `settlement_id`、`contract_id`、`demand_class`、`contract_version`、`query` | 声明**一条**结算可被逐字消费的复用条款；未声明者消费一律 `contract_undeclared`（见 §3.7） |
+| `vericarry_es_begin` | `state_id`（新执行须为 UUID）；`model`、`tokenizer` 可选，仅记录为溯源 | 开始（或恢复）一次执行；不记录任何结果 |
+| `vericarry_es_settle` | `state_id`、`output`；`model`、`tokenizer` 可选，仅记录为溯源 | 提交外部结果，按同一结果合同封装；不比较引擎身份 |
+| `vericarry_es_fail` | `state_id`、`detail` | 追加式记录失败；**永不产生结算**，也不改变执行状态 |
+| `vericarry_es_discard` | `state_id` | 退役一个 active 且未结算的执行（→ `discarded`）；默认 `es_list` 不再列出，可用 `include_discarded=true` 审计；被丢弃者不可 resume/settle/当父状态；已结算历史不可丢弃 |
+| `vericarry_chat_round` | `request_id`、`user`、`assistant`；`session_id` 可选（缺省落到该身份的 `rounds-*` 作用域） | 把外部模型写的一轮问答以 external 来源写入会话，并在同一次调用里提升为 `committed`；幂等键是（session, request） |
+| `vericarry_external_research` | `query`（可选 `max_sources` 1–10） | 经本地网关 `POST /v1/research` 取一次外部材料，带出处写入 IS（`source_kind=external-web`）；仅在配置网关时出现；不增加 `chat_messages` 行 |
 
 > **本表非穷举（2026-11-16 注记）**：本表只登记接入合同关心的工具，行数少于 `/mcp` 实际暴露的
-> 工具数；未列入的 `simigo_chat_correct`、`simigo_project_brief`、`simigo_project_note`
+> 工具数；未列入的 `vericarry_chat_correct`、`vericarry_project_brief`、`vericarry_project_note`
 > 属会话更正与项目简报面，其合同由另一条线负责，本表不代为补全，只在此登记漂移。
 > 工具个数是死数，不进标题也不写进注记。
 
-外脑配置：`SIMIGO_GATEWAY_URL` + `SIMIGO_GATEWAY_TOKEN`，或 `~/.simigo/external-brain.json`
+外脑配置：`VERICARRY_GATEWAY_URL` + `VERICARRY_GATEWAY_TOKEN`，或 `~/.vericarry/external-brain.json`
 （`{"base_url": "...", "token": "..."}`）。未配置时该工具不出现在工具表里。
 
 ### 3.2.1 轮次账本（`turn_index`）
 
-MCP 工具由调用方自己决定调不调，协议里没有任何东西能让 SimiGo 知道"这一轮没进来"。`turn_index` 是这个缺口的唯一可验证解：
+MCP 工具由调用方自己决定调不调，协议里没有任何东西能让 VeriCarry 知道"这一轮没进来"。`turn_index` 是这个缺口的唯一可验证解：
 
 - 调用方在本会话内对每一轮按 **1、2、3…** 连续编号，随每轮一起传；
-- SimiGo 把（session, turn_index）写进 `chat_turn_ledger`，返回 `turn_ledger`
+- VeriCarry 把（session, turn_index）写进 `chat_turn_ledger`，返回 `turn_ledger`
   （`entered` 已进入轮数、`highest` 最大轮号、`missing` 缺失轮号、`continuous`）；
 - 跳号即缺口：第 4 轮没调，第 5 轮到达时 `missing=[4]`，菜单栏读数立刻显示
   "轮次 4 进入 / 缺 1（4…）"。
@@ -356,14 +356,14 @@ MCP 工具由调用方自己决定调不调，协议里没有任何东西能让 
 ### 3.3 生命周期接线
 
 ```
-simigo_es_begin([state_id, parent_state_id], [session_id, query], [model, tokenizer])
+vericarry_es_begin([state_id, parent_state_id], [session_id, query], [model, tokenizer])
   └─ 创建/恢复一个 begun-but-unsettled 的 ES state；永不返回历史答案（`reusable_answer` 恒为 null）
   └─ Agent 调用自己的云端 API 产出 output
-simigo_es_settle(state_id, output, [model, tokenizer],
+vericarry_es_settle(state_id, output, [model, tokenizer],
                  [session_id, query], [demand_id + retrieval_settlement_id], [dependencies],
                  [reuse_contract])
   或
-simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_written])
+vericarry_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_written])
 ```
 
 `reuse_contract` 是可选的**内联声明**（形状③，见 §3.7）：`settlement_id` 取本次刚写入的
@@ -373,17 +373,17 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 
 三条判据，全部可从数据库与工具返回核验：
 
-1. 只有 `simigo_es_settle` 会写入**可被当作回答复用**的结算：payload 含顶层 `content`，且在
+1. 只有 `vericarry_es_settle` 会写入**可被当作回答复用**的结算：payload 含顶层 `content`，且在
    给出 `session_id`+`query`（发布一条新的已答 demand）或 `demand_id`+`retrieval_settlement_id`
    （推进该检索 demand）时被置为 `ADVANCED`；两者都不给时结算仍然权威，只是不发布已答
    demand。MCP 面当前不提供答案复用：`reusable_answer` 恒为 null，已答 demand 只会被
-   Chat/Responses 的复用门在各自线上消费。`simigo_is_search` 也会写一条结算，但那是**检索结算**
+   Chat/Responses 的复用门在各自线上消费。`vericarry_is_search` 也会写一条结算，但那是**检索结算**
    （id 为 `is-retrieval:<demand_id>`，`validation_status = IS_RETRIEVAL`，payload 是检索结果
    JSON）：demand 停在 `RESOLVED`、不产生 advancement，且复用门控要求载荷含非空顶层
    `content`，所以它只能被引用为 `retrieval_settlement_id`；
 2. 只 `begin` 不 `settle` 的执行保持 begun-but-unsettled，不会出现在可复用答案里；
-3. `simigo_es_fail` 只落审计，不产生结算，不改变该执行「未结算」的状态。
-   begun-but-unsettled 的孤儿用 `simigo_es_discard` 显式退役（active → discarded，先写审计）；
+3. `vericarry_es_fail` 只落审计，不产生结算，不改变该执行「未结算」的状态。
+   begun-but-unsettled 的孤儿用 `vericarry_es_discard` 显式退役（active → discarded，先写审计）；
    默认 `es_list` 隐藏 discarded，`include_discarded=true` 仍可审计；已结算的历史不可丢弃。
 
 ### 3.5 settle 的前置条件（违反即整体拒绝，不部分写入）
@@ -402,7 +402,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 
 ### 3.6 begin 不做答案复用（`reusable_answer` 恒为 null）
 
-`simigo_es_begin` **从不返回历史答案**，即使同一 `session_id`+`query` 已有可复用的已结算
+`vericarry_es_begin` **从不返回历史答案**，即使同一 `session_id`+`query` 已有可复用的已结算
 回答：返回值里 `reusable_answer` 恒为 null。begin 只创建（或恢复）一个 begun-but-unsettled
 的 ES state；把一个已结算结果变成新 ES 的内容需要一次**显式消费**——来源结算、派生结算与
 新 ES 推进三件事一起发生。若 Agent 拿到历史答案提示就直接跳过模型调用而不 settle，该 state
@@ -411,9 +411,9 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 零模型路径也必须以显式消费操作的形式设计，而不是恢复一个无消费语义的提示。
 
 > 历史注记：早期版本的 begin 曾按 session+query 返回过 `reusable_answer` 只读提示（缺陷
-> **D-2** 记录了 `simigo_is_search` 不接受 `session_id` 时的复用失配，已随该工具接受
+> **D-2** 记录了 `vericarry_is_search` 不接受 `session_id` 时的复用失配，已随该工具接受
 > `session_id`/`request_id`/`session_ids` 而关闭，见
-> `SimiGo/Protocol/Wire/HTTPServerMCP.swift`）。该只读提示行为已按 2026-11-08 合同裁定移除：
+> `VeriCarry/Protocol/Wire/HTTPServerMCP.swift`）。该只读提示行为已按 2026-11-08 合同裁定移除：
 > begin 不暴露历史答案，本节与工具描述以当前代码为准。
 
 ### 3.7 复用契约声明（显式零调用消费的前置）
@@ -429,9 +429,9 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 
 | 形状 | 入口 |
 | --- | --- |
-| ① | MCP 工具 `simigo_is_declare_reuse` |
-| ② | `POST /v1/simigo/is/declare-reuse`（SRS-write，见 §3.1） |
-| ③ | `simigo_es_settle` 携带 `reuse_contract`（加法性，见 §3.5） |
+| ① | MCP 工具 `vericarry_is_declare_reuse` |
+| ② | `POST /v1/vericarry/is/declare-reuse`（SRS-write，见 §3.1） |
+| ③ | `vericarry_es_settle` 携带 `reuse_contract`（加法性，见 §3.5） |
 
 条款：`settlement_id`、`contract_id`、`demand_class`、`contract_version`、`query` 必填；
 `root_ids`、`extract_field`（缺省 `content`）可选。条款不命名引擎：IS 里放的是已结算结果，
@@ -464,27 +464,27 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 
 ### 4.1 2026-11-28：Agent / IS 职责归属（MCP 不再是主路径）
 
-从本节双后端路由起，Agent 的常规推理生命周期归 SimiGo 管理，而不是让 Agent 通过 MCP 替 SimiGo 编排 ES/IS：
+从本节双后端路由起，Agent 的常规推理生命周期归 VeriCarry 管理，而不是让 Agent 通过 MCP 替 VeriCarry 编排 ES/IS：
 
-| 原 MCP 职责 | SimiGo 原生主路径 |
+| 原 MCP 职责 | VeriCarry 原生主路径 |
 | --- | --- |
 | 模型选择与推理 | `GET /v1/models` 发现模型；`POST /v1/chat/completions` 或 `POST /v1/responses` 用 `model` 选择模型：云端写模型名本身，本地写 `org/name` 或 `local` |
-| `simigo_is_search` | 每个受管问答自动运行 IS demand 检索；需要独立检查时使用 `GET/POST /v1/simigo/search` |
-| `simigo_project_brief` | Brief 索引自动进入受管问答上下文；精确读取使用 `GET /v1/simigo/brief?section=...` |
-| `simigo_es_begin / settle / fail / discard` | 由 SimiGo 的请求、执行与结算路径管理；模型调用方不再手工拼接生命周期 |
-| `simigo_chat_round` | Chat / Responses 的受管完成轮直接进入同一会话与 IS 结算路径；不再另发一条 MCP 记录 |
-| settlement / dependency / status / roots / reuse 读写 | 使用已存在的 `/v1/simigo/is/*`、`/v1/simigo/roots` 与 `/v1/simigo/search` HTTP 资源；权限仍由认证 Client 与 LOCALB 路由策略决定 |
+| `vericarry_is_search` | 每个受管问答自动运行 IS demand 检索；需要独立检查时使用 `GET/POST /v1/vericarry/search` |
+| `vericarry_project_brief` | Brief 索引自动进入受管问答上下文；精确读取使用 `GET /v1/vericarry/brief?section=...` |
+| `vericarry_es_begin / settle / fail / discard` | 由 VeriCarry 的请求、执行与结算路径管理；模型调用方不再手工拼接生命周期 |
+| `vericarry_chat_round` | Chat / Responses 的受管完成轮直接进入同一会话与 IS 结算路径；不再另发一条 MCP 记录 |
+| settlement / dependency / status / roots / reuse 读写 | 使用已存在的 `/v1/vericarry/is/*`、`/v1/vericarry/roots` 与 `/v1/vericarry/search` HTTP 资源；权限仍由认证 Client 与 LOCALB 路由策略决定 |
 
 本地与 Cloud API 是同一 IS 中的平等语义推理参与者：两者使用同一认证 Client 命名空间、需求检索、Brief、来源校验、结算与 Digest 路径。平等指 IS 参与资格与结算语义一致，不表示 KV 表示相同；Cloud API 不获得本地 KV、分支或 ES 快照续接权限。
 
-`/mcp` 保留为旧 MCP Agent 的兼容入口，供仍在 SimiGo 外部自行调用模型、并显式提交外部结果的旧工作流使用。它不是本地模型或 Cloud API 模型接入 IS 的前置条件。常规受管 Agent 不需要 `initialize`、`tools/list`、`tools/call`，也不需要自行执行 `begin → infer → settle`。
+`/mcp` 保留为旧 MCP Agent 的兼容入口，供仍在 VeriCarry 外部自行调用模型、并显式提交外部结果的旧工作流使用。它不是本地模型或 Cloud API 模型接入 IS 的前置条件。常规受管 Agent 不需要 `initialize`、`tools/list`、`tools/call`，也不需要自行执行 `begin → infer → settle`。
 
 该边界不把手工项目治理操作（例如显式 Topic 变更、项目判断修订或历史消息更正）伪装成普通问答副作用；这些仍是独立的显式写入行为。后续若要完全移除 MCP 对这些兼容操作的依赖，应为它们设计各自的原生资源接口，而不是把全部工具塞进一个通用的 HTTP `operation` RPC。
 
 
 ### 4.2 2026-12-04：上游协议由 profile 声明（wire 表）
 
-一个 Cloud API profile 声明它的上游**说的是哪种协议**，SimiGo 只做一次查表，把该协议的路径接上去；不探测、不按 URL 猜、不预判能力。
+一个 Cloud API profile 声明它的上游**说的是哪种协议**，VeriCarry 只做一次查表，把该协议的路径接上去；不探测、不按 URL 猜、不预判能力。
 
 | `wire` | 追加的路径 | base URL 填什么 | 备注 |
 | --- | --- | --- | --- |
@@ -492,7 +492,7 @@ simigo_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_writ
 | `responses` | `/responses` | 同一前缀，例如 `https://host/compatible-mode/v1` | Codex、Qoder、zcode 客户端使用 Responses 协议 |
 | `anthropic` | `/v1/messages` | **app 根**，例如 `https://host/apps/anthropic` | 不要填到 `/v1` 为止，否则会拼成 `/v1/v1/messages` |
 
-约定是「base URL 就是前缀，SimiGo 只追加协议那一段」。前缀里已经写了什么，SimiGo 不再检查，也不再改写。
+约定是「base URL 就是前缀，VeriCarry 只追加协议那一段」。前缀里已经写了什么，VeriCarry 不再检查，也不再改写。
 
 
 ## 5. 最小自检
@@ -503,19 +503,19 @@ BASE=http://127.0.0.1:8000
 # A. 受管问答（同一 session 同一问题重复两次，第二次应 0 调用）
 curl -s $BASE/v1/chat/completions -H 'content-type: application/json' -d '{
   "model":"local","stream":false,"session_id":"demo-1",
-  "messages":[{"role":"user","content":"where is the vault"}]}' | jq '.simigo'
+  "messages":[{"role":"user","content":"where is the vault"}]}' | jq '.vericarry'
 
 # B. 旁路声明（必须 managed=false）
 curl -s $BASE/v1/completions -H 'content-type: application/json' -d '{
-  "model":"local","prompt":"SimiGo is"}' | jq '.simigo'
+  "model":"local","prompt":"VeriCarry is"}' | jq '.vericarry'
 
 # C. MCP 握手与结算读回（信息空间宿主即可满足，无需本地模型）
 curl -s $BASE/mcp -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
-       "params":{"name":"simigo_is_status","arguments":{}}}' | jq '.result'
+       "params":{"name":"vericarry_is_status","arguments":{}}}' | jq '.result'
 
-# D. 自举发现（旧客户端忽略 simigo；新客户端读它）
-curl -s $BASE/v1/models | jq '.simigo'
+# D. 自举发现（旧客户端忽略 vericarry；新客户端读它）
+curl -s $BASE/v1/models | jq '.vericarry'
 ```
 
 ## 6. 本文件的更新触发点
@@ -535,11 +535,11 @@ curl -s $BASE/v1/models | jq '.simigo'
 
 本节描述双后端路由的代码行为。功能分支尚未合并或发行；安装版能力以对应发行物验收记录为准。
 
-- 同一 SimiGo HTTP listener 接收 Chat Completions / Responses。缺省 `model` 走当前本地模型；`model=<provider-model>` 走已配置的 Cloud API provider，路由只看 id 形态（含 `/` 为本地，否则云端），不需要任何前缀。两种请求进入同一 InformationTurn、IS demand、来源片段注入、权威结算和 Digest 替换路径。
+- 同一 VeriCarry HTTP listener 接收 Chat Completions / Responses。缺省 `model` 走当前本地模型；`model=<provider-model>` 走已配置的 Cloud API provider，路由只看 id 形态（含 `/` 为本地，否则云端），不需要任何前缀。两种请求进入同一 InformationTurn、IS demand、来源片段注入、权威结算和 Digest 替换路径。
 - Cloud API 模型不取得本地 KV / branch / ES continuation 权限；带有本地快照续接语义的字段继续 fail-closed。普通 IS 检索范围（例如 owner 的 `root_ids`）不是 KV 快照权限，仍由共同的 IS 检索路径校验和使用。
-- 当前 Brief 的稳定章节索引会随 IS 上下文自动注入本轮提示；不依赖 MCP 握手。需要精确正文时，Agent 可直接请求受保护的 `GET /v1/simigo/brief?section=<section-number>`，或用 `?query=<term>` 取匹配章节。默认 `GET /v1/simigo/brief` 返回章节索引。响应始终限定在 HTTP 认证身份的 Brief 命名空间，并要求 `.informationRead` 权限。
-- `GET /v1/models` 顶层 `simigo.capabilities.is.brief` 会公布 Brief 的直接读取能力、`index/section/query` 三种读法及 `authenticated_client` 作用域，供 Agent 自发现；MCP 能力仍保留为兼容项。
-- `GET /v1/simigo/search` / `POST /v1/simigo/search` 是同一 InformationLoop 的 HTTP 检索面；普通 Chat / Responses 请求本身也会自动检索 IS 并把已校验片段注入模型上下文。Agent 不需要 MCP 就能完成常规 IS 检索、Brief 读取和模型回答结算。MCP 工具保留为向后兼容入口，不再是 Cloud API / 本地 API 接入 IS 的前置依赖。
+- 当前 Brief 的稳定章节索引会随 IS 上下文自动注入本轮提示；不依赖 MCP 握手。需要精确正文时，Agent 可直接请求受保护的 `GET /v1/vericarry/brief?section=<section-number>`，或用 `?query=<term>` 取匹配章节。默认 `GET /v1/vericarry/brief` 返回章节索引。响应始终限定在 HTTP 认证身份的 Brief 命名空间，并要求 `.informationRead` 权限。
+- `GET /v1/models` 顶层 `vericarry.capabilities.is.brief` 会公布 Brief 的直接读取能力、`index/section/query` 三种读法及 `authenticated_client` 作用域，供 Agent 自发现；MCP 能力仍保留为兼容项。
+- `GET /v1/vericarry/search` / `POST /v1/vericarry/search` 是同一 InformationLoop 的 HTTP 检索面；普通 Chat / Responses 请求本身也会自动检索 IS 并把已校验片段注入模型上下文。Agent 不需要 MCP 就能完成常规 IS 检索、Brief 读取和模型回答结算。MCP 工具保留为向后兼容入口，不再是 Cloud API / 本地 API 接入 IS 的前置依赖。
 - Chat Completions 与 Responses 继续经主线 L41 `IRNormalization` 归一为共同的 canonical IR；文本、角色、tool calls / tool results 和 function schema（含 `strict`）保持共同语义。IR 仅用于语义判定与对账，wire 仍保留 OpenAI-compatible 原形；最小 IR 不支持的合法 wire 形状继续回落原解析，不静默丢字段。
 - 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为其模型名本身，不会伪装成当前本地权重身份。
 - Digest 规则：摘要恒为确定性机械抽提——零模型调用、毫秒级、不占 backend，不区分「本地模型是否空闲」。不存在「本地模型生成高质量摘要」，也不存在「机械先落、模型后到再升级」的候补（升级会把已折好的前缀打断一次）。机械摘要经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。

@@ -1,10 +1,10 @@
-# SimiGo v2.1.6 — Text-First Model Loading (Nail Regression Fix)
+# VeriCarry v2.1.6 — Text-First Model Loading (Nail Regression Fix)
 
 Date: 2026-10-15  
 Build: 16  
 Tag: `v2.1.6`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.6.dmg`
+Asset: `VeriCarry-v2.1.6.dmg`
 
 ## The regression
 

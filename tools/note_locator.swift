@@ -28,7 +28,7 @@ struct NoteLocator {
       --before TIME            截止时间（含）：同上
 
     其他:
-      --db PATH                数据库路径（默认 ~/.simigo/simigo.sqlite3）
+      --db PATH                数据库路径（默认 ~/.vericarry/vericarry.sqlite3）
       --limit N                最多返回条数（默认 20，范围 1...500）
       --current-only           只返回未被后续 note supersede 的当前值
       --pretty                 JSON 缩进输出（默认单行）
@@ -54,7 +54,7 @@ struct NoteLocator {
             return
         }
         var dbPath = (NSHomeDirectory() as NSString)
-            .appendingPathComponent(".simigo/simigo.sqlite3")
+            .appendingPathComponent(".vericarry/vericarry.sqlite3")
         var kind: String?
         var kindPrefix: String?
         var noteID: String?

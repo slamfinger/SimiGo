@@ -7,15 +7,15 @@
 背景：三模型对照排查（ES-IS-research:docs/research/experiments/MODEL_COMPATIBILITY_MATRIX.md）结束后的
 优先级重排。本阶段目标不是"支持更多模型"，而是：
 
-> 任何模型出了问题，SimiGo 都能准确告诉你：是协议、session、cache、tool、
+> 任何模型出了问题，VeriCarry 都能准确告诉你：是协议、session、cache、tool、
 > 资源、取消、模型本身，还是底层 MLX。
 
 ## 边界纪律（❌ 永不做）
 
 - ❌ 自己实现 Qwen35 decode / prefill / speculative decoding / 段编译
-- ❌ 为 3D shape 写 SimiGo workaround
+- ❌ 为 3D shape 写 VeriCarry workaround
 - ❌ fork MLXLMCommon 内部实现
-- 上述属于 mlx-swift-lm / MLX upstream。SimiGo 发现问题 → 整理可复现 case 上报。
+- 上述属于 mlx-swift-lm / MLX upstream。VeriCarry 发现问题 → 整理可复现 case 上报。
 
 ## P0 —— 可靠性封口 ✅ 定版（2026-09-12）
 
@@ -117,7 +117,7 @@ generation task，否则 cache lock 可能被一直持有。验收标准：
 
 ⚠️ 2026-10-30 退役：该手工骨架的编译输入（源文件清单、包模块路径、
 `GenerateHandler` 返回类型）已与产品代码漂移，且其覆盖职责由
-`SimiGoTests` 的 HTTP/受管入口套件承接，源码从仓库移除
+`VeriCarryTests` 的 HTTP/受管入口套件承接，源码从仓库移除
 （历史版本见 git）。不再作为候选包的构建门槛。
 
 **2026-11-04 复核与处置：** 复核时两项源码仍在 HEAD（共 512 行），并仍被
@@ -175,7 +175,7 @@ generation task，否则 cache lock 可能被一直持有。验收标准：
   需把 requestID 传入 `withExclusive`（小接口扩展），position 计算须容忍
   排队中取消（`cancel(id:key:)` 移除）。`phase: PREFILL`、ETA、Web UI、
   SSE 私有 runtime comment、OpenAI chunk 私有字段全部暂缓。
-  适用边界（诚实声明）：只服务 SimiGo-aware 客户端（自研 LAN 客户端 /
+  适用边界（诚实声明）：只服务 VeriCarry-aware 客户端（自研 LAN 客户端 /
   运维查询 / 面板）；标准 OpenAI Agent（Codex / Claude Code）既不轮询
   私有端点也不解析 SSE 注释语义，只能得到心跳级活性——设计内行为，
   不对其承诺排队可见性。
@@ -190,7 +190,7 @@ generation task，否则 cache lock 可能被一直持有。验收标准：
 
 - **P1 API 协议回归冻结矩阵**：Chat/Completions/Responses × stream/non-stream/cancel/tool/long-prefill
   全组合一遍过（含 HTTP disconnect、Task cancellation、CancellationError、lifecycle 终态、session commit
-  交叉断言）。目的：把已修复的取消/复用行为用测试锁死，防止核心路径回归。由 `SimiGoTests`
+  交叉断言）。目的：把已修复的取消/复用行为用测试锁死，防止核心路径回归。由 `VeriCarryTests`
   的 HTTP 套件承接（原 `tools/harness` 于 2026-10-30 退役）。
 - **P1 Session/Physical KV 生命周期极限测试**：A→A-cancel→A-retry→A-tool→branch→B→A→idle→resume→A
   交错矩阵，断言 history/cache/lifecycle/memory/gate/response-state 五层无互相污染。
@@ -206,4 +206,4 @@ generation task，否则 cache lock 可能被一直持有。验收标准：
   512 仅留给一次性的超长冷 prefill。停止细粒度继续调参，后续证据走 upstream/runtime evidence。
 
 已知结论（98423cb）：cacheEff=0.00 = qwen3.5 混合缓存不可回卷 + 渲染分叉 → 合法 rebuild，
-SimiGo 侧无缺陷、禁止本地硬修（禁止清单：自存 GDN state/自 rewind/伪造命中/改官方判定/私有 KV 实现）。
+VeriCarry 侧无缺陷、禁止本地硬修（禁止清单：自存 GDN state/自 rewind/伪造命中/改官方判定/私有 KV 实现）。

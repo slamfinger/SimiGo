@@ -7,10 +7,10 @@ import Security
 /// LOCALB is an independent trust domain. This file deliberately does not
 /// modify or extend the frozen trust anchor in PersistentSRSRepresentation.swift.
 public enum LOCALBConstants {
-    public static let envelopeSchemaID = "SIMIGO_PERSISTENT_SRS_LOCALB_ENVELOPE_V1"
+    public static let envelopeSchemaID = "VERICARRY_PERSISTENT_SRS_LOCALB_ENVELOPE_V1"
     public static let storageFormatVersion = "PERSISTENT_SRS_LOCALB_STORAGE_V1"
-    public static let signatureDomain = "SIMIGO_PERSISTENT_SRS_LOCALB_RECORD_SIGNATURE_V1"
-    public static let signingInputMagic = "SIMIGO_PERSISTENT_SRS_LOCALB_SIGNING_INPUT_V1"
+    public static let signatureDomain = "VERICARRY_PERSISTENT_SRS_LOCALB_RECORD_SIGNATURE_V1"
+    public static let signingInputMagic = "VERICARRY_PERSISTENT_SRS_LOCALB_SIGNING_INPUT_V1"
     public static let credentialDigestDomain = "LPS01-CRED-V1"
     public static let credentialProtocolVersion = "LPS01-P1"
     public static let envelopeFieldCount: UInt32 = 16
@@ -840,11 +840,11 @@ public struct LOCALBKeychainSignerStore {
     public let account: String
     /// Optional dedicated keychain FILE. `nil` (the production default outside
     /// an isolated root) uses the login Keychain, so existing signing
-    /// credentials survive; a redirected `SIMIGO_HOME` keeps this store inside
+    /// credentials survive; a redirected `VERICARRY_HOME` keeps this store inside
     /// the isolated root instead.
     public let keychainPath: String?
 
-    public init(service: String = "com.simigo.localb-production-signer",
+    public init(service: String = "com.vericarry.localb-production-signer",
                 account: String = "signing-key-v1",
                 keychainPath: String? = LOCALBKeychainScope.scopedDefault(
                     fileName: "production-signer.keychain-db")) {
@@ -929,7 +929,7 @@ public struct LOCALBKeychainSignerStore {
     /// second lineage out of the managed root. `nil` is the production path.
     public let keychainPath: String?
 
-    public init(service: String = "com.simigo.localb-production-signer",
+    public init(service: String = "com.vericarry.localb-production-signer",
                 account: String = "signing-key-v1",
                 keychainPath: String? = nil) {
         self.service = service

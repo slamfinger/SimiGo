@@ -93,7 +93,7 @@ delta 仅 122–590 tok。差异不在模型/硬件，在**注入位置是否随
 
 ## 验证
 
-- 契约套件 `swift test --package-path Packages/SimiGoRuntime --filter SimiGoRuntimeContractTests`
+- 契约套件 `swift test --package-path Packages/VeriCarryRuntime --filter VeriCarryRuntimeContractTests`
   须全绿（含新增：`envelopeStripped` 纯信封判定、`pendingUserMessageID` lookup 边界回归；
   request-scoped 既有用例必须保持绿）。
 - 装机后真实多 leg 复现：续轮 `replay=1`、inject idx 稳定回指真实问题、delta 回到几百 tok、
@@ -103,7 +103,7 @@ delta 仅 122–590 tok。差异不在模型/硬件，在**注入位置是否随
 ## 影响范围
 
 - `Packages/.../InformationLoop.swift`：新增 `envelopeStripped`，`retrievalQuery` 行为不变。
-- `SimiGo/Protocol/HTTPServerChat.swift`：`prepareInformationTurn` query/target 回指真实需求。
+- `VeriCarry/Protocol/HTTPServerChat.swift`：`prepareInformationTurn` query/target 回指真实需求。
 - `Packages/.../ESISDatabaseInformationSpace.swift`：新增只读 `pendingUserMessageID`；
   `appendChatMessage` 保持原 request-scoped 语义。
 - 研究地图缺口：注入/冻结子系统仍未补进 `ES-IS-research:docs/research/es-is`（锚点+测试+读数），列为后续。

@@ -1,4 +1,4 @@
-# SimiGo Beta 代码审核基线（AUDIT-TREE PIN）— 2026-09-28
+# VeriCarry Beta 代码审核基线（AUDIT-TREE PIN）— 2026-09-28
 
 > **历史审计基线**：本文只描述 2026-09-28 的被审提交 `e168555` 及当时证据，不是当前 main 的审核基线、当前 Beta 发布状态或后续审查授权。当前状态以根 README、RELEASE 和现行源码 / 测试为准。
 
@@ -23,7 +23,7 @@ release          暂不发布 v2.0.0-beta 代码（无 tag / 无发布动作）�
 ## 基线验证证据（本 commit 实测）
 
 ```text
-sweep    xcodebuild test（全量 SimiGoTests，SIMIGO_FORK_EXP=1）
+sweep    xcodebuild test（全量 VeriCarryTests，VERICARRY_FORK_EXP=1）
          79 executed / 2 skipped（环境门控）/ 0 failures /
          430.9s — 含 Oversized 41.76GiB E2E、F3 真机电池、
          B-5 池电池、BranchFork 3 用例（STEP-10 断言内含）
@@ -38,10 +38,10 @@ known    deferred（不阻塞审核，已登记）：usage projection /
 
 ```text
 git checkout e168555
-TEST_RUNNER_SIMIGO_FORK_EXP=1 xcodebuild test \
-  -project SimiGo.xcodeproj -scheme SimiGo \
+TEST_RUNNER_VERICARRY_FORK_EXP=1 xcodebuild test \
+  -project VeriCarry.xcodeproj -scheme VeriCarry \
   -destination 'platform=macOS' -enableCodeCoverage NO \
-  -only-testing:SimiGoTests
+  -only-testing:VeriCarryTests
 ```
 
 审核输入建议顺序：本文件 → docs/RELEASE_v2.0.0-beta.md →

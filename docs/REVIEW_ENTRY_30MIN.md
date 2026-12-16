@@ -55,7 +55,7 @@ python3 ../ES-IS-research/docs/research/experiments/esis-gap-closure-20261110/ri
 - **前置**：仅 python3 标准库（argparse/json/os/shutil/sqlite3/subprocess/sys/tempfile），无第三方依赖、无模型、无 App 构建、无运行实例。临时目录自包含。
 - **核验读数（2026-11-14，本仓干净路径实跑）**：`EXIT=0`，末行 `SELFCHECK PASS`；四组态（epsilon+delta / beta+gamma / epsilon+alpha / blind）分类全部按预期红绿。
 - **它证明什么**：探针自身的读数与分类逻辑可红可绿——含证伪臂：`blind`（控制文件变更后仍返回值）→ 阳性对照未响 → `E2: void`，探针拒绝把看不见撤回的跑法计为通过。
-- **它不证明什么（关键边界）**：self-check 用 **stub CLI**，验证的是**探针**，不是 SimiGo 真实系统行为。不得据此声称「ES/IS 组成性已在真实系统验证」。这是 30 分钟入口里唯一零门槛可复现的工件，定位是「让外部读者亲手确认这套判据会自我证伪」，不是产品演示。
+- **它不证明什么（关键边界）**：self-check 用 **stub CLI**，验证的是**探针**，不是 VeriCarry 真实系统行为。不得据此声称「ES/IS 组成性已在真实系统验证」。这是 30 分钟入口里唯一零门槛可复现的工件，定位是「让外部读者亲手确认这套判据会自我证伪」，不是产品演示。
 
 ### 层 1 · 组成性正式跑（需构建 contract CLI，仍无模型）
 
@@ -70,8 +70,8 @@ python3 .../compose_probe/compose_probe.py --cli <contract-cli 二进制路径> 
 ### 层 2 · 载体独立性全链 / C2 矩阵（重前置，非 30 分钟干净 checkout）
 
 - 载体臂 `rig/baseline/carrier_driver.py`：SIGKILL 杀进程 → 冷启动 → 显式消费，预期 `consumed / model_calls=0 / 新对象 / 值相等`。
-- C2 驱动 `experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113_evidence/c2_driver_20261113.py`：`POST 127.0.0.1:8000/v1/chat/completions` + `X-SimiGo-Agent` + 读 `~/.simigo/logs/native_mlx_trace.log`。
-- **前置（缺一不可）**：已构建产品 App + 用户自备本地模型权重 + 运行中实例 + 隔离 `SIMIGO_HOME`/`SIMIGO_CACHE_ROOT`/端口/实验 DB。carrier 臂时延读数受并行生产实例污染（`contaminated=true`），结构断言不受影响。
+- C2 驱动 `experiments/C2_SESSION_READINESS_MATRIX_RESULTS_20261113_evidence/c2_driver_20261113.py`：`POST 127.0.0.1:8000/v1/chat/completions` + `X-VeriCarry-Agent` + 读 `~/.vericarry/logs/native_mlx_trace.log`。
+- **前置（缺一不可）**：已构建产品 App + 用户自备本地模型权重 + 运行中实例 + 隔离 `VERICARRY_HOME`/`VERICARRY_CACHE_ROOT`/端口/实验 DB。carrier 臂时延读数受并行生产实例污染（`contaminated=true`），结构断言不受影响。
 - **结论**：这一层**不是**干净 checkout 30 分钟可跑的演示。把全链打包成零构建可复现工件，是 P2 硬前置下的**未竟工作**，不在本入口承诺之内。
 
 **诚实范围（必须写进对外正文）**：

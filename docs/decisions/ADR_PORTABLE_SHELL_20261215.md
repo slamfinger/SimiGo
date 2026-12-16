@@ -4,13 +4,13 @@
 同日两次修订：先定「托盘 + 本地 Web UI」，后改为「只有托盘、没有页面」，
 最终定为与 macOS 同形——托盘、设置，无浏览器页面；宿主 `/ui` 端点一并删除。
 2026-12-16：Linux 壳落地（StatusNotifierItem + DBusMenu，进程内 D-Bus 协议实现），
-设置项打开同一份 `config.json`，不再要求用户直接跑 `simigo-server`；同日出包
-`SimiGo-linux-x64.tar.gz` 并在 Ubuntu 24.04 GNOME 会话里取证（见文末「取证」）。
+设置项打开同一份 `config.json`，不再要求用户直接跑 `vericarry-server`；同日出包
+`VeriCarry-linux-x64.tar.gz` 并在 Ubuntu 24.04 GNOME 会话里取证（见文末「取证」）。
 同日晚些时候设置面与 macOS 对齐：两个壳的设置窗口都编辑同一组宿主键（端口、监听模式、
 本地模型与引擎、云端上游、诊断日志），Linux 用原生 GTK3 设置窗口（运行时 dlopen，无显示或
 无 GTK 时回退桌面编辑器）。**
 
-macOS 的壳是 `SimiGo/App`：AppKit + SwiftUI，菜单栏 + 设置窗口，依赖 Keychain、Network、
+macOS 的壳是 `VeriCarry/App`：AppKit + SwiftUI，菜单栏 + 设置窗口，依赖 Keychain、Network、
 MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）。所以 off-Apple 不是
 "把那个壳移植过去"，而是**另一个壳**，它的形状必须先定下来，否则每一轮移植都会重新发明一次。
 
@@ -24,18 +24,18 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
    能做 LOCALB 握手的对端），也不是任何页面路径。
 3. **设置只写 `config.json`，设置面与 macOS 对齐。** 设置窗口编辑宿主实际读取的键
    （`APIPort`、`APIListenMode`、`LLaMAModelPath`、`LlamaServerBin`、`CloudAPIProfiles`、
-   `simigo.traceDiagnostics`），保存时把同一份 `~/.simigo/config.json` 的 `settings` 块原样保留
+   `vericarry.traceDiagnostics`），保存时把同一份 `~/.vericarry/config.json` 的 `settings` 块原样保留
    其余键（`models`、`tuning`、`version` 及其它设置不动）。解析不了的文件不覆盖，报错留给操作者。
-   云端上游的 API Key 不进 `config.json`：存 `FileSecretStore`（`~/.simigo` 下的凭据文件，
+   云端上游的 API Key 不进 `config.json`：存 `FileSecretStore`（`~/.vericarry` 下的凭据文件，
    与 macOS Keychain 同一条边界）。两个设置窗口都提供网络模式（仅本机 / 局域网）；
    2026-12-16 起 Windows 的局域网监听由进程内 SChannel 终止 TLS（`Packages/CSChannel`，
    与 Linux 的进程内 OpenSSL 同一条边界）。没有第二份配置；保存后由托盘重启它启动的
    宿主重新读取，没有宿主可重启时由「重启服务」重新读取。
-4. **交付物是一份软件包**：`simigo-tray.exe` + `simigo-server.exe` + 运行时 DLL（含传递依赖，
+4. **交付物是一份软件包**：`vericarry-tray.exe` + `vericarry-server.exe` + 运行时 DLL（含传递依赖，
    API-set 契约名除外），解压即用。形态与 macOS 相同——一个可安装、可运行的构建，不是一堆散落文件。
 5. **不引第二条渲染链**：没有内嵌 WebView（Electron / Tauri / WKWebView），也没有浏览器页面；
    宿主不提供 `/ui`（原三份内嵌资产已删除）。
-6. **托盘是瘦启动器**：拉起或连上 `simigo-server`、复制地址、重启它自己启动的宿主、打开设置窗口、
+6. **托盘是瘦启动器**：拉起或连上 `vericarry-server`、复制地址、重启它自己启动的宿主、打开设置窗口、
    退出。它自己不监听、不解析请求、不碰数据库、没有自己的配置。宿主若由操作者另行启动，
    托盘不杀它，只提示自行重启。
 
@@ -47,24 +47,24 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 
 ## 实现锚点
 
-- `Packages/SimiGoTray`：
+- `Packages/VeriCarryTray`：
   - `TrayPlan`：端口只走 `PortableHost.resolvedPort` 一条路——托盘不能有第二个端口答案；
     配置读不出来时回落到产品默认，而不是 0。`TrayPlanTests` 钉这两条。
   - `ShellSettings`：读写 `config.json` 的宿主键，保留其余块；解析失败拒写。平台无关，
     `ShellSettingsTests` 在三条车道上跑。云端上游的增删改与 Key 的读写也在这一层，
     `PortableHost.Configuration` 从同一份 `config.json` + 凭据文件读上游表。
   - `Win32Tray`：隐藏窗口、托盘图标、菜单（状态 / 复制地址 / 重启服务 / 设置… / 退出）、
-    拉起或连上同目录 `simigo-server.exe`。
+    拉起或连上同目录 `vericarry-server.exe`。
   - `Win32SettingsWindow`：原生 Win32 窗口（STATIC / EDIT / BUTTON / CHECKBOX / COMBOBOX /
     LISTBOX 控件）：端口、本地模型与引擎、诊断日志、两个地址、配置文件路径，以及云端上游
     列表（增删、协议、API Key 写入凭据文件）。「安装引擎」在后台线程跑同目录
-    `simigo-server --install-engine`（`EngineBootstrap`），完成后回填 `LlamaServerBin`；
-    「采集」把「采集目录」填的导出目录交给 `simigo-server --collect <dir>`
+    `vericarry-server --install-engine`（`EngineBootstrap`），完成后回填 `LlamaServerBin`；
+    「采集」把「采集目录」填的导出目录交给 `vericarry-server --collect <dir>`
     （`CollectionBootstrap`），结果显示在消息框里。
-    「下载模型」把「模型 URL」交给 `simigo-server --install-model <url>`
+    「下载模型」把「模型 URL」交给 `vericarry-server --install-model <url>`
     （`ModelBootstrap`），完成后回填 `LLaMAModelPath`。
     保存后写回 `config.json` 并重启本托盘启动的宿主。
-- `simigo-tray` 入口（`Packages/SimiGoTrayEntry`）：Windows 上运行托盘；其它平台打印说明后退出 0。
+- `vericarry-tray` 入口（`Packages/VeriCarryTrayEntry`）：Windows 上运行托盘；其它平台打印说明后退出 0。
 - `DBusWire` / `DBusConnection`：D-Bus 消息编解码与 EXTERNAL 鉴权的 Unix socket 连接。编码器
   与参考实现（python `dbus-next`）逐字节对过 Hello、`a{sv}` 与 `(ia{sv}av)` 三种消息；
   连接层由 `FakeDBusTests` 用一个假会话总线跑通握手 → Hello → RequestName →
@@ -77,12 +77,12 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
     `dlopen("libgtk-3.so.0")`，包不链 GTK、无编译期头文件依赖；创建失败（无 GTK/显示）回退
     桌面默认编辑器打开 `config.json`。所有持久化仍走 `ShellSettings`。「安装引擎」与 Windows
     同一个 `EngineBootstrap`，结果经 `g_idle_add` 回到 GTK 主循环；「采集目录」+「采集」
-    调用 `CollectionBootstrap`（同一个 `simigo-server --collect`），结果写回窗口状态标签；
-    「模型 URL」+「下载模型」走 `ModelBootstrap`（同一个 `simigo-server --install-model`）。
+    调用 `CollectionBootstrap`（同一个 `vericarry-server --collect`），结果写回窗口状态标签；
+    「模型 URL」+「下载模型」走 `ModelBootstrap`（同一个 `vericarry-server --install-model`）。
 - `LinuxTray`：在会话总线上申请 `org.kde.StatusNotifierItem-<pid>-1` 并注册到
   `StatusNotifierWatcher`（找不到 `org.kde` 时回退 `org.freedesktop`）；无会话总线或无 watcher
   时明确说明并退出 0，不残留子进程。`设置…` 打开 `LinuxSettingsWindow`（失败回退编辑器打开
-  `~/.simigo/config.json`）；保存后重启本托盘启动的宿主；
+  `~/.vericarry/config.json`）；保存后重启本托盘启动的宿主；
   `重启服务` 重新读配置并只重启本托盘启动的宿主；复制地址依次尝试 `wl-copy`/`xclip`/`xsel`，
   失败则 `notify-send` 提示。
 
@@ -91,38 +91,38 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 - **绑定能不能从 Swift 调到**：能。2026-12-15 在 CI 的 windows-latest 车道上
   `swiftc -typecheck` 通过 `Shell_NotifyIconW` + `NOTIFYICONDATAW`（`PROBE|tray|PASS`），
   同一批探针里 `sspi` 失败、`getaddrinfo` 通过。所以托盘不需要像 SChannel 那样手写 ABI 层。
-- **适配器与设置窗口**：windows-latest 行编译 `simigo-tray`（含 Win32 适配器与窗口），
+- **适配器与设置窗口**：windows-latest 行编译 `vericarry-tray`（含 Win32 适配器与窗口），
   ubuntu-24.04 行编译并运行同一产品（在非 Windows 上它说明该平台以哪个壳为准后退出）。
   第一次进车道时它当场抓到五处 `BOOL` 当 `Int`、`LPCWSTR` 赋可变指针、`TrackPopupMenu`
   返回值当命令 id 的误用——这条车道因此不是形式上的。
-- **打包**：windows-latest 行出包 `SimiGo-win-x64`（`simigo-tray.exe` + `simigo-server.exe`
+- **打包**：windows-latest 行出包 `VeriCarry-win-x64`（`vericarry-tray.exe` + `vericarry-server.exe`
   + 传递闭包内的运行时 DLL；`api-ms-win-*` / `ext-ms-*` 由 OS 解析，不进包；缺失依赖让步骤失败）。
-- **Linux 协议与守护**：ubuntu-24.04 行编译并运行 `simigo-tray` 的 Linux 适配器；
-  `SimiGoTrayTests` 里的 `FakeDBusTests` 用真实 Unix socket 跑完整对话，`dbus-run-session`
+- **Linux 协议与守护**：ubuntu-24.04 行编译并运行 `vericarry-tray` 的 Linux 适配器；
+  `VeriCarryTrayTests` 里的 `FakeDBusTests` 用真实 Unix socket 跑完整对话，`dbus-run-session`
   再用真实 libdbus 验证 EXTERNAL 鉴权、Hello、RequestName（runner 无 watcher，按预期在
   “no StatusNotifierWatcher” 处退出 0）。
-- **Linux 打包**：ubuntu-24.04 行出包 `SimiGo-linux-x64.tar.gz`（`simigo-tray` + `simigo-server`
+- **Linux 打包**：ubuntu-24.04 行出包 `VeriCarry-linux-x64.tar.gz`（`vericarry-tray` + `vericarry-server`
   + `ldd` 解析到 `/lib`、`/usr/lib` 之外的运行时库，含整套 Swift 运行时）。Swift 链接会同时记下
   工具链的 runtime 路径，所以打包用 `patchelf --set-rpath '$ORIGIN'` 把运行路径只钉在包目录：
   即使机器上装了 Swift，加载的也是包内的副本。打包后 `ldd` 断言 `libswiftCore` / `libFoundation`
-  全部解析到包内，包内 `simigo-tray` 在无会话总线时给出原因并退出 0，包内 `simigo-server` 跑一遍
+  全部解析到包内，包内 `vericarry-tray` 在无会话总线时给出原因并退出 0，包内 `vericarry-server` 跑一遍
   `tools/portable_host_smoke.sh`（IS 写入、检索、结算）。
 - **真实桌面会话**：2026-12-16 在 Parallels 的 Ubuntu 24.04.3 ARM64 GNOME 桌面上从源码构建并运行
-  `simigo-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
+  `vericarry-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
   `RegisteredStatusNotifierItems` 出现 `org.kde.StatusNotifierItem-<pid>-1`；`GetAll` 返回
-  `Title="SimiGo — http://127.0.0.1:8000"`、`Status=Active`、22×22 `IconPixmap`、`Menu=/MenuBar`；
+  `Title="VeriCarry — http://127.0.0.1:8000"`、`Status=Active`、22×22 `IconPixmap`、`Menu=/MenuBar`；
   `GetLayout` 返回与共享菜单同形的 5 项；向 `/MenuBar` 发 `Event(7, "clicked")` 后托盘退出，
-  它拉起的 `simigo-server` 同时停止。
+  它拉起的 `vericarry-server` 同时停止。
 - **Windows 壳与设置（Parallels Windows 11）**：2026-12-16 在 Parallels Desktop 的 Windows 11
-  虚拟机里从车道产出的 `SimiGo-win-x64` 包运行 `simigo-tray.exe`。托盘拉起同目录
-  `simigo-server.exe`，`/health` 200；打开 `SimiGo 设置` 后控件带出当前配置（端口 8237、
+  虚拟机里从车道产出的 `VeriCarry-win-x64` 包运行 `vericarry-tray.exe`。托盘拉起同目录
+  `vericarry-server.exe`，`/health` 200；打开 `VeriCarry 设置` 后控件带出当前配置（端口 8237、
   本机地址 `http://127.0.0.1:8237/v1`、配置文件路径、诊断日志、网络模式“仅本机”——当时是
   #569 之前的构建，Windows 还没有局域网 TLS）。新增云端上游 `Backup Cloud`（模型 `gpt-x`、Key）保存后
   `config.json` 写入 `CloudAPIProfiles` 且其它键原样保留，Key 落 `secrets/<id>` 不进
   `config.json`；端口改成 8239 保存后 `config.json` 更新、宿主在 8239 重启、8237 下线；
-  从托盘退出后它启动的 `simigo-server.exe` 也退出。
+  从托盘退出后它启动的 `vericarry-server.exe` 也退出。
 - **Linux 设置窗口（Parallels Ubuntu 24.04 ARM64）**：同日在该 VM 里从分支源码构建
-  `simigo-tray`，Xvfb + AT-SPI 下打开 GTK 设置窗口：端口、监听模式、本机/局域网地址、
+  `vericarry-tray`，Xvfb + AT-SPI 下打开 GTK 设置窗口：端口、监听模式、本机/局域网地址、
   配置文件路径、云端上游（`Demo — demo-model (Chat Completions)` 与 Key 已保存提示）均
   显示当前值；端口 8137 改 8139 点保存后 `config.json` 更新，宿主在 8139 重启、8137 下线；
   经窗口新增一条云端上游并填 Key 保存后，`config.json` 写入 `CloudAPIProfiles`，Key 落
@@ -132,7 +132,7 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   返回 200 `{"model":"local","status":"ok"}`，明文同端口无响应；服务端证书 DER 与
   `localb/transport-identity-default.json` 的 `certificate` 逐字节相等；未带凭据的
   `/v1/models` 401、`/localb/auth/challenge` 503。手写 `"APIPort": 8000`（数字）时，
-  `simigo-server` 的 `RuntimeConfig.tuning` 走 `ConfigStore`，整份文档解码失败被改名成
+  `vericarry-server` 的 `RuntimeConfig.tuning` 走 `ConfigStore`，整份文档解码失败被改名成
   `config.corrupt-*.json` 并用默认值继续；`ConfigStore` 现在接受数字/布尔形式的设置值
   （macOS 侧同样）。
 - **Linux 托盘重入（2026-12-16）**：GNOME 的 watcher 在 `RegisterStatusNotifierItem` 返回前

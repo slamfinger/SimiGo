@@ -29,12 +29,12 @@
 - **根因**：会话连续性（这个请求续哪个 session）与 KV 物理复用（cache 前缀裁到哪）是两层。
   官方 main 的 token 账本（PromptCacheReusePolicy）在 session 内部做 token 级调和，
   外部只需要保证：同 storageKey 续用、每轮只传**增量**消息（传全量会在内部 conversation 重复）。
-- **处理**：SimiGo 只做会话连续性判定（语义签名 role+content+toolFlag）；
+- **处理**：VeriCarry 只做会话连续性判定（语义签名 role+content+toolFlag）；
   KV 前缀管理全权交给官方账本，命中情况用官方遥测观测
   （`cacheEfficiency`/`cachedPromptTokenCount`/`cacheStatus()`）。
 - **长期结论**：不要在应用层重写 token 级前缀比较——那是造轮子；
   `Chat.Message.Tool` 载荷 fileprivate，外部本就不可内省，客户端回显不变量是唯一可依赖的。
-- **是否需要 ADR**：建议（分层契约：SimiGo 管逻辑会话，ChatSession 管物理 KV）。
+- **是否需要 ADR**：建议（分层契约：VeriCarry 管逻辑会话，ChatSession 管物理 KV）。
 
 ## 3. mlx-swift-lm 3.31.4 与 main 的能力差（已钉 main 238ad74）
 

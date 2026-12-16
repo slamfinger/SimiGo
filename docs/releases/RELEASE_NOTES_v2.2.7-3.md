@@ -1,4 +1,4 @@
-# SimiGo v2.2.7 (3) 发布说明
+# VeriCarry v2.2.7 (3) 发布说明
 
 ## 一、版本
 
@@ -8,12 +8,12 @@
 | 版本性质 | 正式发布（能力面同 2.2.7，把「失败要显形」落到归属、盘点、快照与结算四条路径） |
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `SimiGo-v2.2.7-3-<exe8>.dmg`（exe8 为可执行文件 SHA-256 前八位） |
+| 产物 | `VeriCarry-v2.2.7-3-<exe8>.dmg`（exe8 为可执行文件 SHA-256 前八位） |
 | 签名 | ad-hoc，未公证；首次打开需绕过 Gatekeeper |
 
-本次构建的产物身份：`SimiGo-v2.2.7-3-871be00c.dmg`，
+本次构建的产物身份：`VeriCarry-v2.2.7-3-871be00c.dmg`，
 SHA-256 `9134a9edcb2136c231f033395b1dd7e9636207d41061e8c9d81ba60a7c949adf`；
-DMG 内 `SimiGo.app` 19 个文件，无 sqlite / jsonl / log。
+DMG 内 `VeriCarry.app` 19 个文件，无 sqlite / jsonl / log。
 
 产品是什么、三个权威边界、能力与安装要求，见 [v2.2.7 说明](RELEASE_NOTES_v2.2.7.md)。
 本文件写这个构建比 2.2.7 (2) 多实现了什么。

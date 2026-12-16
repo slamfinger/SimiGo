@@ -1,6 +1,6 @@
 # ADR：digest 接地滚动压实（形态②）+ 前缀复用——模型可行性裁定（2026-11-22）
 
-**状态：形态②触发式压实 + 键锚定 brief 已实施；产品默认替换 ON（owner 2026-11-23 裁定，env=0 可关，fail-open 不变）。实验 1（perf-full-ON 同轮 100，build aeaa3a51）性能杠达标（深轮清洁同轮 2.5×、前缀封顶、预填速率回清洁档、零 fail-open 灾难）；needle 质量门 normal 7/29 FAIL（叙事 brief 丢精确键 + IS 块行级词法 echo 仅 4/29 键 + 模型先验幻觉）——修复杠杆键锚定 brief 已实施（逐字保留 key:value 锚点 + 仅压叙事，离线 needle-prefix 24/29 键保留），装机复验待跑。实验 2 A 杠杆（可 trim 模型 fork 复用）引擎已实施：reuseMiss 时 `ChatSession.fork(history:)` 把暖 KV 接到重写转录、引擎 token-LCP 政策 trim（`SIMIGO_TRIM_REUSE` 研究旗标，默认 OFF，产品冷重建行为不变）；**模型前提更正（现取核实）**：前一窗误读 legacy defaults 域 com.simigo.SimiGo 的 ModelPath 残留键得出「当前 Nail-Qwen3.6 GDN」——错误，撤回；真实 app 域 SwiftUI.SimiGo 的 SelectedModelPath/MLXModelPath = Qwen3-Coder-30B-A3B-Instruct-4bit（qwen3_moe，48 全注意力，128 experts，可 trim），/health 确认已加载。产品目标模型已是 Qwen3-Coder，实验 2 直接在其上跑 A 复用 A/B（SIMIGO_TRIM_REUSE ON vs OFF），验证亚秒 delta 杠杆，对照实验 1 GDN（Ornith）基线。SimiGo 对适合的大模型保持兼容（模型选择是杠杆）。owner 2026-11-22 细化：brief 是冷填重建点，按 h100 最小冷填速率在轮次/token 上选检查点触发压实，而非每轮；故障或冷 prefill 预计超时即做 brief 冷填。**
+**状态：形态②触发式压实 + 键锚定 brief 已实施；产品默认替换 ON（owner 2026-11-23 裁定，env=0 可关，fail-open 不变）。实验 1（perf-full-ON 同轮 100，build aeaa3a51）性能杠达标（深轮清洁同轮 2.5×、前缀封顶、预填速率回清洁档、零 fail-open 灾难）；needle 质量门 normal 7/29 FAIL（叙事 brief 丢精确键 + IS 块行级词法 echo 仅 4/29 键 + 模型先验幻觉）——修复杠杆键锚定 brief 已实施（逐字保留 key:value 锚点 + 仅压叙事，离线 needle-prefix 24/29 键保留），装机复验待跑。实验 2 A 杠杆（可 trim 模型 fork 复用）引擎已实施：reuseMiss 时 `ChatSession.fork(history:)` 把暖 KV 接到重写转录、引擎 token-LCP 政策 trim（`VERICARRY_TRIM_REUSE` 研究旗标，默认 OFF，产品冷重建行为不变）；**模型前提更正（现取核实）**：前一窗误读 legacy defaults 域 com.vericarry.VeriCarry 的 ModelPath 残留键得出「当前 Nail-Qwen3.6 GDN」——错误，撤回；真实 app 域 SwiftUI.VeriCarry 的 SelectedModelPath/MLXModelPath = Qwen3-Coder-30B-A3B-Instruct-4bit（qwen3_moe，48 全注意力，128 experts，可 trim），/health 确认已加载。产品目标模型已是 Qwen3-Coder，实验 2 直接在其上跑 A 复用 A/B（VERICARRY_TRIM_REUSE ON vs OFF），验证亚秒 delta 杠杆，对照实验 1 GDN（Ornith）基线。VeriCarry 对适合的大模型保持兼容（模型选择是杠杆）。owner 2026-11-22 细化：brief 是冷填重建点，按 h100 最小冷填速率在轮次/token 上选检查点触发压实，而非每轮；故障或冷 prefill 预计超时即做 brief 冷填。**
 本 ADR 经**两个本机模型**现取核实后重写：A（token 级 LCP 截断复用）**模型相关**——本机当前 GDN 模型（Ornith）不可 trim、A 不可行；纯注意力模型（Qwen3-Coder-30B-A3B）可 trim、A 已核实可行（见 §2）。**撤回的是「A 是当前 GDN 模型主杠杆」的断言，不是 A 本身。** 可行核心 = **形态②滚动压实 + append-only 复用纪律**，A 作为可 trim 模型上的复合杠杆。
 驱动证据：`ES-IS-research` Spike A #4（063C118B）h100/h50 双臂 trace；根因注记 35ADB7F2；owner 裁定（形态②、磁盘池永久 OFF、物化证据已完成）。
 
@@ -11,10 +11,10 @@
 | 本文位置 | 当时的结论 | 现在的状态 |
 |---|---|---|
 | 状态行、§4 实测修正、§5 护栏 | needle 双轨质量门 ≥27/29 是产品化门；「digest 链只逐字保留 24/29 键」= digest 生产阶段损失，剩余 5 键待补 | **该门的证据基础已失效**（研究仓 R-25，2026-12-10）：L3 九格线闭合为**不可用**——digest 臂的 L3 source carrier 逐字回灌了被评分字段（`source_id / version / status / supersedes / value`），主判据由构造保证；判据脚本哈希锁在自身 9 个 case 上；`runs/` 无一份 `execution_valid=true`。因此那 5 个键是**判据构造的产物，不是系统的信息损失**；扩样预注册作废、不执行；L3 充分性仍为「无自动检查」，不再以本线为唯一实测路径。**「过门」这一提法随本条失效。** |
-| §4 触发政策、§9 旋钮 | 检查点按 `TRIGGER_TURNS=8` / `TRIGGER_CHARS=6000` 触发，间隔由 h100 最小冷填速率选 | **已退役**（R-40，2026-12-12）：检查点标尺改为**渲染串**——提问 + 折叠指针 + digest 头，raw 工具腿字节只进日志（`[DIGEST_BOUNDARY] raw_chars`）；阈值默认 200K 字符、不按窗口推导；`TRIGGER_TURNS` 默认 0（关闭）。实现：`SimiGo/Lifecycle/RuntimeTuning.swift` 的 `digestCompactionTriggerChars` / `digestCompactionTriggerTurns`，`SimiGo/Protocol/Wire/HTTPServerChat.swift` 的 `renderedChars`。 |
-| §4/§5「键锚定 brief 是过门最小杠杆」 | 键锚定 brief（逐字留 key:value、仅压叙事）是保住性能赢面同时过 ≥27/29 门的最小改法 | **不是当前路径**（R-43，2026-12-12；R-44，2026-12-13）：折叠的第一判据是**操作**而非行形状（`.search` 强制取坐标、`.exec` 按日志折、head/tail 仅在名字未知时兜底，规则版本 v3）；**折与不折是结果比较，不是尺寸门**——候选与原文逐条比长短，短者胜，三处「先看大小再决定」的门已删除；预算移入 `~/.simigo/config.json` 的 `tuning.digest*Chars`，启动时读取并在信任边界夹取（200/60/400/40，见 `SimiGo/App/StatusBarCoordinator.swift`）。 |
-| §2、§8 实验 2 的 `ChatSession.fork` 接线 | 磁盘 KV 研究件与 A 杠杆（token-LCP fork 复用）仍在计划内 | **已整体退役**（R-45，2026-12-13）：`PrefixSnapshotStore`、`ExecutionStatePrefixPool`、磁盘侧 `NativeMLXPrefixPool`、`ISKVBindAuthority`、分支 checkpoint 持久化，以及 `SIMIGO_PREFIX_POOL` / `SIMIGO_BRANCH_CHECKPOINTS` / `SIMIGO_CLONE_COST_PROBE` 全部移出产品；产品只留进程内内存前缀池与 IS 语义复用。本文的 A 杠杆描述保留为历史设计，不是当前产品路径。 |
-| §9「已实施部分」列的旋钮与旗标 | 四个压实研究旋钮（KEEP/BUDGET_CHARS/TRIGGER_TURNS/TRIGGER_CHARS）与 `trimReuseEnabled`（`SIMIGO_TRIM_REUSE`，A 杠杆研究旗标，默认 OFF）列为产品现存项；「磁盘池永久 OFF」 | **这些旗标已随磁盘 KV 整体退役移出产品**（R-45）：`trimReuseEnabled` / `SIMIGO_TRIM_REUSE` / `prefixPoolEnabled` 在产品源码中已无命中。磁盘池是**退役**，不是「永久 OFF 的开关」——产品只剩进程内内存前缀池。压实旋钮的现行形态见 [RuntimeTuning](../code-map/FILES.md) 与 [渲染是纯函数](../knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)。 |
+| §4 触发政策、§9 旋钮 | 检查点按 `TRIGGER_TURNS=8` / `TRIGGER_CHARS=6000` 触发，间隔由 h100 最小冷填速率选 | **已退役**（R-40，2026-12-12）：检查点标尺改为**渲染串**——提问 + 折叠指针 + digest 头，raw 工具腿字节只进日志（`[DIGEST_BOUNDARY] raw_chars`）；阈值默认 200K 字符、不按窗口推导；`TRIGGER_TURNS` 默认 0（关闭）。实现：`VeriCarry/Lifecycle/RuntimeTuning.swift` 的 `digestCompactionTriggerChars` / `digestCompactionTriggerTurns`，`VeriCarry/Protocol/Wire/HTTPServerChat.swift` 的 `renderedChars`。 |
+| §4/§5「键锚定 brief 是过门最小杠杆」 | 键锚定 brief（逐字留 key:value、仅压叙事）是保住性能赢面同时过 ≥27/29 门的最小改法 | **不是当前路径**（R-43，2026-12-12；R-44，2026-12-13）：折叠的第一判据是**操作**而非行形状（`.search` 强制取坐标、`.exec` 按日志折、head/tail 仅在名字未知时兜底，规则版本 v3）；**折与不折是结果比较，不是尺寸门**——候选与原文逐条比长短，短者胜，三处「先看大小再决定」的门已删除；预算移入 `~/.vericarry/config.json` 的 `tuning.digest*Chars`，启动时读取并在信任边界夹取（200/60/400/40，见 `VeriCarry/App/StatusBarCoordinator.swift`）。 |
+| §2、§8 实验 2 的 `ChatSession.fork` 接线 | 磁盘 KV 研究件与 A 杠杆（token-LCP fork 复用）仍在计划内 | **已整体退役**（R-45，2026-12-13）：`PrefixSnapshotStore`、`ExecutionStatePrefixPool`、磁盘侧 `NativeMLXPrefixPool`、`ISKVBindAuthority`、分支 checkpoint 持久化，以及 `VERICARRY_PREFIX_POOL` / `VERICARRY_BRANCH_CHECKPOINTS` / `VERICARRY_CLONE_COST_PROBE` 全部移出产品；产品只留进程内内存前缀池与 IS 语义复用。本文的 A 杠杆描述保留为历史设计，不是当前产品路径。 |
+| §9「已实施部分」列的旋钮与旗标 | 四个压实研究旋钮（KEEP/BUDGET_CHARS/TRIGGER_TURNS/TRIGGER_CHARS）与 `trimReuseEnabled`（`VERICARRY_TRIM_REUSE`，A 杠杆研究旗标，默认 OFF）列为产品现存项；「磁盘池永久 OFF」 | **这些旗标已随磁盘 KV 整体退役移出产品**（R-45）：`trimReuseEnabled` / `VERICARRY_TRIM_REUSE` / `prefixPoolEnabled` 在产品源码中已无命中。磁盘池是**退役**，不是「永久 OFF 的开关」——产品只剩进程内内存前缀池。压实旋钮的现行形态见 [RuntimeTuning](../code-map/FILES.md) 与 [渲染是纯函数](../knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)。 |
 | 全文读数口径 | — | **只宣称字节**（R-46，2026-12-14）：Digest 读数取自 `[ELEMENT_PREFIX]`，只宣称渲染层 UTF-8 字节，不宣称 KV 命中、TTFT、推理速度、成本或跨引擎。口径与复现见 [ADR_DIGEST_METRICS_20261214](ADR_DIGEST_METRICS_20261214.md)。 |
 
 当前的渲染合同（不依赖本文）见 [渲染是纯函数](../knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md)；研究裁定落在本仓何处见 [裁定落点表](../knowledge/ruling-landings.tsv)。
@@ -157,13 +157,13 @@ digest 逐轮、来源校验、append-only；brief 跨轮综合（丢细节更�
 ## 8. 验证（实验 1 先跑、实验 2 随后——owner 2026-11-22 裁定）
 
 **已实施（本 PR）**：形态②**触发式**压实 = 纯渲染层、模型无关、**引擎零改动**。三平面解耦：
-- 生产者 + 触发政策 `SimiGo/Protocol/DigestPrefixCompaction.swift`：`brief(...)` 纯函数（settled digests → 一条有界 brief，可换模型合成 brief 生产者）；`boundary(rawTurnChars:triggerChars:triggerTurns:)` 纯函数（检查点触发政策，确定性 + 跨进程可复现，无 mutable 边界态）；
+- 生产者 + 触发政策 `VeriCarry/Protocol/DigestPrefixCompaction.swift`：`brief(...)` 纯函数（settled digests → 一条有界 brief，可换模型合成 brief 生产者）；`boundary(rawTurnChars:triggerChars:triggerTurns:)` 纯函数（检查点触发政策，确定性 + 跨进程可复现，无 mutable 边界态）；
 - 渲染政策 `HTTPServerChat.digestSubstitutedMessages`：keep>0 档按检查点边界 B 渲染 `brief(1..B-keep)+digest(B-keep+1..B)+raw(B+1..frontier)`；**检查点之间 B 固定、raw 尾部 append-only ⇒ 消息门复用**；检查点处 B 跳变 ⇒ 有界冷重建；B=0（未到检查点）退回原始 append-only raw（OFF 臂形态）。keep=0（默认）= 逐轮完整链，与 B 逐字节一致；账本门 + fail-open 不变；
 - 引擎/KV 不动：GDN 检查点间走消息门 append-only 复用、检查点处冷重建更小前缀；可 trim 模型的 token-LCP 复用是另件（A，实验 2）。
 
-旋钮（计算属性读 env，与替换旗标同型，测试可逐例切换；仅 substitution=1 生效）：`SIMIGO_DIGEST_COMPACTION_KEEP`（默认 0=关）、`SIMIGO_DIGEST_COMPACTION_BUDGET_CHARS`（默认 1500）、`SIMIGO_DIGEST_COMPACTION_TRIGGER_TURNS`（默认 8 轮检查点）、`SIMIGO_DIGEST_COMPACTION_TRIGGER_CHARS`（默认 6000 字符检查点，token 代理，先到先触发）。契约测试 16/16（含检查点纯函数稳定/跳变、字符触发、未到检查点 append-only raw、检查点处封顶前缀渲染）。
+旋钮（计算属性读 env，与替换旗标同型，测试可逐例切换；仅 substitution=1 生效）：`VERICARRY_DIGEST_COMPACTION_KEEP`（默认 0=关）、`VERICARRY_DIGEST_COMPACTION_BUDGET_CHARS`（默认 1500）、`VERICARRY_DIGEST_COMPACTION_TRIGGER_TURNS`（默认 8 轮检查点）、`VERICARRY_DIGEST_COMPACTION_TRIGGER_CHARS`（默认 6000 字符检查点，token 代理，先到先触发）。契约测试 16/16（含检查点纯函数稳定/跳变、字符触发、未到检查点 append-only raw、检查点处封顶前缀渲染）。
 
-> 2026-11-28 owner 裁定（L31）：`SIMIGO_DIGEST_COMPACTION_KEEP` 的默认 0=关 改为**按后端架构**——稀疏（引擎 maxTrimCount==0）与云端 API backend 默认 **2**；可 trim（maxTrimCount>0）默认仍 **0**（压实=主动缩短可复用前缀，与甲臂语义相反）；后端判不出保持 0 并记账；env 显式值恒优先。原文保留如上，不删。
+> 2026-11-28 owner 裁定（L31）：`VERICARRY_DIGEST_COMPACTION_KEEP` 的默认 0=关 改为**按后端架构**——稀疏（引擎 maxTrimCount==0）与云端 API backend 默认 **2**；可 trim（maxTrimCount>0）默认仍 **0**（压实=主动缩短可复用前缀，与甲臂语义相反）；后端判不出保持 0 并记账；env 显式值恒优先。原文保留如上，不删。
 
 **实验 1（先跑）：GDN 触发式压实 A/B**——验证 §4 投影（检查点间亚秒复用 + 检查点 ~2–3s 冷重建摊薄）。归研究窗执行（实施窗不装机不重启）：
 
@@ -176,33 +176,33 @@ digest 逐轮、来源校验、append-only；brief 跨轮综合（丢细节更�
 
 **实验 2（A 杠杆引擎已实施，待 A/B）：可 trim 模型 fork 复用 A/B**——目标模型 Qwen3-Coder-30B-A3B-4bit（本地已备，qwen3_moe 48 全注意力，可 trim）。
 
-**模型前提（现取核实，含更正）**：真实 app defaults 域 = `SwiftUI.SimiGo`（bundle id SwiftUI.SimiGo），`SelectedModelPath`/`MLXModelPath` = **Qwen3-Coder-30B-A3B-Instruct-4bit**（config.json：model_type=qwen3_moe，num_hidden_layers=48，无 layer_types ⇒ 48 全注意力，num_experts=128 ⇒ `canTrimPromptCache=true`，可 trim），`/health` model=mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit status ok（已加载）。**更正**：前一窗读 `defaults read com.simigo.SimiGo ModelPath`（legacy 残留域，键 ModelPath=Nail-Qwen3.6）得出「当前产品 Nail-Qwen3.6 GDN 不可 trim、实验 2 须切模型」——读错域，撤回。产品目标模型已是 Qwen3-Coder（可 trim），实验 2 无需切模型，直接跑。A 杠杆在 GDN 上引擎内部 `maxTrimCount=0` 门自动回退 rebuild（不硬编码模型族），对 GDN 模型安全无副作用。装机 binary 仍 aeaa3a51 build15（旧包，无 A 杠杆/键锚定 brief）；实验 2 装新包 fb1d5fd4（A 杠杆 + 键锚定 brief + 替换 ON）。
+**模型前提（现取核实，含更正）**：真实 app defaults 域 = `SwiftUI.VeriCarry`（bundle id SwiftUI.VeriCarry），`SelectedModelPath`/`MLXModelPath` = **Qwen3-Coder-30B-A3B-Instruct-4bit**（config.json：model_type=qwen3_moe，num_hidden_layers=48，无 layer_types ⇒ 48 全注意力，num_experts=128 ⇒ `canTrimPromptCache=true`，可 trim），`/health` model=mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit status ok（已加载）。**更正**：前一窗读 `defaults read com.vericarry.VeriCarry ModelPath`（legacy 残留域，键 ModelPath=Nail-Qwen3.6）得出「当前产品 Nail-Qwen3.6 GDN 不可 trim、实验 2 须切模型」——读错域，撤回。产品目标模型已是 Qwen3-Coder（可 trim），实验 2 无需切模型，直接跑。A 杠杆在 GDN 上引擎内部 `maxTrimCount=0` 门自动回退 rebuild（不硬编码模型族），对 GDN 模型安全无副作用。装机 binary 仍 aeaa3a51 build15（旧包，无 A 杠杆/键锚定 brief）；实验 2 装新包 fb1d5fd4（A 杠杆 + 键锚定 brief + 替换 ON）。
 
-**机制（复用依赖现成公共 API，非新造 KV 管理器）**：`ChatSession.fork(history:)`（mlx-swift-lm，SimiGo-patched rev 86e0c63）拷贝暖 KV（COW）+ 替换转录 + `transcriptBuiltCache=false`；下一轮渲染重写 prompt，内部 `PromptCacheReusePolicy` 按 token-LCP 裁定——`RewindToCommonPrefixRule` 计算 `zip(promptTokens,cachedTokens).prefix{==}.count`，`trimCount=cachedTokens.count-LCP`，门 `trimCount<=maxTrimCount && mainCacheIsAligned && 无媒体/mask/state` ⇒ 可 trim 模型 `trimToCommonPrefix` 只预填分叉尾巴；GDN `maxTrimCount=0` ⇒ 回退 rebuild。账本对齐：生成后 `record()` 把 `cachedTokens` 重基为 prompt+已提交生成 token，`processedTokenCount==cachedTokens.count` 成立，fork 保留两者 ⇒ 对齐保持。媒体/无转录态由 fork 自身回退 `.history` 冷路径，行为等价旧冷重建。
+**机制（复用依赖现成公共 API，非新造 KV 管理器）**：`ChatSession.fork(history:)`（mlx-swift-lm，VeriCarry-patched rev 86e0c63）拷贝暖 KV（COW）+ 替换转录 + `transcriptBuiltCache=false`；下一轮渲染重写 prompt，内部 `PromptCacheReusePolicy` 按 token-LCP 裁定——`RewindToCommonPrefixRule` 计算 `zip(promptTokens,cachedTokens).prefix{==}.count`，`trimCount=cachedTokens.count-LCP`，门 `trimCount<=maxTrimCount && mainCacheIsAligned && 无媒体/mask/state` ⇒ 可 trim 模型 `trimToCommonPrefix` 只预填分叉尾巴；GDN `maxTrimCount=0` ⇒ 回退 rebuild。账本对齐：生成后 `record()` 把 `cachedTokens` 重基为 prompt+已提交生成 token，`processedTokenCount==cachedTokens.count` 成立，fork 保留两者 ⇒ 对齐保持。媒体/无转录态由 fork 自身回退 `.history` 冷路径，行为等价旧冷重建。
 
-**接线（NativeMLX，与渲染层压实解耦）**：reuseMiss else 分支增 `else if RuntimeTuning.trimReuseEnabled && existing && incoming.count>existing.history.count && kvFingerprint 匹配` → `fork(history: incoming.dropLast())`，`managed.history=重写前缀`、`reusedSession=true`、`trimForkedTurn=true` ⇒ delta=[末条]（fork 内部转录=重写前缀，渲染=完整 incoming，无 system 重复，写回 `incoming+[assistant]` 与内部转录同步）。`trimForkedTurn` 跳过 Phase B 消息级 rollforward（引擎 token-LCP/checkpoint 政策已原生对账）。观测：`noteTrimFork()` 计数 + trace；mode 派生增 `trimForkedTurn && 0<cached<total → "rewind"`（路由事实 + 官方读数，非补造上游 mode 字符串；fork 回退 rebuild 时 cached<=0 归 "cold"）。旗标 `SIMIGO_TRIM_REUSE`（计算属性，默认 OFF，逐例可切换）。
+**接线（NativeMLX，与渲染层压实解耦）**：reuseMiss else 分支增 `else if RuntimeTuning.trimReuseEnabled && existing && incoming.count>existing.history.count && kvFingerprint 匹配` → `fork(history: incoming.dropLast())`，`managed.history=重写前缀`、`reusedSession=true`、`trimForkedTurn=true` ⇒ delta=[末条]（fork 内部转录=重写前缀，渲染=完整 incoming，无 system 重复，写回 `incoming+[assistant]` 与内部转录同步）。`trimForkedTurn` 跳过 Phase B 消息级 rollforward（引擎 token-LCP/checkpoint 政策已原生对账）。观测：`noteTrimFork()` 计数 + trace；mode 派生增 `trimForkedTurn && 0<cached<total → "rewind"`（路由事实 + 官方读数，非补造上游 mode 字符串；fork 回退 rebuild 时 cached<=0 归 "cold"）。旗标 `VERICARRY_TRIM_REUSE`（计算属性，默认 OFF，逐例可切换）。
 
-**A/B 设计**：同机同脚本同回合，Qwen3-Coder 上 A 臂 `SIMIGO_TRIM_REUSE=1`（fork→trim）vs B 臂 OFF（现行冷重建），叠加替换 ON + KEEP=2 + 触发式压实 + 键锚定 brief。逐轮记 mode（rewind vs cold）/ cacheEff / cachedPromptTokens / promptTime / cttft / tps / swap / KV 内存。验收假设：reuseMiss 轮 A 臂 mode=rewind、cacheEff>0、delta 预填亚秒（brief 稳定前缀越长 LCP 越深）；B 臂 mode=cold。对照实验 1 GDN 基线（复用 cttft 7.50s / 检查点 14.78s）。needle 双轨复验键锚定 brief（internal + normal，杠 ≥27/29）。**引擎改动本 PR 实施（旗标门控默认 OFF，产品行为不变），A/B 归研究窗装机跑。**
+**A/B 设计**：同机同脚本同回合，Qwen3-Coder 上 A 臂 `VERICARRY_TRIM_REUSE=1`（fork→trim）vs B 臂 OFF（现行冷重建），叠加替换 ON + KEEP=2 + 触发式压实 + 键锚定 brief。逐轮记 mode（rewind vs cold）/ cacheEff / cachedPromptTokens / promptTime / cttft / tps / swap / KV 内存。验收假设：reuseMiss 轮 A 臂 mode=rewind、cacheEff>0、delta 预填亚秒（brief 稳定前缀越长 LCP 越深）；B 臂 mode=cold。对照实验 1 GDN 基线（复用 cttft 7.50s / 检查点 14.78s）。needle 双轨复验键锚定 brief（internal + normal，杠 ≥27/29）。**引擎改动本 PR 实施（旗标门控默认 OFF，产品行为不变），A/B 归研究窗装机跑。**
 
 **契约级**：检查点触发纯函数（稳定/跳变/字符/禁用）、压实渲染有界/确定性、未到检查点 append-only raw、fail-open（账本缺口 → B/完整链）、keep=0 与 B 逐字节一致——本 PR 测试已覆盖。
 
 ## 9. 影响范围（已实施部分）
 
-- `SimiGo/Protocol/DigestPrefixCompaction.swift`（新）：压实生产者 `brief` + 触发政策 `boundary`，均纯函数，与渲染/引擎解耦。
-- `SimiGo/Protocol/HTTPServerChat.swift`：`digestSubstitutedMessages` 内触发式压实分档（检查点间 append-only raw 复用 / 检查点处封顶冷重建；承 B 的账本门 + fail-open）。
-- `SimiGo/Protocol/DigestPrefixCompaction.swift`：`brief()` 截断时前置「事实锚点（逐字保留）」——`factPattern` 正则从全部 digest 抽编号/牌号/数值+单位，去重保序，锚点有界 + 叙事前缀填充（键锚定 brief，修复叙事 brief 丢精确键）。
-- `SimiGo/Lifecycle/RuntimeTuning.swift`：四个压实研究旋钮（KEEP/BUDGET_CHARS/TRIGGER_TURNS/TRIGGER_CHARS）+ `trimReuseEnabled`（SIMIGO_TRIM_REUSE，A 杠杆研究旗标，默认 OFF），均计算属性。
-- `SimiGo/Inference/NativeMLX.swift`：reuseMiss 增 trim-fork 分支（`fork(history:)` 接暖 KV 到重写转录，引擎 token-LCP trim）；`trimForkedTurn` 守卫 Phase B rollforward；mode 派生增 "rewind"。**消息级复用门（reuseHit append）维持不变**；trim-fork 仅旗标 ON 启用。
-- `SimiGo/Inference/NativeMLXObservation.swift`：`trimFork` 计数 + `noteTrimFork()` + snapshot `trim_fork` 事件。
-- `SimiGoTests/DigestPrefixSubstitutionTests.swift`：18/18（+键锚定 brief 保留晚轮事实 + 产品默认替换 ON 守卫；setUp 显式 OFF 基线与产品默认解耦）。EngineIdentityLedgerTests 8/8。
-- **产品默认**：替换 **ON**（owner 2026-11-23，env=0 可关）/ 压实 KEEP=0（质量门未过不提升）/ 内存池 ON / 磁盘池永久 OFF / A 杠杆 SIMIGO_TRIM_REUSE 默认 OFF（研究对照）。
+- `VeriCarry/Protocol/DigestPrefixCompaction.swift`（新）：压实生产者 `brief` + 触发政策 `boundary`，均纯函数，与渲染/引擎解耦。
+- `VeriCarry/Protocol/HTTPServerChat.swift`：`digestSubstitutedMessages` 内触发式压实分档（检查点间 append-only raw 复用 / 检查点处封顶冷重建；承 B 的账本门 + fail-open）。
+- `VeriCarry/Protocol/DigestPrefixCompaction.swift`：`brief()` 截断时前置「事实锚点（逐字保留）」——`factPattern` 正则从全部 digest 抽编号/牌号/数值+单位，去重保序，锚点有界 + 叙事前缀填充（键锚定 brief，修复叙事 brief 丢精确键）。
+- `VeriCarry/Lifecycle/RuntimeTuning.swift`：四个压实研究旋钮（KEEP/BUDGET_CHARS/TRIGGER_TURNS/TRIGGER_CHARS）+ `trimReuseEnabled`（VERICARRY_TRIM_REUSE，A 杠杆研究旗标，默认 OFF），均计算属性。
+- `VeriCarry/Inference/NativeMLX.swift`：reuseMiss 增 trim-fork 分支（`fork(history:)` 接暖 KV 到重写转录，引擎 token-LCP trim）；`trimForkedTurn` 守卫 Phase B rollforward；mode 派生增 "rewind"。**消息级复用门（reuseHit append）维持不变**；trim-fork 仅旗标 ON 启用。
+- `VeriCarry/Inference/NativeMLXObservation.swift`：`trimFork` 计数 + `noteTrimFork()` + snapshot `trim_fork` 事件。
+- `VeriCarryTests/DigestPrefixSubstitutionTests.swift`：18/18（+键锚定 brief 保留晚轮事实 + 产品默认替换 ON 守卫；setUp 显式 OFF 基线与产品默认解耦）。EngineIdentityLedgerTests 8/8。
+- **产品默认**：替换 **ON**（owner 2026-11-23，env=0 可关）/ 压实 KEEP=0（质量门未过不提升）/ 内存池 ON / 磁盘池永久 OFF / A 杠杆 VERICARRY_TRIM_REUSE 默认 OFF（研究对照）。
 - 研究地图：两模型 trimmability 裁定 + 压实形态实测补进 `ES-IS-research:docs/research/es-is`（研究窗）。
 
 ## 10. L46 参数治理（2026-11-28）
 
 **问题**：`TRIGGER_CHARS=6000` 与 `TRIGGER_TURNS=8` 先到先触发；长轮可在 1–2 轮内跨过字符阈值，使轮次档事实上失效，检查点间隔退化为 K≈1–2。6000 的推导只约束冷填时长，不约束复用率。
 
-**实现**：新增显式策略 `SIMIGO_DIGEST_COMPACTION_TRIGGER_POLICY`，缺省与非法值均为 `legacy`，保持既有生产渲染字节不变。可选值：
+**实现**：新增显式策略 `VERICARRY_DIGEST_COMPACTION_TRIGGER_POLICY`，缺省与非法值均为 `legacy`，保持既有生产渲染字节不变。可选值：
 
 - `legacy`：字符/轮次先到先触发（现状）。
 - `turn-first`：只按轮次触发；字符阈值不参与。

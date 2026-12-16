@@ -1,10 +1,10 @@
-# SimiGo v2.1.0 — Execution State Reference App
+# VeriCarry v2.1.0 — Execution State Reference App
 
 Date: 2026-10-01  
 Build: 10  
 Tag: `v2.1.0`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.0.dmg`
+Asset: `VeriCarry-v2.1.0.dmg`
 
 ## Highlights
 
@@ -63,7 +63,7 @@ The DMG is ad-hoc signed but not notarized. After verifying the SHA-256 on the
 GitHub Release page, remove quarantine if macOS blocks first launch:
 
 ```bash
-xattr -dr com.apple.quarantine SimiGo.app
+xattr -dr com.apple.quarantine VeriCarry.app
 ```
 
 Only run a copy whose checksum matches the official Release asset.
