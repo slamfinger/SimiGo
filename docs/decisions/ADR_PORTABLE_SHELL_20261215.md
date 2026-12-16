@@ -58,7 +58,9 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   - `Win32SettingsWindow`：原生 Win32 窗口（STATIC / EDIT / BUTTON / CHECKBOX / COMBOBOX /
     LISTBOX 控件）：端口、本地模型与引擎、诊断日志、两个地址、配置文件路径，以及云端上游
     列表（增删、协议、API Key 写入凭据文件）。「安装引擎」在后台线程跑同目录
-    `simigo-server --install-engine`（`EngineBootstrap`），完成后回填 `LlamaServerBin`。
+    `simigo-server --install-engine`（`EngineBootstrap`），完成后回填 `LlamaServerBin`；
+    「采集」把「采集目录」填的导出目录交给 `simigo-server --collect <dir>`
+    （`CollectionBootstrap`），结果显示在消息框里。
     保存后写回 `config.json` 并重启本托盘启动的宿主。
 - `simigo-tray` 入口（`Packages/SimiGoTrayEntry`）：Windows 上运行托盘；其它平台打印说明后退出 0。
 - `DBusWire` / `DBusConnection`：D-Bus 消息编解码与 EXTERNAL 鉴权的 Unix socket 连接。编码器
@@ -72,7 +74,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
     本地模型与引擎、诊断日志、两个地址、配置文件路径、云端上游列表与编辑器）。GTK 在运行时
     `dlopen("libgtk-3.so.0")`，包不链 GTK、无编译期头文件依赖；创建失败（无 GTK/显示）回退
     桌面默认编辑器打开 `config.json`。所有持久化仍走 `ShellSettings`。「安装引擎」与 Windows
-    同一个 `EngineBootstrap`，结果经 `g_idle_add` 回到 GTK 主循环。
+    同一个 `EngineBootstrap`，结果经 `g_idle_add` 回到 GTK 主循环；「采集目录」+「采集」
+    调用 `CollectionBootstrap`（同一个 `simigo-server --collect`），结果写回窗口状态标签。
 - `LinuxTray`：在会话总线上申请 `org.kde.StatusNotifierItem-<pid>-1` 并注册到
   `StatusNotifierWatcher`（找不到 `org.kde` 时回退 `org.freedesktop`）；无会话总线或无 watcher
   时明确说明并退出 0，不残留子进程。`设置…` 打开 `LinuxSettingsWindow`（失败回退编辑器打开
@@ -137,6 +140,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 
 - **设置窗口的「安装引擎」**：`EngineBootstrap` 有单元测试（假 server 脚本），两个窗口里的按钮
   尚未在 Parallels VM 里点过；真实下载也只在 CI 的 `--install-engine` 步骤里走过。
+- **设置窗口的「采集」**：`CollectionBootstrap` 有单元测试（假 server 脚本），按钮本身未在 VM
+  里点过；`--collect` 的真实导入在 CI 与本机 CLI 均跑过。
 - **鼠标与视觉效果**：真实 GNOME 会话里验证的是总线注册、菜单布局与 `dbusmenu` 的 `Event`
   点击，没有人工用鼠标点面板图标；图标在面板上的像素外观也未逐像素核对。
 - **Linux 安装脚本 / 原生包**：交付物是解压即用的 `tar.gz`；没有 deb / rpm 或开机自启安装器。

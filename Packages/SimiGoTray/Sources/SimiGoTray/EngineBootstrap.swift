@@ -45,25 +45,23 @@ enum EngineBootstrap {
         serverExecutable: URL,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> String {
-        let process = Process()
-        process.executableURL = serverExecutable
-        process.arguments = ["--install-engine"]
-        process.environment = environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
+        let output: HostCommand.Output
         do {
-            try process.run()
+            output = try HostCommand.run(
+                executable: serverExecutable,
+                arguments: ["--install-engine"],
+                environment: environment)
+        } catch let error as HostCommand.RunError {
+            switch error {
+            case .launchFailed(let detail):
+                throw BootstrapError.launchFailed(detail)
+            }
         } catch {
             throw BootstrapError.launchFailed(error.localizedDescription)
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let detail = String(decoding: data, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationStatus == 0 else {
+        guard output.status == 0 else {
             throw BootstrapError.installFailed(
-                status: process.terminationStatus, detail: detail)
+                status: output.status, detail: output.text)
         }
         let binary = defaultBinary(environment: environment)
         guard FileManager.default.isExecutableFile(atPath: binary) else {

@@ -8,12 +8,15 @@ import WinSDK
 struct SimiGoServerMain {
     enum CLIError: LocalizedError {
         case missingValue(String)
+        case notADirectory(String)
         case emptySecret
 
         var errorDescription: String? {
             switch self {
             case .missingValue(let flag):
-                return "\(flag) needs a credential name"
+                return "\(flag) needs a value"
+            case .notADirectory(let path):
+                return "--collect needs an existing directory: \(path)"
             case .emptySecret:
                 return "no secret on stdin"
             }
@@ -29,12 +32,41 @@ struct SimiGoServerMain {
                 print("simigo-server: engine installed at \(binary.path)")
                 return
             }
+            if try runCollectionCommand() { return }
             if try await runCredentialCommand() { return }
             try await PortableHost.run()
         } catch {
             fputs("simigo-server: \(error.localizedDescription)\n", stderr)
             exit(1)
         }
+    }
+
+    /// One-shot import of exported sessions (ChatGPT / AI Studio / DeepSeek /
+    /// Markdown / Codex / flat exports) into the information space.
+    ///
+    /// The macOS app reaches the same importer through its folder picker; a
+    /// portable host has no picker, so the directory is an argument. A partial
+    /// import still prints its report, then exits non-zero when any file
+    /// failed, so a script cannot mistake "scanned 3, failed 2" for success.
+    private static func runCollectionCommand() throws -> Bool {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--collect") else { return false }
+        guard index + 1 < arguments.count else {
+            throw CLIError.missingValue("--collect")
+        }
+        let path = arguments[index + 1]
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory
+        guard isDirectory == true else {
+            throw CLIError.notADirectory(path)
+        }
+        let result = try PortableCollection.importDirectory(url)
+        print("simigo-server: \(result.summary)")
+        for failure in result.failures {
+            fputs("simigo-server: \(failure)\n", stderr)
+        }
+        if !result.failures.isEmpty { exit(1) }
+        return true
     }
 
     /// Credential upkeep, because off Apple there is no settings window and a

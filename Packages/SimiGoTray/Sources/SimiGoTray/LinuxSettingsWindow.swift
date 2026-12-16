@@ -162,6 +162,8 @@ final class LinuxSettingsWindow {
         var modelEntry: Raw?
         var engineEntry: Raw?
         var engineStatus: Raw?
+        var collectEntry: Raw?
+        var collectStatus: Raw?
         var diagnosticsCheck: Raw?
         var addressLabel: Raw?
         var profileCombo: Raw?
@@ -173,6 +175,7 @@ final class LinuxSettingsWindow {
         var profileStatus: Raw?
         var editingID: String?
         var installingEngine = false
+        var collecting = false
 
         init(gtk: GTK, settings: ShellSettings, environment: [String: String],
              onSaved: @escaping () -> Void) {
@@ -217,7 +220,7 @@ final class LinuxSettingsWindow {
             guard let window = gtk.windowNew(0) else { return nil }
             self.window = window
             "SimiGo 设置".withCString { gtk.windowSetTitle(window, $0) }
-            gtk.windowSetDefaultSize(window, 760, 660)
+            gtk.windowSetDefaultSize(window, 760, 740)
             gtk.windowSetPosition(window, 1)
             gtk.containerSetBorderWidth(window, 12)
             connect(window, "destroy") { _, data in
@@ -299,6 +302,23 @@ final class LinuxSettingsWindow {
             engineStatus = gtk.labelNew("")
             engineStatus.map { gtk.labelSetLineWrap($0, 1) }
             gtk.gridAttach(grid, engineStatus, 0, row, 2, 1)
+            row += 1
+
+            let collectRow = gtk.boxNew(0, 8)
+            collectEntry = gtk.entryNew()
+            gtk.boxPackStart(collectRow, collectEntry, 1, 1, 0)
+            let collectButton = button("采集")
+            gtk.boxPackStart(collectRow, collectButton, 0, 0, 0)
+            addRow("采集目录（导出）", collectRow)
+            connect(collectButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.collectExports()
+            }
+
+            collectStatus = gtk.labelNew("")
+            collectStatus.map { gtk.labelSetLineWrap($0, 1) }
+            gtk.gridAttach(grid, collectStatus, 0, row, 2, 1)
             row += 1
 
             addressLabel = gtk.labelNew("")
@@ -528,6 +548,8 @@ final class LinuxSettingsWindow {
             window = nil
             engineEntry = nil
             engineStatus = nil
+            collectEntry = nil
+            collectStatus = nil
         }
 
         func installEngine() {
@@ -574,6 +596,53 @@ final class LinuxSettingsWindow {
             return 0
         }
 
+        // MARK: Collection
+
+        func collectExports() {
+            guard !collecting else { return }
+            let directory = text(of: collectEntry)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !directory.isEmpty else {
+                setLabel(collectStatus, "请先填写要采集的导出目录。")
+                return
+            }
+            guard let server = HostLauncher.serverExecutable() else {
+                setLabel(collectStatus, "找不到同目录的 simigo-server，无法采集。")
+                return
+            }
+            collecting = true
+            setLabel(collectStatus, "正在采集（扫描导出目录）…")
+            let environment = self.environment
+            let gtk = self.gtk
+            Thread {
+                let outcome: CollectionOutcome
+                do {
+                    let report = try CollectionBootstrap.collect(
+                        directory: directory, serverExecutable: server, environment: environment)
+                    outcome = CollectionOutcome(
+                        controller: self, message: report.isEmpty ? "采集完成（无输出）" : report)
+                } catch {
+                    outcome = CollectionOutcome(
+                        controller: self, message: "采集失败：\(error.localizedDescription)")
+                }
+                let raw = Unmanaged.passRetained(outcome).toOpaque()
+                let callback = unsafeBitCast(Controller.collectionIdle, to: Raw.self)
+                _ = gtk.idleAdd(callback, raw)
+            }.start()
+        }
+
+        func applyCollection(message: String) {
+            collecting = false
+            setLabel(collectStatus, message)
+        }
+
+        private static let collectionIdle: @convention(c) (Raw?) -> Int32 = { raw in
+            guard let raw else { return 0 }
+            let outcome = Unmanaged<CollectionOutcome>.fromOpaque(raw).takeRetainedValue()
+            outcome.controller.applyCollection(message: outcome.message)
+            return 0
+        }
+
         // MARK: Save
 
         private func saveAll() {
@@ -613,6 +682,18 @@ final class LinuxSettingsWindow {
             self.controller = controller
             self.message = message
             self.binary = binary
+        }
+    }
+
+    /// Carried from the export-collection worker thread onto the GTK main loop
+    /// by `g_idle_add`; retains the controller until the idle callback runs.
+    private final class CollectionOutcome {
+        let controller: Controller
+        let message: String
+
+        init(controller: Controller, message: String) {
+            self.controller = controller
+            self.message = message
         }
     }
 

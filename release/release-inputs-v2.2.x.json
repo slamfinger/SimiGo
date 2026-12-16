@@ -341,6 +341,10 @@
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/FileSecretStoreTests.swift"
     },
     {
+      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableCollectionTests.swift",
+      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableCollectionTests.swift"
+    },
+    {
       "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift",
       "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift"
     },
@@ -957,6 +961,10 @@
       "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
     },
     {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/CollectionBootstrap.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/CollectionBootstrap.swift"
+    },
+    {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/DBusConnection.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/DBusConnection.swift"
     },
@@ -967,6 +975,10 @@
     {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/EngineBootstrap.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/EngineBootstrap.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Sources/SimiGoTray/HostCommand.swift",
+      "output": "Packages/SimiGoTray/Sources/SimiGoTray/HostCommand.swift"
     },
     {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift",
@@ -1007,6 +1019,10 @@
     {
       "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift",
       "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift"
+    },
+    {
+      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/CollectionBootstrapTests.swift",
+      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/CollectionBootstrapTests.swift"
     },
     {
       "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift",
@@ -1155,6 +1171,10 @@
     {
       "path": "SimiGo/Headless/LocalBManagementEntry.swift",
       "output": "SimiGo/Headless/LocalBManagementEntry.swift"
+    },
+    {
+      "path": "SimiGo/Headless/PortableCollection.swift",
+      "output": "SimiGo/Headless/PortableCollection.swift"
     },
     {
       "path": "SimiGo/Headless/PortableHost.swift",
