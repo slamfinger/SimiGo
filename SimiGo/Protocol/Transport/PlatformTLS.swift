@@ -1,10 +1,11 @@
 import Foundation
 
-#if canImport(COpenSSL)
-import COpenSSL
 #if canImport(SimiGoPlatformSockets)
 import SimiGoPlatformSockets
 #endif
+
+#if canImport(COpenSSL)
+import COpenSSL
 
 /// TLS for the socket listener, terminated by the platform's own OpenSSL.
 ///
@@ -76,7 +77,7 @@ public final class PlatformTLSContext {
     deinit { SSL_CTX_free(context) }
 
     /// One handshake on one accepted socket, run by the caller on its own queue.
-    public func makeSession(fd: Int32) throws -> PlatformTLSSession {
+    public func makeSession(fd: Socket) throws -> PlatformTLSSession {
         try PlatformTLSSession(context: context, fd: fd)
     }
 
@@ -100,11 +101,11 @@ public final class PlatformTLSContext {
 /// A connected, handshaken TLS session over a socket the listener accepted.
 public final class PlatformTLSSession: @unchecked Sendable {
     let session: OpaquePointer
-    let fd: Int32
+    let fd: Socket
     private let lock = NSLock()
     private var closed = false
 
-    init(context: OpaquePointer, fd: Int32) throws {
+    init(context: OpaquePointer, fd: Socket) throws {
         ERR_clear_error()
         guard let session = SSL_new(context) else {
             throw SocketTransportError.listenFailed("SSL_new failed")
@@ -181,6 +182,122 @@ public final class PlatformTLSSession: @unchecked Sendable {
             fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
             socklen_t(MemoryLayout<timeval>.size))
         #endif
+    }
+}
+
+#elseif canImport(CSChannel)
+import CSChannel
+
+/// TLS for the socket listener on Windows, terminated in-process by SChannel.
+///
+/// Same boundary as the Linux OpenSSL path: one LOCALB-issued self-signed
+/// certificate, client authentication left to the LOCALB challenge, TLS
+/// terminated here rather than in a proxy. SChannel takes the server
+/// credential in lsass, which needs a persisted key: the private key is
+/// imported into the current user's KSP under a per-context name and deleted
+/// when the context is destroyed.
+public final class PlatformTLSContext {
+    let context: OpaquePointer
+
+    public init(certificateDER: [UInt8], keyDER: [UInt8]) throws {
+        var error = [CChar](repeating: 0, count: 256)
+        let created: OpaquePointer? = certificateDER.withUnsafeBufferPointer { cert in
+            keyDER.withUnsafeBufferPointer { key in
+                simigo_schannel_context_create(
+                    cert.baseAddress, cert.count,
+                    key.baseAddress, key.count,
+                    &error, error.count)
+            }
+        }
+        guard let created else {
+            throw SocketTransportError.listenFailed(
+                "SChannel context: " + Self.message(error))
+        }
+        self.context = created
+    }
+
+    deinit { simigo_schannel_context_destroy(context) }
+
+    public func makeSession(fd: Socket) throws -> PlatformTLSSession {
+        var error = [CChar](repeating: 0, count: 256)
+        guard let session = simigo_schannel_accept(
+            context, UInt(fd), &error, error.count) else {
+            throw SocketTransportError.listenFailed(
+                "SChannel handshake: " + Self.message(error))
+        }
+        return PlatformTLSSession(session: session, fd: fd, owner: self)
+    }
+
+    static func message(_ error: [CChar]) -> String {
+        let text = String(cString: error)
+        return text.isEmpty ? "unknown error" : text
+    }
+}
+
+/// A connected, handshaken SChannel session over a socket the listener accepted.
+public final class PlatformTLSSession: @unchecked Sendable {
+    private let session: OpaquePointer
+    private let fd: Socket
+    /// Keeps the server credential alive as long as the session can close over it.
+    private let owner: PlatformTLSContext
+    private let lock = NSLock()
+    private var closed = false
+
+    init(session: OpaquePointer, fd: Socket, owner: PlatformTLSContext) {
+        self.session = session
+        self.fd = fd
+        self.owner = owner
+    }
+
+    deinit { close() }
+
+    public func read(into buffer: inout [UInt8], maximum: Int) -> Int? {
+        guard maximum > 0 else { return 0 }
+        var chunk = [UInt8](repeating: 0, count: maximum)
+        var error = [CChar](repeating: 0, count: 256)
+        let count = Int(chunk.withUnsafeMutableBufferPointer { raw in
+            simigo_schannel_session_read(
+                session, raw.baseAddress, raw.count, &error, error.count)
+        })
+        if count <= 0 { return nil }
+        buffer.append(contentsOf: chunk.prefix(count))
+        return count
+    }
+
+    public func write(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        guard let base = bytes.baseAddress, bytes.count > 0 else { return true }
+        var error = [CChar](repeating: 0, count: 256)
+        let result = simigo_schannel_session_write(
+            session, base.assumingMemoryBound(to: UInt8.self), bytes.count,
+            &error, error.count)
+        return result == 0
+    }
+
+    /// The peer certificate exactly as it came off the wire (tests use it to
+    /// check the SPKI pin against the stored identity).
+    public func peerCertificateDER() -> [UInt8]? {
+        let needed = Int(
+            simigo_schannel_session_peer_certificate_der(session, nil, 0))
+        guard needed > 0 else { return nil }
+        var der = [UInt8](repeating: 0, count: needed)
+        let copied = Int(der.withUnsafeMutableBufferPointer { raw in
+            simigo_schannel_session_peer_certificate_der(
+                session, raw.baseAddress, raw.count)
+        })
+        guard copied == needed else { return nil }
+        return der
+    }
+
+    public func close() {
+        let shouldClose = lock.withLock { () -> Bool in
+            guard !closed else { return false }
+            closed = true
+            return true
+        }
+        guard shouldClose else { return }
+        simigo_schannel_session_close(session)
+        PlatformSockets.shutdown(fd)
+        PlatformSockets.close(fd)
     }
 }
 

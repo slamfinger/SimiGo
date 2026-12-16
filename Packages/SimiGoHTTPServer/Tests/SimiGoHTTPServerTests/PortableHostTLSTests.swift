@@ -1,7 +1,6 @@
-#if canImport(COpenSSL)
+#if canImport(COpenSSL) || canImport(CSChannel)
 import Foundation
 import XCTest
-import COpenSSL
 #if canImport(Glibc)
 import Glibc
 #endif

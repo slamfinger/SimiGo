@@ -53,6 +53,18 @@
       "output": "Packages/COpenSSL/Sources/COpenSSL/shim.h"
     },
     {
+      "path": "Packages/CSChannel/Package.swift",
+      "output": "Packages/CSChannel/Package.swift"
+    },
+    {
+      "path": "Packages/CSChannel/Sources/CSChannel/include/simigo_schannel.h",
+      "output": "Packages/CSChannel/Sources/CSChannel/include/simigo_schannel.h"
+    },
+    {
+      "path": "Packages/CSChannel/Sources/CSChannel/schannel.c",
+      "output": "Packages/CSChannel/Sources/CSChannel/schannel.c"
+    },
+    {
       "path": "Packages/CSQLite/Package.swift",
       "output": "Packages/CSQLite/Package.swift"
     },

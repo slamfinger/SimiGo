@@ -161,7 +161,7 @@ public enum PortableHost {
             // A LAN bind is TLS or nothing. On a platform whose listener cannot
             // terminate TLS the throw is the refusal — never a plaintext port on
             // a routable address.
-            #if canImport(COpenSSL)
+            #if canImport(COpenSSL) || canImport(CSChannel)
             // The identity lives in this host's own managed root, not the
             // process's: an embedded host must not read the invoking user's.
             let root = ManagedPaths.managedRoot(env: environment)

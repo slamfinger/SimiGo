@@ -29,7 +29,7 @@ public final class SocketWireListener: WireListener, @unchecked Sendable {
         try self.init(bindHost: bindHost, port: port, tlsContext: nil)
     }
 
-    #if canImport(COpenSSL)
+    #if canImport(COpenSSL) || canImport(CSChannel)
     /// A TLS listener. Any bind host is allowed because the transport below is
     /// encrypted; the identity and the client authentication are the caller's
     /// (`HTTPServer` builds the context from the LOCALB transport identity and
@@ -78,7 +78,7 @@ public final class SocketWireListener: WireListener, @unchecked Sendable {
                         PlatformSockets.close(client)
                         continue
                     }
-                    #if canImport(COpenSSL)
+                    #if canImport(COpenSSL) || canImport(CSChannel)
                     if tlsContext != nil {
                         // The handshake runs here, not in the accept loop: one
                         // stalled client must not stop the listener from
@@ -140,7 +140,8 @@ public final class SocketWireListener: WireListener, @unchecked Sendable {
 }
 
 /// Carries the TLS context across files without making the plaintext path
-/// depend on the OpenSSL module: only `#if canImport(COpenSSL)` code unwraps it.
+/// depend on the TLS module: only code guarded by `COpenSSL` or `CSChannel`
+/// unwraps it.
 final class OpaquePointerBox: @unchecked Sendable {
     let value: AnyObject
     init(_ value: AnyObject) { self.value = value }
@@ -149,7 +150,7 @@ final class OpaquePointerBox: @unchecked Sendable {
 final class SocketWireConnection: WireConnection, @unchecked Sendable {
     private enum Stream {
         case plain(Socket)
-        #if canImport(COpenSSL)
+        #if canImport(COpenSSL) || canImport(CSChannel)
         case tls(PlatformTLSSession)
         #endif
     }
@@ -166,7 +167,7 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
         loopbackPeer = true
     }
 
-    #if canImport(COpenSSL)
+    #if canImport(COpenSSL) || canImport(CSChannel)
     /// A connection whose bytes arrive after a completed TLS handshake. The
     /// loopback judgement comes from the peer address the listener saw, not
     /// from the listener's bind host.
@@ -193,7 +194,7 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
             case .plain(let descriptor):
                 PlatformSockets.shutdown(descriptor)
                 PlatformSockets.close(descriptor)
-            #if canImport(COpenSSL)
+            #if canImport(COpenSSL) || canImport(CSChannel)
             case .tls(let session):
                 session.close()
             #endif
@@ -217,7 +218,7 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
                         offset += sent
                     }
                     return .success(())
-                #if canImport(COpenSSL)
+                #if canImport(COpenSSL) || canImport(CSChannel)
                 case .tls(let session):
                     // `SSL_write` reports a whole record written or not; the
                     // loop inside the session covers short writes.
@@ -259,7 +260,7 @@ final class SocketWireConnection: WireConnection, @unchecked Sendable {
                         return
                     }
                     bytes.append(contentsOf: buffer.prefix(count))
-                #if canImport(COpenSSL)
+                #if canImport(COpenSSL) || canImport(CSChannel)
                 case .tls(let session):
                     let before = bytes.count
                     guard session.read(

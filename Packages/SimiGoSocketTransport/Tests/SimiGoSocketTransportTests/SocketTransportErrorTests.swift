@@ -1,16 +1,12 @@
 import XCTest
 @testable import SimiGoSocketTransport
 
-/// The off-Apple TLS refusal is a message an operator reads, so its text has to
-/// name the missing piece instead of "not supported".
+/// The fallback TLS refusal (a build that links neither OpenSSL nor SChannel)
+/// is a message an operator reads, so its text has to point somewhere instead
+/// of saying only "not supported".
 final class SocketTransportErrorTests: XCTestCase {
-    func testTLSUnsupportedSaysWhatIsMissingOnWindows() throws {
+    func testTLSUnsupportedPointsAtThePortabilityMap() throws {
         let message = try XCTUnwrap(SocketTransportError.tlsUnsupported.errorDescription)
-        #if os(Windows)
-        XCTAssertTrue(message.contains("SChannel"), message)
-        XCTAssertTrue(message.contains("SSPI"), message)
-        #else
-        XCTAssertFalse(message.isEmpty)
-        #endif
+        XCTAssertTrue(message.contains("PORTABILITY.md"), message)
     }
 }
