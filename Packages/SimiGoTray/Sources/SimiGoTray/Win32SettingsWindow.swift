@@ -21,6 +21,7 @@ enum Win32SettingsWindow {
     private static let idDiagnosticsCheck: Int32 = 105
     private static let idAddressLabel: Int32 = 106
     private static let idListenMode: Int32 = 107
+    private static let idCollectEdit: Int32 = 108
 
     private static let idProfileList: Int32 = 110
     private static let idProfileName: Int32 = 111
@@ -38,9 +39,12 @@ enum Win32SettingsWindow {
     private static let idSaveButton: Int32 = 201
     private static let idCancelButton: Int32 = 202
     private static let idEngineInstallButton: Int32 = 203
+    private static let idCollectButton: Int32 = 204
 
     /// `WM_APP + 1`: posted by the engine-install worker thread when it is done.
     private static let wmEngineInstallDone: UINT = UINT(0x8000) + 1
+    /// `WM_APP + 2`: posted by the export-collection worker thread when it is done.
+    private static let wmCollectionDone: UINT = UINT(0x8000) + 2
 
     /// `IDC_ARROW` is `MAKEINTRESOURCEW(32512)`.
     private static let arrowCursor = UnsafeMutablePointer<WCHAR>(bitPattern: 32512)
@@ -62,6 +66,9 @@ enum Win32SettingsWindow {
     nonisolated(unsafe) private static var engineInstallInFlight = false
     nonisolated(unsafe) private static var engineInstallResult: EngineInstallResult?
     private static let engineResultLock = NSLock()
+    nonisolated(unsafe) private static var collectionInFlight = false
+    nonisolated(unsafe) private static var collectionResult: String?
+    private static let collectionResultLock = NSLock()
 
     private final class EngineInstallResult {
         let message: String
@@ -204,6 +211,14 @@ enum Win32SettingsWindow {
                 parent: parent, id: idProfileSave, instance: instance)
         control("BUTTON", "删除 Key", style: buttonStyle, x: 400, y: 452, w: 100, h: 28,
                 parent: parent, id: idProfileDeleteKey, instance: instance)
+
+        // Export collection: one directory, imported by the host's own rules.
+        label("采集目录（导出）", x: 16, y: 540, w: 134, parent: parent, instance: instance,
+              style: labelStyle)
+        edit("", x: 152, y: 536, w: 378, parent: parent, instance: instance,
+             id: idCollectEdit, style: editStyle)
+        control("BUTTON", "采集", style: buttonStyle, x: 540, y: 536, w: 120, h: 26,
+                parent: parent, id: idCollectButton, instance: instance)
 
         // Window actions.
         control("BUTTON", "保存", style: buttonStyle, x: 490, y: 570, w: 100, h: 30,
@@ -350,6 +365,8 @@ enum Win32SettingsWindow {
                     deleteProfileKey(in: hwnd)
                 case idEngineInstallButton:
                     startEngineInstall(in: hwnd)
+                case idCollectButton:
+                    startCollection(in: hwnd)
                 default:
                     break
                 }
@@ -365,6 +382,10 @@ enum Win32SettingsWindow {
         default:
             if message == wmEngineInstallDone, let hwnd {
                 finishEngineInstall(in: hwnd)
+                return 0
+            }
+            if message == wmCollectionDone, let hwnd {
+                finishCollection(in: hwnd)
                 return 0
             }
             return DefWindowProcW(hwnd, message, wParam, lParam)
@@ -411,6 +432,54 @@ enum Win32SettingsWindow {
             setText(binary, on: GetDlgItem(window, idEngineEdit))
         }
         result.message.withWide { body in
+            windowTitle.withWide { caption in
+                _ = MessageBoxW(window, body, caption, UINT(MB_OK))
+            }
+        }
+    }
+
+    // MARK: - Export collection
+
+    private static func startCollection(in window: HWND) {
+        guard !collectionInFlight else { return }
+        let directory = text(of: GetDlgItem(window, idCollectEdit))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !directory.isEmpty else {
+            showError("请先填写要采集的导出目录。", in: window)
+            return
+        }
+        guard let server = HostLauncher.serverExecutable() else {
+            showError("找不到同目录的 simigo-server，无法采集。", in: window)
+            return
+        }
+        collectionInFlight = true
+        setText("采集中…", on: GetDlgItem(window, idCollectButton))
+        let target = window
+        Thread {
+            let message: String
+            do {
+                let report = try CollectionBootstrap.collect(
+                    directory: directory, serverExecutable: server)
+                message = report.isEmpty ? "采集完成（无输出）" : report
+            } catch {
+                message = "采集失败：\n\(error.localizedDescription)"
+            }
+            collectionResultLock.lock()
+            collectionResult = message
+            collectionResultLock.unlock()
+            _ = PostMessageW(target, wmCollectionDone, 0, 0)
+        }.start()
+    }
+
+    private static func finishCollection(in window: HWND) {
+        collectionInFlight = false
+        setText("采集", on: GetDlgItem(window, idCollectButton))
+        collectionResultLock.lock()
+        let message = collectionResult
+        collectionResult = nil
+        collectionResultLock.unlock()
+        guard let message else { return }
+        message.withWide { body in
             windowTitle.withWide { caption in
                 _ = MessageBoxW(window, body, caption, UINT(MB_OK))
             }

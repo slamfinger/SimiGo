@@ -17,7 +17,11 @@ let package = Package(
         .package(path: "Packages/LOCALBCore"),
         .package(path: "Packages/CSQLite"),
         .package(path: "Packages/COpenSSL"),
-        .package(path: "Packages/CSChannel")
+        .package(path: "Packages/CSChannel"),
+        // The export adapters (ChatGPT / AI Studio / DeepSeek / Markdown /
+        // Codex / flat exports). The portable host imports through the same
+        // adapters as the macOS app, so the rules live in one package.
+        .package(path: "Packages/SimiGoCollection")
     ],
     targets: [
         .target(
@@ -167,6 +171,7 @@ let package = Package(
                 "SimiGoSocketTransport",
                 "SimiGoPlatformSockets",
                 "SimiGoProcessSupport",
+                .product(name: "SimiGoCollection", package: "SimiGoCollection"),
                 .product(name: "LOCALBCore", package: "LOCALBCore"),
                 // The Windows LAN listener builds its TLS context here
                 // (`PortableHost`, `HTTPServer`), so the module must be
@@ -179,9 +184,11 @@ let package = Package(
             sources: [
                 "App/BackendSelection.swift",
                 "App/Config.swift",
+                "App/MultiFormatCollection.swift",
                 "App/TopicSemanticCoordinator.swift",
                 "App/TurnDigestScheduler.swift",
                 "Headless/EngineInstaller.swift",
+                "Headless/PortableCollection.swift",
                 "Headless/PortableHost.swift",
                 "Headless/PortableLocalEngine.swift",
                 "Inference/Engine/CloudAPIRuntime.swift",

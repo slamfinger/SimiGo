@@ -421,8 +421,10 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 ### 剩余缺口（2026-12-16 复核）
 
-- 采集入口未进便携宿主：`CollectionLifecycle` / `MultiFormatCollection` 仍在 `SimiGo/App`，
-  `simigo-server` 没有一键导入入口。
+- 采集入口已进便携宿主：`simigo-server --collect <dir>` 一次性扫描导出目录
+  （`MultiFormatCollection` 经 `PortableCollection` 暴露，格式识别 / 去重 / 入库规则与
+  macOS 设置窗同一份），两个设置窗口也有「采集目录」+「采集」调用这条命令。
+  `CollectionLifecycle`（后台会话根采集桥）仍在 App 层，未进便携宿主。
 - 模型文件仍只能填路径（或自己下载 GGUF）：两个设置窗口的「安装引擎」调用
   `simigo-server --install-engine` 下载钉住的 llama.cpp 并回填 `LlamaServerBin`；
   没有 macOS 那样的首启向导 / 模型下载入口。
