@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-13 现树。
+**快照**：`main` @ `e7324080`，2026-12-16 现树。
 **用途**：回答"要在 Windows 或 Linux 上跑 SimiGo，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -29,31 +29,31 @@
 
 | 模块 | 文件 | 行 | 判定 | 卡在哪 |
 |---|---:|---:|---|---|
-| SimiGoRuntimeContract | 38 | 30,381 | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
+| SimiGoRuntimeContract | 37 | 30,187 | **核心可移植** | libc 经 `LibC.swift` / `WindowsFileSystem.swift`；macOS 全量测试通过，Windows/Linux 由 CI 验证 |
 | ExternalBrain | 2 | 278 | **可移植** | 无；8 例在两条车道原生执行 |
 | SimiGoHeadless | 4 | 400 | **可移植** | 独立 loopback HTTP / OpenAI 兼容网关；raw socket 无第三方依赖；6 例在两条车道原生执行 |
 | ProcessRunner | 1 | — | **可移植** | 子进程 `PATH` 分隔符与键名大小写按平台处理；已纳入根包测试 |
 | ProcessTermination | 1 | — | **可移植** | 单进程与进程树终止共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | ProcessInspection | 1 | — | **可移植** | 端口归属与进程身份共用层；已纳入根包测试，桌面 Runtime 已接入 |
 | PlatformSockets | 1 | — | **可移植** | loopback socket 共用层；Windows Winsock / POSIX 分支在两条车道原生执行 |
-| Protocol / Transport（socket 切片） | 3 | 524 | **可移植（Linux / Windows 均有 TLS）** | `WireTransport.swift` + `SocketTransport.swift` + `PlatformTLS.swift`，根包 `SimiGoSocketTransport` 目标；明文只收 loopback；Linux 用系统 OpenSSL、Windows 用系统 SChannel（经 `Packages/CSChannel` 的 C 垫片）在进程内终止 TLS（§4 第 1 项）。TLS 用例在 Linux 与 Windows 两条车道原生执行 |
+| Protocol / Transport（socket 切片） | 3 | 775 | **可移植（Linux / Windows 均有 TLS）** | `WireTransport.swift` + `SocketTransport.swift` + `PlatformTLS.swift`，根包 `SimiGoSocketTransport` 目标；明文只收 loopback；Linux 用系统 OpenSSL、Windows 用系统 SChannel（经 `Packages/CSChannel` 的 C 垫片）在进程内终止 TLS（§4 第 1 项）。TLS 用例在 Linux 与 Windows 两条车道原生执行 |
 | Model 内容身份 | 1 | 516 | **可移植** | 摘要走 `NativeSHA256.Hasher`，文件走 `LibC`；根包 `SimiGoModelIdentity` 目标，Windows/Linux 由 CI 编译并跑 4 例 |
 | Model 请求值类型 | 1 | 237 | **可移植** | `TypesBridge.swift`（`JSONValue` / `ParsedToolCall`）随 `SimiGoInferenceHost` 编译；4 例在两条车道执行，其中 3 例钉住「JSON 布尔与数字 0 / 1 分得开」 |
 | Inference / Policy 工具治理 | 1 | 441 | **可移植** | `ToolGovernance.swift` 只依赖 Foundation，已随 `SimiGoInferenceHost` 编译；其余 4 个策略文件的卡点见 §5 |
-| SimiGoCollection | 22 | 8,035 | **可移植** | `PlatformFile.swift` 是唯一文件门：POSIX 走 `openat` / `O_NOFOLLOW` / `flock`，Windows 走 `CreateFileW` / `LockFileEx` / `MoveFileExW`；`collection-package` 三行车道各真跑 227 例 |
-| LOCALBCore | 8 | 6,127 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
+| SimiGoCollection | 22 | 8,734 | **可移植** | `PlatformFile.swift` 是唯一文件门：POSIX 走 `openat` / `O_NOFOLLOW` / `flock`，Windows 走 `CreateFileW` / `LockFileEx` / `MoveFileExW`；`collection-package` 三行车道各真跑 227 例 |
+| LOCALBCore | 9 | 6,441 | **可移植** | 非 Apple 由 `LOCALBFileHost` 提供：POSIX 用 `flock` / `openat`，Windows 用 `LockFileEx` / `OPEN_REPARSE_POINT`；记录签名密钥是托管根下的私有文件。三行车道各自跑测试（§4 第 3 项）|
 | Protocol / Context | 7 | 1,796 | 近可移植 | `IRAdapters` 用 swift-crypto 的 `Crypto`（可移植） |
-| Protocol / Continuation | 9 | 1,610 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
-| Protocol / Transport | 5 | 4,832 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS 在 Linux 由系统 OpenSSL、在 Windows 由系统 SChannel 进程内终止 |
-| Protocol / Wire | 10 | 15,818 | **已随 `SimiGoHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行 |
-| Inference / Policy | 9 | 3,182 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `SimiGoInferenceHost` 与 `SimiGoHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
-| Inference / Memory · Engine | 14 | 8,540 | 不可移植 | MLX / llama.cpp 载体 |
-| Inference / Host · Observe | 4 | 1,088 | 部分 | 依赖引擎快照类型 |
-| App | 15 | 7,467 | macOS 桌面壳（不可移植） | AppKit / SwiftUI / SystemConfiguration；off-Apple 壳是 `SimiGoTray` |
-| SimiGoTray | 12 | 3,949 | **已进跨平台 target** | 托盘 + 设置窗口：Windows Win32 托盘/设置窗、Linux StatusNotifierItem/GTK 设置窗；随 cross-platform 车道编译，并在 Parallels Win11 / Ubuntu 24.04 实跑 |
-| System | 12 | 4,532 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
+| Protocol / Continuation | 9 | 1,583 | 近可移植 | handler 与值类型多为 Foundation；`ContinuationSettlementAdapter` 留在 Apple 侧 |
+| Protocol / Transport | 6 | 5,429 | **已随 `SimiGoHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS 在 Linux 由系统 OpenSSL、在 Windows 由系统 SChannel 进程内终止 |
+| Protocol / Wire | 10 | 15,728 | **已随 `SimiGoHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行 |
+| Inference / Policy | 9 | 2,855 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `SimiGoInferenceHost` 与 `SimiGoHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
+| Inference / Memory · Engine | 11 | 6,680 | 不可移植 | MLX / llama.cpp 载体 |
+| Inference / Host · Observe | 4 | 1,065 | 部分 | 依赖引擎快照类型 |
+| App | 15 | 7,525 | macOS 桌面壳（不可移植） | AppKit / SwiftUI / SystemConfiguration；off-Apple 壳是 `SimiGoTray` |
+| SimiGoTray | 16 | 4,651 | **已进跨平台 target** | 托盘 + 设置窗口：Windows Win32 托盘/设置窗、Linux StatusNotifierItem/GTK 设置窗；随 cross-platform 车道编译，并在 Parallels Win11 / Ubuntu 24.04 实跑 |
+| System | 12 | 4,652 | 部分 | `EngineOrphanSweep` / 进程三件套已跨平台化；`EnvManager` 仍是 launchctl / brew 路径 |
 
-Inference / Policy 的现状（2026-12-13 复核）：
+Inference / Policy 的现状（2026-12-16 复核）：
 
 - `RuntimeHost.swift` / `ToolGovernance.swift` / `LifecycleGates.swift` / `RequestBudget.swift`：已随
   `SimiGoInferenceHost` / `SimiGoHTTPServer` 编译，Windows / Linux 车道覆盖。`RuntimeConfig.tuning.*`
