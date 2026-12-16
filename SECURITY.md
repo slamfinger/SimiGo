@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the current main branch and any explicitly published release that is still supported. As of 2026-12-14, the latest published release is SimiGo v2.2.8 (33), published 2026-12-13. Check the root [README.md](README.md) and [RELEASE.md](RELEASE.md) for current distribution and support status.
+Security fixes target the current main branch and any explicitly published release that is still supported. As of 2026-12-14, the latest published release is VeriCarry v2.2.8 (33), published 2026-12-13. Check the root [README.md](README.md) and [RELEASE.md](RELEASE.md) for current distribution and support status.
 
 ## Reporting a vulnerability
 
@@ -20,7 +20,7 @@ We aim to acknowledge reports within five business days and will coordinate a di
 
 ## Security scope
 
-SimiGo executes models and provides an OpenAI-compatible HTTP service. Priority areas include:
+VeriCarry executes models and provides an OpenAI-compatible HTTP service. Priority areas include:
 
 - HTTP request parsing and streaming responses;
 - listener binding, transport security, and process lifecycle;
@@ -32,9 +32,9 @@ SimiGo executes models and provides an OpenAI-compatible HTTP service. Priority 
 
 ## Current security boundary
 
-SimiGo is a single-user local runtime, not a hardened multi-tenant service.
+VeriCarry is a single-user local runtime, not a hardened multi-tenant service.
 
-The local API binds to loopback by default. Do not expose it to the public internet or an untrusted network. Non-loopback access must use the product's TLS/authentication path; review [Agent Access](docs/AGENT-ACCESS.md) and the specific configuration in use rather than assuming localhost protections apply to LAN deployments. Keep model files, checkpoints, and state snapshots as trusted local inputs; do not point SimiGo at untrusted archives.
+The local API binds to loopback by default. Do not expose it to the public internet or an untrusted network. Non-loopback access must use the product's TLS/authentication path; review [Agent Access](docs/AGENT-ACCESS.md) and the specific configuration in use rather than assuming localhost protections apply to LAN deployments. Keep model files, checkpoints, and state snapshots as trusted local inputs; do not point VeriCarry at untrusted archives.
 
 Report any discrepancy between the documented security boundary and the behavior of a particular release or build.
 

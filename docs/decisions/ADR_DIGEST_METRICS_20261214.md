@@ -12,7 +12,7 @@
 
 1. `element_digests` 的写入确实存在过：`21a9f76b`（#397）按元素 key 建行，`bytes_in/bytes_out` 在表里。
 2. 写入是**被有意删除**的，不是漏接：`828f6450` 与 `38e1a99d`（#501/#502/#503）把折叠改成「请求数组的纯函数」，删除了该表的全部 SELECT/INSERT。保留它等于恢复一条「渲染读缓存表」的路径，与「表不能当判据」的裁定相反。
-3. 表随后在迁移 v69（`simigo-element-digest-cache-retired-v69`）被 `DROP TABLE`；本机库 schema 69，已无该表。代码里只剩 v60/v62 的历史建表语句，已在注释里标明退役。
+3. 表随后在迁移 v69（`vericarry-element-digest-cache-retired-v69`）被 `DROP TABLE`；本机库 schema 69，已无该表。代码里只剩 v60/v62 的历史建表语句，已在注释里标明退役。
 
 结论：外部核查的事实层有一处错——**读数不是没做，是换到了 trace**；它提议的补丁会倒退设计。
 
@@ -24,9 +24,9 @@
 [ELEMENT_PREFIX] session=… elements= replaced= legs= legs_replaced= bytes_in= bytes_out= total_in= total_out= unit=… rule=…
 ```
 
-这是请求发生时的计数，不是事后重建，也不是从数据库反推。`tools/digest_metrics.py` 只读解析 `~/.simigo/logs/native_mlx_trace.log*` 并聚合。
+这是请求发生时的计数，不是事后重建，也不是从数据库反推。`tools/digest_metrics.py` 只读解析 `~/.vericarry/logs/native_mlx_trace.log*` 并聚合。
 
-**前提**：该行是诊断级的。Release 构建默认丢弃它，除非打开诊断（设置里的诊断日志，或 `SIMIGO_TRACE_DIAGNOSTICS=1`）。默认安装版上跑这个脚本只会得到「no [ELEMENT_PREFIX] lines」——那是前提没满足，不是没有读数。
+**前提**：该行是诊断级的。Release 构建默认丢弃它，除非打开诊断（设置里的诊断日志，或 `VERICARRY_TRACE_DIAGNOSTICS=1`）。默认安装版上跑这个脚本只会得到「no [ELEMENT_PREFIX] lines」——那是前提没满足，不是没有读数。
 
 ## 单位
 

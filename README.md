@@ -31,12 +31,12 @@ VeriCarry 为本地与云端 Agent 提供持久化的信息空间与执行连续
 | 能力 | 当前实现 |
 |---|---|
 | 受管推理入口 | 单端口提供 `/v1/chat/completions`、`/v1/completions`、`/v1/responses`、`/v1/messages` |
-| Agent 接入 | `/v1/simigo/*` HTTP 路由与信息空间消费协议；Codex、Qoder、ZCode 等走同一套路由 |
+| Agent 接入 | `/v1/vericarry/*` HTTP 路由与信息空间消费协议；Codex、Qoder、ZCode 等走同一套路由 |
 | 模型 | 内置 MLX；llama.cpp / GGUF 受管路径；也可接 Ollama、LM Studio、SGLang；支持云端上游路由 |
 | 信息空间 | SQLite 持久化内容寻址对象、结算、来源与依赖、有效性与检索；轮次写入时生成机械摘要与关键词并按内容归入房间 |
 | 会话采集 | Markdown、Codex 日志、ChatGPT 导出、Google AI Studio、DeepSeek `conversations.json` |
 | Digest 替换 | 按内容折叠历史消息与工具调用内容；覆盖校验不足时有界回退原文 |
-| 配置与安全 | `~/.simigo/config.json` 统一管理 `settings` / `models` / `tuning`，密钥在 macOS Keychain；默认只监听回环，局域网需 TLS 与客户端凭证 |
+| 配置与安全 | `~/.vericarry/config.json` 统一管理 `settings` / `models` / `tuning`，密钥在 macOS Keychain；默认只监听回环，局域网需 TLS 与客户端凭证 |
 | 操作者界面 | macOS 菜单栏应用；Windows 托盘 + 原生 Win32 设置窗口；Linux 托盘（StatusNotifierItem）+ 原生 GTK3 设置窗口。无浏览器页面，宿主不提供 `/ui`；设置只在 `config.json`（云端 Key 在凭据存储） |
 
 ## 证据边界
@@ -61,10 +61,10 @@ VeriCarry 为本地与云端 Agent 提供持久化的信息空间与执行连续
 
 ## 安装与使用
 
-- **下载**：前往 [GitHub Releases](https://github.com/slamfinger/SimiGo/releases)；以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小与 SHA-256。主分支版本号不等于正式发布。
-- **首次启动**：在 `~/.simigo` 下初始化信息空间、配置和运行目录；已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
-- **接入 Agent**：本机使用 OpenAI-compatible API 与 `/v1/simigo/*` 路由；局域网客户端使用注册的客户端凭证。端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
-- **配置**：`~/.simigo/config.json` 分 `settings` / `models` / `tuning`；缺失字段用代码默认值，云端密钥不写入该文件。便携宿主 `simigo-server` 读同一份 `settings`，环境变量优先且只读不写。
+- **下载**：前往 [GitHub Releases](https://github.com/slamfinger/VeriCarry/releases)；以对应版本的 [RELEASE.md](RELEASE.md) 核对提交身份、签名状态、文件大小与 SHA-256。主分支版本号不等于正式发布。
+- **首次启动**：在 `~/.vericarry` 下初始化信息空间、配置和运行目录；已有数据库与配置按版本迁移，不应被当作可随意覆盖的临时缓存。
+- **接入 Agent**：本机使用 OpenAI-compatible API 与 `/v1/vericarry/*` 路由；局域网客户端使用注册的客户端凭证。端点、身份与请求合同见 [Agent 接入说明](docs/AGENT-ACCESS.md)。
+- **配置**：`~/.vericarry/config.json` 分 `settings` / `models` / `tuning`；缺失字段用代码默认值，云端密钥不写入该文件。便携宿主 `vericarry-server` 读同一份 `settings`，环境变量优先且只读不写。
 
 ## 文档
 

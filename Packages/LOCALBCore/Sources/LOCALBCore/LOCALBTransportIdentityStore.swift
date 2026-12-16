@@ -145,13 +145,13 @@ public struct LOCALBTransportIdentityStore {
     /// the process default Keychain search list, i.e. the login Keychain, so
     /// existing identities and pairing credentials survive.
     ///
-    /// When `SIMIGO_HOME` redirects the managed root (isolated test / candidate
+    /// When `VERICARRY_HOME` redirects the managed root (isolated test / candidate
     /// runs), the default resolves to a keychain file INSIDE that root, so a
     /// run can never leave transport identities in the real login Keychain.
     /// This is the only identity material the isolation roots used to miss.
     public let keychainPath: String?
 
-    public init(service: String = "com.simigo.localb-transport-identity",
+    public init(service: String = "com.vericarry.localb-transport-identity",
                 account: String = "tls-identity-v1",
                 keychainPath: String? = LOCALBTransportIdentityStore.defaultScopedKeychainPath()) {
         self.service = service
@@ -161,9 +161,9 @@ public struct LOCALBTransportIdentityStore {
 
     /// Scoped file keychain location for the transport identity.
     ///
-    /// Priority: an isolated `SIMIGO_HOME` root first (tests/experiments never
+    /// Priority: an isolated `VERICARRY_HOME` root first (tests/experiments never
     /// touch the user's real state), then the production managed root
-    /// `<home>/.simigo/localb/…`. The production branch exists because the
+    /// `<home>/.vericarry/localb/…`. The production branch exists because the
     /// login-Keychain alternative binds private-key items to the code signature
     /// of whichever ad-hoc build created them: every re-signed build (each RC)
     /// is then refused with CSSMERR_CSP_OPERATION_AUTH_DENIED on
@@ -176,11 +176,11 @@ public struct LOCALBTransportIdentityStore {
         env: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
         let root: URL
-        if let home = env["SIMIGO_HOME"], !home.isEmpty {
+        if let home = env["VERICARRY_HOME"], !home.isEmpty {
             root = URL(fileURLWithPath: (home as NSString).standardizingPath, isDirectory: true)
         } else {
             root = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".simigo", isDirectory: true)
+                .appendingPathComponent(".vericarry", isDirectory: true)
         }
         return root
             .appendingPathComponent("localb", isDirectory: true)
@@ -625,7 +625,7 @@ public struct LOCALBTransportIdentityStore {
 
         // 2. Self-signed certificate, valid for ten years; rotation is an
         //    explicit ceremony and never silent.
-        let commonName = "SimiGo LOCALB Transport g\(generation) " +
+        let commonName = "VeriCarry LOCALB Transport g\(generation) " +
             LOCALBBinary.hexLower(Array(UUID().uuidString.utf8.sha256().prefix(8)))
         var serialBytes = [UInt8](repeating: 0, count: 16)
         let rngResult = SecRandomCopyBytes(kSecRandomDefault, serialBytes.count, &serialBytes)
@@ -737,8 +737,8 @@ extension Sequence where Element == UInt8 {
 ///
 /// The isolation roots used to redirect the filesystem only; Keychain items
 /// always landed in the login Keychain. A store built under a redirected
-/// `SIMIGO_HOME` now keeps its items in
-/// `<SIMIGO_HOME>/localb/<file>.keychain-db`, scoped per call, so an isolated
+/// `VERICARRY_HOME` now keeps its items in
+/// `<VERICARRY_HOME>/localb/<file>.keychain-db`, scoped per call, so an isolated
 /// run cannot add items to real user state. Outside an isolated root `path` is
 /// nil and the default search list (the login Keychain) is used unchanged.
 /// An item ACL that trusts ANY application, for items inside the managed
@@ -756,7 +756,7 @@ public enum LOCALBItemACL {
         else { return nil }
         var access: SecAccess?
         guard legacyAccessCreate(
-            "SimiGo managed-store item" as CFString, [anyApp] as CFArray, &access
+            "VeriCarry managed-store item" as CFString, [anyApp] as CFArray, &access
         ) == errSecSuccess else { return nil }
         return access
     }
@@ -780,8 +780,8 @@ public struct LOCALBKeychainScope {
         self.fileName = fileName
     }
 
-    /// Same scoping rule as the transport identity: isolated `SIMIGO_HOME`
-    /// first, then the production managed root `<home>/.simigo/localb/…`.
+    /// Same scoping rule as the transport identity: isolated `VERICARRY_HOME`
+    /// first, then the production managed root `<home>/.vericarry/localb/…`.
     /// The production branch avoids login-Keychain ACLs that bind items to
     /// the creating build's code signature (see
     /// ``LOCALBTransportIdentityStore/defaultScopedKeychainPath(env:)``).
@@ -879,12 +879,12 @@ public struct LOCALBTransportIdentityStore {
     public let service: String
     public let account: String
     public let keychainPath: String?
-    /// Where the file lives. `nil` is the managed root (`SIMIGO_HOME` or
-    /// `~/.simigo`); a caller that names a directory gets a store confined to
+    /// Where the file lives. `nil` is the managed root (`VERICARRY_HOME` or
+    /// `~/.vericarry`); a caller that names a directory gets a store confined to
     /// it, which is what keeps an in-process test off the user's real identity.
     public let rootDirectory: URL?
 
-    public init(service: String = "com.simigo.localb-transport-identity",
+    public init(service: String = "com.vericarry.localb-transport-identity",
                 account: String = "tls-identity-v1",
                 keychainPath: String? = nil,
                 rootDirectory: URL? = nil) {

@@ -4,7 +4,7 @@
 - 日期：2026-11-28
 - 票：L35（owner 明令「开始IR语义适配层，适配codex、qoder、zcode」）
 - 承：owner 裁定 00142793（2026-11-24，三层架构）＝L1 wire 用事实标准（OpenAI-compatible）不重造；**L2 语义结构无标准、必须自建 IR**；L3 chat_template.jinja 不碰
-- 新件：`SimiGo/Protocol/IngressIR/IngressCanonicalIR.swift`＋`IngressAdapters.swift`＋`SimiGoTests/IngressIRTests.swift`（写集＝纯新文件，零行接入改动）
+- 新件：`VeriCarry/Protocol/IngressIR/IngressCanonicalIR.swift`＋`IngressAdapters.swift`＋`VeriCarryTests/IngressIRTests.swift`（写集＝纯新文件，零行接入改动）
 
 ## 一、采样证据（步①，只读）
 

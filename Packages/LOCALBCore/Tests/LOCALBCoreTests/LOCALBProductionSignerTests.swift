@@ -266,7 +266,7 @@ final class LOCALBProductionSignerTests: XCTestCase {
             .appendingPathComponent("signer-scope-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let path = dir.appendingPathComponent("signer.keychain-db").path
-        let service = "com.simigo.tests.signer-scope.\(UUID().uuidString)"
+        let service = "com.vericarry.tests.signer-scope.\(UUID().uuidString)"
         let store = LOCALBKeychainSignerStore(service: service, account: "signing-key-v1",
                                              keychainPath: path)
         let created = try store.loadOrCreate()

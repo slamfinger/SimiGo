@@ -1,4 +1,4 @@
-# SimiGo v2.2.7 发布说明
+# VeriCarry v2.2.7 发布说明
 
 ## 一、版本
 
@@ -9,12 +9,12 @@
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | tag | `v2.2.7` |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `SimiGo-v2.2.7-1-<exe8>.dmg`（exe8 为可执行文件 SHA-256 前八位） |
+| 产物 | `VeriCarry-v2.2.7-1-<exe8>.dmg`（exe8 为可执行文件 SHA-256 前八位） |
 | 签名 | ad-hoc，未公证；首次打开需绕过 Gatekeeper |
 
-## 二、SimiGo 是什么
+## 二、VeriCarry 是什么
 
-SimiGo 是一个围绕 **Execution State（ES）** 与 **Information Space（IS / PALACE）**
+VeriCarry 是一个围绕 **Execution State（ES）** 与 **Information Space（IS / PALACE）**
 的本地 AI 运行时。它研究的不是缓存留多久，而是一个更基本的问题：
 
 > 模型已经完成的一段计算，能否脱离原模型进程与旧 KV Cache，在新的执行链里被
@@ -114,12 +114,12 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
 - **本地 HTTP**（默认 8000）：默认只绑定回环 `127.0.0.1`，仅本机可访问。
 - **路由**：`/health`、`/v1/models`、`/v1/chat/completions`、`/v1/completions`、
   `/v1/responses`、`/v1/branches/{fork,list,delete}`、
-  `/v1/simigo/{env,roots,search,is/{status,settlement,dependency,file,object,reconcile}}`、
+  `/v1/vericarry/{env,roots,search,is/{status,settlement,dependency,file,object,reconcile}}`、
   `/mcp`。未列出的路由一律拒绝（fail-closed）。
-- **MCP 12 工具**：`simigo_is_search`、`simigo_is_status`、`simigo_roots_list`、
-  `simigo_root_register`、`simigo_is_reconcile`、`simigo_is_settlement`、
-  `simigo_es_begin`、`simigo_es_settle`、`simigo_es_fail`、`simigo_chat_round`、
-  `simigo_project_brief`、`simigo_project_note`。
+- **MCP 12 工具**：`vericarry_is_search`、`vericarry_is_status`、`vericarry_roots_list`、
+  `vericarry_root_register`、`vericarry_is_reconcile`、`vericarry_is_settlement`、
+  `vericarry_es_begin`、`vericarry_es_settle`、`vericarry_es_fail`、`vericarry_chat_round`、
+  `vericarry_project_brief`、`vericarry_project_note`。
 - **授权**：每条路由一个固定权限——推理 → `P-INFERENCE`；检索、根目录、`/mcp`
   → `P-SRS-WRITE`；结算 / 依赖 / 对象 / 状态读 → `P-INFO-READ`；分支三条 →
   `P-BRANCH-CONTROL`。权限从不取自请求头、查询参数或 JSON 字段。
@@ -128,7 +128,7 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
   `P-BRANCH-CONTROL` 不在其列：分支操作在任何传输上都要走完整的
   challenge → 签名 → 消费。默认 `.secure` 模式下主监听是 TLS，这个例外不出现。
 - **宿主常驻**：无模型时信息空间宿主占用 8000（`/health` 报
-  `simigo-information-space`，推理路由拒绝）；启动模型自动接管 8000，停止模型
+  `vericarry-information-space`，推理路由拒绝）；启动模型自动接管 8000，停止模型
   自动回落宿主，不需要手动切换。
 
 ### 4.6.1 局域网模式与调用凭证
@@ -137,19 +137,19 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
   （`_http._tcp`）广播服务名。
 - **传输**：非回环连接上的明文一律被拒——在监听层拒绝，不是策略层放行后再拦；
   必须走 TLS。明文连接不具备任何配对 / 证明资格。
-- **凭证**：受保护路由的请求必须携带 `x-simigo-localb-client-key-id`、
-  `x-simigo-localb-challenge`（32 字节）、`x-simigo-localb-proof-v2`（64 字节签名）。
+- **凭证**：受保护路由的请求必须携带 `x-vericarry-localb-client-key-id`、
+  `x-vericarry-localb-challenge`（32 字节）、`x-vericarry-localb-proof-v2`（64 字节签名）。
   服务端先确认传输是 TLS，再查客户端公钥注册表，最后按路由权限表裁决。
 - **注册表**：客户端公钥登记在追加式账本（`.localb-registry.events`）加一份离线
-  checkpoint（`~/.simigo/localb/trusted-checkpoint.json`）里；可登记、可改状态
+  checkpoint（`~/.vericarry/localb/trusted-checkpoint.json`）里；可登记、可改状态
   （`ACTIVE` / `RETIRED` / `LOST` / `REVOKED`，迁移单调，`REVOKED` 为终态）；
   凭证带过期与 TLS SPKI 钉。
 - **登记第二台设备**：图形界面里没有入口；命令行有——
-  `SIMIGO_LOCALB_MGMT=pair-issue`（配 `SIMIGO_LOCALB_CLIENT_PUBKEY_HEX`）与
-  `pair-approve`（配 `SIMIGO_LOCALB_CREDENTIAL_ID` / `SIMIGO_LOCALB_SECRET_B64URL` /
-  `SIMIGO_LOCALB_CLIENT_PUBKEY_HEX` / `SIMIGO_LOCALB_PAIRING_PROOF_HEX` /
-  `SIMIGO_LOCALB_TLS_SPKI_HEX` / `SIMIGO_LOCALB_SRS_KEY_ID`）。默认只在隔离的
-  `SIMIGO_HOME` 下生效，要动真实家目录须显式加 `SIMIGO_LOCALB_ALLOW_REAL_ROOT=1`。
+  `VERICARRY_LOCALB_MGMT=pair-issue`（配 `VERICARRY_LOCALB_CLIENT_PUBKEY_HEX`）与
+  `pair-approve`（配 `VERICARRY_LOCALB_CREDENTIAL_ID` / `VERICARRY_LOCALB_SECRET_B64URL` /
+  `VERICARRY_LOCALB_CLIENT_PUBKEY_HEX` / `VERICARRY_LOCALB_PAIRING_PROOF_HEX` /
+  `VERICARRY_LOCALB_TLS_SPKI_HEX` / `VERICARRY_LOCALB_SRS_KEY_ID`）。默认只在隔离的
+  `VERICARRY_HOME` 下生效，要动真实家目录须显式加 `VERICARRY_LOCALB_ALLOW_REAL_ROOT=1`。
 - **信任前提**：单机、单人、局域网可信。开放局域网等于把你的信息空间对能证明身份
   的那台机器开放可读（`P-INFO-READ`）与可写（`P-SRS-WRITE`）。放不放、放给谁，
   由你决定并自担。
@@ -175,7 +175,7 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
 ## 五、系统要求与安装
 
 - Apple Silicon，macOS 26.4 及以上。
-- 打开 DMG，把 `SimiGo.app` 拖入 `Applications`；首次运行需在「系统设置 → 隐私与
+- 打开 DMG，把 `VeriCarry.app` 拖入 `Applications`；首次运行需在「系统设置 → 隐私与
   安全性」放行（ad-hoc 签名，未公证）。
 - 首次运行向导会建立外部工作目录、检测或构建 llama.cpp、写入默认配置。
 
@@ -183,8 +183,8 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
 
 | 项 | 结果 |
 | --- | --- |
-| 包测试 `swift test`（`Packages/SimiGoRuntime`） | 420 例，0 失败（416 契约 + 4 实验） |
-| 应用构建 `xcodebuild -scheme SimiGo -configuration Debug` | 成功 |
+| 包测试 `swift test`（`Packages/VeriCarryRuntime`） | 420 例，0 失败（416 契约 + 4 实验） |
+| 应用构建 `xcodebuild -scheme VeriCarry -configuration Debug` | 成功 |
 | GitHub Actions `main` | 发布件所在提交 `9365371` 的 push CI 9/9 通过 |
 | 真库验证（本机） | 在本机长期运行的真库上完成；具体读数随运行变化，不在此复述 |
 | 房间合并演练（库副本） | 在库副本上执行合并与重跑，结果稳定；不引用具体读数 |
@@ -201,14 +201,14 @@ R = payload + 来源 + 版本 + 依赖闭包 + 有效性依据 + 语义合同
 - 全量重算未在真库执行。
 - 每个后端「跨执行边界消费」的可复现读数尚未成文。
 - 局域网模式下为第二台设备登记客户端公钥没有图形入口；命令行入口见 §4.6.1
-  （`pair-issue` / `pair-approve`，动真实家目录须 `SIMIGO_LOCALB_ALLOW_REAL_ROOT=1`）。
+  （`pair-issue` / `pair-approve`，动真实家目录须 `VERICARRY_LOCALB_ALLOW_REAL_ROOT=1`）。
 - 局域网模式的端到端路径（TLS 握手、Bonjour 发现、签名证明消费）在 1.x 版本上
   跑通过，只是当时没有把它作为一条独立验收项写进文档；本版未重跑这条路径，
   回环路径不受影响。
 
 ## 八、文档入口
 
-- 仓库：<https://github.com/slamfinger/SimiGo>
+- 仓库：<https://github.com/slamfinger/VeriCarry>
 - 集成契约：`docs/AGENT-ACCESS.md`
 - 术语正本：`ES-IS-research:docs/research/es-is-core/TERMINOLOGY_V0.1_20261109.md`
 - 决策记录：`docs/decisions/`

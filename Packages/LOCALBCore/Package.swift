@@ -4,10 +4,10 @@ import PackageDescription
 
 /// Standalone LOCALB (Local Trust Domain B) signing and verification core.
 ///
-/// Vendored from the research repository SimiGo-Lab, PR #10 branch
+/// Vendored from the research repository VeriCarry-Lab, PR #10 branch
 /// `codex/localb-signing-core-20261016` @ commit 5282b7c6.
 ///
-/// Scope discipline (matches SimiGoRuntime's): this package contains ONLY the
+/// Scope discipline (matches VeriCarryRuntime's): this package contains ONLY the
 /// LOCALB implementation files, their tests, and a minimal extracted I0 support
 /// closure. The frozen Domain-A implementation (PersistentSRSRepresentation
 /// writer/reader, SRSVALDecisionCore, the Domain-A trust anchor) is NOT part of

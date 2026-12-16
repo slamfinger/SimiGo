@@ -1,4 +1,4 @@
-# Contributing to SimiGo
+# Contributing to VeriCarry
 
 ## Scope
 
@@ -34,17 +34,17 @@ tools/run_isolated_tests.sh --tag contributor-check
 ```
 
 App-hosted tests load the test bundle into the real app process (`TEST_HOST`) and
-may write user state. The full `SimiGoTests` suite has been measured to write
-the real `~/.simigo` (IS WAL/SHM, `logs/native_mlx_trace.log`) unless roots are
+may write user state. The full `VeriCarryTests` suite has been measured to write
+the real `~/.vericarry` (IS WAL/SHM, `logs/native_mlx_trace.log`) unless roots are
 overridden. Targeted runs are not
 assumed safe unless isolated.
 
 The in-repo runner creates a fresh isolation root, rewrites the build's
-xctestrun so that `SIMIGO_HOME`, `SIMIGO_CACHE_ROOT` and
-`SIMIGO_STATE_GRAPH_STORE` point inside that root, snapshots protected roots
+xctestrun so that `VERICARRY_HOME`, `VERICARRY_CACHE_ROOT` and
+`VERICARRY_STATE_GRAPH_STORE` point inside that root, snapshots protected roots
 before and after, and diffs them. Evidence lands in
 `build/test-isolation/<utc>/`; the app defaults to
-`build/test/Build/Products/Debug/SimiGo.app`. It fails closed on unsafe
+`build/test/Build/Products/Debug/VeriCarry.app`. It fails closed on unsafe
 isolation, unexpected plist differences, test failure, or user-state writes
 outside the isolation root, and only deletes the root it created. A plain
 `xcodebuild test` without these overrides is not equivalent and must not be

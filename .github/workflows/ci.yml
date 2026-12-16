@@ -214,21 +214,21 @@ jobs:
         run: |
           # Positive control: the expectation comes from the tree under test.
           # Fails closed if the directory is missing or holds no test method.
-          n=$(grep -rc 'func test' Packages/SimiGoCollection/Tests/SimiGoCollectionTests/*.swift \
+          n=$(grep -rc 'func test' Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/*.swift \
               | awk -F: '{s += $2} END {print s + 0}')
           if [ "$n" -le 0 ]; then
-            echo "no test methods found under Packages/SimiGoCollection/Tests" >&2
+            echo "no test methods found under Packages/VeriCarryCollection/Tests" >&2
             exit 1
           fi
           echo "EXPECTED_CASES=$n" >> "$GITHUB_ENV"
-          echo "DISCOVERY|Packages/SimiGoCollection|func_test=$n"
+          echo "DISCOVERY|Packages/VeriCarryCollection|func_test=$n"
       - name: Package tests
         shell: bash
         run: |
           set -o pipefail
           # MSVC's STL gates on a newer Clang than the pinned Swift carries;
           # the STL's own escape hatch is passed only on Windows.
-          swift test --package-path Packages/SimiGoCollection ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }} 2>&1 | tee "$RUNNER_TEMP/collection-package.log"
+          swift test --package-path Packages/VeriCarryCollection ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }} 2>&1 | tee "$RUNNER_TEMP/collection-package.log"
       - name: Gate on executed cases, not on the light
         if: always()
         shell: bash
@@ -279,7 +279,7 @@ jobs:
           PY
       - name: Scope note
         run: |
-          echo "SCOPE|this lane covers Packages/SimiGoCollection only"
+          echo "SCOPE|this lane covers Packages/VeriCarryCollection only"
           echo "SCOPE|collection-only mode: candidates stay in the inbox; no sink, no IS/ES writes"
 
   # Branch protection still requires the pre-matrix name of the lane above, and
@@ -321,35 +321,35 @@ jobs:
           import re
 
           core_files = [
-              Path("SimiGoTests/ChatAnswerReuseHTTPTests.swift"),
-              Path("SimiGoTests/ResponsesAnswerReuseHTTPTests.swift"),
-              Path("SimiGoTests/CancelPathStubHTTPTests.swift"),
-              Path("SimiGoTests/BinaryDownloaderTests.swift"),
-              Path("SimiGoTests/SlotActivityTests.swift"),
-              Path("SimiGoTests/KVCacheSettingsTests.swift"),
-              Path("SimiGoTests/ToolChoiceSelectionTests.swift"),
-              Path("SimiGoTests/ResponsesSplitEnvelopeTests.swift"),
-              Path("SimiGoTests/SessionAdoptionTests.swift"),
-              Path("SimiGoTests/SocketTransportHTTPTests.swift"),
-              Path("SimiGoTests/LOCALBManagementEntryTests.swift"),
-              Path("SimiGoTests/LOCALBBranchLifecycleTests.swift"),
-              Path("SimiGoTests/ProducerIdentityWeightsTests.swift"),
-              Path("SimiGoTests/ResponsesContinuationSettlementContractTests.swift"),
-              Path("SimiGoTests/EngineIdentityLedgerTests.swift"),
-              Path("SimiGoTests/ResponsesContinuationHTTPIntegrationTests.swift"),
-              Path("SimiGoTests/ResponsesContinuationAdmissionGateTests.swift"),
-              Path("SimiGoTests/NativeMLXContinuationSettlementAdapterTests.swift"),
-              Path("SimiGoTests/RequestAdmissionSchedulerTests.swift"),
-              Path("SimiGoTests/TurnDigestAssignmentTests.swift"),
-              Path("SimiGoTests/TurnDigestReceiptTests.swift"),
-              Path("SimiGoTests/TurnDigestRetryTests.swift"),
-              Path("SimiGoTests/DigestPrefixSubstitutionTests.swift"),
-              Path("SimiGoTests/ElementDigestSubstitutionTests.swift"),
-              Path("SimiGoTests/GGUFManagedEntryHTTPTests.swift"),
-              Path("SimiGoTests/HTTPServerLOCALBRoutePolicyTests.swift"),
-              Path("SimiGoTests/LOCALBTransportWiringTests.swift"),
+              Path("VeriCarryTests/ChatAnswerReuseHTTPTests.swift"),
+              Path("VeriCarryTests/ResponsesAnswerReuseHTTPTests.swift"),
+              Path("VeriCarryTests/CancelPathStubHTTPTests.swift"),
+              Path("VeriCarryTests/BinaryDownloaderTests.swift"),
+              Path("VeriCarryTests/SlotActivityTests.swift"),
+              Path("VeriCarryTests/KVCacheSettingsTests.swift"),
+              Path("VeriCarryTests/ToolChoiceSelectionTests.swift"),
+              Path("VeriCarryTests/ResponsesSplitEnvelopeTests.swift"),
+              Path("VeriCarryTests/SessionAdoptionTests.swift"),
+              Path("VeriCarryTests/SocketTransportHTTPTests.swift"),
+              Path("VeriCarryTests/LOCALBManagementEntryTests.swift"),
+              Path("VeriCarryTests/LOCALBBranchLifecycleTests.swift"),
+              Path("VeriCarryTests/ProducerIdentityWeightsTests.swift"),
+              Path("VeriCarryTests/ResponsesContinuationSettlementContractTests.swift"),
+              Path("VeriCarryTests/EngineIdentityLedgerTests.swift"),
+              Path("VeriCarryTests/ResponsesContinuationHTTPIntegrationTests.swift"),
+              Path("VeriCarryTests/ResponsesContinuationAdmissionGateTests.swift"),
+              Path("VeriCarryTests/NativeMLXContinuationSettlementAdapterTests.swift"),
+              Path("VeriCarryTests/RequestAdmissionSchedulerTests.swift"),
+              Path("VeriCarryTests/TurnDigestAssignmentTests.swift"),
+              Path("VeriCarryTests/TurnDigestReceiptTests.swift"),
+              Path("VeriCarryTests/TurnDigestRetryTests.swift"),
+              Path("VeriCarryTests/DigestPrefixSubstitutionTests.swift"),
+              Path("VeriCarryTests/ElementDigestSubstitutionTests.swift"),
+              Path("VeriCarryTests/GGUFManagedEntryHTTPTests.swift"),
+              Path("VeriCarryTests/HTTPServerLOCALBRoutePolicyTests.swift"),
+              Path("VeriCarryTests/LOCALBTransportWiringTests.swift"),
           ]
-          localb_file = Path("SimiGoTests/LOCALBRequestAuthWiringTests.swift")
+          localb_file = Path("VeriCarryTests/LOCALBRequestAuthWiringTests.swift")
           missing = [str(p) for p in [*core_files, localb_file] if not p.is_file()]
           if missing:
               raise SystemExit("missing P0/P1 App test file(s): " + ", ".join(missing))
@@ -366,7 +366,7 @@ jobs:
           # workflow never selects passes discovery and silently never runs, so the
           # gate would fail on a count mismatch with every executed test green.
           workflow = Path(".github/workflows/ci.yml").read_text()
-          selected = set(re.findall(r"-only-testing:SimiGoTests/([A-Za-z0-9_]+)", workflow))
+          selected = set(re.findall(r"-only-testing:VeriCarryTests/([A-Za-z0-9_]+)", workflow))
           unselected = sorted({
               name
               for path in [*core_files, localb_file]
@@ -385,56 +385,56 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
-            -project SimiGo.xcodeproj \
-            -scheme SimiGo \
+            -project VeriCarry.xcodeproj \
+            -scheme VeriCarry \
             -configuration Debug \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/ci-p0-p1 \
             -enableCodeCoverage NO \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
-            -only-testing:SimiGoTests/ChatAnswerReuseHTTPTests \
-            -only-testing:SimiGoTests/ResponsesAnswerReuseHTTPTests \
-            -only-testing:SimiGoTests/CancelPathStubHTTPTests \
-            -only-testing:SimiGoTests/BinaryDownloaderTests \
-            -only-testing:SimiGoTests/SlotActivityTests \
-            -only-testing:SimiGoTests/KVCacheSettingsTests \
-            -only-testing:SimiGoTests/ToolChoiceSelectionTests \
-            -only-testing:SimiGoTests/ResponsesSplitEnvelopeTests \
-            -only-testing:SimiGoTests/SessionAdoptionTests \
-            -only-testing:SimiGoTests/SocketTransportHTTPTests \
-            -only-testing:SimiGoTests/SessionEvictionSelectionTests \
-            -only-testing:SimiGoTests/SessionOperationLeaseTests \
-            -only-testing:SimiGoTests/SessionGenerationGateQuiescenceTests \
-            -only-testing:SimiGoTests/SessionGenerationAdmissionTests \
-            -only-testing:SimiGoTests/SessionEvictionCacheReclaimTests \
-            -only-testing:SimiGoTests/LOCALBManagementEntryTests \
-            -only-testing:SimiGoTests/LOCALBBranchLifecycleTests \
-            -only-testing:SimiGoTests/ProducerIdentityWeightsTests \
-            -only-testing:SimiGoTests/ResponsesContinuationSettlementContractTests \
-            -only-testing:SimiGoTests/EngineIdentityLedgerTests \
-            -only-testing:SimiGoTests/ResponsesContinuationHTTPIntegrationTests \
-            -only-testing:SimiGoTests/ResponsesContinuationAdmissionGateTests \
-            -only-testing:SimiGoTests/NativeMLXContinuationSettlementAdapterTests \
-            -only-testing:SimiGoTests/RequestAdmissionSchedulerTests \
-            -only-testing:SimiGoTests/TurnDigestAssignmentTests \
-            -only-testing:SimiGoTests/TurnDigestReceiptTests \
-            -only-testing:SimiGoTests/TurnDigestRetryTests \
-            -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
-            -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
-            -only-testing:SimiGoTests/SideCallClassifierTests \
-            -only-testing:SimiGoTests/RenderedShapeTests \
-            -only-testing:SimiGoTests/ElementlessRequestTests \
-            -only-testing:SimiGoTests/LOCALBRequestAuthWiringTests \
-            -only-testing:SimiGoTests/GGUFEngineClientTests \
-            -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
-            -only-testing:SimiGoTests/HTTPServerLOCALBRoutePolicyTests \
-            -only-testing:SimiGoTests/LOCALBTransportWiringTests \
+            -only-testing:VeriCarryTests/ChatAnswerReuseHTTPTests \
+            -only-testing:VeriCarryTests/ResponsesAnswerReuseHTTPTests \
+            -only-testing:VeriCarryTests/CancelPathStubHTTPTests \
+            -only-testing:VeriCarryTests/BinaryDownloaderTests \
+            -only-testing:VeriCarryTests/SlotActivityTests \
+            -only-testing:VeriCarryTests/KVCacheSettingsTests \
+            -only-testing:VeriCarryTests/ToolChoiceSelectionTests \
+            -only-testing:VeriCarryTests/ResponsesSplitEnvelopeTests \
+            -only-testing:VeriCarryTests/SessionAdoptionTests \
+            -only-testing:VeriCarryTests/SocketTransportHTTPTests \
+            -only-testing:VeriCarryTests/SessionEvictionSelectionTests \
+            -only-testing:VeriCarryTests/SessionOperationLeaseTests \
+            -only-testing:VeriCarryTests/SessionGenerationGateQuiescenceTests \
+            -only-testing:VeriCarryTests/SessionGenerationAdmissionTests \
+            -only-testing:VeriCarryTests/SessionEvictionCacheReclaimTests \
+            -only-testing:VeriCarryTests/LOCALBManagementEntryTests \
+            -only-testing:VeriCarryTests/LOCALBBranchLifecycleTests \
+            -only-testing:VeriCarryTests/ProducerIdentityWeightsTests \
+            -only-testing:VeriCarryTests/ResponsesContinuationSettlementContractTests \
+            -only-testing:VeriCarryTests/EngineIdentityLedgerTests \
+            -only-testing:VeriCarryTests/ResponsesContinuationHTTPIntegrationTests \
+            -only-testing:VeriCarryTests/ResponsesContinuationAdmissionGateTests \
+            -only-testing:VeriCarryTests/NativeMLXContinuationSettlementAdapterTests \
+            -only-testing:VeriCarryTests/RequestAdmissionSchedulerTests \
+            -only-testing:VeriCarryTests/TurnDigestAssignmentTests \
+            -only-testing:VeriCarryTests/TurnDigestReceiptTests \
+            -only-testing:VeriCarryTests/TurnDigestRetryTests \
+            -only-testing:VeriCarryTests/DigestPrefixSubstitutionTests \
+            -only-testing:VeriCarryTests/ElementDigestSubstitutionTests \
+            -only-testing:VeriCarryTests/SideCallClassifierTests \
+            -only-testing:VeriCarryTests/RenderedShapeTests \
+            -only-testing:VeriCarryTests/ElementlessRequestTests \
+            -only-testing:VeriCarryTests/LOCALBRequestAuthWiringTests \
+            -only-testing:VeriCarryTests/GGUFEngineClientTests \
+            -only-testing:VeriCarryTests/GGUFManagedEntryHTTPTests \
+            -only-testing:VeriCarryTests/HTTPServerLOCALBRoutePolicyTests \
+            -only-testing:VeriCarryTests/LOCALBTransportWiringTests \
       - name: Generate isolated App test xctestrun
         run: |
           set -euo pipefail
           products=".build/ci-p0-p1/Build/Products"
-          app="$products/Debug/SimiGo.app"
+          app="$products/Debug/VeriCarry.app"
           isolation="$RUNNER_TEMP/p0-p1-isolation"
           mkdir -p "$isolation/home" "$isolation/cache" "$isolation/state-graph"
           python3 tools/make_isolated_xctestrun.py \
@@ -454,42 +454,42 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -resultBundlePath "$RUNNER_TEMP/p0-p1-core.xcresult" \
             -enableCodeCoverage NO \
-            -only-testing:SimiGoTests/ChatAnswerReuseHTTPTests \
-            -only-testing:SimiGoTests/ResponsesAnswerReuseHTTPTests \
-            -only-testing:SimiGoTests/CancelPathStubHTTPTests \
-            -only-testing:SimiGoTests/BinaryDownloaderTests \
-            -only-testing:SimiGoTests/SlotActivityTests \
-            -only-testing:SimiGoTests/KVCacheSettingsTests \
-            -only-testing:SimiGoTests/ToolChoiceSelectionTests \
-            -only-testing:SimiGoTests/ResponsesSplitEnvelopeTests \
-            -only-testing:SimiGoTests/SessionAdoptionTests \
-            -only-testing:SimiGoTests/SocketTransportHTTPTests \
-            -only-testing:SimiGoTests/SessionEvictionSelectionTests \
-            -only-testing:SimiGoTests/SessionOperationLeaseTests \
-            -only-testing:SimiGoTests/SessionGenerationGateQuiescenceTests \
-            -only-testing:SimiGoTests/SessionGenerationAdmissionTests \
-            -only-testing:SimiGoTests/SessionEvictionCacheReclaimTests \
-            -only-testing:SimiGoTests/LOCALBManagementEntryTests \
-            -only-testing:SimiGoTests/LOCALBBranchLifecycleTests \
-            -only-testing:SimiGoTests/ProducerIdentityWeightsTests \
-            -only-testing:SimiGoTests/ResponsesContinuationSettlementContractTests \
-            -only-testing:SimiGoTests/EngineIdentityLedgerTests \
-            -only-testing:SimiGoTests/ResponsesContinuationHTTPIntegrationTests \
-            -only-testing:SimiGoTests/ResponsesContinuationAdmissionGateTests \
-            -only-testing:SimiGoTests/NativeMLXContinuationSettlementAdapterTests \
-            -only-testing:SimiGoTests/RequestAdmissionSchedulerTests \
-            -only-testing:SimiGoTests/TurnDigestAssignmentTests \
-            -only-testing:SimiGoTests/TurnDigestReceiptTests \
-            -only-testing:SimiGoTests/TurnDigestRetryTests \
-            -only-testing:SimiGoTests/DigestPrefixSubstitutionTests \
-            -only-testing:SimiGoTests/ElementDigestSubstitutionTests \
-            -only-testing:SimiGoTests/SideCallClassifierTests \
-            -only-testing:SimiGoTests/RenderedShapeTests \
-            -only-testing:SimiGoTests/ElementlessRequestTests \
-            -only-testing:SimiGoTests/GGUFEngineClientTests \
-            -only-testing:SimiGoTests/GGUFManagedEntryHTTPTests \
-            -only-testing:SimiGoTests/HTTPServerLOCALBRoutePolicyTests \
-            -only-testing:SimiGoTests/LOCALBTransportWiringTests \
+            -only-testing:VeriCarryTests/ChatAnswerReuseHTTPTests \
+            -only-testing:VeriCarryTests/ResponsesAnswerReuseHTTPTests \
+            -only-testing:VeriCarryTests/CancelPathStubHTTPTests \
+            -only-testing:VeriCarryTests/BinaryDownloaderTests \
+            -only-testing:VeriCarryTests/SlotActivityTests \
+            -only-testing:VeriCarryTests/KVCacheSettingsTests \
+            -only-testing:VeriCarryTests/ToolChoiceSelectionTests \
+            -only-testing:VeriCarryTests/ResponsesSplitEnvelopeTests \
+            -only-testing:VeriCarryTests/SessionAdoptionTests \
+            -only-testing:VeriCarryTests/SocketTransportHTTPTests \
+            -only-testing:VeriCarryTests/SessionEvictionSelectionTests \
+            -only-testing:VeriCarryTests/SessionOperationLeaseTests \
+            -only-testing:VeriCarryTests/SessionGenerationGateQuiescenceTests \
+            -only-testing:VeriCarryTests/SessionGenerationAdmissionTests \
+            -only-testing:VeriCarryTests/SessionEvictionCacheReclaimTests \
+            -only-testing:VeriCarryTests/LOCALBManagementEntryTests \
+            -only-testing:VeriCarryTests/LOCALBBranchLifecycleTests \
+            -only-testing:VeriCarryTests/ProducerIdentityWeightsTests \
+            -only-testing:VeriCarryTests/ResponsesContinuationSettlementContractTests \
+            -only-testing:VeriCarryTests/EngineIdentityLedgerTests \
+            -only-testing:VeriCarryTests/ResponsesContinuationHTTPIntegrationTests \
+            -only-testing:VeriCarryTests/ResponsesContinuationAdmissionGateTests \
+            -only-testing:VeriCarryTests/NativeMLXContinuationSettlementAdapterTests \
+            -only-testing:VeriCarryTests/RequestAdmissionSchedulerTests \
+            -only-testing:VeriCarryTests/TurnDigestAssignmentTests \
+            -only-testing:VeriCarryTests/TurnDigestReceiptTests \
+            -only-testing:VeriCarryTests/TurnDigestRetryTests \
+            -only-testing:VeriCarryTests/DigestPrefixSubstitutionTests \
+            -only-testing:VeriCarryTests/ElementDigestSubstitutionTests \
+            -only-testing:VeriCarryTests/SideCallClassifierTests \
+            -only-testing:VeriCarryTests/RenderedShapeTests \
+            -only-testing:VeriCarryTests/ElementlessRequestTests \
+            -only-testing:VeriCarryTests/GGUFEngineClientTests \
+            -only-testing:VeriCarryTests/GGUFManagedEntryHTTPTests \
+            -only-testing:VeriCarryTests/HTTPServerLOCALBRoutePolicyTests \
+            -only-testing:VeriCarryTests/LOCALBTransportWiringTests \
             2>&1 | tee "$RUNNER_TEMP/p0-p1-core.log"
       # A reuse miss is silent by design (it means "generate"), so a failed
       # answer-reuse case is indistinguishable from a flake unless the gate's
@@ -510,7 +510,7 @@ jobs:
         run: |
           set -euo pipefail
           products=".build/ci-p0-p1/Build/Products"
-          app="$products/Debug/SimiGo.app"
+          app="$products/Debug/VeriCarry.app"
           isolation="$RUNNER_TEMP/p0-p1-isolation"
           python3 tools/make_isolated_xctestrun.py \
             --app "$app" \
@@ -531,7 +531,7 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -resultBundlePath "$RUNNER_TEMP/p0-p1-localb-secure.xcresult" \
             -enableCodeCoverage NO \
-            -only-testing:SimiGoTests/LOCALBRequestAuthWiringTests \
+            -only-testing:VeriCarryTests/LOCALBRequestAuthWiringTests \
             2>&1 | tee "$RUNNER_TEMP/p0-p1-localb-secure.log"
       - name: Gate both isolated test invocations and xcresult counts
         if: always()
@@ -651,15 +651,15 @@ jobs:
           echo "SCOPE|ChatAnswerReuseHTTPTests + CancelPathStubHTTPTests run in the default isolated process"
           echo "SCOPE|ProducerIdentityWeightsTests (local and hub snapshot content identity, no network) runs in the same default process"
           echo "SCOPE|includes four-path detached settlement DB assertions and negative controls"
-          echo "SCOPE|LOCALBRequestAuthWiringTests run separately with SIMIGO_TRANSPORT=secure"
+          echo "SCOPE|LOCALBRequestAuthWiringTests run separately with VERICARRY_TRANSPORT=secure"
           echo "SCOPE|no claim about external models, third-party agent clients, or end-to-end Agent execution"
   runtime-contract-tests:
-    name: SimiGoRuntime contract tests (isolated source target)
+    name: VeriCarryRuntime contract tests (isolated source target)
     # SwiftPM currently builds the package's MLX experimental target even when
     # filtering to RuntimeContractTests. Build the exact RuntimeContract source
     # and test files in a temporary minimal package, with no MLX dependency.
     # This proves the contract sources/tests execute on this toolchain, but is
-    # not a build of the full SimiGoRuntime package manifest/products.
+    # not a build of the full VeriCarryRuntime package manifest/products.
     runs-on: xcode-27
     timeout-minutes: 35
     steps:
@@ -673,29 +673,29 @@ jobs:
       - name: Assemble isolated Runtime Contract package
         run: |
           set -euo pipefail
-          package="$RUNNER_TEMP/simigo-runtime-contract-package"
-          mkdir -p "$package/Sources/SimiGoRuntimeContract"
+          package="$RUNNER_TEMP/vericarry-runtime-contract-package"
+          mkdir -p "$package/Sources/VeriCarryRuntimeContract"
           mkdir -p "$package/Sources/CSQLite"
-          mkdir -p "$package/Tests/SimiGoRuntimeContractTests"
+          mkdir -p "$package/Tests/VeriCarryRuntimeContractTests"
           cp -R Packages/CSQLite/Sources/CSQLite/. "$package/Sources/CSQLite/"
-          cp -R Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/. \
-            "$package/Sources/SimiGoRuntimeContract/"
-          cp -R Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/. \
-            "$package/Tests/SimiGoRuntimeContractTests/"
+          cp -R Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/. \
+            "$package/Sources/VeriCarryRuntimeContract/"
+          cp -R Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/. \
+            "$package/Tests/VeriCarryRuntimeContractTests/"
           cat > "$package/Package.swift" <<'SWIFT'
           // swift-tools-version:5.9
           import PackageDescription
 
           let package = Package(
-              name: "SimiGoRuntimeContractCI",
+              name: "VeriCarryRuntimeContractCI",
               platforms: [.macOS(.v14)],
               products: [
-                  .library(name: "SimiGoRuntimeContract", targets: ["SimiGoRuntimeContract"])
+                  .library(name: "VeriCarryRuntimeContract", targets: ["VeriCarryRuntimeContract"])
               ],
               targets: [
                   .systemLibrary(name: "CSQLite"),
                   .target(
-                      name: "SimiGoRuntimeContract",
+                      name: "VeriCarryRuntimeContract",
                       dependencies: ["CSQLite"],
                       // Mirror the real manifest: the tokenizer word lists are
                       // bundle resources, and `Bundle.module` only exists when
@@ -704,8 +704,8 @@ jobs:
                       linkerSettings: [.linkedLibrary("sqlite3")]
                   ),
                   .testTarget(
-                      name: "SimiGoRuntimeContractTests",
-                      dependencies: ["SimiGoRuntimeContract", "CSQLite"]
+                      name: "VeriCarryRuntimeContractTests",
+                      dependencies: ["VeriCarryRuntimeContract", "CSQLite"]
                   )
               ]
           )
@@ -714,7 +714,7 @@ jobs:
           from pathlib import Path
           import re, sys
           package = Path(sys.argv[1])
-          tests = package / "Tests/SimiGoRuntimeContractTests"
+          tests = package / "Tests/VeriCarryRuntimeContractTests"
           files = sorted(tests.glob("*.swift"))
           if not files:
               raise SystemExit("isolated Runtime Contract test source is absent")
@@ -726,7 +726,7 @@ jobs:
               raise SystemExit("no Runtime Contract test methods discovered")
           print(f"RUNTIME_PACKAGE={package}")
           print(f"EXPECTED_CASES={count}")
-          print(f"DISCOVERY|isolated SimiGoRuntimeContractTests|func_test={count}")
+          print(f"DISCOVERY|isolated VeriCarryRuntimeContractTests|func_test={count}")
           print(f"DISCOVERY|test_files={len(files)}")
           PY
           echo "ISOLATION|copied exact RuntimeContract source and tests; no Experimental target or MLX package dependency"
@@ -784,12 +784,12 @@ jobs:
       - name: Scope note
         if: always()
         run: |
-          echo "SCOPE|exact SimiGoRuntimeContract source and test files, compiled in an isolated minimal SwiftPM package"
-          echo "SCOPE|does not build the full SimiGoRuntime package manifest or SimiGo2Experimental/MLX target"
+          echo "SCOPE|exact VeriCarryRuntimeContract source and test files, compiled in an isolated minimal SwiftPM package"
+          echo "SCOPE|does not build the full VeriCarryRuntime package manifest or VeriCarry2Experimental/MLX target"
           echo "SCOPE|no claim about external models or model E2E"
 
   runtime-contract-cross-platform-tests:
-    name: SimiGoCore cross-platform tests (${{ matrix.os }})
+    name: VeriCarryCore cross-platform tests (${{ matrix.os }})
     strategy:
       # One runner image problem must not cancel the other OS: the Windows
       # compile is the evidence this lane exists for.
@@ -898,14 +898,14 @@ jobs:
       # a failed test slice 60 minutes later.
       - name: Build the portable server target
         timeout-minutes: 30
-        run: swift build --package-path . --target SimiGoHTTPServer ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift build --package-path . --target VeriCarryHTTPServer ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # The library target above compiles; this links the product executable and
       # runs it on this OS. `/v1/models` is answered from the declared upstream
       # table, so the run needs no network, no model file and no key — the only
       # thing under test is that this platform can serve on its socket backend.
       - name: Build the portable host executable
         timeout-minutes: 30
-        run: swift build --package-path . --product simigo-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift build --package-path . --product vericarry-server ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # The off-Apple shell (ADR 2026-12-15): a tray + native settings window,
       # shaped like the macOS menu bar app, with no browser page. Its Win32
       # surface is guarded to Windows and the StatusNotifierItem/DBusMenu
@@ -914,7 +914,7 @@ jobs:
       # Neither row claims an icon was clicked on a desktop panel.
       - name: Build the tray
         timeout-minutes: 30
-        run: swift build --package-path . --product simigo-tray ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift build --package-path . --product vericarry-tray ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Run the tray on a machine without a session bus
         if: runner.os == 'Linux'
         timeout-minutes: 5
@@ -926,7 +926,7 @@ jobs:
           # "no session bus" branch instead of whatever the image happens to
           # run. `XDG_RUNTIME_DIR` wins over the `/run/user` fallback.
           env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" \
-            .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
+            .build/debug/vericarry-tray 2>&1 | tee "$RUNNER_TEMP/tray.log"
           grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray.log"
       # With a real libdbus daemon the EXTERNAL handshake, Hello and
       # RequestName are the daemon's own code, not our fake bus. There is no
@@ -938,7 +938,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          dbus-run-session -- .build/debug/simigo-tray 2>&1 | tee "$RUNNER_TEMP/tray-bus.log"
+          dbus-run-session -- .build/debug/vericarry-tray 2>&1 | tee "$RUNNER_TEMP/tray-bus.log"
           grep -q "no StatusNotifierWatcher" "$RUNNER_TEMP/tray-bus.log"
       # The shell ships the way the macOS app does: one package, release build.
       # The runtime DLLs are part of it — an exe without `swiftCore.dll` starts
@@ -952,14 +952,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           # One `--product` per call: the flag takes a single name, and two on
           # one line built only the last.
-          swift build -c release --product simigo-tray -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
-          swift build -c release --product simigo-server -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          swift build -c release --product vericarry-tray -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          swift build -c release --product vericarry-server -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
           # Windows has no `.build/release` convenience link; ask the toolchain.
           $bin = (swift build -c release --show-bin-path -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH).Trim()
-          $out = Join-Path $env:RUNNER_TEMP 'SimiGo-win-x64'
+          $out = Join-Path $env:RUNNER_TEMP 'VeriCarry-win-x64'
           Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Path $out | Out-Null
-          Copy-Item (Join-Path $bin 'simigo-tray.exe'), (Join-Path $bin 'simigo-server.exe') $out
+          Copy-Item (Join-Path $bin 'vericarry-tray.exe'), (Join-Path $bin 'vericarry-server.exe') $out
+          # SwiftPM writes bundled resources beside the release binaries; the
+          # exes read the query segmentation tables through `Bundle.module`.
+          # Without them the package starts and dies on its first IS request.
+          $bundles = @(Get-ChildItem $bin -Directory | Where-Object { $_.Name -like '*.resources' })
+          foreach ($bundle in $bundles) { Copy-Item $bundle.FullName $out -Recurse }
+          if (@(Get-ChildItem $out -Directory | Where-Object { $_.Name -like '*.resources' }).Count -eq 0) {
+            throw "no SwiftPM resource bundles copied from $bin"
+          }
           # Only what the two executables actually import, walked transitively
           # with dumpbin. Copying the whole toolchain bin shipped 300 MB for two
           # binaries. The runtime DLLs are not beside `swift.exe` on this image
@@ -1003,14 +1011,22 @@ jobs:
               $pending.Enqueue($target)
             }
           }
-          $files = Get-ChildItem $out
+          $files = Get-ChildItem $out -File
           $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1)
           Write-Host "PACK|win-x64|$($files.Count) files|$mb MB"
+      # The package is what users run, so exercise its IS path from the
+      # unpacked directory instead of only from `.build/debug`, whose nearby
+      # resource bundle masked the package's missing one.
+      - name: Run the packaged Windows host
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: bash tools/portable_host_smoke.sh "$RUNNER_TEMP/VeriCarry-win-x64/vericarry-server.exe"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: SimiGo-win-x64
-          path: ${{ runner.temp }}/SimiGo-win-x64
+          name: VeriCarry-win-x64
+          path: ${{ runner.temp }}/VeriCarry-win-x64
           if-no-files-found: error
       # The Linux shell ships the same way: one directory, two executables,
       # release build. Unlike Windows there is no runtime directory beside the
@@ -1024,14 +1040,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          swift build -c release --product simigo-tray
-          swift build -c release --product simigo-server
+          swift build -c release --product vericarry-tray
+          swift build -c release --product vericarry-server
           bin="$(swift build -c release --show-bin-path)"
-          out="$RUNNER_TEMP/SimiGo-linux-x64"
+          out="$RUNNER_TEMP/VeriCarry-linux-x64"
           rm -rf "$out"
           mkdir -p "$out"
-          cp "$bin/simigo-tray" "$bin/simigo-server" "$out/"
-          python3 - "$out" simigo-tray simigo-server <<'PY'
+          cp "$bin/vericarry-tray" "$bin/vericarry-server" "$out/"
+          # Same resource bundle as Windows; `Bundle.module` falls back to the
+          # build directory while the runner still has it, so copy it into the
+          # package and fail if SwiftPM stopped emitting one.
+          shopt -s nullglob
+          cp -R "$bin"/*.resources "$out/" || true
+          bundles=("$out"/*.resources)
+          if [ ${#bundles[@]} -eq 0 ]; then
+            echo "PACK|linux-x64|FAIL no SwiftPM resource bundles copied from $bin" >&2
+            exit 1
+          fi
+          python3 - "$out" vericarry-tray vericarry-server <<'PY'
           import json, os, re, shutil, subprocess, sys
           out, exes = sys.argv[1], sys.argv[2:]
           info = json.loads(subprocess.check_output(["swift", "-print-target-info"]))
@@ -1067,9 +1093,9 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq patchelf
           fi
-          patchelf --set-rpath '$ORIGIN' "$out/simigo-tray" "$out/simigo-server"
+          patchelf --set-rpath '$ORIGIN' "$out/vericarry-tray" "$out/vericarry-server"
           # The package must load its own Swift runtime, not the runner's.
-          for exe in simigo-tray simigo-server; do
+          for exe in vericarry-tray vericarry-server; do
             ldd "$out/$exe" > "$RUNNER_TEMP/ldd-$exe.log"
             if ! awk -v out="$out/" \
               '/libswiftCore|libFoundation/ { seen=1; if (index($0, out) == 0) bad=1 } END { exit (seen && !bad) ? 0 : 1 }' \
@@ -1082,16 +1108,16 @@ jobs:
           # First run from the package itself: the tray names its reason when
           # there is no session bus, and the host answers IS with no model.
           env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$RUNNER_TEMP/no-runtime" \
-            "$out/simigo-tray" 2>&1 | tee "$RUNNER_TEMP/tray-pkg.log"
+            "$out/vericarry-tray" 2>&1 | tee "$RUNNER_TEMP/tray-pkg.log"
           grep -q "no D-Bus session bus" "$RUNNER_TEMP/tray-pkg.log"
-          bash tools/portable_host_smoke.sh "$out/simigo-server"
-          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz" SimiGo-linux-x64
-          ls -lh "$RUNNER_TEMP/SimiGo-linux-x64.tar.gz"
+          bash tools/portable_host_smoke.sh "$out/vericarry-server"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/VeriCarry-linux-x64.tar.gz" VeriCarry-linux-x64
+          ls -lh "$RUNNER_TEMP/VeriCarry-linux-x64.tar.gz"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
-          name: SimiGo-linux-x64
-          path: ${{ runner.temp }}/SimiGo-linux-x64.tar.gz
+          name: VeriCarry-linux-x64
+          path: ${{ runner.temp }}/VeriCarry-linux-x64.tar.gz
           if-no-files-found: error
       - name: Run the portable host
         timeout-minutes: 5
@@ -1105,9 +1131,9 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: |
-          export SIMIGO_HOME="$RUNNER_TEMP/simigo-engine-home"
-          ".build/debug/simigo-server${{ runner.os == 'Windows' && '.exe' || '' }}" --install-engine
-          engine="$SIMIGO_HOME/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}"
+          export VERICARRY_HOME="$RUNNER_TEMP/vericarry-engine-home"
+          ".build/debug/vericarry-server${{ runner.os == 'Windows' && '.exe' || '' }}" --install-engine
+          engine="$VERICARRY_HOME/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}"
           test -x "$engine"
           echo "ENGINE|installed|$engine|$(wc -c < "$engine") bytes"
       # A 135M instruct model: big enough to need a real chat template and a real
@@ -1129,7 +1155,7 @@ jobs:
         shell: bash
         run: |
           bash tools/portable_local_inference_smoke.sh \
-            "$RUNNER_TEMP/simigo-engine-home/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}" \
+            "$RUNNER_TEMP/vericarry-engine-home/bin/llama-server${{ runner.os == 'Windows' && '.exe' || '' }}" \
             "$RUNNER_TEMP/smollm2-135m-q2k.gguf"
       # The suite runs in slices, not one command. Windows buffers the test
       # bundle's stdout until it exits, so one slow or stuck test left a log with
@@ -1143,17 +1169,17 @@ jobs:
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoProcessSupportTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryProcessSupportTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Platform socket tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoPlatformSocketsTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryPlatformSocketsTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Socket transport tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoSocketTransportTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarrySocketTransportTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # One request through the wire layer as a non-Apple host runs it: the
       # socket listener, plaintext loopback, models and a served completion.
       # This is the first runtime evidence the portable server target serves.
@@ -1161,19 +1187,19 @@ jobs:
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoHTTPServerTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryHTTPServerTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # The shell's plan and settings model are platform-neutral and edit the
       # one config.json; the Win32 window itself is compiled above.
       - name: Tray tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoTrayTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryTrayTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Headless relay tests
         timeout-minutes: ${{ matrix.os == 'windows-latest' && 15 || 5 }}
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoHeadlessTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryHeadlessTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: External brain tests
         timeout-minutes: 5
         env:
@@ -1183,12 +1209,12 @@ jobs:
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoInferenceHostTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryInferenceHostTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       - name: Model identity tests
         timeout-minutes: 5
         env:
           NSUnbufferedIO: "YES"
-        run: swift test --package-path . --filter "SimiGoModelIdentityTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
+        run: swift test --package-path . --filter "VeriCarryModelIdentityTests" ${{ runner.os == 'Windows' && '-Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH' || '' }}
       # One class per run. Selecting the whole contract target (63 classes,
       # ~400 cases) makes SwiftPM on Windows die before the first test prints --
       # "The file name is invalid" (Foundation 258) -- while one class runs
@@ -1202,7 +1228,7 @@ jobs:
         run: |
           set -euo pipefail
           classes=$(grep -rhoE '(final )?class [A-Za-z0-9_]+ *: *XCTestCase' \
-            Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests \
+            Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests \
             | sed 's/ *: *XCTestCase//; s/.*class //' | sort -u)
           echo "contract classes: $(printf '%s\n' "$classes" | wc -l)"
           for c in $classes; do
@@ -1232,15 +1258,15 @@ jobs:
           # Positive control: the expectation comes from the tree under test, so a
           # lane that executes nothing cannot pass by matching a stale constant.
           # Fails closed on exit if the class is missing or holds no test method.
-          n=$(grep -c 'func test' SimiGoTests/ExecutionStateGraphTests.swift)
+          n=$(grep -c 'func test' VeriCarryTests/ExecutionStateGraphTests.swift)
           echo "EXPECTED_CASES=$n" >> "$GITHUB_ENV"
-          echo "DISCOVERY|SimiGoTests/ExecutionStateGraphTests|func_test=$n"
+          echo "DISCOVERY|VeriCarryTests/ExecutionStateGraphTests|func_test=$n"
       - name: Targeted Execution State tests (supported toolchain)
         run: |
           set -o pipefail
           xcodebuild test \
-            -project SimiGo.xcodeproj \
-            -scheme SimiGo \
+            -project VeriCarry.xcodeproj \
+            -scheme VeriCarry \
             -configuration Debug \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath .build/ci-x27 \
@@ -1248,7 +1274,7 @@ jobs:
             -enableCodeCoverage NO \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
-            -only-testing:SimiGoTests/ExecutionStateGraphTests 2>&1 | tee "$RUNNER_TEMP/esg-x27.log"
+            -only-testing:VeriCarryTests/ExecutionStateGraphTests 2>&1 | tee "$RUNNER_TEMP/esg-x27.log"
       - name: Gate on executed / skipped, not on the light
         if: always()
         run: |
@@ -1384,8 +1410,8 @@ jobs:
           PY
       - name: Scope note
         run: |
-          echo "SCOPE|this lane covers SimiGoTests/ExecutionStateGraphTests only"
-          echo "SCOPE|no SimiGoRuntime contract suite and no llama.cpp-gated target runs here"
+          echo "SCOPE|this lane covers VeriCarryTests/ExecutionStateGraphTests only"
+          echo "SCOPE|no VeriCarryRuntime contract suite and no llama.cpp-gated target runs here"
           # Derived from the file, not asserted from memory: which jobs can still
           # fail the whole run.
           awk '/^jobs:$/{injobs=1;next}
@@ -1408,12 +1434,12 @@ jobs:
           echo "DEVELOPER_DIR=$(xcode-select -p)"
           echo "ARCH=$(uname -m)  IMAGE=$ImageVersion"
       - name: Runtime current-demand gate
-        run: swift test --package-path Packages/SimiGoRuntime --filter InformationReuseTests
+        run: swift test --package-path Packages/VeriCarryRuntime --filter InformationReuseTests
       - name: Build App test host
         run: |
           xcodebuild build-for-testing \
-            -project SimiGo.xcodeproj \
-            -scheme SimiGo \
+            -project VeriCarry.xcodeproj \
+            -scheme VeriCarry \
             -configuration Debug \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build/test \
@@ -1423,18 +1449,18 @@ jobs:
       - name: Execute answer-reuse regressions in fresh isolated roots
         run: |
           tools/run_isolated_tests.sh \
-            --app "$GITHUB_WORKSPACE/build/test/Build/Products/Debug/SimiGo.app" \
+            --app "$GITHUB_WORKSPACE/build/test/Build/Products/Debug/VeriCarry.app" \
             --evidence-dir "$GITHUB_WORKSPACE/build/test-isolation/answer-reuse-p0" \
             --tag answer-reuse-p0 \
             --destination 'platform=macOS,arch=arm64' \
             --expected-cases 6 \
             --cache-write-not-required \
-            --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testStreamingExactRepeatIsServedWithoutModelCall \
-             --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testReuseCommitFailureFallsThroughToGenerationOnBothWireModes \
-            --only-testing SimiGoTests/ChatAnswerReuseHTTPTests/testChangedCurrentDemandStillServesTheSettledAnswer \
-            --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testExactRepeatIsServedWithoutModelCall \
-            --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testSharedChatGrowthDoesNotRevokeSettledAnswer \
-             --only-testing SimiGoTests/ResponsesAnswerReuseHTTPTests/testReuseCommitFailureFallsThroughToGenerationOnBothWireModes
+            --only-testing VeriCarryTests/ChatAnswerReuseHTTPTests/testStreamingExactRepeatIsServedWithoutModelCall \
+             --only-testing VeriCarryTests/ChatAnswerReuseHTTPTests/testReuseCommitFailureFallsThroughToGenerationOnBothWireModes \
+            --only-testing VeriCarryTests/ChatAnswerReuseHTTPTests/testChangedCurrentDemandStillServesTheSettledAnswer \
+            --only-testing VeriCarryTests/ResponsesAnswerReuseHTTPTests/testExactRepeatIsServedWithoutModelCall \
+            --only-testing VeriCarryTests/ResponsesAnswerReuseHTTPTests/testSharedChatGrowthDoesNotRevokeSettledAnswer \
+             --only-testing VeriCarryTests/ResponsesAnswerReuseHTTPTests/testReuseCommitFailureFallsThroughToGenerationOnBothWireModes
       - name: Scope note
         run: |
           echo "SCOPE|only the selected answer-reuse App tests ran in this isolated lane"

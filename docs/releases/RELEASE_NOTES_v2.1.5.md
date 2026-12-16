@@ -1,10 +1,10 @@
-# SimiGo v2.1.5 — Swift-1.5 Garbled-Output Discrimination Build
+# VeriCarry v2.1.5 — Swift-1.5 Garbled-Output Discrimination Build
 
 Date: 2026-10-15  
 Build: 15  
 Tag: `v2.1.5`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.5.dmg`
+Asset: `VeriCarry-v2.1.5.dmg`
 
 ## What this build is
 

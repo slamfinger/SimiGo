@@ -16,7 +16,7 @@ import X509
 /// (regular file, one link, this user's mode bits or the inherited profile ACL).
 ///
 /// The certificate is built the way the Apple path builds it (`createVerifiedIdentity`):
-/// P-256, ECDSA-SHA256, self-signed, common name `SimiGo LOCALB Transport g<n> …`,
+/// P-256, ECDSA-SHA256, self-signed, common name `VeriCarry LOCALB Transport g<n> …`,
 /// valid from yesterday for ten years. Rotation stays an explicit ceremony; this
 /// type never rotates on its own.
 enum LOCALBTransportIdentityFile {
@@ -43,7 +43,7 @@ enum LOCALBTransportIdentityFile {
             Array(SHA256.hash(data: Data(UUID().uuidString.utf8)).prefix(8)))
         let name = try DistinguishedName {
             CommonName(
-                "SimiGo LOCALB Transport g\(generation) \(suffix)")
+                "VeriCarry LOCALB Transport g\(generation) \(suffix)")
         }
         let certificate: Certificate
         do {

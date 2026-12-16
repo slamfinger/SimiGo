@@ -2,7 +2,7 @@
 """Project GET /v1/models into codex's model_catalog_json.
 
 The catalog is a list of *ids*, never labels: codex writes the chosen slug
-straight into config.toml's `model`, and SimiGo refuses anything absent from
+straight into config.toml's `model`, and VeriCarry refuses anything absent from
 GET /v1/models. A hand-written entry whose slug was a group heading
 ("Local models") therefore became a permanent 400 on every turn.
 
@@ -10,15 +10,15 @@ Local weights are not enumerated: one `local` alias resolves to whatever the
 serving engine has loaded, and switching is a settings-panel act, so clients
 carry no per-model list.
 
-Hand-curated entries (web-login models that SimiGo does not serve) survive:
-only slugs listed in the top-level `_simigo_managed_slugs` marker are replaced.
+Hand-curated entries (web-login models that VeriCarry does not serve) survive:
+only slugs listed in the top-level `_vericarry_managed_slugs` marker are replaced.
 """
 import json
 import os
 import sys
 import urllib.request
 
-BASE = os.environ.get("SIMIGO_BASE_URL", "http://127.0.0.1:8000")
+BASE = os.environ.get("VERICARRY_BASE_URL", "http://127.0.0.1:8000")
 CATALOG = os.path.expanduser(os.environ.get("CODEX_MODELS_JSON", "~/.codex/models.json"))
 # Media models are served but cannot answer a codex turn; listing them would
 # only turn a picker mistake into a runtime failure.
@@ -66,15 +66,15 @@ def ours(m):
     slug = m.get("slug", "")
     desc = m.get("description", "")
     name = m.get("display_name", "")
-    return (slug == "Local models" or name.startswith("SimiGo · ")
-            or desc.startswith("SimiGo 转发 · ") or desc.startswith("Local SimiGo "))
+    return (slug == "Local models" or name.startswith("VeriCarry · ")
+            or desc.startswith("VeriCarry 转发 · ") or desc.startswith("Local VeriCarry "))
 
 
 def build(entries):
     out, prio = [], 30
     for m in entries:
         mid = m.get("id", "")
-        if not mid or mid.startswith("simigo-information-space"):
+        if not mid or mid.startswith("vericarry-information-space"):
             continue
         if mid == "local":
             ctx = 262144
@@ -83,14 +83,14 @@ def build(entries):
                 if other.get("id") == serving:
                     ctx = other.get("effectiveContextLength") or other.get("contextLength") or ctx
             out.append(template("local", "本地 · 当前加载（local）",
-                                "SimiGo 本机引擎；换模型在设置面板，客户端不跟踪名称",
+                                "VeriCarry 本机引擎；换模型在设置面板，客户端不跟踪名称",
                                 prio, ctx, True, False))
             continue
         if "/" in mid:
             continue  # local weights stay behind the `local` alias
         if any(mid.startswith(p) for p in MEDIA_PREFIXES):
             continue
-        out.append(template(mid, "SimiGo · " + mid, "SimiGo 转发 · " + mid,
+        out.append(template(mid, "VeriCarry · " + mid, "VeriCarry 转发 · " + mid,
                             prio, 262144, True, False))
         prio += 1
     return out
@@ -102,12 +102,12 @@ def main():
     if os.path.exists(CATALOG):
         with open(CATALOG) as f:
             doc = json.load(f)
-    managed = set(doc.get("_simigo_managed_slugs", []))
+    managed = set(doc.get("_vericarry_managed_slugs", []))
     kept = [m for m in doc.get("models", [])
             if m.get("slug") not in managed and not ours(m)]
     fresh = build(entries)
     doc["models"] = kept + fresh
-    doc["_simigo_managed_slugs"] = [m["slug"] for m in fresh]
+    doc["_vericarry_managed_slugs"] = [m["slug"] for m in fresh]
     with open(CATALOG, "w") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)
     print("kept %d hand-curated, wrote %d from /v1/models -> %s"

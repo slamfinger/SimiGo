@@ -34,7 +34,7 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 
-DB = os.path.expanduser("~/.simigo/simigo.sqlite3")
+DB = os.path.expanduser("~/.vericarry/vericarry.sqlite3")
 AI_STUDIO_DIR = os.path.expanduser("~/Desktop/大模型会话记录/Google AI Studio")
 AI_STUDIO_DIR_FALLBACK = os.path.expanduser(
     "~/Desktop/大模型会话记录/drive-download-20260728T040110Z-1-001")

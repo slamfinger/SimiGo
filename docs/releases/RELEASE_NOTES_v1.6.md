@@ -1,4 +1,4 @@
-# SimiGo v1.6 发布说明
+# VeriCarry v1.6 发布说明
 
 日期：2026-09-19
 依赖基准：mlx-swift-lm `dc3ca6197171`、mlx-swift `0.31.6`（与 v1.5 一致，
@@ -63,7 +63,7 @@ v1.5 回答了"Conditional Restore 能否成为稳定的 Runtime 行为"；v1.6 
 
 ## 验收
 
-- 全量 SimiGoTests **71 执行 / 0 失败 / 5 门控跳过**（含
+- 全量 VeriCarryTests **71 执行 / 0 失败 / 5 门控跳过**（含
   ExecutionPolicyGateTests 3、LifecycleRaceTests 2、
   ExecutionLineageTests 4、ExecutionControllingTests 3 新增族）
 - 外审多轮复核：S1–S5 逐片通过，Post-Freeze Audit P0×3 + P1×4 闭环，
@@ -78,12 +78,12 @@ v1.5 回答了"Conditional Restore 能否成为稳定的 Runtime 行为"；v1.6 
   `JSONSerialization` 写出路径；只有非空 `[[String: Any]]` 会按 tools 编码。
 - 保留 checkpoint 落盘、Lineage 状态与 checkpoint 失败日志；取消成功路径的
   `[EXEC] begin/checkpoint/end` 与 `[MLX] session=` 噪音埋点。
-- `BranchForkTests` 与 `RollForwardExperimentTests` 移入 `SimiGoTests/BranchFork/`，
+- `BranchForkTests` 与 `RollForwardExperimentTests` 移入 `VeriCarryTests/BranchFork/`，
   保持测试代码与生产 target 分离。
 
 ### 验收
 
-- 全量 `SimiGoTests`：73 执行 / 0 失败 / 5 模型门控跳过
+- 全量 `VeriCarryTests`：73 执行 / 0 失败 / 5 模型门控跳过
 - Release 10K 完整矩阵通过；`tools=null` warm-setup 正常完成，回归后
   `/health=200`
 - 成功路径新增日志中 `[EXEC] checkpoint`、`[MLX] session=`、`[EXEC] end`
@@ -93,4 +93,4 @@ v1.5 回答了"Conditional Restore 能否成为稳定的 Runtime 行为"；v1.6 
 
 ### 发布物
 
-- `SimiGo-v1.6.dmg` 替换为 Build 3；内嵌 app 版本仍为 1.6
+- `VeriCarry-v1.6.dmg` 替换为 Build 3；内嵌 app 版本仍为 1.6

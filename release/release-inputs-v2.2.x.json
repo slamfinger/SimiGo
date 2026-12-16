@@ -57,8 +57,8 @@
       "output": "Packages/CSChannel/Package.swift"
     },
     {
-      "path": "Packages/CSChannel/Sources/CSChannel/include/simigo_schannel.h",
-      "output": "Packages/CSChannel/Sources/CSChannel/include/simigo_schannel.h"
+      "path": "Packages/CSChannel/Sources/CSChannel/include/vericarry_schannel.h",
+      "output": "Packages/CSChannel/Sources/CSChannel/include/vericarry_schannel.h"
     },
     {
       "path": "Packages/CSChannel/Sources/CSChannel/schannel.c",
@@ -161,912 +161,912 @@
       "output": "Packages/LOCALBCore/Tests/LOCALBCoreTests/LOCALBTransportIdentityStoreTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Package.resolved",
-      "output": "Packages/SimiGoCollection/Package.resolved"
+      "path": "Packages/VeriCarryCollection/Package.resolved",
+      "output": "Packages/VeriCarryCollection/Package.resolved"
     },
     {
-      "path": "Packages/SimiGoCollection/Package.swift",
-      "output": "Packages/SimiGoCollection/Package.swift"
+      "path": "Packages/VeriCarryCollection/Package.swift",
+      "output": "Packages/VeriCarryCollection/Package.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/README.md",
-      "output": "Packages/SimiGoCollection/README.md"
+      "path": "Packages/VeriCarryCollection/README.md",
+      "output": "Packages/VeriCarryCollection/README.md"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/QoderTurns/main.swift",
-      "output": "Packages/SimiGoCollection/Sources/QoderTurns/main.swift"
+      "path": "Packages/VeriCarryCollection/Sources/QoderTurns/main.swift",
+      "output": "Packages/VeriCarryCollection/Sources/QoderTurns/main.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/AIStudioSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/AIStudioSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/AIStudioSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/AIStudioSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/ChatGPTSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/ChatGPTSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/ChatGPTSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/ChatGPTSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/DeepSeekSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/DeepSeekSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/DeepSeekSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/DeepSeekSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/FlatMessageExportSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/FlatMessageExportSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/FlatMessageExportSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/FlatMessageExportSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/MarkdownSessionSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/MarkdownSessionSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/MarkdownSessionSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/MarkdownSessionSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/OpenCodeSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/OpenCodeSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/OpenCodeSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/OpenCodeSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/RolloutSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Adapters/RolloutSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/RolloutSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Adapters/RolloutSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/CandidateInbox.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/CandidateInbox.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CandidateInbox.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CandidateInbox.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/CollectionLease.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/CollectionLease.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CollectionLease.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CollectionLease.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/CollectionRunner.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/CollectionRunner.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CollectionRunner.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CollectionRunner.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/CollectionTypes.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/CollectionTypes.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CollectionTypes.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/CollectionTypes.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/CollectionCandidateInbox.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/CollectionCandidateInbox.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionCandidateInbox.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionCandidateInbox.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/CollectionTurn.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/CollectionTurn.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionTurn.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionTurn.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/SnapshotReimport.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/SnapshotReimport.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/SnapshotReimport.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/SnapshotReimport.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/SnapshotSupport.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/SnapshotSupport.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/SnapshotSupport.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/SnapshotSupport.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/TranscriptSource.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Core/TranscriptSource.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/TranscriptSource.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/TranscriptSource.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/PlatformFile.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/PlatformFile.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/PlatformFile.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/PlatformFile.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/Transcript.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/Transcript.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Transcript.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Transcript.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/TranscriptClassifier.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/TranscriptClassifier.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptClassifier.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptClassifier.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/TranscriptSourceAdapter.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/TranscriptSourceAdapter.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptSourceAdapter.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptSourceAdapter.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/TranscriptTailer.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/TranscriptTailer.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptTailer.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptTailer.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Sources/SimiGoCollection/TurnAccumulator.swift",
-      "output": "Packages/SimiGoCollection/Sources/SimiGoCollection/TurnAccumulator.swift"
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TurnAccumulator.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TurnAccumulator.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/AIStudioSourceTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/AIStudioSourceTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/AIStudioSourceTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/AIStudioSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/ChatGPTSourceTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/ChatGPTSourceTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/ChatGPTSourceTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/ChatGPTSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionCompatibilityTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionCompatibilityTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionCompatibilityTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionCompatibilityTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionConfigurationTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionConfigurationTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionConfigurationTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionConfigurationTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionLifecycleTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionLifecycleTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionLifecycleTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionLifecycleTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionRunnerTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionRunnerTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionRunnerTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionRunnerTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionSQLiteErrorPropagationTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/CollectionSQLiteErrorPropagationTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionSQLiteErrorPropagationTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/CollectionSQLiteErrorPropagationTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/DeepSeekSourceTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/DeepSeekSourceTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/DeepSeekSourceTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/DeepSeekSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/FlatMessageExportSourceTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/FlatMessageExportSourceTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/FlatMessageExportSourceTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/FlatMessageExportSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/OpenCodeSourceTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/OpenCodeSourceTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/OpenCodeSourceTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/OpenCodeSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/SnapshotCarrierRoutingTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/SnapshotCarrierRoutingTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/SnapshotCarrierRoutingTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/SnapshotCarrierRoutingTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/SnapshotReimportTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/SnapshotReimportTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/SnapshotReimportTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/SnapshotReimportTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TestSupport.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TestSupport.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TestSupport.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TestSupport.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TranscriptClassifierTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TranscriptClassifierTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TranscriptClassifierTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TranscriptClassifierTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TranscriptSourceTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TranscriptSourceTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TranscriptSourceTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TranscriptSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TranscriptTailerTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TranscriptTailerTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TranscriptTailerTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TranscriptTailerTests.swift"
     },
     {
-      "path": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TurnAccumulatorTests.swift",
-      "output": "Packages/SimiGoCollection/Tests/SimiGoCollectionTests/TurnAccumulatorTests.swift"
+      "path": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TurnAccumulatorTests.swift",
+      "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TurnAccumulatorTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/EngineInstallerTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/EngineInstallerTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/EngineInstallerTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/EngineInstallerTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/FileSecretStoreTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/FileSecretStoreTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/FileSecretStoreTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/FileSecretStoreTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/ModelInstallerTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/ModelInstallerTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/ModelInstallerTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/ModelInstallerTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableCollectionTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableCollectionTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableCollectionTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableCollectionTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostConfigTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostConfigTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostConfigTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostLANTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostLANTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostLANTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostLANTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostRequestTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostRequestTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostRequestTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostTLSTests.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/PortableHostTLSTests.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostTLSTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/PortableHostTLSTests.swift"
     },
     {
-      "path": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/TLSTestClient.swift",
-      "output": "Packages/SimiGoHTTPServer/Tests/SimiGoHTTPServerTests/TLSTestClient.swift"
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/TLSTestClient.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/TLSTestClient.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessConfiguration.swift"
+      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessConfiguration.swift",
+      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessConfiguration.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessRunner.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/HeadlessRunner.swift"
+      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessRunner.swift",
+      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessRunner.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/LoopbackHTTPServer.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/LoopbackHTTPServer.swift"
+      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/LoopbackHTTPServer.swift",
+      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/LoopbackHTTPServer.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/OpenAIRelay.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadless/OpenAIRelay.swift"
+      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/OpenAIRelay.swift",
+      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/OpenAIRelay.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry/SimiGoHeadlessMain.swift",
-      "output": "Packages/SimiGoHeadless/Sources/SimiGoHeadlessEntry/SimiGoHeadlessMain.swift"
+      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadlessEntry/VeriCarryHeadlessMain.swift",
+      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadlessEntry/VeriCarryHeadlessMain.swift"
     },
     {
-      "path": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift",
-      "output": "Packages/SimiGoHeadless/Tests/SimiGoHeadlessTests/SimiGoHeadlessTests.swift"
+      "path": "Packages/VeriCarryHeadless/Tests/VeriCarryHeadlessTests/VeriCarryHeadlessTests.swift",
+      "output": "Packages/VeriCarryHeadless/Tests/VeriCarryHeadlessTests/VeriCarryHeadlessTests.swift"
     },
     {
-      "path": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/JSONValueTests.swift",
-      "output": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/JSONValueTests.swift"
+      "path": "Packages/VeriCarryInferenceHost/Tests/VeriCarryInferenceHostTests/JSONValueTests.swift",
+      "output": "Packages/VeriCarryInferenceHost/Tests/VeriCarryInferenceHostTests/JSONValueTests.swift"
     },
     {
-      "path": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift",
-      "output": "Packages/SimiGoInferenceHost/Tests/SimiGoInferenceHostTests/ProcessRuntimeTests.swift"
+      "path": "Packages/VeriCarryInferenceHost/Tests/VeriCarryInferenceHostTests/ProcessRuntimeTests.swift",
+      "output": "Packages/VeriCarryInferenceHost/Tests/VeriCarryInferenceHostTests/ProcessRuntimeTests.swift"
     },
     {
-      "path": "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests/ModelIdentityTests.swift",
-      "output": "Packages/SimiGoModelIdentity/Tests/SimiGoModelIdentityTests/ModelIdentityTests.swift"
+      "path": "Packages/VeriCarryModelIdentity/Tests/VeriCarryModelIdentityTests/ModelIdentityTests.swift",
+      "output": "Packages/VeriCarryModelIdentity/Tests/VeriCarryModelIdentityTests/ModelIdentityTests.swift"
     },
     {
-      "path": "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests/PlatformSocketsTests.swift",
-      "output": "Packages/SimiGoPlatformSockets/Tests/SimiGoPlatformSocketsTests/PlatformSocketsTests.swift"
+      "path": "Packages/VeriCarryPlatformSockets/Tests/VeriCarryPlatformSocketsTests/PlatformSocketsTests.swift",
+      "output": "Packages/VeriCarryPlatformSockets/Tests/VeriCarryPlatformSocketsTests/PlatformSocketsTests.swift"
     },
     {
-      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/EngineOrphanSweepTests.swift",
-      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/EngineOrphanSweepTests.swift"
+      "path": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/EngineOrphanSweepTests.swift",
+      "output": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/EngineOrphanSweepTests.swift"
     },
     {
-      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessInspectionTests.swift",
-      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessInspectionTests.swift"
+      "path": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/ProcessInspectionTests.swift",
+      "output": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/ProcessInspectionTests.swift"
     },
     {
-      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessRunnerTests.swift",
-      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessRunnerTests.swift"
+      "path": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/ProcessRunnerTests.swift",
+      "output": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/ProcessRunnerTests.swift"
     },
     {
-      "path": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessTerminationTests.swift",
-      "output": "Packages/SimiGoProcessSupport/Tests/SimiGoProcessSupportTests/ProcessTerminationTests.swift"
+      "path": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/ProcessTerminationTests.swift",
+      "output": "Packages/VeriCarryProcessSupport/Tests/VeriCarryProcessSupportTests/ProcessTerminationTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Package.resolved",
-      "output": "Packages/SimiGoRuntime/Package.resolved"
+      "path": "Packages/VeriCarryRuntime/Package.resolved",
+      "output": "Packages/VeriCarryRuntime/Package.resolved"
     },
     {
-      "path": "Packages/SimiGoRuntime/Package.swift",
-      "output": "Packages/SimiGoRuntime/Package.swift"
+      "path": "Packages/VeriCarryRuntime/Package.swift",
+      "output": "Packages/VeriCarryRuntime/Package.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/README.md",
-      "output": "Packages/SimiGoRuntime/README.md"
+      "path": "Packages/VeriCarryRuntime/README.md",
+      "output": "Packages/VeriCarryRuntime/README.md"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift",
-      "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/ExternalBrain.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/ExternalBrain/ExternalBrain.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/ExternalBrain/ExternalBrain.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/ExternalBrain/GatewayExternalSource.swift",
-      "output": "Packages/SimiGoRuntime/Sources/ExternalBrain/GatewayExternalSource.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/ExternalBrain/GatewayExternalSource.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/ExternalBrain/GatewayExternalSource.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ChatTemplateGeneration.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ChatTemplateGeneration.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ChatTemplateGeneration.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ChatTemplateGeneration.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ContinuityCoordinator.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ContinuityCoordinator.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ContinuityCoordinator.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ContinuityCoordinator.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionBindingRegistry.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionBindingRegistry.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ExecutionBindingRegistry.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ExecutionBindingRegistry.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionState.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ExecutionState.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ExecutionState.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ExecutionState.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/LayerGroup.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/LayerGroup.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/LayerGroup.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6OversizedState.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/O6OversizedState.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/O6OversizedState.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/O6OversizedState.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedSegmentedEngine.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedSegmentedEngine.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/OversizedSegmentedEngine.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/OversizedSegmentedEngine.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedTokenLedger.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/OversizedTokenLedger.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/OversizedTokenLedger.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/OversizedTokenLedger.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PhysicalUseRegistry.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/PhysicalUseRegistry.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/PhysicalUseRegistry.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixIdentity.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/PrefixIdentity.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/PrefixIdentity.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/PrefixIdentity.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyController.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyController.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ResidencyController.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ResidencyController.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyPlanner.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyPlanner.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ResidencyPlanner.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ResidencyPlanner.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyStateMachine.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/ResidencyStateMachine.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ResidencyStateMachine.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/ResidencyStateMachine.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsInventory.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/SafetensorsInventory.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/SafetensorsInventory.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsReader.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SafetensorsReader.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/SafetensorsReader.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/SafetensorsReader.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SegmentMaterializer.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/SegmentMaterializer.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/SegmentMaterializer.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/SegmentMaterializer.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGo2Experimental/UnsafeSendableBox.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/UnsafeSendableBox.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarry2Experimental/UnsafeSendableBox.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/AsyncLock.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/AsyncLock.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/AsyncLock.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/AsyncLock.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Bootstrap.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Bootstrap.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Bootstrap.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Bootstrap.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ChatRoundText.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ChatRoundText.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ChatRoundText.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ChatRoundText.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ContinuityContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ContinuityContract.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ContinuityContract.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ContinuityContract.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DeclarativeResult.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DeclarativeResult.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/DeclarativeResult.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/DeclarativeResult.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DirectoryManifestExport.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/DirectoryManifestExport.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/DirectoryManifestExport.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/DirectoryManifestExport.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabase.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabase.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabase.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabase.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicChain.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISDatabaseTopicChain.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseTopicChain.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseTopicChain.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISIndexSearch.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISIndexSearch.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISIndexSearch.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISIndexSearch.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISInfoSpace.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISInfoSpace.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISInfoSpace.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISInfoSpace.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISTopics.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ESISTopics.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTopics.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTopics.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/EngineRecipe.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/EngineRecipe.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/EngineRecipe.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/EngineRecipe.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecStateContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ExecStateContract.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ExecStateContract.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ExecStateContract.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ISAdmission.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ISAdmission.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ISAdmission.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ISAdmission.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ISContextLedger.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ISContextLedger.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ISContextLedger.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ISContextLedger.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/InformationLoop.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/InformationLoop.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/InformationLoop.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/InformationLoop.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/LibC.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/LibC.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/LibC.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedContinuation.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedContinuation.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedContinuation.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedContinuation.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedPaths.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedPaths.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedPaths.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedPaths.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedRefusal.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ManagedRefusal.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedRefusal.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedRefusal.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/MechanicalDigest.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/MechanicalDigest.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/MechanicalDigest.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/MechanicalDigest.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelDiscovery.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelDiscovery.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ModelDiscovery.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ModelDiscovery.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelRouteID.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ModelRouteID.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ModelRouteID.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ModelRouteID.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ProjectNoteEpoch.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/ProjectNoteEpoch.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ProjectNoteEpoch.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ProjectNoteEpoch.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/boundaries.txt",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/boundaries.txt"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/boundaries.txt",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/boundaries.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/stopwords.txt",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/stopwords.txt"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/stopwords.txt",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/stopwords.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-recency.txt",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-recency.txt"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/turn-recency.txt",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/turn-recency.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-subject.txt",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/Resources/segmentation/turn-subject.txt"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/turn-subject.txt",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/Resources/segmentation/turn-subject.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/RuntimeBackendContract.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/RuntimeBackendContract.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/RuntimeBackendContract.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SegmentationTables.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SegmentationTables.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SegmentationTables.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SegmentationTables.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettleIDBinding.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettleIDBinding.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleIDBinding.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleIDBinding.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementAuthority.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementAuthority.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementAuthority.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementAuthority.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementConsumption.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementConsumption.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementConsumption.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementConsumption.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementRiskNotice.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementRiskNotice.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementRiskNotice.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementRiskNotice.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementSummaryPolicy.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SettlementSummaryPolicy.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementSummaryPolicy.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementSummaryPolicy.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SnapshotContract.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/SnapshotContract.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SnapshotContract.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SnapshotContract.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticGenesis.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticGenesis.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TopicSemanticGenesis.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TopicSemanticGenesis.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticRouter.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticRouter.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TopicSemanticRouter.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TopicSemanticRouter.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticWire.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TopicSemanticWire.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TopicSemanticWire.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TopicSemanticWire.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TurnDigest.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/TurnDigest.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TurnDigest.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TurnDigest.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/WindowsFileSystem.swift",
-      "output": "Packages/SimiGoRuntime/Sources/SimiGoRuntimeContract/WindowsFileSystem.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/WindowsFileSystem.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/WindowsFileSystem.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/ExternalBrainTests/GatewayExternalSourceTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/PrefixIdentityTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGo2ExperimentalTests/PrefixIdentityTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarry2ExperimentalTests/PrefixIdentityTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarry2ExperimentalTests/PrefixIdentityTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/BootstrapTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/BootstrapTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/BootstrapTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/BootstrapTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ChatRoundTextTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ChatRoundTextTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ChatRoundTextTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ChatRoundTextTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ConflictingSettlementTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ConflictingSettlementTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ConflictingSettlementTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ConflictingSettlementTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/CrossSpaceWithdrawalArmsTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/CrossSpaceWithdrawalArmsTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/CrossSpaceWithdrawalArmsTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/CrossSpaceWithdrawalArmsTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/DirectoryManifestExportTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/DirectoryManifestExportTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/DirectoryManifestExportTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/DirectoryManifestExportTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISArmsTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISArmsTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISArmsTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISArmsTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISBranchDependencyScopeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISBranchDependencyScopeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISBranchDependencyScopeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISBranchDependencyScopeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISCarrierTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISCarrierTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISCarrierTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISCarrierTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISContentIdentityProbeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISContentIdentityProbeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISContentIdentityProbeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISContentIdentityProbeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISDatabaseG2Tests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISDatabaseG2Tests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISDatabaseG2Tests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISDatabaseG2Tests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISDatabaseTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISDatabaseTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISDatabaseTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISDatabaseTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISDirectoryNameImportTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISDirectoryNameImportTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISDirectoryNameImportTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISDirectoryNameImportTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISFormatSwapProbeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISFormatSwapProbeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISFormatSwapProbeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISFormatSwapProbeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISImportedConversationProbeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISImportedConversationProbeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISImportedConversationProbeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISImportedConversationProbeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISSourceInvalidationArmsTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISSourceInvalidationArmsTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISSourceInvalidationArmsTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISSourceInvalidationArmsTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISSourceInvalidationRouteArmsTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISSourceInvalidationRouteArmsTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISSourceInvalidationRouteArmsTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISSourceInvalidationRouteArmsTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISStableIdentityProbeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ESISStableIdentityProbeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISStableIdentityProbeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ESISStableIdentityProbeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/EngineRecipeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/EngineRecipeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/EngineRecipeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/EngineRecipeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalMaterialStorageTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalMaterialStorageTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalMaterialStorageTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalMaterialStorageTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalTurnContractTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalTurnContractTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalTurnContractTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalTurnContractTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalTurnCorrectionTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ExternalTurnCorrectionTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalTurnCorrectionTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ExternalTurnCorrectionTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.csv",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.csv"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.csv",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.csv"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.csv.extract.txt",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.csv.extract.txt"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.csv.extract.txt",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.csv.extract.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.xlsx.extract.txt",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/amount-v1.xlsx.extract.txt"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.xlsx.extract.txt",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/amount-v1.xlsx.extract.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1-resaved.docx.extract.txt",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1-resaved.docx.extract.txt"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1-resaved.docx.extract.txt",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1-resaved.docx.extract.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.docx.extract.txt",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.docx.extract.txt"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.docx.extract.txt",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.docx.extract.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.txt",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.txt"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.txt",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.txt.extract.txt",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/contract-v1.txt.extract.txt"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.txt.extract.txt",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/contract-v1.txt.extract.txt"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/make_fixtures.py",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/Fixtures/format-swap/make_fixtures.py"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/make_fixtures.py",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/Fixtures/format-swap/make_fixtures.py"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ForkRebuildTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ForkRebuildTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ForkRebuildTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ForkRebuildTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISAdmissionTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISAdmissionTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ISAdmissionTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ISAdmissionTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISContextLedgerTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISContextLedgerTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ISContextLedgerTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ISContextLedgerTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISObjectFTSTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ISObjectFTSTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ISObjectFTSTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ISObjectFTSTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ImportedTurnLedgerTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ImportedTurnLedgerTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ImportedTurnLedgerTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ImportedTurnLedgerTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationCitationEdgeTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationCitationEdgeTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationCitationEdgeTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationCitationEdgeTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopHitLinesTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopHitLinesTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationLoopHitLinesTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationLoopHitLinesTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationLoopTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationLoopTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationLoopTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationReuseTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/InformationReuseTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationReuseTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/InformationReuseTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedContinuationTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedContinuationTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ManagedContinuationTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ManagedContinuationTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedRefusalTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ManagedRefusalTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ManagedRefusalTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ManagedRefusalTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/MechanicalDigestTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/MechanicalDigestTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/MechanicalDigestTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/MechanicalDigestTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ModelDiscoveryTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ModelDiscoveryTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ModelDiscoveryTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ModelDiscoveryTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeDeclarativeResultContractTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeDeclarativeResultContractTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/NativeDeclarativeResultContractTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/NativeDeclarativeResultContractTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeSHA256Tests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NativeSHA256Tests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/NativeSHA256Tests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/NativeSHA256Tests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NoReplyTurnTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/NoReplyTurnTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/NoReplyTurnTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/NoReplyTurnTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/PathsTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/PathsTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/PathsTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/PathsTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ProjectNoteEpochTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/ProjectNoteEpochTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ProjectNoteEpochTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/ProjectNoteEpochTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RefusalSideEffectTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RefusalSideEffectTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/RefusalSideEffectTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/RefusalSideEffectTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalQuerySemanticsTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalQuerySemanticsTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/RetrievalQuerySemanticsTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/RetrievalQuerySemanticsTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalRelevanceGateTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/RetrievalRelevanceGateTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/RetrievalRelevanceGateTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/RetrievalRelevanceGateTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementAuthorityTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementAuthorityTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementAuthorityTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementAuthorityTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementConsumptionTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementConsumptionTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementConsumptionTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementConsumptionTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementDependencyChainTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementDependencyChainTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementDependencyChainTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementDependencyChainTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementIdempotencyTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementIdempotencyTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementIdempotencyTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementIdempotencyTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementIdentityBindingTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementIdentityBindingTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementIdentityBindingTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementIdentityBindingTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementReplayInvalidationTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementReplayInvalidationTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementReplayInvalidationTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementReplayInvalidationTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementRiskAcceptanceTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SettlementRiskAcceptanceTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementRiskAcceptanceTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SettlementRiskAcceptanceTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SnapshotContractTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SnapshotContractTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SnapshotContractTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SnapshotContractTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SnapshotStorageTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SnapshotStorageTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SnapshotStorageTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SnapshotStorageTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SpaceAssignmentRetryTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/SpaceAssignmentRetryTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SpaceAssignmentRetryTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/SpaceAssignmentRetryTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TestFileSystem.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TestFileSystem.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TestFileSystem.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TestFileSystem.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TopicSemanticGenesisTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TopicSemanticGenesisTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TopicSemanticGenesisTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TopicSemanticGenesisTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnDigestMechanicalTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnDigestMechanicalTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnDigestMechanicalTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnDigestMechanicalTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnDigestSearchTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnDigestSearchTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnDigestSearchTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnDigestSearchTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnEligibilityContextTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnEligibilityContextTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnEligibilityContextTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnEligibilityContextTests.swift"
     },
     {
-      "path": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnSpaceAttributionTests.swift",
-      "output": "Packages/SimiGoRuntime/Tests/SimiGoRuntimeContractTests/TurnSpaceAttributionTests.swift"
+      "path": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnSpaceAttributionTests.swift",
+      "output": "Packages/VeriCarryRuntime/Tests/VeriCarryRuntimeContractTests/TurnSpaceAttributionTests.swift"
     },
     {
-      "path": "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry/SimiGoServerMain.swift",
-      "output": "Packages/SimiGoServerEntry/Sources/SimiGoServerEntry/SimiGoServerMain.swift"
+      "path": "Packages/VeriCarryServerEntry/Sources/VeriCarryServerEntry/VeriCarryServerMain.swift",
+      "output": "Packages/VeriCarryServerEntry/Sources/VeriCarryServerEntry/VeriCarryServerMain.swift"
     },
     {
-      "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTLSTests.swift",
-      "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTLSTests.swift"
+      "path": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTLSTests.swift",
+      "output": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTLSTests.swift"
     },
     {
-      "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportErrorTests.swift",
-      "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportErrorTests.swift"
+      "path": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTransportErrorTests.swift",
+      "output": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTransportErrorTests.swift"
     },
     {
-      "path": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift",
-      "output": "Packages/SimiGoSocketTransport/Tests/SimiGoSocketTransportTests/SocketTransportTests.swift"
+      "path": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTransportTests.swift",
+      "output": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTransportTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/CollectionBootstrap.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/CollectionBootstrap.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/CollectionBootstrap.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/CollectionBootstrap.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/DBusConnection.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/DBusConnection.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/DBusConnection.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/DBusConnection.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/DBusWire.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/DBusWire.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/DBusWire.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/DBusWire.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/EngineBootstrap.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/EngineBootstrap.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/EngineBootstrap.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/EngineBootstrap.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/HostCommand.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/HostCommand.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/HostCommand.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/HostCommand.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/HostLauncher.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/HostLauncher.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/HostLauncher.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxSettingsWindow.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxSettingsWindow.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/LinuxSettingsWindow.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/LinuxSettingsWindow.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/LinuxTray.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/LinuxTray.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/LinuxTray.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/ModelBootstrap.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/ModelBootstrap.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/ModelBootstrap.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/ModelBootstrap.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/ShellSettings.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/ShellSettings.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/ShellSettings.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/StatusNotifier.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/StatusNotifier.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/StatusNotifier.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/StatusNotifier.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/TrayPlan.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/TrayPlan.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/TrayPlan.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/TrayPlan.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/TrayResponder.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/TrayResponder.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/TrayResponder.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/TrayResponder.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32SettingsWindow.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32SettingsWindow.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32SettingsWindow.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32SettingsWindow.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Support.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Support.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32Support.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32Support.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift",
-      "output": "Packages/SimiGoTray/Sources/SimiGoTray/Win32Tray.swift"
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32Tray.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32Tray.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/CollectionBootstrapTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/CollectionBootstrapTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/CollectionBootstrapTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/CollectionBootstrapTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/DBusWireTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/DBusWireTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/DBusWireTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/EngineBootstrapTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/EngineBootstrapTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/EngineBootstrapTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/EngineBootstrapTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/FakeDBusTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/FakeDBusTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/FakeDBusTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ModelBootstrapTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ModelBootstrapTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/ModelBootstrapTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/ModelBootstrapTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/ShellSettingsTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/ShellSettingsTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/ShellSettingsTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/StatusNotifierTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/StatusNotifierTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/StatusNotifierTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/StatusNotifierTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayPlanTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayPlanTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/TrayPlanTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/TrayPlanTests.swift"
     },
     {
-      "path": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayResponderTests.swift",
-      "output": "Packages/SimiGoTray/Tests/SimiGoTrayTests/TrayResponderTests.swift"
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/TrayResponderTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/TrayResponderTests.swift"
     },
     {
-      "path": "Packages/SimiGoTrayEntry/Sources/SimiGoTrayEntry/main.swift",
-      "output": "Packages/SimiGoTrayEntry/Sources/SimiGoTrayEntry/main.swift"
+      "path": "Packages/VeriCarryTrayEntry/Sources/VeriCarryTrayEntry/main.swift",
+      "output": "Packages/VeriCarryTrayEntry/Sources/VeriCarryTrayEntry/main.swift"
     },
     {
       "path": "README.md",
@@ -1081,872 +1081,872 @@
       "output": "SECURITY.md"
     },
     {
-      "path": "SimiGo.xcodeproj/project.pbxproj",
-      "output": "SimiGo.xcodeproj/project.pbxproj"
-    },
-    {
-      "path": "SimiGo.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
-      "output": "SimiGo.xcodeproj/project.xcworkspace/contents.xcworkspacedata"
-    },
-    {
-      "path": "SimiGo.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings",
-      "output": "SimiGo.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings"
-    },
-    {
-      "path": "SimiGo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
-      "output": "SimiGo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-    },
-    {
-      "path": "SimiGo.xcodeproj/xcshareddata/xcschemes/SimiGo.xcscheme",
-      "output": "SimiGo.xcodeproj/xcshareddata/xcschemes/SimiGo.xcscheme"
-    },
-    {
-      "path": "SimiGo/App/Assets.xcassets/AccentColor.colorset/Contents.json",
-      "output": "SimiGo/App/Assets.xcassets/AccentColor.colorset/Contents.json"
-    },
-    {
-      "path": "SimiGo/App/Assets.xcassets/AppIcon.appiconset/Contents.json",
-      "output": "SimiGo/App/Assets.xcassets/AppIcon.appiconset/Contents.json"
-    },
-    {
-      "path": "SimiGo/App/Assets.xcassets/Contents.json",
-      "output": "SimiGo/App/Assets.xcassets/Contents.json"
-    },
-    {
-      "path": "SimiGo/App/BackendSelection.swift",
-      "output": "SimiGo/App/BackendSelection.swift"
-    },
-    {
-      "path": "SimiGo/App/BootstrapRunner.swift",
-      "output": "SimiGo/App/BootstrapRunner.swift"
-    },
-    {
-      "path": "SimiGo/App/CollectionLifecycle.swift",
-      "output": "SimiGo/App/CollectionLifecycle.swift"
-    },
-    {
-      "path": "SimiGo/App/Config.swift",
-      "output": "SimiGo/App/Config.swift"
-    },
-    {
-      "path": "SimiGo/App/ExecutionStateGraph.swift",
-      "output": "SimiGo/App/ExecutionStateGraph.swift"
-    },
-    {
-      "path": "SimiGo/App/ExternalTurnSink.swift",
-      "output": "SimiGo/App/ExternalTurnSink.swift"
-    },
-    {
-      "path": "SimiGo/App/FirstRunWizard.swift",
-      "output": "SimiGo/App/FirstRunWizard.swift"
-    },
-    {
-      "path": "SimiGo/App/MenuApp.swift",
-      "output": "SimiGo/App/MenuApp.swift"
-    },
-    {
-      "path": "SimiGo/App/MultiFormatCollection.swift",
-      "output": "SimiGo/App/MultiFormatCollection.swift"
-    },
-    {
-      "path": "SimiGo/App/Settings.swift",
-      "output": "SimiGo/App/Settings.swift"
-    },
-    {
-      "path": "SimiGo/App/SettingsStatusViews.swift",
-      "output": "SimiGo/App/SettingsStatusViews.swift"
-    },
-    {
-      "path": "SimiGo/App/StatusBarCoordinator.swift",
-      "output": "SimiGo/App/StatusBarCoordinator.swift"
-    },
-    {
-      "path": "SimiGo/App/TopicSemanticCoordinator.swift",
-      "output": "SimiGo/App/TopicSemanticCoordinator.swift"
-    },
-    {
-      "path": "SimiGo/App/TopicSemanticsBackfill.swift",
-      "output": "SimiGo/App/TopicSemanticsBackfill.swift"
-    },
-    {
-      "path": "SimiGo/App/TurnDigestScheduler.swift",
-      "output": "SimiGo/App/TurnDigestScheduler.swift"
-    },
-    {
-      "path": "SimiGo/Headless/EngineInstaller.swift",
-      "output": "SimiGo/Headless/EngineInstaller.swift"
-    },
-    {
-      "path": "SimiGo/Headless/EnvBootstrapEntry.swift",
-      "output": "SimiGo/Headless/EnvBootstrapEntry.swift"
-    },
-    {
-      "path": "SimiGo/Headless/LocalBManagementEntry.swift",
-      "output": "SimiGo/Headless/LocalBManagementEntry.swift"
-    },
-    {
-      "path": "SimiGo/Headless/ModelInstaller.swift",
-      "output": "SimiGo/Headless/ModelInstaller.swift"
-    },
-    {
-      "path": "SimiGo/Headless/PortableCollection.swift",
-      "output": "SimiGo/Headless/PortableCollection.swift"
-    },
-    {
-      "path": "SimiGo/Headless/PortableHost.swift",
-      "output": "SimiGo/Headless/PortableHost.swift"
-    },
-    {
-      "path": "SimiGo/Headless/PortableLocalEngine.swift",
-      "output": "SimiGo/Headless/PortableLocalEngine.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/CloudAPIRuntime.swift",
-      "output": "SimiGo/Inference/Engine/CloudAPIRuntime.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/GGUFEngineClient.swift",
-      "output": "SimiGo/Inference/Engine/GGUFEngineClient.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/MLXSessionOps.swift",
-      "output": "SimiGo/Inference/Engine/MLXSessionOps.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/ManagedGGUF+Slot.swift",
-      "output": "SimiGo/Inference/Engine/ManagedGGUF+Slot.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/ManagedGGUFRuntime.swift",
-      "output": "SimiGo/Inference/Engine/ManagedGGUFRuntime.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/NativeMLX.swift",
-      "output": "SimiGo/Inference/Engine/NativeMLX.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/NativeMLXResidency.swift",
-      "output": "SimiGo/Inference/Engine/NativeMLXResidency.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Engine/OversizedRuntime.swift",
-      "output": "SimiGo/Inference/Engine/OversizedRuntime.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Host/InformationSpaceRuntime.swift",
-      "output": "SimiGo/Inference/Host/InformationSpaceRuntime.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Memory/NativeMLXPrefixPool.swift",
-      "output": "SimiGo/Inference/Memory/NativeMLXPrefixPool.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Memory/PrefixMemoryPool.swift",
-      "output": "SimiGo/Inference/Memory/PrefixMemoryPool.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Memory/SessionCacheMetadata.swift",
-      "output": "SimiGo/Inference/Memory/SessionCacheMetadata.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Observe/ExecutionStateProjection.swift",
-      "output": "SimiGo/Inference/Observe/ExecutionStateProjection.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Observe/NativeMLXObservation.swift",
-      "output": "SimiGo/Inference/Observe/NativeMLXObservation.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Observe/SlotProgressMonitor.swift",
-      "output": "SimiGo/Inference/Observe/SlotProgressMonitor.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/ExecutionControlling.swift",
-      "output": "SimiGo/Inference/Policy/ExecutionControlling.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/ExecutionLineage.swift",
-      "output": "SimiGo/Inference/Policy/ExecutionLineage.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/ExecutionPolicy.swift",
-      "output": "SimiGo/Inference/Policy/ExecutionPolicy.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/LOCALBHostRuntime.swift",
-      "output": "SimiGo/Inference/Policy/LOCALBHostRuntime.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/LOCALBTransportPolicy.swift",
-      "output": "SimiGo/Inference/Policy/LOCALBTransportPolicy.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/LifecycleGates.swift",
-      "output": "SimiGo/Inference/Policy/LifecycleGates.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/RequestBudget.swift",
-      "output": "SimiGo/Inference/Policy/RequestBudget.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/RuntimeHost.swift",
-      "output": "SimiGo/Inference/Policy/RuntimeHost.swift"
-    },
-    {
-      "path": "SimiGo/Inference/Policy/ToolGovernance.swift",
-      "output": "SimiGo/Inference/Policy/ToolGovernance.swift"
-    },
-    {
-      "path": "SimiGo/Lifecycle/RuntimeLifecycle.swift",
-      "output": "SimiGo/Lifecycle/RuntimeLifecycle.swift"
-    },
-    {
-      "path": "SimiGo/Lifecycle/RuntimeTuning.swift",
-      "output": "SimiGo/Lifecycle/RuntimeTuning.swift"
-    },
-    {
-      "path": "SimiGo/Model/CloudAPIKeychainStore.swift",
-      "output": "SimiGo/Model/CloudAPIKeychainStore.swift"
-    },
-    {
-      "path": "SimiGo/Model/CloudAPIProfile.swift",
-      "output": "SimiGo/Model/CloudAPIProfile.swift"
-    },
-    {
-      "path": "SimiGo/Model/FileSecretStore.swift",
-      "output": "SimiGo/Model/FileSecretStore.swift"
-    },
-    {
-      "path": "SimiGo/Model/GGUFModelIdentity.swift",
-      "output": "SimiGo/Model/GGUFModelIdentity.swift"
-    },
-    {
-      "path": "SimiGo/Model/InferenceNodeCfg.swift",
-      "output": "SimiGo/Model/InferenceNodeCfg.swift"
-    },
-    {
-      "path": "SimiGo/Model/InferenceNodeCore.swift",
-      "output": "SimiGo/Model/InferenceNodeCore.swift"
-    },
-    {
-      "path": "SimiGo/Model/ModelContextWindow.swift",
-      "output": "SimiGo/Model/ModelContextWindow.swift"
-    },
-    {
-      "path": "SimiGo/Model/ModelHubCatalog.swift",
-      "output": "SimiGo/Model/ModelHubCatalog.swift"
-    },
-    {
-      "path": "SimiGo/Model/ModelTypes.swift",
-      "output": "SimiGo/Model/ModelTypes.swift"
-    },
-    {
-      "path": "SimiGo/Model/ProducerIdentity.swift",
-      "output": "SimiGo/Model/ProducerIdentity.swift"
-    },
-    {
-      "path": "SimiGo/Model/TypesBridge.swift",
-      "output": "SimiGo/Model/TypesBridge.swift"
-    },
-    {
-      "path": "SimiGo/Observability/RuntimeLog.swift",
-      "output": "SimiGo/Observability/RuntimeLog.swift"
-    },
-    {
-      "path": "SimiGo/Observability/RuntimeStateReporter.swift",
-      "output": "SimiGo/Observability/RuntimeStateReporter.swift"
-    },
-    {
-      "path": "SimiGo/Observability/TraceLogger.swift",
-      "output": "SimiGo/Observability/TraceLogger.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/AgentShapeProfile.swift",
-      "output": "SimiGo/Protocol/Context/AgentShapeProfile.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/DigestPrefixCompaction.swift",
-      "output": "SimiGo/Protocol/Context/DigestPrefixCompaction.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/IRAdapters.swift",
-      "output": "SimiGo/Protocol/Context/IRAdapters.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/IRCanonical.swift",
-      "output": "SimiGo/Protocol/Context/IRCanonical.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/IRNormalization.swift",
-      "output": "SimiGo/Protocol/Context/IRNormalization.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/TurnLifecycle.swift",
-      "output": "SimiGo/Protocol/Context/TurnLifecycle.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Context/VolatileElementSessions.swift",
-      "output": "SimiGo/Protocol/Context/VolatileElementSessions.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/BranchLifecycle.swift",
-      "output": "SimiGo/Protocol/Continuation/BranchLifecycle.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/ContinuationAdmission.swift",
-      "output": "SimiGo/Protocol/Continuation/ContinuationAdmission.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/ContinuationSettlement.swift",
-      "output": "SimiGo/Protocol/Continuation/ContinuationSettlement.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/ContinuationSettlementAdapter.swift",
-      "output": "SimiGo/Protocol/Continuation/ContinuationSettlementAdapter.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/InformationTurnProducer.swift",
-      "output": "SimiGo/Protocol/Continuation/InformationTurnProducer.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/ManagedContinuationAdapter.swift",
-      "output": "SimiGo/Protocol/Continuation/ManagedContinuationAdapter.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/ManagedContinuationEntry.swift",
-      "output": "SimiGo/Protocol/Continuation/ManagedContinuationEntry.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/SettlementEntry.swift",
-      "output": "SimiGo/Protocol/Continuation/SettlementEntry.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Continuation/SettlementEntryAdapter.swift",
-      "output": "SimiGo/Protocol/Continuation/SettlementEntryAdapter.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Transport/HTTPServer.swift",
-      "output": "SimiGo/Protocol/Transport/HTTPServer.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Transport/HTTPServerWireRelay.swift",
-      "output": "SimiGo/Protocol/Transport/HTTPServerWireRelay.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Transport/NetworkTransport.swift",
-      "output": "SimiGo/Protocol/Transport/NetworkTransport.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Transport/PlatformTLS.swift",
-      "output": "SimiGo/Protocol/Transport/PlatformTLS.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Transport/SocketTransport.swift",
-      "output": "SimiGo/Protocol/Transport/SocketTransport.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Transport/WireTransport.swift",
-      "output": "SimiGo/Protocol/Transport/WireTransport.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift",
-      "output": "SimiGo/Protocol/Wire/AnthropicMessagesStream.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/ExternalResearch.swift",
-      "output": "SimiGo/Protocol/Wire/ExternalResearch.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/HTTPServerAnthropic.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerAnthropic.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/HTTPServerChat.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerChat.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/HTTPServerCompletions.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerCompletions.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/HTTPServerManagement.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerManagement.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/HTTPServerResponses.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerResponses.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/HTTPServerTools.swift",
-      "output": "SimiGo/Protocol/Wire/HTTPServerTools.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/ResponsesPassthrough.swift",
-      "output": "SimiGo/Protocol/Wire/ResponsesPassthrough.swift"
-    },
-    {
-      "path": "SimiGo/Protocol/Wire/StreamTokenFilter.swift",
-      "output": "SimiGo/Protocol/Wire/StreamTokenFilter.swift"
-    },
-    {
-      "path": "SimiGo/System/BackendConfig.swift",
-      "output": "SimiGo/System/BackendConfig.swift"
-    },
-    {
-      "path": "SimiGo/System/Detector.swift",
-      "output": "SimiGo/System/Detector.swift"
-    },
-    {
-      "path": "SimiGo/System/EngineIdentityLedger.swift",
-      "output": "SimiGo/System/EngineIdentityLedger.swift"
-    },
-    {
-      "path": "SimiGo/System/EngineOrphanSweep.swift",
-      "output": "SimiGo/System/EngineOrphanSweep.swift"
-    },
-    {
-      "path": "SimiGo/System/EnvManager.swift",
-      "output": "SimiGo/System/EnvManager.swift"
-    },
-    {
-      "path": "SimiGo/System/EnvPathHelpers.swift",
-      "output": "SimiGo/System/EnvPathHelpers.swift"
-    },
-    {
-      "path": "SimiGo/System/FileSHA256.swift",
-      "output": "SimiGo/System/FileSHA256.swift"
-    },
-    {
-      "path": "SimiGo/System/PlatformSockets.swift",
-      "output": "SimiGo/System/PlatformSockets.swift"
-    },
-    {
-      "path": "SimiGo/System/ProcessInspection.swift",
-      "output": "SimiGo/System/ProcessInspection.swift"
-    },
-    {
-      "path": "SimiGo/System/ProcessRunner.swift",
-      "output": "SimiGo/System/ProcessRunner.swift"
-    },
-    {
-      "path": "SimiGo/System/ProcessTermination.swift",
-      "output": "SimiGo/System/ProcessTermination.swift"
-    },
-    {
-      "path": "SimiGo/System/Service.swift",
-      "output": "SimiGo/System/Service.swift"
-    },
-    {
-      "path": "SimiGoTests/AgentExecutionKeyTests.swift",
-      "output": "SimiGoTests/AgentExecutionKeyTests.swift"
-    },
-    {
-      "path": "SimiGoTests/AgentShapeProfileTests.swift",
-      "output": "SimiGoTests/AgentShapeProfileTests.swift"
-    },
-    {
-      "path": "SimiGoTests/AnthropicMessagesTests.swift",
-      "output": "SimiGoTests/AnthropicMessagesTests.swift"
-    },
-    {
-      "path": "SimiGoTests/BackendInstallKeepsCloudRoutesTests.swift",
-      "output": "SimiGoTests/BackendInstallKeepsCloudRoutesTests.swift"
-    },
-    {
-      "path": "SimiGoTests/BinaryDownloaderTests.swift",
-      "output": "SimiGoTests/BinaryDownloaderTests.swift"
-    },
-    {
-      "path": "SimiGoTests/BranchFork/BranchForkTests.swift",
-      "output": "SimiGoTests/BranchFork/BranchForkTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CancelChainInternalTests.swift",
-      "output": "SimiGoTests/CancelChainInternalTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CancelPathStubHTTPTests.swift",
-      "output": "SimiGoTests/CancelPathStubHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CancelPathSupport.swift",
-      "output": "SimiGoTests/CancelPathSupport.swift"
-    },
-    {
-      "path": "SimiGoTests/ChatAnswerReuseHTTPTests.swift",
-      "output": "SimiGoTests/ChatAnswerReuseHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ChatPassthroughTests.swift",
-      "output": "SimiGoTests/ChatPassthroughTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CloudAPIModelProbeTests.swift",
-      "output": "SimiGoTests/CloudAPIModelProbeTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CloudAPIRuntimeTests.swift",
-      "output": "SimiGoTests/CloudAPIRuntimeTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CloudAPIWireTests.swift",
-      "output": "SimiGoTests/CloudAPIWireTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CompletionsBoundaryHTTPTests.swift",
-      "output": "SimiGoTests/CompletionsBoundaryHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ConfigStoreTests.swift",
-      "output": "SimiGoTests/ConfigStoreTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ConsumptionContractAttachTests.swift",
-      "output": "SimiGoTests/ConsumptionContractAttachTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ContinuationAdmissionSettlementBindingTests.swift",
-      "output": "SimiGoTests/ContinuationAdmissionSettlementBindingTests.swift"
-    },
-    {
-      "path": "SimiGoTests/CrossPathSettlementIdentityHTTPTests.swift",
-      "output": "SimiGoTests/CrossPathSettlementIdentityHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/DigestPrefixCompactionPureTests.swift",
-      "output": "SimiGoTests/DigestPrefixCompactionPureTests.swift"
-    },
-    {
-      "path": "SimiGoTests/DigestPrefixSubstitutionTests.swift",
-      "output": "SimiGoTests/DigestPrefixSubstitutionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ElementDigestSubstitutionTests.swift",
-      "output": "SimiGoTests/ElementDigestSubstitutionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/EngineIdentityLedgerRealMachineTests.swift",
-      "output": "SimiGoTests/EngineIdentityLedgerRealMachineTests.swift"
-    },
-    {
-      "path": "SimiGoTests/EngineIdentityLedgerTests.swift",
-      "output": "SimiGoTests/EngineIdentityLedgerTests.swift"
-    },
-    {
-      "path": "SimiGoTests/EngineOrphanSweepTests.swift",
-      "output": "SimiGoTests/EngineOrphanSweepTests.swift"
-    },
-    {
-      "path": "SimiGoTests/EnvBootstrapEntryTests.swift",
-      "output": "SimiGoTests/EnvBootstrapEntryTests.swift"
-    },
-    {
-      "path": "SimiGoTests/EnvManagerInstallTests.swift",
-      "output": "SimiGoTests/EnvManagerInstallTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ExecutionControllingTests.swift",
-      "output": "SimiGoTests/ExecutionControllingTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ExecutionLineageTests.swift",
-      "output": "SimiGoTests/ExecutionLineageTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ExecutionStateGraphAdmissionTests.swift",
-      "output": "SimiGoTests/ExecutionStateGraphAdmissionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ExecutionStateGraphSettlementContractTests.swift",
-      "output": "SimiGoTests/ExecutionStateGraphSettlementContractTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ExecutionStateGraphTests.swift",
-      "output": "SimiGoTests/ExecutionStateGraphTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ExternalTurnSinkTests.swift",
-      "output": "SimiGoTests/ExternalTurnSinkTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ForkRebuildTests.swift",
-      "output": "SimiGoTests/ForkRebuildTests.swift"
-    },
-    {
-      "path": "SimiGoTests/GGUFContinuationD6InvalidationTests.swift",
-      "output": "SimiGoTests/GGUFContinuationD6InvalidationTests.swift"
-    },
-    {
-      "path": "SimiGoTests/GGUFManagedEntryHTTPTests.swift",
-      "output": "SimiGoTests/GGUFManagedEntryHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/GGUFManagedEntryRealModelE2ETests.swift",
-      "output": "SimiGoTests/GGUFManagedEntryRealModelE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/GGUFModelIdentityTests.swift",
-      "output": "SimiGoTests/GGUFModelIdentityTests.swift"
-    },
-    {
-      "path": "SimiGoTests/GenerationCompletionHTTPTests.swift",
-      "output": "SimiGoTests/GenerationCompletionHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/GenerationCompletionRealModelE2ETests.swift",
-      "output": "SimiGoTests/GenerationCompletionRealModelE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/HTTPChatParamsTests.swift",
-      "output": "SimiGoTests/HTTPChatParamsTests.swift"
-    },
-    {
-      "path": "SimiGoTests/HTTPRequestBoundaryTests.swift",
-      "output": "SimiGoTests/HTTPRequestBoundaryTests.swift"
-    },
-    {
-      "path": "SimiGoTests/HTTPServerLOCALBRoutePolicyTests.swift",
-      "output": "SimiGoTests/HTTPServerLOCALBRoutePolicyTests.swift"
-    },
-    {
-      "path": "SimiGoTests/IRNormalizationTests.swift",
-      "output": "SimiGoTests/IRNormalizationTests.swift"
-    },
-    {
-      "path": "SimiGoTests/IRTests.swift",
-      "output": "SimiGoTests/IRTests.swift"
-    },
-    {
-      "path": "SimiGoTests/InformationPreparationDegradeTests.swift",
-      "output": "SimiGoTests/InformationPreparationDegradeTests.swift"
-    },
-    {
-      "path": "SimiGoTests/InformationSpaceHostE2ETests.swift",
-      "output": "SimiGoTests/InformationSpaceHostE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/KVCacheSettingsTests.swift",
-      "output": "SimiGoTests/KVCacheSettingsTests.swift"
-    },
-    {
-      "path": "SimiGoTests/LOCALBAuthorizedE2ESupport.swift",
-      "output": "SimiGoTests/LOCALBAuthorizedE2ESupport.swift"
-    },
-    {
-      "path": "SimiGoTests/LOCALBBranchLifecycleTests.swift",
-      "output": "SimiGoTests/LOCALBBranchLifecycleTests.swift"
-    },
-    {
-      "path": "SimiGoTests/LOCALBManagementEntryTests.swift",
-      "output": "SimiGoTests/LOCALBManagementEntryTests.swift"
-    },
-    {
-      "path": "SimiGoTests/LOCALBRequestAuthWiringTests.swift",
-      "output": "SimiGoTests/LOCALBRequestAuthWiringTests.swift"
-    },
-    {
-      "path": "SimiGoTests/LOCALBTestSupport.swift",
-      "output": "SimiGoTests/LOCALBTestSupport.swift"
-    },
-    {
-      "path": "SimiGoTests/LOCALBTransportWiringTests.swift",
-      "output": "SimiGoTests/LOCALBTransportWiringTests.swift"
-    },
-    {
-      "path": "SimiGoTests/Lifecycle/SessionGenerationGateMultiKeyTests.swift",
-      "output": "SimiGoTests/Lifecycle/SessionGenerationGateMultiKeyTests.swift"
-    },
-    {
-      "path": "SimiGoTests/LifecycleRaceTests.swift",
-      "output": "SimiGoTests/LifecycleRaceTests.swift"
-    },
-    {
-      "path": "SimiGoTests/LiveSessionCeilingEvictionRealModelTests.swift",
-      "output": "SimiGoTests/LiveSessionCeilingEvictionRealModelTests.swift"
-    },
-    {
-      "path": "SimiGoTests/MLXErrorBoundaryTests.swift",
-      "output": "SimiGoTests/MLXErrorBoundaryTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ManagedContinuationAdapterTests.swift",
-      "output": "SimiGoTests/ManagedContinuationAdapterTests.swift"
-    },
-    {
-      "path": "SimiGoTests/MemoryReliefRealModelTests.swift",
-      "output": "SimiGoTests/MemoryReliefRealModelTests.swift"
-    },
-    {
-      "path": "SimiGoTests/MessagesConversionEquivalenceTests.swift",
-      "output": "SimiGoTests/MessagesConversionEquivalenceTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ModelContextWindowTests.swift",
-      "output": "SimiGoTests/ModelContextWindowTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ModelHubCatalogRootsTests.swift",
-      "output": "SimiGoTests/ModelHubCatalogRootsTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ModelsBootstrapHTTPTests.swift",
-      "output": "SimiGoTests/ModelsBootstrapHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/NativeMLXContinuationSettlementAdapterTests.swift",
-      "output": "SimiGoTests/NativeMLXContinuationSettlementAdapterTests.swift"
-    },
-    {
-      "path": "SimiGoTests/OversizedBackendDirectDeriveFailClosedTests.swift",
-      "output": "SimiGoTests/OversizedBackendDirectDeriveFailClosedTests.swift"
-    },
-    {
-      "path": "SimiGoTests/OversizedRuntimeE2ETests.swift",
-      "output": "SimiGoTests/OversizedRuntimeE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/ProducerIdentityWeightsTests.swift",
-      "output": "SimiGoTests/ProducerIdentityWeightsTests.swift"
-    },
-    {
-      "path": "SimiGoTests/RealModelStreamingCancelRetryE2ETests.swift",
-      "output": "SimiGoTests/RealModelStreamingCancelRetryE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/RequestAdmissionHTTPTests.swift",
-      "output": "SimiGoTests/RequestAdmissionHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/RequestAdmissionSchedulerTests.swift",
-      "output": "SimiGoTests/RequestAdmissionSchedulerTests.swift"
-    },
-    {
-      "path": "SimiGoTests/RequestBudgetTests.swift",
-      "output": "SimiGoTests/RequestBudgetTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesAnswerReuseHTTPTests.swift",
-      "output": "SimiGoTests/ResponsesAnswerReuseHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesContinuationAdmissionGateTests.swift",
-      "output": "SimiGoTests/ResponsesContinuationAdmissionGateTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesContinuationHTTPIntegrationTests.swift",
-      "output": "SimiGoTests/ResponsesContinuationHTTPIntegrationTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesContinuationRealModelE2ETests.swift",
-      "output": "SimiGoTests/ResponsesContinuationRealModelE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesContinuationSettlementContractTests.swift",
-      "output": "SimiGoTests/ResponsesContinuationSettlementContractTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesManagedContinuationHTTPTests.swift",
-      "output": "SimiGoTests/ResponsesManagedContinuationHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesPassthroughTests.swift",
-      "output": "SimiGoTests/ResponsesPassthroughTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesSettlementConsumptionHTTPTests.swift",
-      "output": "SimiGoTests/ResponsesSettlementConsumptionHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ResponsesSplitEnvelopeTests.swift",
-      "output": "SimiGoTests/ResponsesSplitEnvelopeTests.swift"
-    },
-    {
-      "path": "SimiGoTests/RuntimeLifecycleGateTests.swift",
-      "output": "SimiGoTests/RuntimeLifecycleGateTests.swift"
-    },
-    {
-      "path": "SimiGoTests/RuntimeTransitionRuleTests.swift",
-      "output": "SimiGoTests/RuntimeTransitionRuleTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ServiceHostFallbackTests.swift",
-      "output": "SimiGoTests/ServiceHostFallbackTests.swift"
-    },
-    {
-      "path": "SimiGoTests/SessionAdoptionTests.swift",
-      "output": "SimiGoTests/SessionAdoptionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/SlotActivityTests.swift",
-      "output": "SimiGoTests/SlotActivityTests.swift"
-    },
-    {
-      "path": "SimiGoTests/SlotProgressMonitorTests.swift",
-      "output": "SimiGoTests/SlotProgressMonitorTests.swift"
-    },
-    {
-      "path": "SimiGoTests/SocketTransportHTTPTests.swift",
-      "output": "SimiGoTests/SocketTransportHTTPTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TestSupport.swift",
-      "output": "SimiGoTests/TestSupport.swift"
-    },
-    {
-      "path": "SimiGoTests/ToolChoiceSelectionTests.swift",
-      "output": "SimiGoTests/ToolChoiceSelectionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ToolEchoContinuationRealModelE2ETests.swift",
-      "output": "SimiGoTests/ToolEchoContinuationRealModelE2ETests.swift"
-    },
-    {
-      "path": "SimiGoTests/ToolEchoShapeNormalizationTests.swift",
-      "output": "SimiGoTests/ToolEchoShapeNormalizationTests.swift"
-    },
-    {
-      "path": "SimiGoTests/ToolGovernanceTests.swift",
-      "output": "SimiGoTests/ToolGovernanceTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TopicSemanticCoordinatorTests.swift",
-      "output": "SimiGoTests/TopicSemanticCoordinatorTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TraceProductionFilterTests.swift",
-      "output": "SimiGoTests/TraceProductionFilterTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TurnDigestAssignmentTests.swift",
-      "output": "SimiGoTests/TurnDigestAssignmentTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TurnDigestAttributionTests.swift",
-      "output": "SimiGoTests/TurnDigestAttributionTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TurnDigestMechanicalSchedulerTests.swift",
-      "output": "SimiGoTests/TurnDigestMechanicalSchedulerTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TurnDigestReceiptTests.swift",
-      "output": "SimiGoTests/TurnDigestReceiptTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TurnDigestRetryTests.swift",
-      "output": "SimiGoTests/TurnDigestRetryTests.swift"
-    },
-    {
-      "path": "SimiGoTests/TypesBridgeTests.swift",
-      "output": "SimiGoTests/TypesBridgeTests.swift"
-    },
-    {
       "path": "THIRD_PARTY_NOTICES.md",
       "output": "THIRD_PARTY_NOTICES.md"
     },
     {
       "path": "TRADEMARKS.md",
       "output": "TRADEMARKS.md"
+    },
+    {
+      "path": "VeriCarry.xcodeproj/project.pbxproj",
+      "output": "VeriCarry.xcodeproj/project.pbxproj"
+    },
+    {
+      "path": "VeriCarry.xcodeproj/project.xcworkspace/contents.xcworkspacedata",
+      "output": "VeriCarry.xcodeproj/project.xcworkspace/contents.xcworkspacedata"
+    },
+    {
+      "path": "VeriCarry.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings",
+      "output": "VeriCarry.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings"
+    },
+    {
+      "path": "VeriCarry.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+      "output": "VeriCarry.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    },
+    {
+      "path": "VeriCarry.xcodeproj/xcshareddata/xcschemes/VeriCarry.xcscheme",
+      "output": "VeriCarry.xcodeproj/xcshareddata/xcschemes/VeriCarry.xcscheme"
+    },
+    {
+      "path": "VeriCarry/App/Assets.xcassets/AccentColor.colorset/Contents.json",
+      "output": "VeriCarry/App/Assets.xcassets/AccentColor.colorset/Contents.json"
+    },
+    {
+      "path": "VeriCarry/App/Assets.xcassets/AppIcon.appiconset/Contents.json",
+      "output": "VeriCarry/App/Assets.xcassets/AppIcon.appiconset/Contents.json"
+    },
+    {
+      "path": "VeriCarry/App/Assets.xcassets/Contents.json",
+      "output": "VeriCarry/App/Assets.xcassets/Contents.json"
+    },
+    {
+      "path": "VeriCarry/App/BackendSelection.swift",
+      "output": "VeriCarry/App/BackendSelection.swift"
+    },
+    {
+      "path": "VeriCarry/App/BootstrapRunner.swift",
+      "output": "VeriCarry/App/BootstrapRunner.swift"
+    },
+    {
+      "path": "VeriCarry/App/CollectionLifecycle.swift",
+      "output": "VeriCarry/App/CollectionLifecycle.swift"
+    },
+    {
+      "path": "VeriCarry/App/Config.swift",
+      "output": "VeriCarry/App/Config.swift"
+    },
+    {
+      "path": "VeriCarry/App/ExecutionStateGraph.swift",
+      "output": "VeriCarry/App/ExecutionStateGraph.swift"
+    },
+    {
+      "path": "VeriCarry/App/ExternalTurnSink.swift",
+      "output": "VeriCarry/App/ExternalTurnSink.swift"
+    },
+    {
+      "path": "VeriCarry/App/FirstRunWizard.swift",
+      "output": "VeriCarry/App/FirstRunWizard.swift"
+    },
+    {
+      "path": "VeriCarry/App/MenuApp.swift",
+      "output": "VeriCarry/App/MenuApp.swift"
+    },
+    {
+      "path": "VeriCarry/App/MultiFormatCollection.swift",
+      "output": "VeriCarry/App/MultiFormatCollection.swift"
+    },
+    {
+      "path": "VeriCarry/App/Settings.swift",
+      "output": "VeriCarry/App/Settings.swift"
+    },
+    {
+      "path": "VeriCarry/App/SettingsStatusViews.swift",
+      "output": "VeriCarry/App/SettingsStatusViews.swift"
+    },
+    {
+      "path": "VeriCarry/App/StatusBarCoordinator.swift",
+      "output": "VeriCarry/App/StatusBarCoordinator.swift"
+    },
+    {
+      "path": "VeriCarry/App/TopicSemanticCoordinator.swift",
+      "output": "VeriCarry/App/TopicSemanticCoordinator.swift"
+    },
+    {
+      "path": "VeriCarry/App/TopicSemanticsBackfill.swift",
+      "output": "VeriCarry/App/TopicSemanticsBackfill.swift"
+    },
+    {
+      "path": "VeriCarry/App/TurnDigestScheduler.swift",
+      "output": "VeriCarry/App/TurnDigestScheduler.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/EngineInstaller.swift",
+      "output": "VeriCarry/Headless/EngineInstaller.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/EnvBootstrapEntry.swift",
+      "output": "VeriCarry/Headless/EnvBootstrapEntry.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/LocalBManagementEntry.swift",
+      "output": "VeriCarry/Headless/LocalBManagementEntry.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/ModelInstaller.swift",
+      "output": "VeriCarry/Headless/ModelInstaller.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/PortableCollection.swift",
+      "output": "VeriCarry/Headless/PortableCollection.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/PortableHost.swift",
+      "output": "VeriCarry/Headless/PortableHost.swift"
+    },
+    {
+      "path": "VeriCarry/Headless/PortableLocalEngine.swift",
+      "output": "VeriCarry/Headless/PortableLocalEngine.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/CloudAPIRuntime.swift",
+      "output": "VeriCarry/Inference/Engine/CloudAPIRuntime.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/GGUFEngineClient.swift",
+      "output": "VeriCarry/Inference/Engine/GGUFEngineClient.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/MLXSessionOps.swift",
+      "output": "VeriCarry/Inference/Engine/MLXSessionOps.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/ManagedGGUF+Slot.swift",
+      "output": "VeriCarry/Inference/Engine/ManagedGGUF+Slot.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/ManagedGGUFRuntime.swift",
+      "output": "VeriCarry/Inference/Engine/ManagedGGUFRuntime.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/NativeMLX.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLX.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/NativeMLXResidency.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXResidency.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/OversizedRuntime.swift",
+      "output": "VeriCarry/Inference/Engine/OversizedRuntime.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Host/InformationSpaceRuntime.swift",
+      "output": "VeriCarry/Inference/Host/InformationSpaceRuntime.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Memory/NativeMLXPrefixPool.swift",
+      "output": "VeriCarry/Inference/Memory/NativeMLXPrefixPool.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Memory/PrefixMemoryPool.swift",
+      "output": "VeriCarry/Inference/Memory/PrefixMemoryPool.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Memory/SessionCacheMetadata.swift",
+      "output": "VeriCarry/Inference/Memory/SessionCacheMetadata.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Observe/ExecutionStateProjection.swift",
+      "output": "VeriCarry/Inference/Observe/ExecutionStateProjection.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Observe/NativeMLXObservation.swift",
+      "output": "VeriCarry/Inference/Observe/NativeMLXObservation.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Observe/SlotProgressMonitor.swift",
+      "output": "VeriCarry/Inference/Observe/SlotProgressMonitor.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/ExecutionControlling.swift",
+      "output": "VeriCarry/Inference/Policy/ExecutionControlling.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/ExecutionLineage.swift",
+      "output": "VeriCarry/Inference/Policy/ExecutionLineage.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/ExecutionPolicy.swift",
+      "output": "VeriCarry/Inference/Policy/ExecutionPolicy.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/LOCALBHostRuntime.swift",
+      "output": "VeriCarry/Inference/Policy/LOCALBHostRuntime.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/LOCALBTransportPolicy.swift",
+      "output": "VeriCarry/Inference/Policy/LOCALBTransportPolicy.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/LifecycleGates.swift",
+      "output": "VeriCarry/Inference/Policy/LifecycleGates.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/RequestBudget.swift",
+      "output": "VeriCarry/Inference/Policy/RequestBudget.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/RuntimeHost.swift",
+      "output": "VeriCarry/Inference/Policy/RuntimeHost.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Policy/ToolGovernance.swift",
+      "output": "VeriCarry/Inference/Policy/ToolGovernance.swift"
+    },
+    {
+      "path": "VeriCarry/Lifecycle/RuntimeLifecycle.swift",
+      "output": "VeriCarry/Lifecycle/RuntimeLifecycle.swift"
+    },
+    {
+      "path": "VeriCarry/Lifecycle/RuntimeTuning.swift",
+      "output": "VeriCarry/Lifecycle/RuntimeTuning.swift"
+    },
+    {
+      "path": "VeriCarry/Model/CloudAPIKeychainStore.swift",
+      "output": "VeriCarry/Model/CloudAPIKeychainStore.swift"
+    },
+    {
+      "path": "VeriCarry/Model/CloudAPIProfile.swift",
+      "output": "VeriCarry/Model/CloudAPIProfile.swift"
+    },
+    {
+      "path": "VeriCarry/Model/FileSecretStore.swift",
+      "output": "VeriCarry/Model/FileSecretStore.swift"
+    },
+    {
+      "path": "VeriCarry/Model/GGUFModelIdentity.swift",
+      "output": "VeriCarry/Model/GGUFModelIdentity.swift"
+    },
+    {
+      "path": "VeriCarry/Model/InferenceNodeCfg.swift",
+      "output": "VeriCarry/Model/InferenceNodeCfg.swift"
+    },
+    {
+      "path": "VeriCarry/Model/InferenceNodeCore.swift",
+      "output": "VeriCarry/Model/InferenceNodeCore.swift"
+    },
+    {
+      "path": "VeriCarry/Model/ModelContextWindow.swift",
+      "output": "VeriCarry/Model/ModelContextWindow.swift"
+    },
+    {
+      "path": "VeriCarry/Model/ModelHubCatalog.swift",
+      "output": "VeriCarry/Model/ModelHubCatalog.swift"
+    },
+    {
+      "path": "VeriCarry/Model/ModelTypes.swift",
+      "output": "VeriCarry/Model/ModelTypes.swift"
+    },
+    {
+      "path": "VeriCarry/Model/ProducerIdentity.swift",
+      "output": "VeriCarry/Model/ProducerIdentity.swift"
+    },
+    {
+      "path": "VeriCarry/Model/TypesBridge.swift",
+      "output": "VeriCarry/Model/TypesBridge.swift"
+    },
+    {
+      "path": "VeriCarry/Observability/RuntimeLog.swift",
+      "output": "VeriCarry/Observability/RuntimeLog.swift"
+    },
+    {
+      "path": "VeriCarry/Observability/RuntimeStateReporter.swift",
+      "output": "VeriCarry/Observability/RuntimeStateReporter.swift"
+    },
+    {
+      "path": "VeriCarry/Observability/TraceLogger.swift",
+      "output": "VeriCarry/Observability/TraceLogger.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/AgentShapeProfile.swift",
+      "output": "VeriCarry/Protocol/Context/AgentShapeProfile.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/DigestPrefixCompaction.swift",
+      "output": "VeriCarry/Protocol/Context/DigestPrefixCompaction.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/IRAdapters.swift",
+      "output": "VeriCarry/Protocol/Context/IRAdapters.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/IRCanonical.swift",
+      "output": "VeriCarry/Protocol/Context/IRCanonical.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/IRNormalization.swift",
+      "output": "VeriCarry/Protocol/Context/IRNormalization.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/TurnLifecycle.swift",
+      "output": "VeriCarry/Protocol/Context/TurnLifecycle.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Context/VolatileElementSessions.swift",
+      "output": "VeriCarry/Protocol/Context/VolatileElementSessions.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/BranchLifecycle.swift",
+      "output": "VeriCarry/Protocol/Continuation/BranchLifecycle.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/ContinuationAdmission.swift",
+      "output": "VeriCarry/Protocol/Continuation/ContinuationAdmission.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/ContinuationSettlement.swift",
+      "output": "VeriCarry/Protocol/Continuation/ContinuationSettlement.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/ContinuationSettlementAdapter.swift",
+      "output": "VeriCarry/Protocol/Continuation/ContinuationSettlementAdapter.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/InformationTurnProducer.swift",
+      "output": "VeriCarry/Protocol/Continuation/InformationTurnProducer.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/ManagedContinuationAdapter.swift",
+      "output": "VeriCarry/Protocol/Continuation/ManagedContinuationAdapter.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/ManagedContinuationEntry.swift",
+      "output": "VeriCarry/Protocol/Continuation/ManagedContinuationEntry.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/SettlementEntry.swift",
+      "output": "VeriCarry/Protocol/Continuation/SettlementEntry.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Continuation/SettlementEntryAdapter.swift",
+      "output": "VeriCarry/Protocol/Continuation/SettlementEntryAdapter.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/HTTPServer.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServer.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/HTTPServerWireRelay.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerWireRelay.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/NetworkTransport.swift",
+      "output": "VeriCarry/Protocol/Transport/NetworkTransport.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/PlatformTLS.swift",
+      "output": "VeriCarry/Protocol/Transport/PlatformTLS.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/SocketTransport.swift",
+      "output": "VeriCarry/Protocol/Transport/SocketTransport.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/WireTransport.swift",
+      "output": "VeriCarry/Protocol/Transport/WireTransport.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/AnthropicMessagesStream.swift",
+      "output": "VeriCarry/Protocol/Wire/AnthropicMessagesStream.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/ExternalResearch.swift",
+      "output": "VeriCarry/Protocol/Wire/ExternalResearch.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerChat.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerChat.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponses.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponses.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerTools.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/ResponsesPassthrough.swift",
+      "output": "VeriCarry/Protocol/Wire/ResponsesPassthrough.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/StreamTokenFilter.swift",
+      "output": "VeriCarry/Protocol/Wire/StreamTokenFilter.swift"
+    },
+    {
+      "path": "VeriCarry/System/BackendConfig.swift",
+      "output": "VeriCarry/System/BackendConfig.swift"
+    },
+    {
+      "path": "VeriCarry/System/Detector.swift",
+      "output": "VeriCarry/System/Detector.swift"
+    },
+    {
+      "path": "VeriCarry/System/EngineIdentityLedger.swift",
+      "output": "VeriCarry/System/EngineIdentityLedger.swift"
+    },
+    {
+      "path": "VeriCarry/System/EngineOrphanSweep.swift",
+      "output": "VeriCarry/System/EngineOrphanSweep.swift"
+    },
+    {
+      "path": "VeriCarry/System/EnvManager.swift",
+      "output": "VeriCarry/System/EnvManager.swift"
+    },
+    {
+      "path": "VeriCarry/System/EnvPathHelpers.swift",
+      "output": "VeriCarry/System/EnvPathHelpers.swift"
+    },
+    {
+      "path": "VeriCarry/System/FileSHA256.swift",
+      "output": "VeriCarry/System/FileSHA256.swift"
+    },
+    {
+      "path": "VeriCarry/System/PlatformSockets.swift",
+      "output": "VeriCarry/System/PlatformSockets.swift"
+    },
+    {
+      "path": "VeriCarry/System/ProcessInspection.swift",
+      "output": "VeriCarry/System/ProcessInspection.swift"
+    },
+    {
+      "path": "VeriCarry/System/ProcessRunner.swift",
+      "output": "VeriCarry/System/ProcessRunner.swift"
+    },
+    {
+      "path": "VeriCarry/System/ProcessTermination.swift",
+      "output": "VeriCarry/System/ProcessTermination.swift"
+    },
+    {
+      "path": "VeriCarry/System/Service.swift",
+      "output": "VeriCarry/System/Service.swift"
+    },
+    {
+      "path": "VeriCarryTests/AgentExecutionKeyTests.swift",
+      "output": "VeriCarryTests/AgentExecutionKeyTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/AgentShapeProfileTests.swift",
+      "output": "VeriCarryTests/AgentShapeProfileTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/AnthropicMessagesTests.swift",
+      "output": "VeriCarryTests/AnthropicMessagesTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/BackendInstallKeepsCloudRoutesTests.swift",
+      "output": "VeriCarryTests/BackendInstallKeepsCloudRoutesTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/BinaryDownloaderTests.swift",
+      "output": "VeriCarryTests/BinaryDownloaderTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/BranchFork/BranchForkTests.swift",
+      "output": "VeriCarryTests/BranchFork/BranchForkTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CancelChainInternalTests.swift",
+      "output": "VeriCarryTests/CancelChainInternalTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CancelPathStubHTTPTests.swift",
+      "output": "VeriCarryTests/CancelPathStubHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CancelPathSupport.swift",
+      "output": "VeriCarryTests/CancelPathSupport.swift"
+    },
+    {
+      "path": "VeriCarryTests/ChatAnswerReuseHTTPTests.swift",
+      "output": "VeriCarryTests/ChatAnswerReuseHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ChatPassthroughTests.swift",
+      "output": "VeriCarryTests/ChatPassthroughTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CloudAPIModelProbeTests.swift",
+      "output": "VeriCarryTests/CloudAPIModelProbeTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CloudAPIRuntimeTests.swift",
+      "output": "VeriCarryTests/CloudAPIRuntimeTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CloudAPIWireTests.swift",
+      "output": "VeriCarryTests/CloudAPIWireTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CompletionsBoundaryHTTPTests.swift",
+      "output": "VeriCarryTests/CompletionsBoundaryHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ConfigStoreTests.swift",
+      "output": "VeriCarryTests/ConfigStoreTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ConsumptionContractAttachTests.swift",
+      "output": "VeriCarryTests/ConsumptionContractAttachTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ContinuationAdmissionSettlementBindingTests.swift",
+      "output": "VeriCarryTests/ContinuationAdmissionSettlementBindingTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/CrossPathSettlementIdentityHTTPTests.swift",
+      "output": "VeriCarryTests/CrossPathSettlementIdentityHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/DigestPrefixCompactionPureTests.swift",
+      "output": "VeriCarryTests/DigestPrefixCompactionPureTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/DigestPrefixSubstitutionTests.swift",
+      "output": "VeriCarryTests/DigestPrefixSubstitutionTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ElementDigestSubstitutionTests.swift",
+      "output": "VeriCarryTests/ElementDigestSubstitutionTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/EngineIdentityLedgerRealMachineTests.swift",
+      "output": "VeriCarryTests/EngineIdentityLedgerRealMachineTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/EngineIdentityLedgerTests.swift",
+      "output": "VeriCarryTests/EngineIdentityLedgerTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/EngineOrphanSweepTests.swift",
+      "output": "VeriCarryTests/EngineOrphanSweepTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/EnvBootstrapEntryTests.swift",
+      "output": "VeriCarryTests/EnvBootstrapEntryTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/EnvManagerInstallTests.swift",
+      "output": "VeriCarryTests/EnvManagerInstallTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ExecutionControllingTests.swift",
+      "output": "VeriCarryTests/ExecutionControllingTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ExecutionLineageTests.swift",
+      "output": "VeriCarryTests/ExecutionLineageTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ExecutionStateGraphAdmissionTests.swift",
+      "output": "VeriCarryTests/ExecutionStateGraphAdmissionTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ExecutionStateGraphSettlementContractTests.swift",
+      "output": "VeriCarryTests/ExecutionStateGraphSettlementContractTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ExecutionStateGraphTests.swift",
+      "output": "VeriCarryTests/ExecutionStateGraphTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ExternalTurnSinkTests.swift",
+      "output": "VeriCarryTests/ExternalTurnSinkTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ForkRebuildTests.swift",
+      "output": "VeriCarryTests/ForkRebuildTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/GGUFContinuationD6InvalidationTests.swift",
+      "output": "VeriCarryTests/GGUFContinuationD6InvalidationTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/GGUFManagedEntryHTTPTests.swift",
+      "output": "VeriCarryTests/GGUFManagedEntryHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/GGUFManagedEntryRealModelE2ETests.swift",
+      "output": "VeriCarryTests/GGUFManagedEntryRealModelE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/GGUFModelIdentityTests.swift",
+      "output": "VeriCarryTests/GGUFModelIdentityTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/GenerationCompletionHTTPTests.swift",
+      "output": "VeriCarryTests/GenerationCompletionHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/GenerationCompletionRealModelE2ETests.swift",
+      "output": "VeriCarryTests/GenerationCompletionRealModelE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/HTTPChatParamsTests.swift",
+      "output": "VeriCarryTests/HTTPChatParamsTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/HTTPRequestBoundaryTests.swift",
+      "output": "VeriCarryTests/HTTPRequestBoundaryTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/HTTPServerLOCALBRoutePolicyTests.swift",
+      "output": "VeriCarryTests/HTTPServerLOCALBRoutePolicyTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/IRNormalizationTests.swift",
+      "output": "VeriCarryTests/IRNormalizationTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/IRTests.swift",
+      "output": "VeriCarryTests/IRTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/InformationPreparationDegradeTests.swift",
+      "output": "VeriCarryTests/InformationPreparationDegradeTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/InformationSpaceHostE2ETests.swift",
+      "output": "VeriCarryTests/InformationSpaceHostE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/KVCacheSettingsTests.swift",
+      "output": "VeriCarryTests/KVCacheSettingsTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/LOCALBAuthorizedE2ESupport.swift",
+      "output": "VeriCarryTests/LOCALBAuthorizedE2ESupport.swift"
+    },
+    {
+      "path": "VeriCarryTests/LOCALBBranchLifecycleTests.swift",
+      "output": "VeriCarryTests/LOCALBBranchLifecycleTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/LOCALBManagementEntryTests.swift",
+      "output": "VeriCarryTests/LOCALBManagementEntryTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/LOCALBRequestAuthWiringTests.swift",
+      "output": "VeriCarryTests/LOCALBRequestAuthWiringTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/LOCALBTestSupport.swift",
+      "output": "VeriCarryTests/LOCALBTestSupport.swift"
+    },
+    {
+      "path": "VeriCarryTests/LOCALBTransportWiringTests.swift",
+      "output": "VeriCarryTests/LOCALBTransportWiringTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/Lifecycle/SessionGenerationGateMultiKeyTests.swift",
+      "output": "VeriCarryTests/Lifecycle/SessionGenerationGateMultiKeyTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/LifecycleRaceTests.swift",
+      "output": "VeriCarryTests/LifecycleRaceTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/LiveSessionCeilingEvictionRealModelTests.swift",
+      "output": "VeriCarryTests/LiveSessionCeilingEvictionRealModelTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/MLXErrorBoundaryTests.swift",
+      "output": "VeriCarryTests/MLXErrorBoundaryTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ManagedContinuationAdapterTests.swift",
+      "output": "VeriCarryTests/ManagedContinuationAdapterTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/MemoryReliefRealModelTests.swift",
+      "output": "VeriCarryTests/MemoryReliefRealModelTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/MessagesConversionEquivalenceTests.swift",
+      "output": "VeriCarryTests/MessagesConversionEquivalenceTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ModelContextWindowTests.swift",
+      "output": "VeriCarryTests/ModelContextWindowTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ModelHubCatalogRootsTests.swift",
+      "output": "VeriCarryTests/ModelHubCatalogRootsTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ModelsBootstrapHTTPTests.swift",
+      "output": "VeriCarryTests/ModelsBootstrapHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/NativeMLXContinuationSettlementAdapterTests.swift",
+      "output": "VeriCarryTests/NativeMLXContinuationSettlementAdapterTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/OversizedBackendDirectDeriveFailClosedTests.swift",
+      "output": "VeriCarryTests/OversizedBackendDirectDeriveFailClosedTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/OversizedRuntimeE2ETests.swift",
+      "output": "VeriCarryTests/OversizedRuntimeE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ProducerIdentityWeightsTests.swift",
+      "output": "VeriCarryTests/ProducerIdentityWeightsTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RealModelStreamingCancelRetryE2ETests.swift",
+      "output": "VeriCarryTests/RealModelStreamingCancelRetryE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RequestAdmissionHTTPTests.swift",
+      "output": "VeriCarryTests/RequestAdmissionHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RequestAdmissionSchedulerTests.swift",
+      "output": "VeriCarryTests/RequestAdmissionSchedulerTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RequestBudgetTests.swift",
+      "output": "VeriCarryTests/RequestBudgetTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesAnswerReuseHTTPTests.swift",
+      "output": "VeriCarryTests/ResponsesAnswerReuseHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesContinuationAdmissionGateTests.swift",
+      "output": "VeriCarryTests/ResponsesContinuationAdmissionGateTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesContinuationHTTPIntegrationTests.swift",
+      "output": "VeriCarryTests/ResponsesContinuationHTTPIntegrationTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesContinuationRealModelE2ETests.swift",
+      "output": "VeriCarryTests/ResponsesContinuationRealModelE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesContinuationSettlementContractTests.swift",
+      "output": "VeriCarryTests/ResponsesContinuationSettlementContractTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesManagedContinuationHTTPTests.swift",
+      "output": "VeriCarryTests/ResponsesManagedContinuationHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesPassthroughTests.swift",
+      "output": "VeriCarryTests/ResponsesPassthroughTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesSettlementConsumptionHTTPTests.swift",
+      "output": "VeriCarryTests/ResponsesSettlementConsumptionHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesSplitEnvelopeTests.swift",
+      "output": "VeriCarryTests/ResponsesSplitEnvelopeTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RuntimeLifecycleGateTests.swift",
+      "output": "VeriCarryTests/RuntimeLifecycleGateTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RuntimeTransitionRuleTests.swift",
+      "output": "VeriCarryTests/RuntimeTransitionRuleTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ServiceHostFallbackTests.swift",
+      "output": "VeriCarryTests/ServiceHostFallbackTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/SessionAdoptionTests.swift",
+      "output": "VeriCarryTests/SessionAdoptionTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/SlotActivityTests.swift",
+      "output": "VeriCarryTests/SlotActivityTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/SlotProgressMonitorTests.swift",
+      "output": "VeriCarryTests/SlotProgressMonitorTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/SocketTransportHTTPTests.swift",
+      "output": "VeriCarryTests/SocketTransportHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TestSupport.swift",
+      "output": "VeriCarryTests/TestSupport.swift"
+    },
+    {
+      "path": "VeriCarryTests/ToolChoiceSelectionTests.swift",
+      "output": "VeriCarryTests/ToolChoiceSelectionTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ToolEchoContinuationRealModelE2ETests.swift",
+      "output": "VeriCarryTests/ToolEchoContinuationRealModelE2ETests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ToolEchoShapeNormalizationTests.swift",
+      "output": "VeriCarryTests/ToolEchoShapeNormalizationTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ToolGovernanceTests.swift",
+      "output": "VeriCarryTests/ToolGovernanceTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TopicSemanticCoordinatorTests.swift",
+      "output": "VeriCarryTests/TopicSemanticCoordinatorTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TraceProductionFilterTests.swift",
+      "output": "VeriCarryTests/TraceProductionFilterTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TurnDigestAssignmentTests.swift",
+      "output": "VeriCarryTests/TurnDigestAssignmentTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TurnDigestAttributionTests.swift",
+      "output": "VeriCarryTests/TurnDigestAttributionTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TurnDigestMechanicalSchedulerTests.swift",
+      "output": "VeriCarryTests/TurnDigestMechanicalSchedulerTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TurnDigestReceiptTests.swift",
+      "output": "VeriCarryTests/TurnDigestReceiptTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TurnDigestRetryTests.swift",
+      "output": "VeriCarryTests/TurnDigestRetryTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TypesBridgeTests.swift",
+      "output": "VeriCarryTests/TypesBridgeTests.swift"
     },
     {
       "path": "docs/AGENT-ACCESS.md",

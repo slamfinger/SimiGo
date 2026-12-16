@@ -1,10 +1,10 @@
-# SimiGo v2.1.3 — Vendor Performance Batch
+# VeriCarry v2.1.3 — Vendor Performance Batch
 
 Date: 2026-10-15  
 Build: 13  
 Tag: `v2.1.3`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.3.dmg`
+Asset: `VeriCarry-v2.1.3.dmg`
 
 ## Highlights
 
@@ -26,7 +26,7 @@ the mlx-swift pin untouched).
 ### Correctness
 
 - **#633 — GDN q/k L2-norm epsilon fix** (gated-delta-net family, incl.
-  qwen3_5_moe — SimiGo's daily driver).
+  qwen3_5_moe — VeriCarry's daily driver).
 - **#650 — Cross-SIMD WHT read synchronization** (GDN recurrence).
 - **#626 — Gemma tool calls keep nested object/array arguments** instead of
   collapsing them to raw strings — removes a known driver of client agent
@@ -39,7 +39,7 @@ the mlx-swift pin untouched).
 - #670 (tokenizer flush) and #625 (tool-parser chunk scan) target files this
   lineage restructured away — porting is a separate task.
 - #627 (Qwen3VL input splitting) requires porting media-slicing machinery
-  (#603's Qwen3VL) that text-only SimiGo cannot exercise; reverted.
+  (#603's Qwen3VL) that text-only VeriCarry cannot exercise; reverted.
 - #667's pick turned out test-only for this lineage.
 
 ## Verification

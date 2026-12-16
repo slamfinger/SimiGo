@@ -8,7 +8,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-bad=$(grep -rn --include="*.swift" "native_mlx_trace" SimiGo/ \
+bad=$(grep -rn --include="*.swift" "native_mlx_trace" VeriCarry/ \
       | grep -v "Observability/TraceLogger.swift" \
       | grep -v "System/EnvManager.swift" \
       | grep -vE ':[0-9]+:[[:space:]]*//' || true)
@@ -18,7 +18,7 @@ if [ -n "$bad" ]; then
   exit 1
 fi
 
-bad=$(grep -rn --include="*.swift" -E "contentsOfFile|forReadingAtPath|String\(contentsOf" SimiGo/ \
+bad=$(grep -rn --include="*.swift" -E "contentsOfFile|forReadingAtPath|String\(contentsOf" VeriCarry/ \
       | grep -iE "logs|trace" || true)
 if [ -n "$bad" ]; then
   echo "FAIL: 产品源码读取日志文件"
@@ -32,17 +32,17 @@ echo "PASS: trace 日志在产品源码中只写不读"
 # 日志格式一改、行一降噪，断言就静默失效。允许保留的只有已登记的真机电池；
 # 出现新的读取方就 fail，逼着先想清楚该读哪个结构化面。
 allowed="
-SimiGoTests/CancelPathSupport.swift
-SimiGoTests/RealModelStreamingCancelRetryE2ETests.swift
-SimiGoTests/BranchFork/BranchForkTests.swift
-SimiGoTests/GenerationCompletionRealModelE2ETests.swift
-SimiGoTests/LiveSessionCeilingEvictionRealModelTests.swift
-SimiGoTests/ToolEchoContinuationRealModelE2ETests.swift
+VeriCarryTests/CancelPathSupport.swift
+VeriCarryTests/RealModelStreamingCancelRetryE2ETests.swift
+VeriCarryTests/BranchFork/BranchForkTests.swift
+VeriCarryTests/GenerationCompletionRealModelE2ETests.swift
+VeriCarryTests/LiveSessionCeilingEvictionRealModelTests.swift
+VeriCarryTests/ToolEchoContinuationRealModelE2ETests.swift
 "
 # 只看真正读文件/解析文本的用法；`CancelTrace.shortID` 是纯字符串工具。
 readers=$(grep -rn --include="*.swift" -E \
   "native_mlx_trace|CancelTrace\.(size|lines|window|count|waitForLine|token|timestamp|shortArriveID)" \
-  SimiGoTests/ \
+  VeriCarryTests/ \
   | grep -vE ':[0-9]+:[[:space:]]*//' \
   | cut -d: -f1 | sort -u || true)
 unexpected=""

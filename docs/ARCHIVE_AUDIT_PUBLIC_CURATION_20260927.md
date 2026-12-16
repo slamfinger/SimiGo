@@ -1,18 +1,18 @@
-# SimiGo Public Archive — Content-Level Audit
+# VeriCarry Public Archive — Content-Level Audit
 
 Status: PASSED / PUBLIC CURATION COMPLETED
 Date: 2026-09-27
 
 ## Audit scope
 
-This audit compared the public SimiGo documentation structure with the private SimiGo-Lab research archive, with particular attention to the current Execution State / Runtime line and the final 2026-09-26 validation state.
+This audit compared the public VeriCarry documentation structure with the private VeriCarry-Lab research archive, with particular attention to the current Execution State / Runtime line and the final 2026-09-26 validation state.
 
 ## Publicity criteria
 
 A document was eligible only when it:
 
 - describes a stable technical result, architecture, invariant, or reproducible validation;
-- can stand alone without access to SimiGo-Lab recovery state;
+- can stand alone without access to VeriCarry-Lab recovery state;
 - does not expose internal research-memory, recovery, governance, or personal workflow material;
 - does not present superseded hypotheses as current facts;
 - does not overclaim backend independence or production GA status.
@@ -31,7 +31,7 @@ A document was eligible only when it:
 
 The following classes were deliberately not promoted:
 
-- SimiGo-Lab state/recovery files;
+- VeriCarry-Lab state/recovery files;
 - agent context and research-memory protocols;
 - internal experiment registers and dependency maps;
 - intermediate/debug/fault-injection logs;
@@ -51,4 +51,4 @@ The following classes were deliberately not promoted:
 
 **PUBLIC ARCHIVE AUDIT: PASS.**
 
-The selected Lab material has been distilled into the existing SimiGo documentation taxonomy. No dependency on the private SimiGo-Lab repository is required for the published documents.
+The selected Lab material has been distilled into the existing VeriCarry documentation taxonomy. No dependency on the private VeriCarry-Lab repository is required for the published documents.

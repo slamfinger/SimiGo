@@ -56,7 +56,7 @@ deadlock / cancellation / checkpoint / session isolation。
 
 ### V1.7-C：Local Office Prototype
 
-SimiGo 双翼定位：Runtime + Office。从文件任务起步
+VeriCarry 双翼定位：Runtime + Office。从文件任务起步
 （多 Excel 分类/提取/汇总：读文件 → 本地模型理解 → 执行脚本 → 生成 →
 模型检查 → 输出）——Runtime 第一次承载真实办公生产任务。
 

@@ -1,10 +1,10 @@
-# SimiGo v2.1.1 — Official Fork, Retention Scope & ZAI Cloud Backend
+# VeriCarry v2.1.1 — Official Fork, Retention Scope & ZAI Cloud Backend
 
 Date: 2026-10-15  
 Build: 11  
 Tag: `v2.1.1`  
 Platform: Apple Silicon macOS 26.4+  
-Asset: `SimiGo-v2.1.1.dmg`
+Asset: `VeriCarry-v2.1.1.dmg`
 
 > 2026-10-15 correction: the first published asset was built from a stale
 > tree that omitted `ae16763` (replaceable ZAI cloud backend) and `82b57f6`
@@ -60,7 +60,7 @@ write branch checkpoints.
 
 With one-shot sessions out of the writer set, the retained surface is the
 working set of real sessions (baseline: 9 sessions ≈ 9.1 GB). The default
-budget shrinks to 16 GiB; `SIMIGO_BRANCH_CHECKPOINT_MAX_BYTES` still
+budget shrinks to 16 GiB; `VERICARRY_BRANCH_CHECKPOINT_MAX_BYTES` still
 overrides. The first retention pass after upgrade evicts legacy dead weight
 LRU-oldest-first down to the new ceiling (active keys protected).
 

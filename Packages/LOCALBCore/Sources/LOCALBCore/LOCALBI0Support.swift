@@ -1,8 +1,8 @@
 // Minimal I0 support closure for LOCALBCore.
 //
-// Provenance: extracted verbatim (by line range) from the SimiGo-Lab frozen
+// Provenance: extracted verbatim (by line range) from the VeriCarry-Lab frozen
 // implementation file
-//   simigo2-experimental/Sources/SimiGo2Experimental/PersistentSRSRepresentation.swift
+//   vericarry2-experimental/Sources/VeriCarry2Experimental/PersistentSRSRepresentation.swift
 //   git blob f5ea0130d8187b9845f324f653d4f99fcada643a (identical on main and
 //   PR #10 branch codex/localb-signing-core-20261016).
 //
@@ -609,12 +609,12 @@ public struct PersistentSRSRecord: Equatable, Sendable {
 // MARK: - I0 canonical encoding (encoding_identity = PERSISTENT_SRS_CANONICAL_V1)
 
 public enum SRSEncodingConstants {
-    public static let payloadSchemaID = "SIMIGO_PERSISTENT_SRS_RECORD_V1"
+    public static let payloadSchemaID = "VERICARRY_PERSISTENT_SRS_RECORD_V1"
     public static let encodingIdentity = "PERSISTENT_SRS_CANONICAL_V1"
     public static let decisionCoreSourceCommit = "1d47f3be56dfa8c6bf7619f4566b271ed74aad27"
     public static let decisionCoreSourceSHA256 = "7fec2ed4d6e6f82fe677a7f098ec98d3e99bf4138420f1dd051570c75cf1c72e"
     public static let storageFormatVersion = "PERSISTENT_SRS_STORAGE_V1"
-    public static let envelopeSchemaID = "SIMIGO_PERSISTENT_SRS_ENVELOPE_V1"
+    public static let envelopeSchemaID = "VERICARRY_PERSISTENT_SRS_ENVELOPE_V1"
     public static let completionState = "COMPLETE"
     public static let magicStart = "SIMISRSV1001"
     public static let magicEnd = "SIMISRSV1END"
@@ -1054,7 +1054,7 @@ public enum SRSCanonical {
 
 public enum SRSEnvelope {
     public static func envelopeDigest(canonicalEnvelopeBytes: [UInt8]) -> [UInt8] {
-        var input: [UInt8] = Array("SIMIGO_PERSISTENT_SRS_ENVELOPE_DIGEST_V1".utf8)
+        var input: [UInt8] = Array("VERICARRY_PERSISTENT_SRS_ENVELOPE_DIGEST_V1".utf8)
         input.append(0x00)
         input.append(contentsOf: canonicalEnvelopeBytes)
         return Array(SHA256.hash(data: Data(input)))

@@ -9,7 +9,7 @@
 
 ## 背景
 
-SimiGo 的主执行基质是本地离线大模型（MLX / Apple Silicon）。冷 prefill 的耗时由
+VeriCarry 的主执行基质是本地离线大模型（MLX / Apple Silicon）。冷 prefill 的耗时由
 本地内存带宽与搬运决定，不是可调参数。真机读数：
 
 - 39K token 冷 prefill 约 50–60 s（2026-10-29 02:40:39 的 37,211 token / 58.6 s
@@ -150,8 +150,8 @@ reason=model_warmup`）与拒绝缓存冻结旧判定两个新的正确性问题
   **9 tests / 0 failures**（`targeted_detach3b.log`、
   `Test-detach3b.xcresult`），心跳测试通过。
 - **非干扰**：204341Z 窗口 `real_user_state_write_count = 1`，路径
-  `~/.simigo/logs/native_mlx_trace.log`，归因为已安装 App（PID 36440，
-  `/Applications/SimiGo.app/Contents/MacOS/SimiGo`）自身卸载模型写日志，
+  `~/.vericarry/logs/native_mlx_trace.log`，归因为已安装 App（PID 36440，
+  `/Applications/VeriCarry.app/Contents/MacOS/VeriCarry`）自身卸载模型写日志，
   不是隔离测试写入；`reference_changes = 0`。重跑窗口 204504Z
   `real_user_state_write_count = 0`、`reference_changes = 0`。
 - **真机复验（安装版，2026-10-30 04:57–04:59）**：

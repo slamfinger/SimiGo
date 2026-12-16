@@ -8,7 +8,7 @@ import XCTest
 final class LOCALBHostBootstrapTests: XCTestCase {
     /// A throwaway file keychain, together with the guard that keeps it throwaway.
     /// The stores' default `keychainPath` resolves into the operator's managed root
-    /// (`$SIMIGO_HOME/localb`, else `~/.simigo/localb`), so an omitted argument here
+    /// (`$VERICARRY_HOME/localb`, else `~/.vericarry/localb`), so an omitted argument here
     /// writes live signer and TLS identities.
     private func makeThrowawayKeychainPath(kind: String) -> String {
         let url = FileManager.default.temporaryDirectory
@@ -25,7 +25,7 @@ final class LOCALBHostBootstrapTests: XCTestCase {
 
     private func makeKeychainStore() -> LOCALBKeychainSignerStore {
         LOCALBKeychainSignerStore(
-            service: "com.simigo.tests.localb.\(UUID().uuidString)",
+            service: "com.vericarry.tests.localb.\(UUID().uuidString)",
             account: "signer",
             keychainPath: makeThrowawayKeychainPath(kind: "signer")
         )
@@ -66,7 +66,7 @@ final class LOCALBHostBootstrapTests: XCTestCase {
         // Throwaway file keychain: the default path is the REAL managed store
         // and must never receive test identities.
         let store = LOCALBTransportIdentityStore(
-            service: "com.simigo.tests.localb-bootstrap.\(UUID().uuidString)",
+            service: "com.vericarry.tests.localb-bootstrap.\(UUID().uuidString)",
             account: "tls",
             keychainPath: makeThrowawayKeychainPath(kind: "transport")
         )
@@ -186,7 +186,7 @@ final class LOCALBHostBootstrapTests: XCTestCase {
         // explicitly (evidence preserved, no destructive cleanup) BEFORE the
         // registry advances.
         let corruptStore = LOCALBTransportIdentityStore(
-            service: "com.simigo.tests.localb-bootstrap.\(UUID().uuidString)",
+            service: "com.vericarry.tests.localb-bootstrap.\(UUID().uuidString)",
             account: "tls",
             keychainPath: makeThrowawayKeychainPath(kind: "transport-corrupt")
         )

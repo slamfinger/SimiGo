@@ -94,7 +94,7 @@ public struct LOCALBClientRegistryEntry: Equatable, Sendable {
 }
 
 public enum LOCALBPairingProofV1 {
-    public static let domain = "SIMIGO_PERSISTENT_SRS_LOCALB_CLIENT_POP_V1"
+    public static let domain = "VERICARRY_PERSISTENT_SRS_LOCALB_CLIENT_POP_V1"
 
     /// Canonical proof-of-possession input; all binding values are length-prefixed.
     public static func signatureInput(credentialID: String, sessionNonce: [UInt8],
@@ -945,7 +945,7 @@ public struct LOCALBAuthorizedRequest: Equatable, Sendable {
 /// one exact method/authority/target/content-type/body tuple and one fresh
 /// challenge. V1 proofs are not accepted by authorizeProtectedRequest.
 public enum LOCALBClientRequestProofV2 {
-    public static let domain = "SIMIGO_PERSISTENT_SRS_LOCALB_CLIENT_REQUEST_CONTENT_V2"
+    public static let domain = "VERICARRY_PERSISTENT_SRS_LOCALB_CLIENT_REQUEST_CONTENT_V2"
     public static let canonicalizationVersion = "LOCALB_HTTP_REQUEST_CANONICAL_V1"
 
     public static func signatureInput(

@@ -1,4 +1,4 @@
-# SimiGo v2.2.7 (build 59) 打包记录
+# VeriCarry v2.2.7 (build 59) 打包记录
 
 **性质**：本轮打包与本机验证的读数，不是推断。每条写明已证/未证。
 
@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| DMG | `SimiGo-v2.2.7-59-b9d17344.dmg` |
+| DMG | `VeriCarry-v2.2.7-59-b9d17344.dmg` |
 | 大小 | 25,556,937 bytes |
 | DMG SHA-256 | `39e60049acd27c1219a2e14ec0924d85df883f22c0e88acda8319948a169a1c9` |
 | 版本 | CFBundleShortVersionString 2.2.7 / CFBundleVersion 59 |
@@ -29,7 +29,7 @@
   （连续同键合成 `t3–t9: …`）；压缩检查点拆成"不看轮数、只看字符预算"
   （`TRIGGER_TURNS` 8→0、`TRIGGER_CHARS` 6000→200000、`BUDGET_CHARS` 1500→4000、新增 `DENSE_RECENT`=8）。
 - **日志开关**（`ff4adbb`，随 #412 进包）：`diagnosticsEnabled` 优先级
-  = `SIMIGO_TRACE_VERBOSE` > `SIMIGO_TRACE_DIAGNOSTICS` > 设置面板「诊断日志」 > 构建默认；
+  = `VERICARRY_TRACE_VERBOSE` > `VERICARRY_TRACE_DIAGNOSTICS` > 设置面板「诊断日志」 > 构建默认；
   Release 默认只留 `[PERF] [BUDGET] [IS_PHASE] [MLX] [MEM] [FAILURE_AUDIT]`。
   `[INGRESS_IR]` 不在白名单里——做 prompt 形状实验时在设置里打开诊断日志（一次，持久）。
 
@@ -38,20 +38,20 @@
 - CI `47106907154`（分支 `ff4adbb`）：7 job success + 1 常设 skipped
   （Real MLX governed KV restore smoke）。
 - 同一 CI 覆盖：LOCALB core、macOS targeted、P0/P1 HTTP+MCP、Release audit、
-  answer-reuse 隔离回归、Transcript collection、SimiGoRuntime contract（隔离源目标）。
+  answer-reuse 隔离回归、Transcript collection、VeriCarryRuntime contract（隔离源目标）。
 - `xcodebuild -configuration Debug build`：BUILD SUCCEEDED。
-- `hdiutil verify` → VALID；挂载后 `codesign --verify --deep --strict SimiGo.app` → 通过，
+- `hdiutil verify` → VALID；挂载后 `codesign --verify --deep --strict VeriCarry.app` → 通过，
   `flags=0x2(adhoc)`、`TeamIdentifier=not set`；包内 `CFBundleVersion` 读回 59。
 - `redact_binary_paths.py`：本机绝对路径前缀与本机用户名各 3,038 处等长擦除，
   leftover forbidden literals: none。
-- DMG 内含 `SimiGo.app`、`Applications` 软链接、`安装SimiGo.app`。
-- 装机：新包已换入 `/Applications/SimiGo.app`（build 59，codesign 通过），
-  旧包留在 `/Applications/SimiGo-58-backup.app`。**在跑的进程仍是 58**
+- DMG 内含 `VeriCarry.app`、`Applications` 软链接、`安装VeriCarry.app`。
+- 装机：新包已换入 `/Applications/VeriCarry.app`（build 59，codesign 通过），
+  旧包留在 `/Applications/VeriCarry-58-backup.app`。**在跑的进程仍是 58**
   （pid 25884，19:04 启动，占用 :8000）——没有为了装机杀掉它，退出重开才切到 59。
 
 ## 未证
 
-- 生产库 `~/.simigo/simigo.sqlite3` 仍是 **v63**，v64 迁移在装机后第一次开库时才跑；
+- 生产库 `~/.vericarry/vericarry.sqlite3` 仍是 **v63**，v64 迁移在装机后第一次开库时才跑；
   迁移后的 `turn_semantics` 行数没有实测读数。
 - Release 装配后日志白名单的实际效果：首小时只有 6 类，需要在装机后看日志确认。
 - `[INGRESS_IR]` 只有打开诊断日志才出现，装机后默认没有这一行。

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run the SimiGo App test suite against a FRESH isolation root, then prove by file
+# Run the VeriCarry App test suite against a FRESH isolation root, then prove by file
 # diff that no user state changed.
 #
 #   tools/run_isolated_tests.sh [--app PATH] [--evidence-dir DIR] [--tag NAME]
@@ -34,8 +34,8 @@ set -o pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 usage() { sed -n '2,/^set -u/p' "$0" | sed 's/^# \{0,1\}//' | sed '$d'; }
 
-if [ ! -f "$ROOT/SimiGo.xcodeproj/project.pbxproj" ]; then
-  echo "RUN_ISOLATED: not a SimiGo checkout: $ROOT" >&2; exit 3
+if [ ! -f "$ROOT/VeriCarry.xcodeproj/project.pbxproj" ]; then
+  echo "RUN_ISOLATED: not a VeriCarry checkout: $ROOT" >&2; exit 3
 fi
 HOME_DIR="${HOME:-}"
 if [ "${HOME_DIR#/}" = "$HOME_DIR" ]; then
@@ -43,7 +43,7 @@ if [ "${HOME_DIR#/}" = "$HOME_DIR" ]; then
 fi
 command -v xcodebuild >/dev/null || { echo "RUN_ISOLATED: xcodebuild not found" >&2; exit 3; }
 
-APP="$ROOT/build/test/Build/Products/Debug/SimiGo.app"
+APP="$ROOT/build/test/Build/Products/Debug/VeriCarry.app"
 EVIDENCE=""
 TAG=""
 BASE=""
@@ -120,13 +120,13 @@ if [ -n "$CONTINUATION_MODEL" ]; then
   fi
 fi
 
-# A running SimiGo writes its own state (sqlite, runtime.json, trace log) into
+# A running VeriCarry writes its own state (sqlite, runtime.json, trace log) into
 # the real roots while the run is in flight. That is indistinguishable from the
 # test host writing them, so the run reports a noninterference violation for
 # files it never touched; a second instance can also take over the test host
 # launch, which reads as "test runner hung before establishing connection".
-if [ "${ALLOW_RUNNING:-0}" = "0" ] && pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then
-  echo "RUN_ISOLATED: a SimiGo instance is running; quit it first —" >&2
+if [ "${ALLOW_RUNNING:-0}" = "0" ] && pgrep -f 'Contents/MacOS/VeriCarry' >/dev/null 2>&1; then
+  echo "RUN_ISOLATED: a VeriCarry instance is running; quit it first —" >&2
   echo "  its own writes to the real roots fail the noninterference check" >&2
   exit 3
 fi
@@ -136,7 +136,7 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 [ -n "$TAG" ] || TAG="run-$stamp"
 
 under() { case "$1" in "$2"|"$2"/*) return 0 ;; *) return 1 ;; esac; }
-REAL_ROOTS=("$HOME_DIR/.simigo" "$HOME_DIR/Library/Application Support/SimiGo")
+REAL_ROOTS=("$HOME_DIR/.vericarry" "$HOME_DIR/Library/Application Support/VeriCarry")
 
 # Every layout rule is checked on the path TEXT first and again after symlink
 # resolution. Nothing is created before the text check passes, so a rejected
@@ -242,7 +242,7 @@ RC=${PIPESTATUS[0]}
 # again. Its own state writes then look exactly like the test host writing the
 # real roots.
 CONCURRENT=0
-if pgrep -f 'Contents/MacOS/SimiGo' >/dev/null 2>&1; then CONCURRENT=1; fi
+if pgrep -f 'Contents/MacOS/VeriCarry' >/dev/null 2>&1; then CONCURRENT=1; fi
 
 # --- post snapshot + diff ---------------------------------------------------
 "${SNAP[@]}" --phase "post-$TAG" --out "$EVIDENCE/snapshot_post.json" || exit 5
@@ -256,7 +256,7 @@ import json, os, re, sys
 ev, tag, rc, start, end = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 cache_write_not_required = sys.argv[6] == "1"
 expected_cases = int(sys.argv[7]) if sys.argv[7] else None
-concurrent_simigo_instance = sys.argv[8] == "1"
+concurrent_vericarry_instance = sys.argv[8] == "1"
 log = open(os.path.join(ev, "isolated_tests_%s.log" % tag), errors="replace").read()
 # Xcode <26 emitted "Executed N tests, with S skipped and F failures"; newer
 # toolchains emit "Executed N tests, with F failures (U unexpected)". Accept
@@ -294,7 +294,7 @@ checks = {
     "selected_cases_not_skipped": expected_cases is None or (bool(counts) and counts[1] == 0),
     "no_failures": bool(counts) and counts[2] == 0,
     "xctestrun_only_three_roots": xr["other_differences"] == [],
-    "isolation_home_used_by_app": os.path.exists(os.path.join(iso, "home", "simigo.sqlite3")),
+    "isolation_home_used_by_app": os.path.exists(os.path.join(iso, "home", "vericarry.sqlite3")),
     "isolation_cache_used_by_app": cache_write_not_required or content["cache"] > 0,
     "no_real_user_state_write": diff["real_user_state_write_count"] == 0,
     "no_unexpected_write": diff["distinct_violation_count"] == 0,
@@ -306,7 +306,7 @@ rec = {
     "xctestrun_isolated_sha256": xr["isolated_sha256"],
     "fresh_isolation_root": True,
     "cache_write_not_required": cache_write_not_required,
-    "concurrent_simigo_instance": concurrent_simigo_instance,
+    "concurrent_vericarry_instance": concurrent_vericarry_instance,
     "isolation_content_bytes": content,
     "noninterference": {
         "real_user_state_write_count": diff["real_user_state_write_count"],
@@ -324,9 +324,9 @@ with open(os.path.join(ev, "isolation_run_%s.json" % tag), "w") as f:
     json.dump(rec, f, indent=1)
     f.write("\n")
 print(json.dumps(rec, indent=1))
-if concurrent_simigo_instance:
+if concurrent_vericarry_instance:
     sys.stderr.write(
-        "RUN_ISOLATED: a SimiGo instance was alive during the window; writes under "
+        "RUN_ISOLATED: a VeriCarry instance was alive during the window; writes under "
         "the real roots cannot be attributed to the test host\n")
 if not rec["passed"]:
     failed = [k for k, v in checks.items() if not v]
