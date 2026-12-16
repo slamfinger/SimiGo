@@ -65,8 +65,8 @@ MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证�
   同一条车道出包 `SimiGo-linux-x64.tar.gz`（可执行体 + 运行时库，runpath 钉在包目录）。
   在 Ubuntu 24.04 GNOME 桌面会话里已验：向真实 watcher 注册、菜单布局、`dbusmenu` 点击退出并
   停掉子宿主；尚未取证的是人工鼠标点击与面板图标视觉外观。
-  两条车道已补：设置窗可安装引擎、按目录一键采集（`simigo-server --collect`）；仍缺模型自举
-  （模型权重只填路径）、GGUF 分支、DPAPI / libsecret
+  两条车道已补：设置窗可安装引擎、下载模型（`simigo-server --install-model <url>`）、
+  按目录一键采集（`simigo-server --collect`）；仍缺 GGUF 分支、DPAPI / libsecret
   凭据后端、MSI/NSIS 与 deb/rpm 安装器、自启与更新检查。
   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。

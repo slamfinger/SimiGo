@@ -160,6 +160,8 @@ final class LinuxSettingsWindow {
         var portEntry: Raw?
         var listenCombo: Raw?
         var modelEntry: Raw?
+        var modelURLEntry: Raw?
+        var modelStatus: Raw?
         var engineEntry: Raw?
         var engineStatus: Raw?
         var collectEntry: Raw?
@@ -174,6 +176,7 @@ final class LinuxSettingsWindow {
         var profileKey: Raw?
         var profileStatus: Raw?
         var editingID: String?
+        var downloadingModel = false
         var installingEngine = false
         var collecting = false
 
@@ -220,7 +223,7 @@ final class LinuxSettingsWindow {
             guard let window = gtk.windowNew(0) else { return nil }
             self.window = window
             "SimiGo 设置".withCString { gtk.windowSetTitle(window, $0) }
-            gtk.windowSetDefaultSize(window, 760, 740)
+            gtk.windowSetDefaultSize(window, 760, 780)
             gtk.windowSetPosition(window, 1)
             gtk.containerSetBorderWidth(window, 12)
             connect(window, "destroy") { _, data in
@@ -302,6 +305,24 @@ final class LinuxSettingsWindow {
             engineStatus = gtk.labelNew("")
             engineStatus.map { gtk.labelSetLineWrap($0, 1) }
             gtk.gridAttach(grid, engineStatus, 0, row, 2, 1)
+            row += 1
+
+            let modelDownloadRow = gtk.boxNew(0, 8)
+            modelURLEntry = gtk.entryNew()
+            "https://…/model.gguf".withCString { gtk.entrySetPlaceholderText(modelURLEntry, $0) }
+            gtk.boxPackStart(modelDownloadRow, modelURLEntry, 1, 1, 0)
+            let downloadModelButton = button("下载模型")
+            gtk.boxPackStart(modelDownloadRow, downloadModelButton, 0, 0, 0)
+            addRow("模型 URL (GGUF)", modelDownloadRow)
+            connect(downloadModelButton, "clicked") { _, data in
+                guard let data else { return }
+                let controller = Unmanaged<Controller>.fromOpaque(data).takeUnretainedValue()
+                controller.downloadModel()
+            }
+
+            modelStatus = gtk.labelNew("")
+            modelStatus.map { gtk.labelSetLineWrap($0, 1) }
+            gtk.gridAttach(grid, modelStatus, 0, row, 2, 1)
             row += 1
 
             let collectRow = gtk.boxNew(0, 8)
@@ -546,6 +567,8 @@ final class LinuxSettingsWindow {
 
         private func windowDestroyed() {
             window = nil
+            modelURLEntry = nil
+            modelStatus = nil
             engineEntry = nil
             engineStatus = nil
             collectEntry = nil
@@ -593,6 +616,55 @@ final class LinuxSettingsWindow {
             let outcome = Unmanaged<EngineInstallOutcome>.fromOpaque(raw).takeRetainedValue()
             outcome.controller.applyEngineInstall(
                 message: outcome.message, binary: outcome.binary)
+            return 0
+        }
+
+        // MARK: Model download
+
+        func downloadModel() {
+            guard !downloadingModel else { return }
+            let url = text(of: modelURLEntry)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !url.isEmpty else {
+                setLabel(modelStatus, "请先填写 GGUF 模型 URL。")
+                return
+            }
+            guard let server = HostLauncher.serverExecutable() else {
+                setLabel(modelStatus, "找不到同目录的 simigo-server，无法下载模型。")
+                return
+            }
+            downloadingModel = true
+            setLabel(modelStatus, "正在下载模型（支持断点续传）…")
+            let environment = self.environment
+            let gtk = self.gtk
+            Thread {
+                let outcome: ModelDownloadOutcome
+                do {
+                    let path = try ModelBootstrap.download(
+                        url: url, serverExecutable: server, environment: environment)
+                    outcome = ModelDownloadOutcome(
+                        controller: self, message: "模型已下载：\(path)", path: path)
+                } catch {
+                    outcome = ModelDownloadOutcome(
+                        controller: self,
+                        message: "下载失败：\(error.localizedDescription)", path: nil)
+                }
+                let raw = Unmanaged.passRetained(outcome).toOpaque()
+                let callback = unsafeBitCast(Controller.modelDownloadIdle, to: Raw.self)
+                _ = gtk.idleAdd(callback, raw)
+            }.start()
+        }
+
+        func applyModelDownload(message: String, path: String?) {
+            downloadingModel = false
+            setLabel(modelStatus, message)
+            if let path { setText(modelEntry, path) }
+        }
+
+        private static let modelDownloadIdle: @convention(c) (Raw?) -> Int32 = { raw in
+            guard let raw else { return 0 }
+            let outcome = Unmanaged<ModelDownloadOutcome>.fromOpaque(raw).takeRetainedValue()
+            outcome.controller.applyModelDownload(message: outcome.message, path: outcome.path)
             return 0
         }
 
@@ -682,6 +754,19 @@ final class LinuxSettingsWindow {
             self.controller = controller
             self.message = message
             self.binary = binary
+        }
+    }
+
+    /// Carried from the model-download worker thread onto the GTK main loop.
+    private final class ModelDownloadOutcome {
+        let controller: Controller
+        let message: String
+        let path: String?
+
+        init(controller: Controller, message: String, path: String?) {
+            self.controller = controller
+            self.message = message
+            self.path = path
         }
     }
 

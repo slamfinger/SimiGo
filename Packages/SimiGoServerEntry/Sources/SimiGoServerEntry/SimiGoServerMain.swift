@@ -32,6 +32,15 @@ struct SimiGoServerMain {
                 print("simigo-server: engine installed at \(binary.path)")
                 return
             }
+            if let index = CommandLine.arguments.firstIndex(of: "--install-model") {
+                guard index + 1 < CommandLine.arguments.count else {
+                    throw CLIError.missingValue("--install-model")
+                }
+                let model = try ModelInstaller.install(
+                    urlString: CommandLine.arguments[index + 1])
+                print("simigo-server: model installed at \(model.path)")
+                return
+            }
             if try runCollectionCommand() { return }
             if try await runCredentialCommand() { return }
             try await PortableHost.run()

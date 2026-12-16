@@ -61,6 +61,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
     `simigo-server --install-engine`（`EngineBootstrap`），完成后回填 `LlamaServerBin`；
     「采集」把「采集目录」填的导出目录交给 `simigo-server --collect <dir>`
     （`CollectionBootstrap`），结果显示在消息框里。
+    「下载模型」把「模型 URL」交给 `simigo-server --install-model <url>`
+    （`ModelBootstrap`），完成后回填 `LLaMAModelPath`。
     保存后写回 `config.json` 并重启本托盘启动的宿主。
 - `simigo-tray` 入口（`Packages/SimiGoTrayEntry`）：Windows 上运行托盘；其它平台打印说明后退出 0。
 - `DBusWire` / `DBusConnection`：D-Bus 消息编解码与 EXTERNAL 鉴权的 Unix socket 连接。编码器
@@ -75,7 +77,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
     `dlopen("libgtk-3.so.0")`，包不链 GTK、无编译期头文件依赖；创建失败（无 GTK/显示）回退
     桌面默认编辑器打开 `config.json`。所有持久化仍走 `ShellSettings`。「安装引擎」与 Windows
     同一个 `EngineBootstrap`，结果经 `g_idle_add` 回到 GTK 主循环；「采集目录」+「采集」
-    调用 `CollectionBootstrap`（同一个 `simigo-server --collect`），结果写回窗口状态标签。
+    调用 `CollectionBootstrap`（同一个 `simigo-server --collect`），结果写回窗口状态标签；
+    「模型 URL」+「下载模型」走 `ModelBootstrap`（同一个 `simigo-server --install-model`）。
 - `LinuxTray`：在会话总线上申请 `org.kde.StatusNotifierItem-<pid>-1` 并注册到
   `StatusNotifierWatcher`（找不到 `org.kde` 时回退 `org.freedesktop`）；无会话总线或无 watcher
   时明确说明并退出 0，不残留子进程。`设置…` 打开 `LinuxSettingsWindow`（失败回退编辑器打开
@@ -140,6 +143,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
 
 - **设置窗口的「安装引擎」**：`EngineBootstrap` 有单元测试（假 server 脚本），两个窗口里的按钮
   尚未在 Parallels VM 里点过；真实下载也只在 CI 的 `--install-engine` 步骤里走过。
+- **设置窗口的「下载模型」**：`ModelBootstrap` 有单元测试（假 server 脚本），
+  `--install-model` 本机 CLI 对本地 HTTP 文件实跑过；VM 里按钮未点过，也未从 Hugging Face 下过真实权重。
 - **设置窗口的「采集」**：`CollectionBootstrap` 有单元测试（假 server 脚本），按钮本身未在 VM
   里点过；`--collect` 的真实导入在 CI 与本机 CLI 均跑过。
 - **鼠标与视觉效果**：真实 GNOME 会话里验证的是总线注册、菜单布局与 `dbusmenu` 的 `Event`

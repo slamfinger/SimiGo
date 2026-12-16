@@ -22,6 +22,7 @@ enum Win32SettingsWindow {
     private static let idAddressLabel: Int32 = 106
     private static let idListenMode: Int32 = 107
     private static let idCollectEdit: Int32 = 108
+    private static let idModelURLEdit: Int32 = 109
 
     private static let idProfileList: Int32 = 110
     private static let idProfileName: Int32 = 111
@@ -40,11 +41,14 @@ enum Win32SettingsWindow {
     private static let idCancelButton: Int32 = 202
     private static let idEngineInstallButton: Int32 = 203
     private static let idCollectButton: Int32 = 204
+    private static let idDownloadModelButton: Int32 = 205
 
     /// `WM_APP + 1`: posted by the engine-install worker thread when it is done.
     private static let wmEngineInstallDone: UINT = UINT(0x8000) + 1
     /// `WM_APP + 2`: posted by the export-collection worker thread when it is done.
     private static let wmCollectionDone: UINT = UINT(0x8000) + 2
+    /// `WM_APP + 3`: posted by the model-download worker thread when it is done.
+    private static let wmModelDownloadDone: UINT = UINT(0x8000) + 3
 
     /// `IDC_ARROW` is `MAKEINTRESOURCEW(32512)`.
     private static let arrowCursor = UnsafeMutablePointer<WCHAR>(bitPattern: 32512)
@@ -69,6 +73,9 @@ enum Win32SettingsWindow {
     nonisolated(unsafe) private static var collectionInFlight = false
     nonisolated(unsafe) private static var collectionResult: String?
     private static let collectionResultLock = NSLock()
+    nonisolated(unsafe) private static var modelDownloadInFlight = false
+    nonisolated(unsafe) private static var modelDownloadResult: ModelDownloadResult?
+    private static let modelDownloadResultLock = NSLock()
 
     private final class EngineInstallResult {
         let message: String
@@ -77,6 +84,16 @@ enum Win32SettingsWindow {
         init(message: String, binary: String?) {
             self.message = message
             self.binary = binary
+        }
+    }
+
+    private final class ModelDownloadResult {
+        let message: String
+        let path: String?
+
+        init(message: String, path: String?) {
+            self.message = message
+            self.path = path
         }
     }
 
@@ -91,7 +108,7 @@ enum Win32SettingsWindow {
         let style = DWORD(WS_OVERLAPPED) | DWORD(WS_CAPTION)
             | DWORD(WS_SYSMENU) | DWORD(WS_VISIBLE)
         let width: Int32 = 720
-        let height: Int32 = 620
+        let height: Int32 = 670
         let x = (GetSystemMetrics(Int32(SM_CXSCREEN)) - width) / 2
         let y = (GetSystemMetrics(Int32(SM_CYSCREEN)) - height) / 2
         let created: HWND? = windowClass.withWide { name in
@@ -166,64 +183,70 @@ enum Win32SettingsWindow {
              id: idEngineEdit, style: editStyle)
         control("BUTTON", "安装引擎", style: buttonStyle, x: 568, y: 96, w: 120, h: 26,
                 parent: parent, id: idEngineInstallButton, instance: instance)
+        label("模型 URL (GGUF)", x: 16, y: 140, w: 150, parent: parent, instance: instance,
+              style: labelStyle)
+        edit("", x: 180, y: 136, w: 380, parent: parent, instance: instance,
+             id: idModelURLEdit, style: editStyle)
+        control("BUTTON", "下载模型", style: buttonStyle, x: 568, y: 136, w: 120, h: 26,
+                parent: parent, id: idDownloadModelButton, instance: instance)
 
         control("BUTTON", "诊断日志（协议、digest 管线、提示形状、工具治理）",
-                style: checkStyle, x: 16, y: 132, w: 540, h: 24,
+                style: checkStyle, x: 16, y: 176, w: 540, h: 24,
                 parent: parent, id: idDiagnosticsCheck, instance: instance)
-        label("", x: 16, y: 162, w: 678, h: 20, parent: parent, instance: instance,
+        label("", x: 16, y: 206, w: 678, h: 20, parent: parent, instance: instance,
               id: idAddressLabel, style: labelStyle)
-        label("", x: 16, y: 184, w: 678, h: 20, parent: parent, instance: instance,
+        label("", x: 16, y: 228, w: 678, h: 20, parent: parent, instance: instance,
               id: idConfigPathLabel, style: labelStyle)
 
         // Cloud upstreams: list on the left, editor on the right.
-        label("云端上游（CloudAPIProfiles）", x: 16, y: 220, w: 300,
+        label("云端上游（CloudAPIProfiles）", x: 16, y: 264, w: 300,
               parent: parent, instance: instance, style: labelStyle)
-        control("LISTBOX", "", style: listStyle, x: 16, y: 246, w: 230, h: 244,
+        control("LISTBOX", "", style: listStyle, x: 16, y: 290, w: 230, h: 244,
                 parent: parent, id: idProfileList, instance: instance)
-        control("BUTTON", "删除", style: buttonStyle, x: 16, y: 500, w: 100, h: 28,
+        control("BUTTON", "删除", style: buttonStyle, x: 16, y: 544, w: 100, h: 28,
                 parent: parent, id: idProfileDelete, instance: instance)
-        control("BUTTON", "新建一条", style: buttonStyle, x: 126, y: 500, w: 100, h: 28,
+        control("BUTTON", "新建一条", style: buttonStyle, x: 126, y: 544, w: 100, h: 28,
                 parent: parent, id: idProfileNew, instance: instance)
 
-        label("配置名称", x: 270, y: 250, w: 110, parent: parent, instance: instance,
+        label("配置名称", x: 270, y: 294, w: 110, parent: parent, instance: instance,
               style: labelStyle)
-        edit("", x: 390, y: 246, w: 304, parent: parent, instance: instance,
+        edit("", x: 390, y: 290, w: 304, parent: parent, instance: instance,
              id: idProfileName, style: editStyle)
-        label("API Base URL", x: 270, y: 282, w: 110, parent: parent, instance: instance,
+        label("API Base URL", x: 270, y: 326, w: 110, parent: parent, instance: instance,
               style: labelStyle)
-        edit("", x: 390, y: 278, w: 304, parent: parent, instance: instance,
+        edit("", x: 390, y: 322, w: 304, parent: parent, instance: instance,
              id: idProfileBaseURL, style: editStyle)
-        label("模型", x: 270, y: 314, w: 110, parent: parent, instance: instance,
+        label("模型", x: 270, y: 358, w: 110, parent: parent, instance: instance,
               style: labelStyle)
-        edit("", x: 390, y: 310, w: 304, parent: parent, instance: instance,
+        edit("", x: 390, y: 354, w: 304, parent: parent, instance: instance,
              id: idProfileModel, style: editStyle)
-        label("协议", x: 270, y: 346, w: 110, parent: parent, instance: instance,
+        label("协议", x: 270, y: 390, w: 110, parent: parent, instance: instance,
               style: labelStyle)
-        control("COMBOBOX", "", style: comboStyle, x: 390, y: 342, w: 304, h: 120,
+        control("COMBOBOX", "", style: comboStyle, x: 390, y: 386, w: 304, h: 120,
                 parent: parent, id: idProfileWire, instance: instance)
-        label("API Key", x: 270, y: 378, w: 110, parent: parent, instance: instance,
+        label("API Key", x: 270, y: 422, w: 110, parent: parent, instance: instance,
               style: labelStyle)
-        edit("", x: 390, y: 374, w: 304, parent: parent, instance: instance,
+        edit("", x: 390, y: 418, w: 304, parent: parent, instance: instance,
              id: idProfileKey, style: passwordStyle)
-        label("", x: 270, y: 408, w: 424, h: 40, parent: parent, instance: instance,
+        label("", x: 270, y: 452, w: 424, h: 40, parent: parent, instance: instance,
               id: idProfileStatus, style: labelStyle)
-        control("BUTTON", "保存云端配置", style: buttonStyle, x: 270, y: 452, w: 120, h: 28,
+        control("BUTTON", "保存云端配置", style: buttonStyle, x: 270, y: 496, w: 120, h: 28,
                 parent: parent, id: idProfileSave, instance: instance)
-        control("BUTTON", "删除 Key", style: buttonStyle, x: 400, y: 452, w: 100, h: 28,
+        control("BUTTON", "删除 Key", style: buttonStyle, x: 400, y: 496, w: 100, h: 28,
                 parent: parent, id: idProfileDeleteKey, instance: instance)
 
         // Export collection: one directory, imported by the host's own rules.
-        label("采集目录（导出）", x: 16, y: 540, w: 134, parent: parent, instance: instance,
+        label("采集目录（导出）", x: 16, y: 584, w: 134, parent: parent, instance: instance,
               style: labelStyle)
-        edit("", x: 152, y: 536, w: 378, parent: parent, instance: instance,
+        edit("", x: 152, y: 580, w: 378, parent: parent, instance: instance,
              id: idCollectEdit, style: editStyle)
-        control("BUTTON", "采集", style: buttonStyle, x: 540, y: 536, w: 120, h: 26,
+        control("BUTTON", "采集", style: buttonStyle, x: 540, y: 580, w: 120, h: 26,
                 parent: parent, id: idCollectButton, instance: instance)
 
         // Window actions.
-        control("BUTTON", "保存", style: buttonStyle, x: 490, y: 570, w: 100, h: 30,
+        control("BUTTON", "保存", style: buttonStyle, x: 490, y: 614, w: 100, h: 30,
                 parent: parent, id: idSaveButton, instance: instance)
-        control("BUTTON", "取消", style: buttonStyle, x: 600, y: 570, w: 100, h: 30,
+        control("BUTTON", "取消", style: buttonStyle, x: 600, y: 614, w: 100, h: 30,
                 parent: parent, id: idCancelButton, instance: instance)
     }
 
@@ -365,6 +388,8 @@ enum Win32SettingsWindow {
                     deleteProfileKey(in: hwnd)
                 case idEngineInstallButton:
                     startEngineInstall(in: hwnd)
+                case idDownloadModelButton:
+                    startModelDownload(in: hwnd)
                 case idCollectButton:
                     startCollection(in: hwnd)
                 default:
@@ -386,6 +411,10 @@ enum Win32SettingsWindow {
             }
             if message == wmCollectionDone, let hwnd {
                 finishCollection(in: hwnd)
+                return 0
+            }
+            if message == wmModelDownloadDone, let hwnd {
+                finishModelDownload(in: hwnd)
                 return 0
             }
             return DefWindowProcW(hwnd, message, wParam, lParam)
@@ -430,6 +459,58 @@ enum Win32SettingsWindow {
         guard let result else { return }
         if let binary = result.binary {
             setText(binary, on: GetDlgItem(window, idEngineEdit))
+        }
+        result.message.withWide { body in
+            windowTitle.withWide { caption in
+                _ = MessageBoxW(window, body, caption, UINT(MB_OK))
+            }
+        }
+    }
+
+    // MARK: - Model download
+
+    private static func startModelDownload(in window: HWND) {
+        guard !modelDownloadInFlight else { return }
+        let url = text(of: GetDlgItem(window, idModelURLEdit))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else {
+            showError("请先填写 GGUF 模型 URL。", in: window)
+            return
+        }
+        guard let server = HostLauncher.serverExecutable() else {
+            showError("找不到同目录的 simigo-server，无法下载模型。", in: window)
+            return
+        }
+        modelDownloadInFlight = true
+        setText("下载中…", on: GetDlgItem(window, idDownloadModelButton))
+        let target = window
+        Thread {
+            let result: ModelDownloadResult
+            do {
+                let path = try ModelBootstrap.download(
+                    url: url, serverExecutable: server)
+                result = ModelDownloadResult(message: "模型已下载：\n\(path)", path: path)
+            } catch {
+                result = ModelDownloadResult(
+                    message: "模型下载失败：\n\(error.localizedDescription)", path: nil)
+            }
+            modelDownloadResultLock.lock()
+            modelDownloadResult = result
+            modelDownloadResultLock.unlock()
+            _ = PostMessageW(target, wmModelDownloadDone, 0, 0)
+        }.start()
+    }
+
+    private static func finishModelDownload(in window: HWND) {
+        modelDownloadInFlight = false
+        setText("下载模型", on: GetDlgItem(window, idDownloadModelButton))
+        modelDownloadResultLock.lock()
+        let result = modelDownloadResult
+        modelDownloadResult = nil
+        modelDownloadResultLock.unlock()
+        guard let result else { return }
+        if let path = result.path {
+            setText(path, on: GetDlgItem(window, idModelEdit))
         }
         result.message.withWide { body in
             windowTitle.withWide { caption in
