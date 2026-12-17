@@ -481,7 +481,12 @@ nonisolated public struct GGUFModelIdentity: Equatable, Sendable {
                 LibC.read(descriptor, raw.baseAddress, raw.count)
             }
             if count > 0 {
-                hasher.update(Data(buffer.prefix(count)))
+                // Hash the reused buffer in place: copying each 4 MB chunk
+                // into a fresh `Data` turned one multi-GB model fingerprint
+                // into thousands of large temporary allocations.
+                buffer.withUnsafeBytes { raw in
+                    hasher.update(bytes: UnsafeRawBufferPointer(rebasing: raw.prefix(count)))
+                }
                 if Task.isCancelled { throw CancellationError() }
             } else if count == 0 {
                 break

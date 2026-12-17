@@ -655,6 +655,15 @@ public enum NativeSHA256 {
             crypto.update(data: data)
         }
 
+        /// Hash bytes already in memory without copying them into a fresh
+        /// `Data`. Model fingerprints stream a multi-GB checkpoint through one
+        /// reused buffer; a per-chunk copy turned every chunk into a large
+        /// temporary allocation and left the allocator's large-page high-water
+        /// mark behind.
+        public mutating func update(bytes: UnsafeRawBufferPointer) {
+            crypto.update(bufferPointer: bytes)
+        }
+
         public mutating func finalize() -> String {
             hexString(crypto.finalize())
         }
@@ -668,6 +677,15 @@ public enum NativeSHA256 {
         public mutating func update(_ data: Data) {
             byteCount &+= UInt64(data.count)
             pending.append(contentsOf: data)
+            let usable = pending.count - pending.count % 64
+            guard usable > 0 else { return }
+            NativeSHA256.compress(pending, endingAt: usable, into: &state)
+            pending.removeFirst(usable)
+        }
+
+        public mutating func update(bytes: UnsafeRawBufferPointer) {
+            byteCount &+= UInt64(bytes.count)
+            pending.append(contentsOf: bytes)
             let usable = pending.count - pending.count % 64
             guard usable > 0 else { return }
             NativeSHA256.compress(pending, endingAt: usable, into: &state)

@@ -3198,11 +3198,6 @@ public final class HTTPServer: @unchecked Sendable {
             config.disableThinking =
                 !enableThinking
         }
-        if json.keys.contains("reasoning")
-            || json.keys.contains("reasoning_effort")
-            || json.keys.contains("thinking") {
-            config.disableThinking = true
-        }
 
         // Request-level KV config: a `kvFingerprint` change invalidates the old cache.
         if let kvObj = json["kvCache"] as? [String: Any] {

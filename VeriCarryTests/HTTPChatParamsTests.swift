@@ -245,6 +245,44 @@ final class HTTPChatParamsTests: XCTestCase {
         XCTAssertTrue(line.contains("route=reasoning-model"))
     }
 
+    /// Reasoning fields ask for an effort tier, not for thinking to be turned
+    /// off: local routes follow the model's `disableThinking` unless the client
+    /// writes the explicit `enable_thinking` / `disable_thinking` switch.
+    func testModelDisableThinkingIsRespectedUnlessExplicitlyOverridden() throws {
+        var modelConfig = ModelConfig()
+        modelConfig.disableThinking = false
+        let thinkingModel = makeServer(baseConfigProvider: { modelConfig })
+
+        let responses = try XCTUnwrap(thinkingModel.parseResponsesParams([
+            "input": "reasoning tier must not flip the model switch",
+            "reasoning": ["effort": "high"],
+        ]))
+        XCTAssertFalse(responses.config.disableThinking)
+        XCTAssertNil(responses.config.reasoningEffort)
+
+        let chat = try XCTUnwrap(thinkingModel.parseChatParams([
+            "messages": [["role": "user", "content": "chat tier"]],
+            "reasoning_effort": "high",
+        ]))
+        XCTAssertFalse(chat.5.disableThinking)
+        XCTAssertNil(chat.5.reasoningEffort)
+
+        let explicitDisable = try XCTUnwrap(thinkingModel.parseChatParams([
+            "messages": [["role": "user", "content": "explicit disable"]],
+            "reasoning_effort": "high",
+            "disable_thinking": true,
+        ]))
+        XCTAssertTrue(explicitDisable.5.disableThinking)
+
+        let disabledModel = makeServer()
+        let explicitEnable = try XCTUnwrap(disabledModel.parseResponsesParams([
+            "input": "explicit enable wins over the model switch",
+            "reasoning": ["effort": "high"],
+            "enable_thinking": true,
+        ]))
+        XCTAssertFalse(explicitEnable.config.disableThinking)
+    }
+
     func testCloudModelCannotClaimLocalContinuationAuthority() {
         let server = makeServer(additionalModels: {
             [["id": "reasoning-model", "object": "model"]]
@@ -1190,6 +1228,7 @@ final class HTTPChatParamsTests: XCTestCase {
         port: Int = 0,
         additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },
         unknownModelProbe: (@Sendable (String) async -> Bool)? = nil,
+        baseConfigProvider: @escaping () -> ModelConfig = { ModelConfig() },
         onGenerate: @escaping @Sendable () -> Void = {}
     ) -> HTTPServer {
         HTTPServer(
@@ -1214,6 +1253,7 @@ final class HTTPChatParamsTests: XCTestCase {
             listBranchesHandler: { _, _ in [] },
             checkHealthHandler: { true },
             additionalModelEntriesProvider: additionalModels,
+            baseConfigProvider: baseConfigProvider,
             unknownModelProbe: unknownModelProbe
         )
     }

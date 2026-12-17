@@ -46,4 +46,23 @@ final class NativeSHA256Tests: XCTestCase {
             XCTAssertEqual(hasher.finalize(), whole, "chunk size \(chunk)")
         }
     }
+
+    /// The streaming model fingerprint hashes a reused buffer in place instead
+    /// of copying each chunk into a new `Data`; both entry points must agree.
+    func testRawBufferUpdatesAgreeWithDataUpdates() {
+        let bytes = [UInt8]((0..<(4096 + 37)).map { UInt8($0 % 251) })
+        let whole = NativeSHA256.hexDigest(Data(bytes))
+        var hasher = NativeSHA256.Hasher()
+        var offset = 0
+        let chunk = 1000
+        while offset < bytes.count {
+            let end = min(offset + chunk, bytes.count)
+            let slice = Array(bytes[offset..<end])
+            slice.withUnsafeBufferPointer { buf in
+                hasher.update(bytes: UnsafeRawBufferPointer(buf))
+            }
+            offset = end
+        }
+        XCTAssertEqual(hasher.finalize(), whole)
+    }
 }

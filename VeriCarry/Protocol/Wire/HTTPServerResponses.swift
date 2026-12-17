@@ -3156,10 +3156,9 @@ extension HTTPServer {
         config.reasoningEffort = nil
         if let effort = Self.responsesReasoningEffort(in: json) {
             if !isCloudModel(selectedModelID) {
-                config.disableThinking = true
                 Self.traceResponsesReasoning(
                     requested: effort,
-                    applied: "disableThinking=true",
+                    applied: "disableThinking=\(config.disableThinking)",
                     disposition: .coerced,
                     route: selectedModelID)
             } else {

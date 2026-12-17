@@ -4982,11 +4982,11 @@ extension HTTPServer {
             return true
         }
         // The local managed engine has one on/off thinking switch and no effort
-        // tier, so any tier is coerced at dispatch (`disableThinking = true`,
-        // disposition=coerced), never refused: nothing downstream reads the tier,
-        // and refusing a value such as `reasoning_effort:"max"` would fail the
-        // request before generation. Responses and chat share this behavior;
-        // only shapes that cannot be read at all are refused.
+        // tier, so any tier is coerced to the model's configured switch
+        // (disposition=coerced), never refused: nothing downstream reads the
+        // tier, and refusing a value such as `reasoning_effort:"max"` would fail
+        // the request before generation. Responses and chat share this
+        // behavior; only shapes that cannot be read at all are refused.
         for field in ["enable_thinking", "disable_thinking"] {
             if let flag = json[field], !(flag is Bool) {
                 return false
@@ -5117,6 +5117,13 @@ extension HTTPServer {
         let effort = (json["reasoning_effort"] as? String)
             ?? ((json["reasoning"] as? [String: Any])?["effort"] as? String)
         config.reasoningEffort = nil
+        // A `thinking` hint the local engine can honour directly: one switch,
+        // so "disabled" means the same thing there.
+        if !isCloudModel(config.requestedModelID),
+           let thinking = json["thinking"] as? [String: Any],
+           thinking["type"] as? String == "disabled" {
+            config.disableThinking = true
+        }
         if let effort {
             if isCloudModel(config.requestedModelID) {
                 config.reasoningEffort = effort
@@ -5126,23 +5133,14 @@ extension HTTPServer {
                     disposition: .applied,
                     route: config.requestedModelID ?? "-")
             } else if config.requestedModelID != nil {
-                // Say it and do it: the trace reports `applied=disableThinking=true`
-                // only after the config is actually changed.
-                config.disableThinking = true
+                // The local engine has no effort tier; the model's thinking
+                // switch decides, and the trace reports the value it will use.
                 Self.traceResponsesReasoning(
                     requested: effort,
-                    applied: "disableThinking=true",
+                    applied: "disableThinking=\(config.disableThinking)",
                     disposition: .coerced,
                     route: config.requestedModelID ?? "-")
             }
-        }
-
-        // A `thinking` hint the local engine can honour directly: one switch,
-        // so "disabled" means the same thing there.
-        if !isCloudModel(config.requestedModelID),
-           let thinking = json["thinking"] as? [String: Any],
-           thinking["type"] as? String == "disabled" {
-            config.disableThinking = true
         }
 
         // `thinking` is a provider-shaped hint (`{"type":"enabled"}`). A cloud

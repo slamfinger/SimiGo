@@ -697,6 +697,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 self.state.withLock { $0.oversized = oversized }
             } else {
                 container = try await Self.loadModelContainer(path: info.path)
+                MLXCompileCache.captureCurrentThread()
                 traceLogger.trace(
                     "[MLX] loadRoute text-first composite=\(Self.isCompositeVLMCheckpoint(path: info.path)) model=\(modelName(from: info.path))")
             }
@@ -1037,6 +1038,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                 await oversized.stop()
             }
 
+            let clearedCompileCaches = MLXCompileCache.clearAll()
+            if clearedCompileCaches > 0 {
+                traceLogger.trace(
+                    "[LIFECYCLE] compile_cache_cleared threads=\(clearedCompileCaches)")
+            }
             await settleReleasedMemory(phase: "settled")
 
             // Finalization scan: calls still pending here can no longer receive a
@@ -1207,6 +1213,16 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                             containerPresentBefore: containerPresentBefore,
                             containerAbsentAfter: containerAbsentAfter)
                         _ = PrefixMemoryPool.shared.purge(reason: "suspend")
+                        // Traced graphs live in per-thread MLX compile caches,
+                        // not in the Metal buffer cache Memory.clearCache()
+                        // drains. The gate is drained here, so no compile is
+                        // in flight; press them out with the model weights.
+                        let clearedCompileCaches = MLXCompileCache.clearAll()
+                        if clearedCompileCaches > 0 {
+                            self.traceLogger.trace(
+                                "[LIFECYCLE] compile_cache_cleared"
+                                    + " threads=\(clearedCompileCaches)")
+                        }
                         Memory.clearCache()
                         self.observation.noteResourceReclaim()
                         malloc_zone_pressure_relief(nil, 0)
@@ -1468,7 +1484,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             return verdict
         }
 
-        let thinkingDisabled = config.disableThinking || baseConfig.disableThinking
+        let thinkingDisabled = config.disableThinking
         let toolChoice = config.toolChoice ?? ToolChoiceSelection(mode: .auto)
         let effectiveTools = Self.toolsForChoice(tools, selection: toolChoice)
         let kvSettings = config.kvCache ?? baseConfig.kvCache
@@ -1669,6 +1685,9 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         onToolCall: @escaping @Sendable (ParsedToolCall) -> Void = { _ in }
     ) async throws -> GenerationResult {
         state.withLock { $0.lastActivity = Date() }
+        // Prefill runs compiled model functions before the token stream yields
+        // its first event; capture this thread's MLX compile cache here too.
+        MLXCompileCache.captureCurrentThread()
         // Tool-call echoes may arrive in later turns. Expire stale governance
         // observations before starting another generation, without clearing
         // still-live calls that are awaiting their external result.
@@ -1901,7 +1920,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
             return GenerationResult(text: "", usage: nil, completion: .unconfirmed)
         }
 
-        let thinkingDisabled = config.disableThinking || baseConfig.disableThinking
+        let thinkingDisabled = config.disableThinking
         let kvSettings = config.kvCache ?? baseConfig.kvCache
         let kvConfiguration = try Self.makeKVCacheConfiguration(kvSettings)
         var params = GenerateParameters(
@@ -2462,6 +2481,11 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
         }
 
         for try await generation in managed.session.streamDetails(to: delta) {
+            // Swift concurrency may move this task between threads across
+            // awaits; every thread that runs a compiled model function keeps
+            // its own MLX compile cache. Record each one so unload can drop
+            // them all instead of leaving traced graphs behind.
+            MLXCompileCache.captureCurrentThread()
             switch generation {
             case .chunk(let text):
                 rawEventCount += 1
