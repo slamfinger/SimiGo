@@ -234,6 +234,7 @@ let package = Package(
                 "Protocol/Transport/NetworkTransport.swift",
                 "Protocol/Wire/AnthropicMessagesStream.swift",
                 "Protocol/Wire/ExternalResearch.swift",
+                "Protocol/Wire/HTTPServerAnswerReuse.swift",
                 "Protocol/Wire/HTTPServerAnthropic.swift",
                 "Protocol/Wire/HTTPServerChat.swift",
                 "Protocol/Wire/HTTPServerCompletions.swift",

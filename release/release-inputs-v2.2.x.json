@@ -1505,6 +1505,10 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerAnswerReuse.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerAnswerReuse.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerChat.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerChat.swift"
     },
