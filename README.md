@@ -1,9 +1,5 @@
 # VeriCarry
 
-> **名称说明**：本项目目前将 **VeriCarry** 作为暂定产品名称（此前使用 **SimiGo**）。为维持现有用户与集成兼容性，
-> API 路径、配置目录、可执行文件名、Swift 模块名和当前发行产物中仍可能保留 `SimiGo` / `simigo` 标识；
-> 它们是兼容性标识，不代表产品品牌仍使用旧名称。VeriCarry 尚属暂定名称，商标可用性尚未获得法律确认。
-
 > **做完的工作结算成信息，下一轮接着用，不重算。**
 >
 > Settle completed work into information the next run can reuse — without recomputing it.
@@ -77,4 +73,4 @@ VeriCarry 为本地与云端 Agent 提供持久化的信息空间与执行连续
 
 ## License
 
-源码与参考实现采用 Apache-2.0；文档采用 CC-BY-4.0；VeriCarry 暂定名称与官方品牌标识不随源码许可授予。模型权重不随本仓库分发。详见 [LICENSE](LICENSE)、[LICENSE-DOCS](LICENSE-DOCS)、[NOTICE](NOTICE)、[OPEN_SOURCE.md](OPEN_SOURCE.md)。
+源码与参考实现采用 Apache-2.0；文档采用 CC-BY-4.0；VeriCarry 名称与官方品牌标识不随源码许可授予。模型权重不随本仓库分发。详见 [LICENSE](LICENSE)、[LICENSE-DOCS](LICENSE-DOCS)、[NOTICE](NOTICE)、[OPEN_SOURCE.md](OPEN_SOURCE.md)。
