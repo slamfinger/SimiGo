@@ -1513,6 +1513,10 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerDigestRendering.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerDigestRendering.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift"
     },

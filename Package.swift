@@ -237,6 +237,7 @@ let package = Package(
                 "Protocol/Wire/HTTPServerAnthropic.swift",
                 "Protocol/Wire/HTTPServerChat.swift",
                 "Protocol/Wire/HTTPServerCompletions.swift",
+                "Protocol/Wire/HTTPServerDigestRendering.swift",
                 "Protocol/Wire/HTTPServerManagement.swift",
                 "Protocol/Wire/HTTPServerResponses.swift",
                 "Protocol/Wire/HTTPServerTools.swift",
