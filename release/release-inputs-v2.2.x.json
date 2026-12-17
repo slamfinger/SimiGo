@@ -9,6 +9,10 @@
       "output": ".github/workflows/ci.yml"
     },
     {
+      "path": ".github/workflows/portable-release-backfill.yml",
+      "output": ".github/workflows/portable-release-backfill.yml"
+    },
+    {
       "path": ".gitignore",
       "output": ".gitignore"
     },

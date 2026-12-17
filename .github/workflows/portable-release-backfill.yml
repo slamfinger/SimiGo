@@ -1,0 +1,73 @@
+name: Attach portable packages to an existing release
+
+# The release path is `portable-release-assets` in Open Source CI: it attaches
+# the Windows and Linux packages built and tested in the same run as the
+# release. This workflow exists for the case where those packages already exist
+# in an earlier run (a tag published before that job landed, or a release cut
+# from an already-green run): it copies the two artifacts to the release tag
+# without rebuilding anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag, e.g. v2.2.8-41
+        required: true
+      run_id:
+        description: Open Source CI run id holding VeriCarry-win-x64 and VeriCarry-linux-x64
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify the release exists and the source run succeeded
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null
+          conclusion=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID" \
+            --jq '.conclusion')
+          echo "RUN|$RUN_ID|$conclusion"
+          test "$conclusion" = "success"
+      - uses: actions/download-artifact@v4
+        with:
+          name: VeriCarry-win-x64
+          path: staging/VeriCarry-win-x64
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: VeriCarry-linux-x64
+          path: staging
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the packages after the tag and checksum them
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          cd staging
+          zip -qr "VeriCarry-${TAG}-win-x64.zip" VeriCarry-win-x64
+          mv VeriCarry-linux-x64.tar.gz "VeriCarry-${TAG}-linux-x64.tar.gz"
+          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" \
+            > "VeriCarry-${TAG}-SHA256SUMS.txt"
+          cat "VeriCarry-${TAG}-SHA256SUMS.txt"
+      - name: Upload packages to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release upload "$TAG" \
+            "staging/VeriCarry-${TAG}-win-x64.zip" \
+            "staging/VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "staging/VeriCarry-${TAG}-SHA256SUMS.txt" \
+            --repo "${{ github.repository }}" --clobber

@@ -446,5 +446,8 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   「模型 URL」+「下载模型」调用同一条命令并回填 `LLaMAModelPath`。没有 macOS 那样的首启向导。
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
 - 凭据后端：Windows 为 DPAPI 信封，Linux 为 libsecret（不可达／未解锁时回落 `~/.vericarry/secrets` 私有文件，ACL/0600 边界）；`VERICARRY_SECRET_BACKEND=file` 强制文件后端。
-- 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、桌面菜单
-  快捷方式、签名；包未进 GitHub Release 资产，也没有更新检查。
+- 交付：Windows / Linux 包（`VeriCarry-<tag>-win-x64.zip`、`VeriCarry-<tag>-linux-x64.tar.gz`、
+  `VeriCarry-<tag>-SHA256SUMS.txt`）随发布挂到 GitHub Release：Open Source CI 新增
+  `portable-release-assets`（`release: published` 时把同一 run 里跨平台车道产出的两个包改名、
+  校验并上传，不重编）；`portable-release-backfill.yml` 可把旧 tag 的已有 run 的 artifact 补挂。
+  仍没有 MSI/NSIS、deb/rpm、桌面菜单快捷方式、签名与更新检查。

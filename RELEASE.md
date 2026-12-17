@@ -25,6 +25,7 @@
 | 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 41` |
 | 签名 | ad-hoc，未公证。首次打开需在「系统设置 → 隐私与安全性」放行 |
 | 平台 | Apple Silicon，macOS 26.4 及以上 |
+| 便携包 | 同一 Release 下另附 `VeriCarry-v2.2.8-41-win-x64.zip`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz` 与 `VeriCarry-v2.2.8-41-SHA256SUMS.txt`（v2.2.8-41 tag 的 CI 构建；解压即用，无安装器） |
 
 ## 安装形态
 
