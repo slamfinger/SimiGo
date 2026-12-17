@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - name: Verify the release exists and the source run succeeded
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -50,6 +51,22 @@ jobs:
           path: staging
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the Debian package from the tarball when the run predates it
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ls staging/vericarry_*.deb >/dev/null 2>&1; then
+            echo "DEB|already produced by the source run"
+            exit 0
+          fi
+          version="${TAG#v}"
+          unpack="$(mktemp -d)"
+          tar -xzf staging/VeriCarry-linux-x64.tar.gz -C "$unpack"
+          staged="$(find "$unpack" -maxdepth 1 -mindepth 1 -type d | head -1)"
+          test -n "$staged"
+          bash tools/package_linux_deb.sh "$staged" \
+            "staging/vericarry_${version}_$(dpkg --print-architecture).deb" "$version"
       - name: Name the packages after the tag and checksum them
         env:
           TAG: ${{ inputs.release_tag }}
@@ -58,7 +75,8 @@ jobs:
           cd staging
           zip -qr "VeriCarry-${TAG}-win-x64.zip" VeriCarry-win-x64
           mv VeriCarry-linux-x64.tar.gz "VeriCarry-${TAG}-linux-x64.tar.gz"
-          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" \
+          deb="$(ls vericarry_*.deb)"
+          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" "$deb" \
             > "VeriCarry-${TAG}-SHA256SUMS.txt"
           cat "VeriCarry-${TAG}-SHA256SUMS.txt"
       - name: Upload packages to the release
@@ -66,8 +84,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.release_tag }}
         run: |
+          deb="$(basename staging/vericarry_*.deb)"
           gh release upload "$TAG" \
             "staging/VeriCarry-${TAG}-win-x64.zip" \
             "staging/VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "staging/${deb}" \
             "staging/VeriCarry-${TAG}-SHA256SUMS.txt" \
             --repo "${{ github.repository }}" --clobber
