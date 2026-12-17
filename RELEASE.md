@@ -25,7 +25,7 @@
 | 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 41` |
 | 签名 | ad-hoc，未公证。首次打开需在「系统设置 → 隐私与安全性」放行 |
 | 平台 | Apple Silicon，macOS 26.4 及以上 |
-| 便携包 | 同一 Release 下另附 `VeriCarry-v2.2.8-41-win-x64.zip`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz`、`vericarry_2.2.8-41_x64-setup.exe`、`vericarry_2.2.8-41_amd64.deb` 与 `VeriCarry-v2.2.8-41-SHA256SUMS.txt`（v2.2.8-41 tag 的 CI 构建；zip/tar.gz 解压即用，Windows 安装器按用户安装免管理员，deb 用 `sudo dpkg -i` 安装） |
+| 便携包 | 同一 Release 下另附 `VeriCarry-v2.2.8-41-win-x64.zip`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz`、`vericarry_2.2.8-41_x64-setup.exe`、`vericarry_2.2.8-41_amd64.deb`、`vericarry-2.2.8-41.x86_64.rpm` 与 `VeriCarry-v2.2.8-41-SHA256SUMS.txt`（Open Source CI 跨平台车道的构建；zip/tar.gz 解压即用，Windows 安装器按用户安装免管理员，deb 用 `sudo dpkg -i` 安装，rpm 用 `sudo dnf install` 安装） |
 
 ## 安装形态
 
@@ -58,7 +58,7 @@ VeriCarry 名称下的第一颗对外发布包（构建 41）。在构建 33 之
   在 Ubuntu 24.04 GNOME 桌面会话里已验：向真实 watcher 注册、菜单布局、`dbusmenu` 点击退出并
   停掉子宿主；尚未取证的是人工鼠标点击与面板图标视觉外观。
   两条车道已补：设置窗可安装引擎、下载模型（`vericarry-server --install-model <url>`）、
-  按目录一键采集（`vericarry-server --collect`）；仍缺 GGUF 分支、DPAPI / libsecret
-  凭据后端、MSI/NSIS 与 deb/rpm 安装器、自启与更新检查。
+  按目录一键采集（`vericarry-server --collect`）、DPAPI / libsecret 凭据后端、开机自启、
+  Windows NSIS 安装器与 Linux deb / rpm 安装器；仍缺 GGUF 分支与更新检查。
   见 `docs/decisions/ADR_PORTABLE_SHELL_20261215.md`。
 - 流式失败轮顺序修复的现场复现：本机 5 次运行都没有触发原竞态，证据是 CI 转绿。

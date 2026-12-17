@@ -132,6 +132,15 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   libsecret。2026-12-17 在 Parallels Ubuntu 24.04 ARM64 实测：`dpkg -i` 安装后
   `desktop-file-utils` / `hicolor-icon-theme` 触发通过，`/usr/bin/vericarry-server` 跑
   `portable_host_smoke.sh` PASS，`vericarry-tray` 无会话总线时说明原因并退出 0，`dpkg -r` 干净卸除。
+- **Linux RPM 包（2026-12-18）**：`tools/package_linux_rpm.sh` 从同一份 staged 目录打出
+  `vericarry-<version>-<build>.<arch>.rpm`。布局与 `.deb` 相同（`/opt/vericarry`、`/usr/bin`
+  符号链接、desktop entry、64×64 图标）；依赖不翻译 Debian 包名，交给 rpmbuild 的 ELF
+  soname 生成器：外部需求是 `libc.so.6`、`libssl.so.3`、`libcurl.so.4`、`libstdc++.so.6`、
+  `libsqlite3.so.0` 等发行版通用能力，包内 Swift 运行时通过同包 `Provides` 自足（`rpm -qp
+  --requires` 里没有外部 Swift 运行时）。CI 的 ubuntu-24.04 行在空 `rpmdb` 根下
+  `rpm --root --nodeps -i` 安装、检查 `/opt/vericarry` 与 `/usr/bin` 链接、`rpm -q` 查询、
+  `rpm -e` 卸除并断言清空（`--nodeps` 只跳过空库不可能满足的发行版 soname 查询）。
+  2026-12-18 在 Parallels Ubuntu 24.04 ARM64 实测同一套安装/卸除 PASS。
 - **真实桌面会话**：2026-12-16 在 Parallels 的 Ubuntu 24.04.3 ARM64 GNOME 桌面上从源码构建并运行
   `vericarry-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
   `RegisteredStatusNotifierItems` 出现 `org.kde.StatusNotifierItem-<pid>-1`；`GetAll` 返回
@@ -174,7 +183,10 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   里点过；`--collect` 的真实导入在 CI 与本机 CLI 均跑过。
 - **鼠标与视觉效果**：真实 GNOME 会话里验证的是总线注册、菜单布局与 `dbusmenu` 的 `Event`
   点击，没有人工用鼠标点面板图标；图标在面板上的像素外观也未逐像素核对。
-- **Linux 安装脚本 / 原生包**：交付物是解压即用的 `tar.gz`；没有 deb / rpm 或开机自启安装器。
+- **RPM 包在真实 RPM 发行版上的安装**：只在 Ubuntu 24.04 用 `rpm --root` 空库验证过 payload、
+  文件列表与卸除；没有在 Fedora / RHEL 实机执行 `dnf install`，也没有校验发行版自动解析
+  `glibc` / `openssl` 等 soname 需求。
+- **更新检查**：尚未实现；托盘与设置窗没有检查新版本或下载更新的入口。
 
 ## 关联
 
