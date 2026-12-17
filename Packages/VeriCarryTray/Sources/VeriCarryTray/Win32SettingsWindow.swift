@@ -23,6 +23,7 @@ enum Win32SettingsWindow {
     private static let idListenMode: Int32 = 107
     private static let idCollectEdit: Int32 = 108
     private static let idModelURLEdit: Int32 = 109
+    private static let idAutostartCheck: Int32 = 124
 
     private static let idProfileList: Int32 = 110
     private static let idProfileName: Int32 = 111
@@ -191,8 +192,11 @@ enum Win32SettingsWindow {
                 parent: parent, id: idDownloadModelButton, instance: instance)
 
         control("BUTTON", "诊断日志（协议、digest 管线、提示形状、工具治理）",
-                style: checkStyle, x: 16, y: 176, w: 540, h: 24,
+                style: checkStyle, x: 16, y: 176, w: 470, h: 24,
                 parent: parent, id: idDiagnosticsCheck, instance: instance)
+        control("BUTTON", "开机自启（下次登录）",
+                style: checkStyle, x: 500, y: 176, w: 180, h: 24,
+                parent: parent, id: idAutostartCheck, instance: instance)
         label("", x: 16, y: 206, w: 678, h: 20, parent: parent, instance: instance,
               id: idAddressLabel, style: labelStyle)
         label("", x: 16, y: 228, w: 678, h: 20, parent: parent, instance: instance,
@@ -297,6 +301,11 @@ enum Win32SettingsWindow {
             GetDlgItem(window, idDiagnosticsCheck),
             UINT(BM_SETCHECK),
             WPARAM(settings.diagnostics == true ? BST_CHECKED : BST_UNCHECKED),
+            0)
+        send(
+            GetDlgItem(window, idAutostartCheck),
+            UINT(BM_SETCHECK),
+            WPARAM(Autostart.isEnabled() ? BST_CHECKED : BST_UNCHECKED),
             0)
         setText(
             "本机地址：\(settings.localAPIAddress)    局域网地址：\(settings.lanAPIAddress)",
@@ -650,6 +659,9 @@ enum Win32SettingsWindow {
         let diagnosticsChecked =
             SendMessageW(GetDlgItem(window, idDiagnosticsCheck), UINT(BM_GETCHECK), 0, 0)
                 == LRESULT(BST_CHECKED)
+        let autostartChecked =
+            SendMessageW(GetDlgItem(window, idAutostartCheck), UINT(BM_GETCHECK), 0, 0)
+                == LRESULT(BST_CHECKED)
         var settings = form.settings
         settings.port = port
         let modes = ShellSettings.ListenMode.allCases
@@ -660,8 +672,30 @@ enum Win32SettingsWindow {
         settings.modelPath = text(of: GetDlgItem(window, idModelEdit))
         settings.engineBinary = text(of: GetDlgItem(window, idEngineEdit))
         settings.diagnostics = diagnosticsChecked
+        let autostartWas = Autostart.isEnabled()
         do {
-            try settings.save()
+            if autostartChecked != autostartWas {
+                try Autostart.setEnabled(autostartChecked)
+            }
+            do {
+                try settings.save()
+            } catch {
+                // Two stores, not one transaction: undo the login entry if
+                // the config write failed so a reported failure leaves neither
+                // change behind when the undo itself succeeds.
+                if autostartChecked != autostartWas {
+                    do {
+                        try Autostart.setEnabled(autostartWas)
+                    } catch let undoError {
+                        showError(
+                            "保存失败：\(error.localizedDescription)；"
+                                + "开机自启回滚失败：\(undoError.localizedDescription)",
+                            in: window)
+                        return
+                    }
+                }
+                throw error
+            }
         } catch {
             showError(error.localizedDescription, in: window)
             return

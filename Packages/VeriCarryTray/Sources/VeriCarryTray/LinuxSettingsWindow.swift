@@ -166,6 +166,7 @@ final class LinuxSettingsWindow {
         var engineStatus: Raw?
         var collectEntry: Raw?
         var collectStatus: Raw?
+        var autostartCheck: Raw?
         var diagnosticsCheck: Raw?
         var addressLabel: Raw?
         var profileCombo: Raw?
@@ -342,6 +343,11 @@ final class LinuxSettingsWindow {
             gtk.gridAttach(grid, collectStatus, 0, row, 2, 1)
             row += 1
 
+            let autostart = gtk.checkButtonNewWithLabel("开机自启（下次登录）")
+            autostartCheck = autostart
+            gtk.gridAttach(grid, autostart, 0, row, 1, 1)
+            row += 1
+
             addressLabel = gtk.labelNew("")
             gtk.gridAttach(grid, addressLabel, 0, row, 2, 1)
             row += 1
@@ -455,6 +461,9 @@ final class LinuxSettingsWindow {
             setText(engineEntry, settings.engineBinary)
             gtk.toggleButtonSetActive(
                 diagnosticsCheck, settings.diagnostics == true ? 1 : 0)
+            gtk.toggleButtonSetActive(
+                autostartCheck,
+                Autostart.isEnabled(environment: environment) ? 1 : 0)
             setLabel(addressLabel,
                      "本机地址：\(settings.localAPIAddress)    局域网地址：\(settings.lanAPIAddress)")
             refreshProfileCombo(selectID: settings.cloudProfiles.first?.id)
@@ -731,8 +740,31 @@ final class LinuxSettingsWindow {
             updated.modelPath = text(of: modelEntry)
             updated.engineBinary = text(of: engineEntry)
             updated.diagnostics = gtk.toggleButtonGetActive(diagnosticsCheck) != 0
+            let autostartWanted = gtk.toggleButtonGetActive(autostartCheck) != 0
+            let autostartWas = Autostart.isEnabled(environment: environment)
             do {
-                try updated.save(environment: environment)
+                if autostartWanted != autostartWas {
+                    try Autostart.setEnabled(autostartWanted, environment: environment)
+                }
+                do {
+                    try updated.save(environment: environment)
+                } catch {
+                    // Two stores, not one transaction: undo the login entry if
+                    // the config write failed so a reported failure leaves
+                    // neither change behind when the undo itself succeeds.
+                    if autostartWanted != autostartWas {
+                        do {
+                            try Autostart.setEnabled(autostartWas, environment: environment)
+                        } catch let undoError {
+                            setLabel(
+                                profileStatus,
+                                "保存失败：\(error.localizedDescription)；"
+                                    + "开机自启回滚失败：\(undoError.localizedDescription)")
+                            return
+                        }
+                    }
+                    throw error
+                }
             } catch {
                 setLabel(profileStatus, "保存失败：\(error.localizedDescription)")
                 return

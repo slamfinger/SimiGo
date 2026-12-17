@@ -421,6 +421,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 
 ### 剩余缺口（2026-12-16 复核）
 
+- 自启（2026-12-17）：两个设置窗口的「开机自启（下次登录）」写系统登录项，不写 `config.json`
+  （`Packages/VeriCarryTray/Sources/VeriCarryTray/Autostart.swift`）：Windows 写
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `VeriCarry` 值（WinSDK `WinReg`，
+  数据是带引号的 tray 路径）；Linux 写 `$XDG_CONFIG_HOME/autostart/vericarry.desktop`
+  （相对或缺失的 `XDG_CONFIG_HOME` 回退 `~/.config`，`Exec` 按 Desktop Entry 规则引用、转义
+  `%`）。保存先改登录项再写 `config.json`，后者失败会尽力回滚登录项。托盘启动先过单实例门
+  （Windows `Local\VeriCarryTray` 命名互斥量；Linux `<托管根>/state/tray.lock` 的 `flock`）：
+  登录自启与手动启动叠加时只留一个图标，不会并发拉起宿主。
 - 采集入口已进便携宿主：`vericarry-server --collect <dir>` 一次性扫描导出目录
   （`MultiFormatCollection` 经 `PortableCollection` 暴露，格式识别 / 去重 / 入库规则与
   macOS 设置窗同一份），两个设置窗口也有「采集目录」+「采集」调用这条命令。
@@ -431,5 +439,5 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   「模型 URL」+「下载模型」调用同一条命令并回填 `LLaMAModelPath`。没有 macOS 那样的首启向导。
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
 - 凭据后端：目前是 `~/.vericarry/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
-- 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、`.desktop`、
-  自启、签名；包未进 GitHub Release 资产，也没有更新检查。
+- 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、桌面菜单
+  快捷方式、签名；包未进 GitHub Release 资产，也没有更新检查。

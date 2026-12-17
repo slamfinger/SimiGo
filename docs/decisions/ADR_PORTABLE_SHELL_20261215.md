@@ -53,6 +53,17 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   - `ShellSettings`：读写 `config.json` 的宿主键，保留其余块；解析失败拒写。平台无关，
     `ShellSettingsTests` 在三条车道上跑。云端上游的增删改与 Key 的读写也在这一层，
     `PortableHost.Configuration` 从同一份 `config.json` + 凭据文件读上游表。
+  - `Autostart`：登录项由操作系统持有，不进 `config.json`。Windows 写
+    `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `VeriCarry` 值（`WinSDK.WinReg`，
+    数据是带引号的 tray 路径）；Linux 写 `$XDG_CONFIG_HOME/autostart/vericarry.desktop`
+    （绝对 `XDG_CONFIG_HOME` 优先，否则 `$HOME/.config`；`Exec` 按 Desktop Entry 规则引用、
+    `%` 双写）。两个设置窗口的「开机自启（下次登录）」读的是这个系统登记项；保存时先改登录项
+    再写 `config.json`，后者失败会尽力把登录项改回原状态。`AutostartTests` 在 Linux/Windows
+    车道原生跑。
+  - `SingleInstance`：托盘的单实例门，窗口与宿主启动之前的早退。Windows 用
+    `Local\VeriCarryTray` 命名互斥量（登录会话内唯一）；Linux 用
+    `<托管根>/state/tray.lock` 上的非阻塞 `flock`。锁在进程退出时由系统释放。
+    `SingleInstanceTests` 在两条车道各跑一次「第二次获取报已运行」。
   - `Win32Tray`：隐藏窗口、托盘图标、菜单（状态 / 复制地址 / 重启服务 / 设置… / 退出）、
     拉起或连上同目录 `vericarry-server.exe`。
   - `Win32SettingsWindow`：原生 Win32 窗口（STATIC / EDIT / BUTTON / CHECKBOX / COMBOBOX /

@@ -965,6 +965,10 @@
       "output": "Packages/VeriCarrySocketTransport/Tests/VeriCarrySocketTransportTests/SocketTransportTests.swift"
     },
     {
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/Autostart.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/Autostart.swift"
+    },
+    {
       "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/CollectionBootstrap.swift",
       "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/CollectionBootstrap.swift"
     },
@@ -1005,6 +1009,10 @@
       "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/ShellSettings.swift"
     },
     {
+      "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/SingleInstance.swift",
+      "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/SingleInstance.swift"
+    },
+    {
       "path": "Packages/VeriCarryTray/Sources/VeriCarryTray/StatusNotifier.swift",
       "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/StatusNotifier.swift"
     },
@@ -1029,6 +1037,10 @@
       "output": "Packages/VeriCarryTray/Sources/VeriCarryTray/Win32Tray.swift"
     },
     {
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/AutostartTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/AutostartTests.swift"
+    },
+    {
       "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/CollectionBootstrapTests.swift",
       "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/CollectionBootstrapTests.swift"
     },
@@ -1051,6 +1063,10 @@
     {
       "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/ShellSettingsTests.swift",
       "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/ShellSettingsTests.swift"
+    },
+    {
+      "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/SingleInstanceTests.swift",
+      "output": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/SingleInstanceTests.swift"
     },
     {
       "path": "Packages/VeriCarryTray/Tests/VeriCarryTrayTests/StatusNotifierTests.swift",

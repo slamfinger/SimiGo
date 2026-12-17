@@ -44,6 +44,20 @@ public enum WindowsTray {
     public static func run(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Int32 {
+        // A login-time start plus a hand launch would otherwise stack two
+        // icons and race to spawn the host.
+        switch SingleInstance.acquire() {
+        case .acquired:
+            break
+        case .alreadyRunning:
+            FileHandle.standardError.write(
+                Data("vericarry-tray: another tray is already running\n".utf8))
+            return 0
+        case .failed(let reason):
+            FileHandle.standardError.write(
+                Data("vericarry-tray: single-instance lock failed: \(reason)\n".utf8))
+            return 1
+        }
         launchEnvironment = environment
         plan = TrayPlan.resolved(environment: environment)
 

@@ -15,6 +15,18 @@ public enum LinuxTray {
     public static func run(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Int32 {
+        // A login-time start plus a hand launch would otherwise stack two
+        // icons and race to spawn the host.
+        switch SingleInstance.acquire(environment: environment) {
+        case .acquired:
+            break
+        case .alreadyRunning:
+            writeStderr("vericarry-tray: another tray is already running\n")
+            return 0
+        case .failed(let reason):
+            writeStderr("vericarry-tray: single-instance lock failed: \(reason)\n")
+            return 1
+        }
         guard let address = DBusConnection.sessionAddress(environment: environment) else {
             writeStderr(
                 "vericarry-tray: no D-Bus session bus (DBUS_SESSION_BUS_ADDRESS is unset); "
