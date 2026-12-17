@@ -1533,6 +1533,26 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesContinuation.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesHistory.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesHistory.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesIdentity.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesIdentity.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesInformation.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesInformation.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesParameters.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesParameters.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesState.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesState.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerTools.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerTools.swift"
     },
