@@ -2409,6 +2409,10 @@
       "output": "tools/package_dmg.sh"
     },
     {
+      "path": "tools/package_linux_deb.sh",
+      "output": "tools/package_linux_deb.sh"
+    },
+    {
       "path": "tools/png_text_chunks.py",
       "output": "tools/png_text_chunks.py"
     },

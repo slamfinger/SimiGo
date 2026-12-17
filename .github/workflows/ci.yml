@@ -1115,11 +1115,26 @@ jobs:
           bash tools/portable_host_smoke.sh "$out/vericarry-server"
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/VeriCarry-linux-x64.tar.gz" VeriCarry-linux-x64
           ls -lh "$RUNNER_TEMP/VeriCarry-linux-x64.tar.gz"
+          # The same staged files as a Debian package: /opt/vericarry plus
+          # /usr/bin symlinks, a desktop entry, an icon, and a Depends list
+          # derived from the system libraries ldd resolves outside the stage.
+          version="$(grep -m1 'MARKETING_VERSION = ' VeriCarry.xcodeproj/project.pbxproj | sed -E 's/.*= (.*);/\1/')"
+          build="$(grep -m1 'CURRENT_PROJECT_VERSION = ' VeriCarry.xcodeproj/project.pbxproj | sed -E 's/.*= (.*);/\1/')"
+          deb="$RUNNER_TEMP/vericarry_${version}-${build}_$(dpkg --print-architecture).deb"
+          bash tools/package_linux_deb.sh "$out" "$deb" "${version}-${build}"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb" | grep -E 'vericarry-tray|vericarry-server|vericarry.desktop|vericarry.png' | head -10
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: VeriCarry-linux-x64
           path: ${{ runner.temp }}/VeriCarry-linux-x64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: VeriCarry-linux-deb
+          path: ${{ runner.temp }}/vericarry_*.deb
           if-no-files-found: error
       - name: Run the portable host
         timeout-minutes: 5
@@ -1262,6 +1277,10 @@ jobs:
         with:
           name: VeriCarry-linux-x64
           path: staging
+      - uses: actions/download-artifact@v4
+        with:
+          name: VeriCarry-linux-deb
+          path: staging
       - name: Name the packages after the tag and checksum them
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -1270,7 +1289,8 @@ jobs:
           cd staging
           zip -qr "VeriCarry-${TAG}-win-x64.zip" VeriCarry-win-x64
           mv VeriCarry-linux-x64.tar.gz "VeriCarry-${TAG}-linux-x64.tar.gz"
-          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" \
+          deb="$(ls vericarry_*.deb)"
+          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" "$deb" \
             > "VeriCarry-${TAG}-SHA256SUMS.txt"
           cat "VeriCarry-${TAG}-SHA256SUMS.txt"
       - name: Upload packages to the release
@@ -1278,9 +1298,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          deb="$(basename staging/vericarry_*.deb)"
           gh release upload "$TAG" \
             "staging/VeriCarry-${TAG}-win-x64.zip" \
             "staging/VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "staging/${deb}" \
             "staging/VeriCarry-${TAG}-SHA256SUMS.txt" \
             --repo "${{ github.repository }}" --clobber
 

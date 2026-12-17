@@ -447,7 +447,11 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
 - 凭据后端：Windows 为 DPAPI 信封，Linux 为 libsecret（不可达／未解锁时回落 `~/.vericarry/secrets` 私有文件，ACL/0600 边界）；`VERICARRY_SECRET_BACKEND=file` 强制文件后端。
 - 交付：Windows / Linux 包（`VeriCarry-<tag>-win-x64.zip`、`VeriCarry-<tag>-linux-x64.tar.gz`、
-  `VeriCarry-<tag>-SHA256SUMS.txt`）随发布挂到 GitHub Release：Open Source CI 新增
-  `portable-release-assets`（`release: published` 时把同一 run 里跨平台车道产出的两个包改名、
-  校验并上传，不重编）；`portable-release-backfill.yml` 可把旧 tag 的已有 run 的 artifact 补挂。
-  仍没有 MSI/NSIS、deb/rpm、桌面菜单快捷方式、签名与更新检查。
+  `vericarry_<version>-<build>_<arch>.deb`、`VeriCarry-<tag>-SHA256SUMS.txt`）随发布挂到
+  GitHub Release：Open Source CI 新增 `portable-release-assets`（`release: published` 时把同一
+  run 里跨平台车道产出的包改名、校验并上传，不重编）；`portable-release-backfill.yml` 可把旧 tag
+  的已有 run 的 artifact 补挂（旧 run 只有 zip/tar.gz）。Linux 的 `.deb` 由
+  `tools/package_linux_deb.sh` 从同一份 staged 目录打出（`/opt/vericarry` + `/usr/bin` 链接 +
+  desktop entry + 图标 + 由 NEEDED 反查的 `Depends`），2026-12-17 在 Ubuntu 24.04 ARM64 实测
+  `dpkg -i` 后可跑 host 冒烟并干净卸除。仍没有 Windows MSI/NSIS、rpm、Windows 开始菜单快捷方式、
+  代码签名与更新检查。

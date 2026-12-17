@@ -118,6 +118,14 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   即使机器上装了 Swift，加载的也是包内的副本。打包后 `ldd` 断言 `libswiftCore` / `libFoundation`
   全部解析到包内，包内 `vericarry-tray` 在无会话总线时给出原因并退出 0，包内 `vericarry-server` 跑一遍
   `tools/portable_host_smoke.sh`（IS 写入、检索、结算）。
+  同一条车道还用 `tools/package_linux_deb.sh` 把同一份 staged 目录打成
+  `vericarry_<version>-<build>_<arch>.deb`：文件装到 `/opt/vericarry/`，`/usr/bin` 放指向
+  tray/server 的符号链接，附 `/usr/share/applications/vericarry.desktop` 与 64×64 图标（与
+  托盘 DBus 图标同形），`Depends` 由可执行体与私有库的 NEEDED 反查所属 Debian 包得出
+  （libc6 / libstdc++6 / libssl3t64 …，不把 Swift 运行时算作系统依赖），`Recommends` 写 GTK3 与
+  libsecret。2026-12-17 在 Parallels Ubuntu 24.04 ARM64 实测：`dpkg -i` 安装后
+  `desktop-file-utils` / `hicolor-icon-theme` 触发通过，`/usr/bin/vericarry-server` 跑
+  `portable_host_smoke.sh` PASS，`vericarry-tray` 无会话总线时说明原因并退出 0，`dpkg -r` 干净卸除。
 - **真实桌面会话**：2026-12-16 在 Parallels 的 Ubuntu 24.04.3 ARM64 GNOME 桌面上从源码构建并运行
   `vericarry-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
   `RegisteredStatusNotifierItems` 出现 `org.kde.StatusNotifierItem-<pid>-1`；`GetAll` 返回
