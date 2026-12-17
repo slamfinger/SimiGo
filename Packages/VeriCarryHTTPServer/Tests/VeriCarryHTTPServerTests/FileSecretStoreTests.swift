@@ -170,7 +170,13 @@ final class FileSecretStoreTests: XCTestCase {
         try Data("sk-legacy".utf8).write(to: legacy)
         XCTAssertEqual(try store.read("key-b"), "sk-legacy")
 
-        let tampered = String(raw.dropLast()) + (raw.hasSuffix("A") ? "B" : "A")
+        // Flip a character in the middle of the base64 payload: the last
+        // character can carry only padding bits, which decode to the same
+        // bytes and would leave DPAPI a valid envelope to decrypt.
+        var payload = Array(raw.dropFirst(FileSecretStore.protectedPrefix.count))
+        let middle = payload.count / 2
+        payload[middle] = payload[middle] == "A" ? "B" : "A"
+        let tampered = FileSecretStore.protectedPrefix + String(payload)
         try Data(tampered.utf8).write(to: file)
         XCTAssertThrowsError(try store.read("key-a"))
     }
