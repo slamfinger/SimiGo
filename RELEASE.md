@@ -25,7 +25,7 @@
 | 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 41` |
 | 签名 | ad-hoc，未公证。首次打开需在「系统设置 → 隐私与安全性」放行 |
 | 平台 | Apple Silicon，macOS 26.4 及以上 |
-| 便携包 | 同一 Release 下另附 `VeriCarry-v2.2.8-41-win-x64.zip`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz`、`vericarry_2.2.8-41_x64-setup.exe`、`vericarry_2.2.8-41_amd64.deb`、`vericarry-2.2.8-41.x86_64.rpm` 与 `VeriCarry-v2.2.8-41-SHA256SUMS.txt`（Open Source CI 跨平台车道的构建；zip/tar.gz 解压即用，Windows 安装器按用户安装免管理员，deb 用 `sudo dpkg -i` 安装，rpm 用 `sudo dnf install` 安装） |
+| 便携包 | 同一 Release 下另附 `VeriCarry-v2.2.8-41-win-x64.zip`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz`、`vericarry_2.2.8-41_x64-setup.exe`、`vericarry_2.2.8-41_amd64.deb`、`vericarry-2.2.8-41.x86_64.rpm` 与 `VeriCarry-v2.2.8-41-SHA256SUMS.txt`（Open Source CI 跨平台车道的构建；zip/tar.gz 解压即用，Windows 安装器按用户安装免管理员，deb 用 `sudo dpkg -i` 安装，rpm 用 `sudo dnf install ./vericarry-2.2.8-41.x86_64.rpm` 安装） |
 
 ## 安装形态
 

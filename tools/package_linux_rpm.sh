@@ -11,6 +11,9 @@
 # dependency generator: it records the sonames the binaries and private
 # libraries need (glibc, GTK3, OpenSSL, ...), which every RPM distribution
 # provides, instead of translating Debian package names.
+#
+# Verified against Fedora 43 / Fedora 45 (dnf5) and CentOS Stream 10 (dnf4):
+# dnf install, rpm -V, host smoke, tray without a session bus, dnf remove.
 
 set -euo pipefail
 
@@ -68,6 +71,12 @@ spec="$top/SPECS/vericarry.spec"
 cat > "$spec" <<EOF
 %global debug_package %{nil}
 %define _build_id_links none
+# Ubuntu's libcurl exports versioned symbols (CURL_OPENSSL_4); Fedora's
+# libcurl is unversioned. Keep the unversioned soname dependency, which every
+# distribution provides, and drop the versioned one no Fedora package carries.
+# The loader binds the versioned references to the unversioned library with
+# only a "no version information available" note.
+%global __requires_exclude ^libcurl\\\\.so\\\\.4\\\\(CURL_OPENSSL_4\\\\)\\\\(64bit\\\\)$
 
 Name: vericarry
 Version: $rpm_version

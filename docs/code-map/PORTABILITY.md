@@ -457,9 +457,15 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   Ubuntu 24.04 ARM64 实测 `dpkg -i` 后可跑 host 冒烟并干净卸除。`.rpm` 由
   `tools/package_linux_rpm.sh` 从同一份 staged 目录打出，文件布局与 `.deb` 相同（`/opt/vericarry` +
   `/usr/bin` 链接 + desktop entry + 图标），依赖交给 rpmbuild 的 ELF soname 生成器（`libc.so.6`、
-  `libssl.so.3` 等发行版通用能力，包内 Swift 运行时由同包 `Provides` 自足）；CI 的 ubuntu-24.04
-  行在空 rpmdb 根下 `rpm --root --nodeps -i` 安装、检查布局与符号链接、再 `-e` 卸除并断言清空。
-  2026-12-18 在 Parallels Ubuntu 24.04 ARM64 也跑过同一条安装/卸除检查（未在 Fedora / RHEL 实机安装）。
+  `libssl.so.3` 等发行版通用能力，包内 Swift 运行时由同包 `Provides` 自足）；Ubuntu 的 libcurl 带
+  `CURL_OPENSSL_4` 符号版本而 Fedora / CentOS 的 libcurl 不带，spec 用 `__requires_exclude` 去掉
+  版本化的那一行，保留 `libcurl.so.4()(64bit)`，否则 Fedora 的 dnf 会报
+  `nothing provides libcurl.so.4(CURL_OPENSSL_4)(64bit)`。CI 的 ubuntu-24.04 行断言 RPM 只带无版本
+  libcurl 需求，并在空 rpmdb 根下 `rpm --root --nodeps -i` 安装、检查布局与符号链接、再 `-e` 卸除
+  并断言清空。2026-12-18 在 Parallels Ubuntu 24.04 ARM64 的 Fedora 43 / Fedora 45（dnf5）与
+  CentOS Stream 10（dnf4）容器根文件系统里实跑 `dnf install`、`rpm -V`、`portable_host_smoke.sh`、
+  托盘无会话总线退出 0 与 `dnf remove`：Fedora 45 默认 OpenSSL 4，dnf 自动补装 `openssl3-libs`；
+  CentOS Stream 10 直接满足依赖（最高符号需求 `GLIBC_2.38`，对应 Fedora 39+ / RHEL 10+）。
   Windows 安装器由
   `tools/vericarry.nsi`（NSIS）从同一份 staged 目录打出：按用户装到
   `%LOCALAPPDATA%\Programs\VeriCarry`（无需提权，与 HKCU 自启项 / DPAPI 凭据 / `~/.vericarry`

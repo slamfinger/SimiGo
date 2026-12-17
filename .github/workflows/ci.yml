@@ -1199,6 +1199,15 @@ jobs:
           bash tools/package_linux_rpm.sh "$out" "$rpm" "${version}-${build}"
           rpm -qip "$rpm"
           rpm -qlp "$rpm" | grep -E 'vericarry-tray|vericarry-server|vericarry.desktop|vericarry.png' | head -10
+          # Ubuntu's libcurl carries CURL_OPENSSL_4 symbol versions while
+          # Fedora/CentOS libcurl is unversioned; the RPM must require the
+          # unversioned soname, not a version Fedora does not provide.
+          if rpm -qp --requires "$rpm" | grep -Eq '^libcurl\.so\.4\([^)]+\)\(64bit\)$'; then
+            echo "RPM|requires|FAIL versioned libcurl requirement leaked" >&2
+            rpm -qp --requires "$rpm" | grep -i curl >&2
+            exit 1
+          fi
+          rpm -qp --requires "$rpm" | grep -qx 'libcurl.so.4()(64bit)'
           # Install and erase into an empty rpmdb root. The distribution
           # sonames the package Requires cannot be resolved there, so
           # --nodeps only skips that lookup; payload, symlinks and file list

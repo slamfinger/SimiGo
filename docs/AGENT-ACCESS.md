@@ -456,7 +456,6 @@ vericarry_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_w
 | Anthropic 原生 wire（非 OpenAI-compatible） | 不支持；这类 Agent 走方式 B |
 | MCP 工具粒度鉴权 | 未做 per-tool scopes。本机 loopback 共用 owner；LAN Client 的 API/MCP 共用 HTTP Authorization Bearer digest 命名空间 |
 | MCP 身份自证 | 远程 bearer 只标识可撤销的客户端命名空间，不证明自然人或 Agent 软件身份；`model` / `tokenizer` 仍由调用方自报 |
-| 真实第三方 Agent 端到端读取 | 未做（#100）；目前只有测试层与 stand-in 证据 |
 | 跨模型复用（语义值） | 允许。IS 准入不比较消费者身份（`ISAdmission.admit` 保留签名但不使用 `consumer`，2026-11-12 裁定，见 [`docs/decisions/TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md`](decisions/TRUST_BOUNDARY_SINGLE_USER_VS_MULTI_USER_20261112.md)）；真实引擎 A→B 换模型的读数未取 |
 | 跨模型复用（物理 KV） | 不成立。产品只在进程内保留内存前缀池，同一前缀的身份不匹配即回落冷 prefill，见 `NativeMLXPrefixPool` |
 | 推理内容的持久化与审计 | 不支持；默认只在响应生命周期内处理，未来若需审计须单独授权的保留设计 |
@@ -521,7 +520,6 @@ curl -s $BASE/v1/models | jq '.vericarry'
 ## 6. 本文件的更新触发点
 
 - R1-A 默认态裁定落地后，改 §2.6；
-- 真实第三方 Agent 端到端读取完成（#100）后，把具体已验客户端写进 §2/§3；
 - 未来若引入非云端的 provider adapter，改 §4 对应行；
 - 自举对象的键、`schema_version` 或 `request_scopes` 声明变化时，同步 §2.1.1；
 - `reasoning_content` 的字段、上限或结算边界变化时，同步 §2.8；

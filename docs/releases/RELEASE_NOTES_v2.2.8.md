@@ -84,7 +84,6 @@ DMG 内 `VeriCarry.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
   `~/.vericarry/logs/native_mlx_trace.log` 里是该实例写下的 `[DIGEST_*]`／`[ELEMENT_PREFIX]` 行。
   仍未做的是全新机器上的零配置首启与第三方用户环境。
 - ad-hoc 签名、未公证；换机器首次打开要放行。
-- Real MLX governed KV restore 在本版按预注册跳过，未在本版执行。
 - `config.json` 的迁移只在开发机上验证：从旧 plist 读到的值与写入 `config.json` 的值一致，
   没有在全新机器上跑「零配置首启」。
 

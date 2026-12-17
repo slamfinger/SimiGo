@@ -137,10 +137,28 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   符号链接、desktop entry、64×64 图标）；依赖不翻译 Debian 包名，交给 rpmbuild 的 ELF
   soname 生成器：外部需求是 `libc.so.6`、`libssl.so.3`、`libcurl.so.4`、`libstdc++.so.6`、
   `libsqlite3.so.0` 等发行版通用能力，包内 Swift 运行时通过同包 `Provides` 自足（`rpm -qp
-  --requires` 里没有外部 Swift 运行时）。CI 的 ubuntu-24.04 行在空 `rpmdb` 根下
-  `rpm --root --nodeps -i` 安装、检查 `/opt/vericarry` 与 `/usr/bin` 链接、`rpm -q` 查询、
-  `rpm -e` 卸除并断言清空（`--nodeps` 只跳过空库不可能满足的发行版 soname 查询）。
-  2026-12-18 在 Parallels Ubuntu 24.04 ARM64 实测同一套安装/卸除 PASS。
+  --requires` 里没有外部 Swift 运行时）。在真实 Fedora 45 容器根文件系统里第一次
+  `dnf install` 当场抓到两处 Ubuntu 构建面与 Fedora 的差异：Ubuntu 的 libcurl 导出
+  `CURL_OPENSSL_4` 符号版本而 Fedora / CentOS 的 libcurl 不导出，dnf 拒绝安装
+  `nothing provides libcurl.so.4(CURL_OPENSSL_4)(64bit)`；Fedora 45 的 rpm 6 默认
+  `_pkgverify_level all`，直接 `rpm -i` 未签名包会拒绝（本机用 `--nosignature` 才能装，
+  但 `dnf install` 对本地包只警告 `skipped OpenPGP checks` 并成功）。spec 因此用
+  `%global __requires_exclude` 只去掉 `libcurl.so.4(CURL_OPENSSL_4)(64bit)`，保留无版本的
+  `libcurl.so.4()(64bit)`；动态加载器对无版本 libcurl 只打印
+  `no version information available`，实跑正常。CI 的 ubuntu-24.04 行断言该版本化需求
+  不再泄漏，并在空 `rpmdb` 根下 `rpm --root --nodeps -i` 安装、检查 `/opt/vericarry` 与
+  `/usr/bin` 链接、`rpm -q` 查询、`rpm -e` 卸除并断言清空。
+  **真实发行版实跑（2026-12-18，Parallels Ubuntu 24.04 ARM64 上的容器根文件系统，aarch64）**：
+  - Fedora 45（dnf5，glibc 2.44，默认 OpenSSL 4，libcurl 8.21）：`dnf install` 通过并自动
+    从更新仓补装 `openssl3-libs`（满足 `libssl.so.3`/`libcrypto.so.3`），`rpm -V` 干净，
+    `portable_host_smoke.sh` 打印 `SMOKE|verdict|PASS`（models / is-only / search / round /
+    turn-hit / settle），`vericarry-tray` 无会话总线时说明原因并退出 0，`dnf remove` 后
+    `/opt/vericarry`、`/usr/bin` 链接与 desktop entry 全部清空。
+  - Fedora 43（dnf5）与 CentOS Stream 10（dnf4，RHEL 10 兼容基线）：同样通过
+    `dnf install` → `rpm -V` → host 冒烟 PASS → 托盘无总线退出 0 → `dnf remove` 清空；
+    CentOS Stream 10 的基础库已满足全部 Requires，无额外补装。
+  - 最高 GLIBC 符号需求是 `GLIBC_2.38`，即 Fedora 39+ / RHEL 10+；RHEL 9（glibc 2.34）
+    会被依赖解析拒绝。
 - **真实桌面会话**：2026-12-16 在 Parallels 的 Ubuntu 24.04.3 ARM64 GNOME 桌面上从源码构建并运行
   `vericarry-tray`。它向 gnome-shell 的 `org.kde.StatusNotifierWatcher` 注册成功，
   `RegisteredStatusNotifierItems` 出现 `org.kde.StatusNotifierItem-<pid>-1`；`GetAll` 返回
@@ -183,9 +201,11 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   里点过；`--collect` 的真实导入在 CI 与本机 CLI 均跑过。
 - **鼠标与视觉效果**：真实 GNOME 会话里验证的是总线注册、菜单布局与 `dbusmenu` 的 `Event`
   点击，没有人工用鼠标点面板图标；图标在面板上的像素外观也未逐像素核对。
-- **RPM 包在真实 RPM 发行版上的安装**：只在 Ubuntu 24.04 用 `rpm --root` 空库验证过 payload、
-  文件列表与卸除；没有在 Fedora / RHEL 实机执行 `dnf install`，也没有校验发行版自动解析
-  `glibc` / `openssl` 等 soname 需求。
+- **RPM 包在 x86_64 真实发行版与图形桌面上的运行**：真实 `dnf`/`rpm` 实跑的是 aarch64 容器
+  根文件系统（Fedora 43/45、CentOS Stream 10）；发布件里的 x86_64 RPM 由 CI 构建并只做了
+  元数据与文件列表检查，未在 x86_64 Fedora/RHEL 机器上实跑，也未在带 GNOME 会话的 Fedora
+  桌面上验证托盘面板图标与设置窗口。RPM 未做 GPG 签名，Fedora 45 上直接 `rpm -i` 会被
+  `_pkgverify_level all` 拒绝，`dnf install ./vericarry-…rpm` 会警告后安装。
 - **更新检查**：尚未实现；托盘与设置窗没有检查新版本或下载更新的入口。
 
 ## 关联
