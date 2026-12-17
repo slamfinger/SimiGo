@@ -221,7 +221,10 @@ final class ShellSettingsTests: XCTestCase {
     func testAPIKeysLiveInTheCredentialStoreNotInConfig() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
-        let env = ["VERICARRY_HOME": root.path]
+        let env = [
+            "VERICARRY_HOME": root.path,
+            "VERICARRY_SECRET_BACKEND": "file",
+        ]
 
         XCTAssertFalse(ShellSettings.hasAPIKey(forProfileID: "p1", environment: env))
         try ShellSettings.saveAPIKey("sk-test", forProfileID: "p1", environment: env)

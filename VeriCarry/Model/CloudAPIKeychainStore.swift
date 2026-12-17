@@ -121,16 +121,14 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
 #else
 
 /// Off Apple there is no Keychain, so the same three calls go to
-/// `FileSecretStore`: one file per `credentialID` under `<managed root>/secrets`,
-/// mode `0600` where modes exist, never cached in memory. The boundary is the
-/// one the LOCALB record-signing key already uses on these platforms.
+/// `PlatformSecretStore`: DPAPI-protected files on Windows, libsecret on Linux
+/// when a Secret Service is reachable, and the private file store as the
+/// headless fallback. Values are never cached in memory.
 ///
 /// This store is reachable without the app, which is the point: a Windows or
 /// Linux box has no settings window, so `vericarry-server --set-credential <id>`
 /// (value on stdin) is the way a key gets in.
 ///
-/// The upgrade path is a different backend, not a different caller: DPAPI on
-/// Windows / libsecret on Linux would sit behind these same methods.
 nonisolated final class CloudAPIKeychainStore: Sendable {
     static let shared = CloudAPIKeychainStore()
 
@@ -142,10 +140,14 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
         }
     }
 
-    private let store: FileSecretStore
+    private let store: PlatformSecretStore
 
-    init(store: FileSecretStore = .defaultStore()) {
+    init(store: PlatformSecretStore = .defaultStore()) {
         self.store = store
+    }
+
+    init(fileStore: FileSecretStore) {
+        self.store = PlatformSecretStore(fileStore: fileStore, allowKeyring: false)
     }
 
     func save(_ apiKey: String, credentialID: String) throws {
@@ -178,8 +180,17 @@ nonisolated final class CloudAPIKeychainStore: Sendable {
 /// `CloudAPIKeychainStore`; this is only the public face, because
 /// `vericarry-server` is a separate module.
 public enum HostCredentialAdmin {
-    public static func save(_ apiKey: String, credentialID: String) throws {
+    /// Returns the backend that accepted the value: `keychain`, `keyring`,
+    /// `dpapi`, or `file` (headless Linux fallback).
+    @discardableResult
+    public static func save(_ apiKey: String, credentialID: String) throws -> String {
+        #if canImport(Security)
         try CloudAPIKeychainStore.shared.save(apiKey, credentialID: credentialID)
+        return "keychain"
+        #else
+        return try PlatformSecretStore.defaultStore()
+            .save(apiKey, as: credentialID).rawValue
+        #endif
     }
 
     public static func delete(credentialID: String) throws {
@@ -207,7 +218,7 @@ public enum HostCredentialAdmin {
         return try FileSecretStore.defaultStore(environment: environment)
             .read(credentialID)
         #else
-        return try FileSecretStore.defaultStore(environment: environment)
+        return try PlatformSecretStore.defaultStore(environment: environment)
             .read(credentialID)
         #endif
     }

@@ -26,8 +26,8 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
    （`APIPort`、`APIListenMode`、`LLaMAModelPath`、`LlamaServerBin`、`CloudAPIProfiles`、
    `vericarry.traceDiagnostics`），保存时把同一份 `~/.vericarry/config.json` 的 `settings` 块原样保留
    其余键（`models`、`tuning`、`version` 及其它设置不动）。解析不了的文件不覆盖，报错留给操作者。
-   云端上游的 API Key 不进 `config.json`：存 `FileSecretStore`（`~/.vericarry` 下的凭据文件，
-   与 macOS Keychain 同一条边界）。两个设置窗口都提供网络模式（仅本机 / 局域网）；
+   云端上游的 API Key 不进 `config.json`：存 `PlatformSecretStore`（Windows 为 `~/.vericarry/secrets`
+   下的 DPAPI 信封，Linux 优先 libsecret、不可用时回落私有文件；与 macOS Keychain 同一条边界）。两个设置窗口都提供网络模式（仅本机 / 局域网）；
    2026-12-16 起 Windows 的局域网监听由进程内 SChannel 终止 TLS（`Packages/CSChannel`，
    与 Linux 的进程内 OpenSSL 同一条边界）。没有第二份配置；保存后由托盘重启它启动的
    宿主重新读取，没有宿主可重启时由「重启服务」重新读取。

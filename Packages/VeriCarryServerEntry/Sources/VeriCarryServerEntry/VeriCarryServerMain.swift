@@ -106,8 +106,9 @@ struct VeriCarryServerMain {
             guard let text = String(data: input, encoding: .utf8),
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { throw CLIError.emptySecret }
-            try HostCredentialAdmin.save(text, credentialID: credentialID)
-            print("vericarry-server: credential \(credentialID) stored")
+            let backend = try HostCredentialAdmin.save(
+                text, credentialID: credentialID)
+            print("vericarry-server: credential \(credentialID) stored (\(backend))")
             return true
         }
 

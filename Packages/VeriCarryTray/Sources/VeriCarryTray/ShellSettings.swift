@@ -277,7 +277,7 @@ public struct ShellSettings: Equatable, Sendable {
         forProfileID id: String,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
-        try? FileSecretStore.defaultStore(environment: environment).read(id)
+        try? PlatformSecretStore.defaultStore(environment: environment).read(id)
     }
 
     public static func saveAPIKey(
@@ -287,14 +287,14 @@ public struct ShellSettings: Equatable, Sendable {
     ) throws {
         let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { throw ShellSettingsError.emptyAPIKey }
-        try FileSecretStore.defaultStore(environment: environment).save(value, as: id)
+        try PlatformSecretStore.defaultStore(environment: environment).save(value, as: id)
     }
 
     public static func deleteAPIKey(
         forProfileID id: String,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws {
-        try FileSecretStore.defaultStore(environment: environment).delete(id)
+        try PlatformSecretStore.defaultStore(environment: environment).delete(id)
     }
 
     public static func hasAPIKey(

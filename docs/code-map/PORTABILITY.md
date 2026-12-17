@@ -131,17 +131,24 @@ shortcut: 连接串行处理；多客户端并发成为瓶颈时再加有界连�
   `VERICARRY_UPSTREAM_API_KEY`（`VERICARRY_UPSTREAM_WIRE` 可选），等价于表里一项。
 - 拒绝而不是降级：上游重名、上游占用 `local` 别名（有引擎时）、未知 `wire`、非 loopback 的明文
   `base_url` 都在启动时报错。分支 fork / delete 仍拒绝：它们需要本地分支存储。
-- 凭据：非 Apple 没有 Keychain，`CloudAPIKeychainStore` 落到 `FileSecretStore`——
-  `<托管根>/secrets/<credentialID>`，一个凭据一个文件，POSIX 目录 `0700` / 文件 `0600`、
-  属主为当前用户、链接数为 1，每次读写都 `lstat` 复核；目录可被组/其他用户进入、文件是链接或
-  硬链接、名字越界或撞 Windows 设备名（`CON`/`NUL`/`COM1`…）一律拒绝，而不是 `chmod` 修复。
-  写入走"同目录临时文件（创建即 0600）→ fsync → 改名"，不用截断写：崩溃时留下的是旧文件或
-  没有文件，不会留下读起来像凭据的半截 key。名字统一小写：Windows 与常见 macOS 卷不区分大小写。
-  命令行入口 `vericarry-server --set-credential <id>`（值从 stdin 读，不进 argv）／
-  `--delete-credential <id>`／`--list-credentials`（只列名，不列值）。
-  边界就是 LOCALB 记录签名密钥已在用的那一条：同一用户的其他进程与管理员可读，与
-  `~/.aws/credentials`、`gh` 的 `hosts.yml` 同级；DPAPI / libsecret 将来替换的是后端，
-  不是调用方。
+- 凭据：非 Apple 没有 Keychain，`CloudAPIKeychainStore` 落到 `PlatformSecretStore`
+  （`Packages/CPlatformSecret` 提供 C 面）：
+  - Windows：`FileSecretStore` 写入前用当前用户 DPAPI（`CryptProtectData`，`CRYPTPROTECT_UI_FORBIDDEN`）
+    加密，磁盘上是 `vc-dpapi-v1:<base64>` 信封而不是明文；读时按前缀识别、`CryptUnprotectData` 解封，
+    并且仍能读旧的明文文件。
+  - Linux：优先 libsecret（`dlopen("libsecret-1.so.0")` 运行时解析，不依赖 `-dev` 头文件；schema
+    `com.vericarry.cloud-api`，属性 `credential=<id>`）；Secret Service 不可达或集合被锁时回落到文件后端。
+    `VERICARRY_SECRET_BACKEND=file` 可强制只用文件（测试与 headless 用）。
+  - 文件后端本身：`<托管根>/secrets/<credentialID>`，一个凭据一个文件，POSIX 目录 `0700` / 文件 `0600`、
+    属主为当前用户、链接数为 1，每次读写都 `lstat` 复核；目录可被组/其他用户进入、文件是链接或
+    硬链接、名字越界或撞 Windows 设备名（`CON`/`NUL`/`COM1`…）一律拒绝，而不是 `chmod` 修复。
+    写入走"同目录临时文件（创建即 0600）→ fsync → 改名"，不用截断写：崩溃时留下的是旧文件或
+    没有文件，不会留下读起来像凭据的半截 key。名字统一小写：Windows 与常见 macOS 卷不区分大小写。
+  - 命令行入口 `vericarry-server --set-credential <id>`（值从 stdin 读，不进 argv；输出里带写入的后端
+    `keychain` / `dpapi` / `keyring` / `file`）／`--delete-credential <id>`／`--list-credentials`（只列名，不列值）。
+  - 边界：文件后端与 LOCALB 记录签名密钥同级（同一用户的其他进程与管理员可读，如同
+    `~/.aws/credentials`、`gh` 的 `hosts.yml`）；DPAPI 把密文绑到当前 Windows 用户，libsecret 把密文交给
+    Secret Service，二者都不再依赖文件权限。
 
 ### socket：`Transport` 与 `PlatformSockets`
 
@@ -258,7 +265,7 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
    ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
    llama.cpp 子进程出字"，不是吞吐数字：车道显式 `VERICARRY_ENGINE_NGL=0`。
-3. **凭据保管**：已落地（2026-12-14）。非 Apple 的云 API key 与记录签名密钥都落在托管根下的私有文件里（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数。**未做**：DPAPI / libsecret 后端（它要 D-Bus，headless runner 没有）。
+3. **凭据保管**：已落地（2026-12-14）；平台后端已补（2026-12-17）。非 Apple 的云 API key 与记录签名密钥都经 `PlatformSecretStore`：Windows 落 `secrets/<id>` 的 DPAPI 信封（`vc-dpapi-v1:`，仍读旧明文）；Linux 优先 libsecret（`dlopen` 运行时解析），Secret Service 不可达或集合被锁时回落到同一文件后端（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，文件后端的边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数；DPAPI / libsecret 接住后不再依赖文件权限。Linux 真桌面会话里 gnome-keyring 处于锁定集合时存储会回落到文件后端（`secret_password_store_sync: Cannot create an item in a locked collection`），这是设计内的回落，不是错误。
 
    **LOCALB 的 TLS 传输身份**（2026-12-15）：非 Apple 上不再 fail-closed，改为一份私有文件
    `localb/transport-identity-<scope>.json`，内容是自签 P-256 证书（ECDSA-SHA256，与 Apple 侧
@@ -438,6 +445,6 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
   已有完整文件复用，`VERICARRY_MODEL_REINSTALL=1` 强制重下）；两个设置窗口的
   「模型 URL」+「下载模型」调用同一条命令并回填 `LLaMAModelPath`。没有 macOS 那样的首启向导。
 - 分支能力：GGUF 后端明确拒绝 fork/delete branch（`ManagedGGUFRuntime.swift` 抛「GGUF 后端不提供分支快照」）。
-- 凭据后端：目前是 `~/.vericarry/secrets` 下的私有文件（ACL/0600 边界）；DPAPI / libsecret 未做。
+- 凭据后端：Windows 为 DPAPI 信封，Linux 为 libsecret（不可达／未解锁时回落 `~/.vericarry/secrets` 私有文件，ACL/0600 边界）；`VERICARRY_SECRET_BACKEND=file` 强制文件后端。
 - 交付：只有 CI artifact（Windows zip / Linux tar.gz），没有 MSI/NSIS、deb/rpm、桌面菜单
   快捷方式、签名；包未进 GitHub Release 资产，也没有更新检查。

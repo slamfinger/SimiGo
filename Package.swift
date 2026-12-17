@@ -18,6 +18,7 @@ let package = Package(
         .package(path: "Packages/CSQLite"),
         .package(path: "Packages/COpenSSL"),
         .package(path: "Packages/CSChannel"),
+        .package(path: "Packages/CPlatformSecret"),
         // The export adapters (ChatGPT / AI Studio / DeepSeek / Markdown /
         // Codex / flat exports). The portable host imports through the same
         // adapters as the macOS app, so the rules live in one package.
@@ -178,7 +179,10 @@ let package = Package(
                 // visible to this target for `canImport(CSChannel)`.
                 .product(
                     name: "CSChannel", package: "CSChannel",
-                    condition: .when(platforms: [.windows]))
+                    condition: .when(platforms: [.windows])),
+                .product(
+                    name: "CPlatformSecret", package: "CPlatformSecret",
+                    condition: .when(platforms: [.linux, .windows]))
             ],
             path: "VeriCarry",
             sources: [

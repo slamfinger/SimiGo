@@ -1,5 +1,8 @@
 import Foundation
 import VeriCarryRuntimeContract
+#if os(Windows) || os(Linux)
+import CPlatformSecret
+#endif
 
 /// One secret per file, under the user's managed root.
 ///
@@ -37,6 +40,9 @@ public struct FileSecretStore: Sendable {
         case unsafeFile(String)
         case invalidUTF8(String)
         case cannotCreate(String)
+        case unsupportedEnvelope(String)
+        case cannotProtect(String)
+        case cannotDecrypt(String)
 
         public var errorDescription: String? {
             switch self {
@@ -55,11 +61,19 @@ public struct FileSecretStore: Sendable {
                 return "凭据文件不是有效的 UTF-8 文本：\(path)"
             case .cannotCreate(let path):
                 return "无法创建凭据文件：\(path)"
+            case .unsupportedEnvelope(let path):
+                return "凭据文件是 DPAPI 密文，当前平台无法读取：\(path)"
+            case .cannotProtect(let detail):
+                return "DPAPI 加密凭据失败：\(detail)"
+            case .cannotDecrypt(let detail):
+                return "DPAPI 解密凭据失败：\(detail)"
             }
         }
     }
 
     public static let maximumBytes = 64 * 1024
+    static let protectedPrefix = "vc-dpapi-v1:"
+    private static let maximumEnvelopeBytes = maximumBytes * 2 + 128
 
     public let directory: URL
 
@@ -85,11 +99,18 @@ public struct FileSecretStore: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         try verifyFile(url)
         guard let data = FileManager.default.contents(atPath: url.path) else { return nil }
-        guard data.count <= Self.maximumBytes else { throw StoreError.tooLarge(data.count) }
+        guard data.count <= Self.maximumEnvelopeBytes else { throw StoreError.tooLarge(data.count) }
         guard let text = String(data: data, encoding: .utf8) else {
             throw StoreError.invalidUTF8(url.path)
         }
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix(Self.protectedPrefix) {
+            return try Self.unprotectEnvelope(trimmed, path: url.path)
+        }
+        guard trimmed.utf8.count <= Self.maximumBytes else {
+            throw StoreError.tooLarge(trimmed.utf8.count)
+        }
+        let value = trimmed
         return value.isEmpty ? nil : value
     }
 
@@ -109,10 +130,17 @@ public struct FileSecretStore: Sendable {
     public func save(_ value: String, as name: String) throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw StoreError.emptyValue }
-        let data = Data(trimmed.utf8)
-        guard data.count <= Self.maximumBytes else {
-            throw StoreError.tooLarge(data.count)
+        let plain = Data(trimmed.utf8)
+        guard plain.count <= Self.maximumBytes else {
+            throw StoreError.tooLarge(plain.count)
         }
+        let data: Data
+        #if os(Windows)
+        let encrypted = try PlatformSecretCrypto.protect(plain)
+        data = Data((Self.protectedPrefix + encrypted.base64EncodedString()).utf8)
+        #else
+        data = plain
+        #endif
         let url = try fileURL(for: name)
         try createDirectory()
         let fileManager = FileManager.default
@@ -179,10 +207,33 @@ public struct FileSecretStore: Sendable {
     /// format are case-insensitive, so `Provider-A` and `provider-a` would be one
     /// file there and two on Linux. One canonical spelling keeps the three lanes
     /// talking about the same secret.
-    private func fileURL(for name: String) throws -> URL {
+    func canonicalName(_ name: String) throws -> String {
         let canonical = name.lowercased()
         guard Self.isValidName(canonical) else { throw StoreError.invalidName(name) }
+        return canonical
+    }
+
+    private func fileURL(for name: String) throws -> URL {
+        let canonical = try canonicalName(name)
         return directory.appendingPathComponent(canonical, isDirectory: false)
+    }
+
+    private static func unprotectEnvelope(_ text: String, path: String) throws -> String? {
+        let base64 = String(text.dropFirst(protectedPrefix.count))
+        guard let encrypted = Data(base64Encoded: base64) else {
+            throw StoreError.invalidUTF8(path)
+        }
+        #if os(Windows)
+        let plain = try PlatformSecretCrypto.unprotect(encrypted)
+        guard plain.count <= maximumBytes else { throw StoreError.tooLarge(plain.count) }
+        guard let value = String(data: plain, encoding: .utf8) else {
+            throw StoreError.invalidUTF8(path)
+        }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+        #else
+        throw StoreError.unsupportedEnvelope(path)
+        #endif
     }
 
     static func isValidName(_ name: String) -> Bool {
@@ -270,5 +321,194 @@ public struct FileSecretStore: Sendable {
     private func isLink(_ url: URL) -> Bool {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         return (attributes?[.type] as? FileAttributeType) == .typeSymbolicLink
+    }
+}
+
+#if os(Windows)
+private enum PlatformSecretCrypto {
+    static func protect(_ data: Data) throws -> Data {
+        try transform(data, protect: true)
+    }
+
+    static func unprotect(_ data: Data) throws -> Data {
+        try transform(data, protect: false)
+    }
+
+    private static func transform(_ data: Data, protect: Bool) throws -> Data {
+        var output: UnsafeMutablePointer<UInt8>?
+        var outputLength = 0
+        var error = [CChar](repeating: 0, count: 256)
+        let status: Int32 = data.withUnsafeBytes { raw in
+            let pointer = raw.bindMemory(to: UInt8.self).baseAddress
+            if protect {
+                return vc_dpapi_protect(
+                    pointer, raw.count, &output, &outputLength, &error, error.count)
+            }
+            return vc_dpapi_unprotect(
+                pointer, raw.count, &output, &outputLength, &error, error.count)
+        }
+        guard status == VC_SECRET_OK, let output else {
+            let detail = bufferText(error)
+            if protect {
+                throw FileSecretStore.StoreError.cannotProtect(detail)
+            }
+            throw FileSecretStore.StoreError.cannotDecrypt(detail)
+        }
+        defer { vc_secret_free(UnsafeMutableRawPointer(output)) }
+        return Data(bytes: output, count: outputLength)
+    }
+
+    private static func bufferText(_ buffer: [CChar]) -> String {
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        let text = String(decoding: bytes, as: UTF8.self)
+        return text.isEmpty ? "unknown DPAPI error" : text
+    }
+}
+#endif
+
+#if os(Linux)
+private enum LinuxKeyring {
+    static func store(name: String, value: String) -> Bool {
+        var error = [CChar](repeating: 0, count: 256)
+        let status: Int32 = name.withCString { namePointer in
+            value.withCString { valuePointer in
+                vc_keyring_store(namePointer, valuePointer, &error, error.count)
+            }
+        }
+        return status == VC_SECRET_OK
+    }
+
+    static func lookup(name: String) -> String? {
+        var value: UnsafeMutablePointer<CChar>?
+        var error = [CChar](repeating: 0, count: 256)
+        let status: Int32 = name.withCString { pointer in
+            vc_keyring_lookup(pointer, &value, &error, error.count)
+        }
+        guard status == VC_SECRET_OK, let value else { return nil }
+        defer { vc_secret_free(UnsafeMutableRawPointer(value)) }
+        return String(cString: value)
+    }
+
+    static func clear(name: String) {
+        var error = [CChar](repeating: 0, count: 256)
+        _ = name.withCString { pointer in
+            vc_keyring_clear(pointer, &error, error.count)
+        }
+    }
+
+    static func names() -> [String]? {
+        var names: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
+        var count = 0
+        var error = [CChar](repeating: 0, count: 256)
+        let status = vc_keyring_list(&names, &count, &error, error.count)
+        guard status == VC_SECRET_OK, let names else { return status == VC_SECRET_OK ? [] : nil }
+        defer { vc_secret_free_names(names, count) }
+        var result: [String] = []
+        result.reserveCapacity(count)
+        for index in 0..<count {
+            if let entry = names[index] {
+                result.append(String(cString: entry))
+            }
+        }
+        return result
+    }
+}
+#endif
+
+/// The credential store the portable shell and host share:
+/// Windows uses the DPAPI-protected `FileSecretStore`; Linux uses libsecret's
+/// Secret Service when reachable and falls back to the private file store
+/// otherwise (headless hosts have no session bus).
+public struct PlatformSecretStore: Sendable {
+    public enum Backend: String, Sendable {
+        case keyring
+        case dpapi
+        case file
+    }
+
+    private let fileStore: FileSecretStore
+    private let allowKeyring: Bool
+
+    public init(directory: URL) {
+        self.init(fileStore: FileSecretStore(directory: directory))
+    }
+
+    public init(fileStore: FileSecretStore, allowKeyring: Bool = true) {
+        self.fileStore = fileStore
+        self.allowKeyring = allowKeyring
+    }
+
+    public static func defaultStore(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> PlatformSecretStore {
+        let forcedFile = (environment["VERICARRY_SECRET_BACKEND"] ?? "").lowercased() == "file"
+        return PlatformSecretStore(
+            directory: ManagedPaths.managedRoot(env: environment)
+                .appendingPathComponent("secrets", isDirectory: true),
+            allowKeyring: !forcedFile)
+    }
+
+    private init(directory: URL, allowKeyring: Bool) {
+        self.init(
+            fileStore: FileSecretStore(directory: directory),
+            allowKeyring: allowKeyring)
+    }
+
+    @discardableResult
+    public func save(_ value: String, as name: String) throws -> Backend {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw FileSecretStore.StoreError.emptyValue }
+        guard trimmed.utf8.count <= FileSecretStore.maximumBytes else {
+            throw FileSecretStore.StoreError.tooLarge(trimmed.utf8.count)
+        }
+        let canonical = try fileStore.canonicalName(name)
+        #if os(Linux)
+        if allowKeyring, LinuxKeyring.store(name: canonical, value: trimmed) {
+            try fileStore.delete(canonical)
+            return .keyring
+        }
+        try fileStore.save(trimmed, as: canonical)
+        return .file
+        #elseif os(Windows)
+        try fileStore.save(trimmed, as: canonical)
+        return .dpapi
+        #else
+        try fileStore.save(trimmed, as: canonical)
+        return .file
+        #endif
+    }
+
+    public func read(_ name: String) throws -> String? {
+        let canonical = try fileStore.canonicalName(name)
+        #if os(Linux)
+        if allowKeyring, let value = LinuxKeyring.lookup(name: canonical), !value.isEmpty {
+            return value
+        }
+        #endif
+        return try fileStore.read(canonical)
+    }
+
+    public func delete(_ name: String) throws {
+        let canonical = try fileStore.canonicalName(name)
+        #if os(Linux)
+        if allowKeyring {
+            LinuxKeyring.clear(name: canonical)
+        }
+        #endif
+        try fileStore.delete(canonical)
+    }
+
+    public func names() throws -> [String] {
+        #if os(Linux)
+        var all = Set(try fileStore.names())
+        if allowKeyring, let listed = LinuxKeyring.names() {
+            for name in listed where FileSecretStore.isValidName(name) {
+                all.insert(name)
+            }
+        }
+        return all.sorted()
+        #else
+        return try fileStore.names()
+        #endif
     }
 }

@@ -144,7 +144,7 @@ final class FileSecretStoreTests: XCTestCase {
         #if !canImport(Security)
         let store = try makeStore()
         defer { cleanup(store) }
-        let credentials = CloudAPIKeychainStore(store: store)
+        let credentials = CloudAPIKeychainStore(fileStore: store)
 
         try credentials.save("sk-live-123", credentialID: "Provider-A")
         XCTAssertEqual(try credentials.read(credentialID: "provider-a"), "sk-live-123")
@@ -152,6 +152,40 @@ final class FileSecretStoreTests: XCTestCase {
         try credentials.delete(credentialID: "Provider-A")
         XCTAssertNil(try credentials.read(credentialID: "provider-a"))
         #endif
+    }
+
+    #if os(Windows)
+    func testWindowsStoresDPAPIEnvelopeAndStillReadsLegacyPlaintext() throws {
+        let store = try makeStore()
+        defer { cleanup(store) }
+
+        try store.save("sk-live-123", as: "key-a")
+        let file = store.directory.appendingPathComponent("key-a")
+        let raw = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(raw.hasPrefix(FileSecretStore.protectedPrefix), raw)
+        XCTAssertFalse(raw.contains("sk-live-123"))
+        XCTAssertEqual(try store.read("key-a"), "sk-live-123")
+
+        let legacy = store.directory.appendingPathComponent("key-b")
+        try Data("sk-legacy".utf8).write(to: legacy)
+        XCTAssertEqual(try store.read("key-b"), "sk-legacy")
+
+        let tampered = String(raw.dropLast()) + (raw.hasSuffix("A") ? "B" : "A")
+        try Data(tampered.utf8).write(to: file)
+        XCTAssertThrowsError(try store.read("key-a"))
+    }
+    #endif
+
+    func testPlatformSecretStoreFallsBackToTheFileStore() throws {
+        let store = try makeStore()
+        defer { cleanup(store) }
+        let platform = PlatformSecretStore(fileStore: store, allowKeyring: false)
+
+        _ = try platform.save("sk-platform", as: "Provider-C")
+        XCTAssertEqual(try platform.read("provider-c"), "sk-platform")
+        XCTAssertEqual(try platform.names(), ["provider-c"])
+        try platform.delete("Provider-C")
+        XCTAssertNil(try platform.read("provider-c"))
     }
 
     // MARK: - Fixtures

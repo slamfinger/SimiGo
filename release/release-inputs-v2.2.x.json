@@ -53,6 +53,18 @@
       "output": "Packages/COpenSSL/Sources/COpenSSL/shim.h"
     },
     {
+      "path": "Packages/CPlatformSecret/Package.swift",
+      "output": "Packages/CPlatformSecret/Package.swift"
+    },
+    {
+      "path": "Packages/CPlatformSecret/Sources/CPlatformSecret/include/vericarry_platform_secret.h",
+      "output": "Packages/CPlatformSecret/Sources/CPlatformSecret/include/vericarry_platform_secret.h"
+    },
+    {
+      "path": "Packages/CPlatformSecret/Sources/CPlatformSecret/platform_secret.c",
+      "output": "Packages/CPlatformSecret/Sources/CPlatformSecret/platform_secret.c"
+    },
+    {
       "path": "Packages/CSChannel/Package.swift",
       "output": "Packages/CSChannel/Package.swift"
     },
