@@ -10,20 +10,19 @@
 
 ## 产物身份
 
-本表只记录**已发布**的那一颗产物。主线源码的构建号会继续前进（当前 36，内部构建），
-它与本记录不是同一件事：主分支版本号不等于正式发布，发行状态一律以本表为准。
-构建号在发布之间不连续，是因为中间的构建（3–32）只在本机用于验证，从未发布；
-GitHub 上仍能看到的 v2.2.8 (1)、(2) 两颗旧产物已在标题里标注为被 (33) 取代。
+本表只记录**已发布**的那一颗产物。主线源码的构建号会继续前进，它与本记录不是同一件事：
+主分支版本号不等于正式发布，发行状态一律以本表为准。构建号在发布之间不连续，是因为中间的
+构建只在本机用于验证、从未发布；本包是 VeriCarry 名称下的首包。
 
 | 项 | 值 |
 | --- | --- |
-| Release | [VeriCarry v2.2.8 (33)](https://github.com/slamfinger/VeriCarry/releases/tag/v2.2.8-33)（Latest） |
-| tag | `v2.2.8-33` |
-| 文件 | `VeriCarry-v2.2.8-33-a6886d7b.dmg` |
-| 大小 | 23,911,388 bytes |
-| DMG SHA-256 | `c840266a08fea3f5ba201dd4a525ef9b64532bd755ea3aa77a47918689f8f21c` |
-| 可执行文件 SHA-256 | `a6886d7b49c3f8c0976efbc5d8b1a5e2eb8adecf492ca9275818f86199c5c7de` |
-| 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 33` |
+| Release | [VeriCarry v2.2.8 (41)](https://github.com/slamfinger/VeriCarry/releases/tag/v2.2.8-41)（Latest） |
+| tag | `v2.2.8-41` |
+| 文件 | `VeriCarry-v2.2.8-41-c7578aee.dmg` |
+| 大小 | 23,654,707 bytes |
+| DMG SHA-256 | `eed86e3b4a18c712d415d04a0ea79ce6f818fb1006edd4fc998234ae1cc4f64d` |
+| 可执行文件 SHA-256 | `c7578aeeb6a27fd2584411874fa1850636e4129bf5510d6fc93ddae953342279` |
+| 版本字段 | `MARKETING_VERSION = 2.2.8`，`CURRENT_PROJECT_VERSION = 41` |
 | 签名 | ad-hoc，未公证。首次打开需在「系统设置 → 隐私与安全性」放行 |
 | 平台 | Apple Silicon，macOS 26.4 及以上 |
 
@@ -37,25 +36,17 @@ DMG 内 `VeriCarry.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 ## 这一版是什么
 
-交付形态收口之后的第一颗对外构建：`~/.vericarry/config.json` 一处管住全部参数，安装即生成；
-研究资料、实验入口与研究开关不在产品仓；契约进 agent 的指令块，门拆掉只留护栏；digest 替换与
-折叠按客户端数组走，折叠只看"比原文短"，渲染预算从配置读。
-
-本构建把平台可移植面推进到可运行：完整 Wire 层与便携宿主（`vericarry-server`）在 Windows / Linux
-车道端到端通过，本地引擎与多上游表都能在 off-Apple 宿主上起；Windows / Linux 也有同形外壳
-（`VeriCarryTray`：托盘 + 设置窗口），交付物是 zip / tar.gz。
-MCP 面关闭；IS 复用的失效语义改为风险提示。细节与**未证明的边界**在
+VeriCarry 名称下的第一颗对外发布包（构建 41）。在构建 33 之后补齐了 Windows / Linux 便携托盘与
+设置窗口、模型下载与目录采集、跨平台 TLS 与 SwiftPM 资源打包，并修复本地模型思考开关与卸载后的
+内存回收；首页不再保留暂定名称说明。细节与**未证明的边界**在
 [发布说明](docs/releases/RELEASE_NOTES_v2.2.8.md) 里，不在本文复述。
 
 ## 本版未包含
 
 - Developer ID 签名与公证：本机没有相应凭据，发布件是 ad-hoc 签名，离线可分发的
   免 Gatekeeper 安装未做。
-- 全新机器上的零配置首启：安装版复验本身已做——每次打包后都装入 `/Applications` 启动并跑真实
-  请求，trace 有对应 `[DIGEST_*]`／`[ELEMENT_PREFIX]` 行；**未覆盖的是换机、首启向导与第三方环境**。
-  落位记录：2.2.8 (37) `cbc63455` 于 2026-12-15 11:39 装入 `/Applications`（备份 36），
-  换包时不退出正在服务的实例，因此该实例在重启前仍是 36；重启即 37。
-  2.2.8 (38) `03aebfd3` 于 12:22 装入（备份 37），修 `is/object` 接受 `object:` 前缀的 item id。
+- 全新机器上的零配置首启：本机已验证 Release 构建、签名、结构与可执行文件路径擦除；
+  未在换机、首启向导与第三方环境上复验。
 - Windows / Linux 桌面外壳已落地（macOS 的 App 壳仍依赖 AppKit / SwiftUI，不在两条车道内）。
   外壳形状（2026-12-15 定）：**Windows 与 macOS 同形——托盘 + 设置窗口，无浏览器页面**
   （宿主 `/ui` 已删除）。`Packages/VeriCarryTray` + `vericarry-tray` 随 cross-platform 车道编译，

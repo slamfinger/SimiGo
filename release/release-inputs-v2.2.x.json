@@ -1217,6 +1217,10 @@
       "output": "VeriCarry/Inference/Engine/GGUFEngineClient.swift"
     },
     {
+      "path": "VeriCarry/Inference/Engine/MLXCompileCache.swift",
+      "output": "VeriCarry/Inference/Engine/MLXCompileCache.swift"
+    },
+    {
       "path": "VeriCarry/Inference/Engine/MLXSessionOps.swift",
       "output": "VeriCarry/Inference/Engine/MLXSessionOps.swift"
     },
@@ -1771,6 +1775,10 @@
     {
       "path": "VeriCarryTests/LiveSessionCeilingEvictionRealModelTests.swift",
       "output": "VeriCarryTests/LiveSessionCeilingEvictionRealModelTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/MLXCompileCacheTests.swift",
+      "output": "VeriCarryTests/MLXCompileCacheTests.swift"
     },
     {
       "path": "VeriCarryTests/MLXErrorBoundaryTests.swift",

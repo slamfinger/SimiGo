@@ -4,20 +4,20 @@
 
 | 项 | 值 |
 | --- | --- |
-| 版本 / 构建号 | 2.2.8 / 33 |
-| 版本性质 | 正式发布（平台可移植面到端到端；MCP 关闭；折叠与复用去门） |
+| 版本 / 构建号 | 2.2.8 / 41 |
+| 版本性质 | 正式发布（VeriCarry 首包；本地模型思考开关与内存回收修复） |
 | 分支 / 提交 | `main`；发布时以 tag 指向的提交为准 |
 | 平台 | Apple Silicon macOS 26.4+ |
-| 产物 | `VeriCarry-v2.2.8-33-a6886d7b.dmg` |
-| 大小 | 23,911,388 bytes |
-| DMG SHA-256 | `c840266a08fea3f5ba201dd4a525ef9b64532bd755ea3aa77a47918689f8f21c` |
-| 可执行文件 SHA-256 前八位 | `a6886d7b` |
+| 产物 | `VeriCarry-v2.2.8-41-c7578aee.dmg` |
+| 大小 | 23,654,707 bytes |
+| DMG SHA-256 | `eed86e3b4a18c712d415d04a0ea79ce6f818fb1006edd4fc998234ae1cc4f64d` |
+| 可执行文件 SHA-256 前八位 | `c7578aee` |
 | 签名 | ad-hoc，未公证；首次打开需在「系统设置 → 隐私与安全性」放行 |
 
 DMG 内 `VeriCarry.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
-产品是什么、安装形态与能力面，见 [v2.2.7 说明](RELEASE_NOTES_v2.2.7.md)。本文件写这个
-构建比 2.2.7 (3) 多实现了什么。
+产品是什么、安装形态与能力面，见 [v2.2.7 说明](RELEASE_NOTES_v2.2.7.md)。第一至九节保留
+构建 33 的说明与证据；第十二节写构建 41 相对 33 的变化。
 
 ## 二、一处配置
 
@@ -129,3 +129,36 @@ DMG 内 `VeriCarry.app` 共 24 个文件，不含任何 sqlite / jsonl / log。
 
 - llama.cpp 按锁定版本重建，不再拉取会移动的 UI 资源（#530）。
 - Xcode 构建告警清零（#526）。
+
+## 十二、本构建（41）相对（33）
+
+### VeriCarry 首包
+
+- 产品名与显示名统一为 VeriCarry（`CFBundleDisplayName = VeriCarry`），首页移除名称说明。
+- 本包是 VeriCarry 名称下第一颗发布的 DMG；ad-hoc 签名、未公证。
+
+### 本地模型
+
+- 推理请求里的 `reasoning_effort` / `reasoning` 不再强制把本地模型思考开关改成关闭；
+  本地模型按配置的 `disableThinking` 执行，显式 `enable_thinking` / `disable_thinking`
+  才覆盖模型配置。
+- 卸载或挂起本地模型时清空所有已捕获线程的 MLX compile cache；GGUF 指纹改为在复用缓冲上
+  原地 SHA-256，避免每 4 MB 块生成 `Data` 临时分配。
+
+### 平台与外壳（构建 33 之后）
+
+- macOS / Windows / Linux 壳统一为托盘 + 设置窗口；无浏览器页面，宿主不提供 `/ui`。
+- Windows / Linux 设置窗可安装引擎、下载模型、按目录采集；Linux 托盘接入
+  StatusNotifierItem / DBusMenu；Windows / Linux 局域网 TLS 路径补齐。
+- CI 打包 Windows / Linux 的 SwiftPM resource bundles（#575）；Codex 模型目录只保留
+  一个管理标记键（#577 后的单拼写修复）。
+
+### 本包验证
+
+- Xcode Release 构建（`ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO`）无错误。
+- `swift test --package-path Packages/VeriCarryRuntime` 通过；App 目标测试
+  `HTTPChatParamsTests`（47）与 `MLXCompileCacheTests`（1）共 48 项通过。
+- `release_manifest.py check` PASS（610 输入 / 7 排除 / 617 候选）。
+- `hdiutil verify` VALID；挂载后 `codesign --verify --deep --strict` 通过；Info.plist 为
+  2.2.8 / 41、显示名 VeriCarry；包内 24 个文件，无 sqlite / jsonl / log；可执行文件路径
+  字面量已擦除。
