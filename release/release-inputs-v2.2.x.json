@@ -2477,6 +2477,14 @@
       "output": "tools/test_ruling_landings.py"
     },
     {
+      "path": "tools/vericarry.nsi",
+      "output": "tools/vericarry.nsi"
+    },
+    {
+      "path": "tools/vericarry_icon.py",
+      "output": "tools/vericarry_icon.py"
+    },
+    {
       "path": "部署指南.md",
       "output": "部署指南.md"
     }

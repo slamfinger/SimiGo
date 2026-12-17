@@ -112,6 +112,12 @@ MLX。这些在 Windows / Linux 上一条都拿不到（`PORTABILITY.md` §1）�
   `VeriCarryTrayTests` 里的 `FakeDBusTests` 用真实 Unix socket 跑完整对话，`dbus-run-session`
   再用真实 libdbus 验证 EXTERNAL 鉴权、Hello、RequestName（runner 无 watcher，按预期在
   “no StatusNotifierWatcher” 处退出 0）。
+- **Windows 安装器（2026-12-17）**：`tools/vericarry.nsi` 由 NSIS 编译，把同一份 staged 目录装到
+  `%LOCALAPPDATA%\Programs\VeriCarry`（per-user，`RequestExecutionLevel user`），建开始菜单
+  快捷方式、HKCU `Uninstall\VeriCarry` 卸载项与卸载器；卸载器仅当 HKCU `Run\VeriCarry` 值等于
+  `"$INSTDIR\vericarry-tray.exe"` 时删除该自启项。CI 的 windows-latest 行在打包后静默跑
+  `setup /S`，检查 exe、快捷方式、卸载项，从安装目录跑 `portable_host_smoke.sh` 并断言 PASS，
+  再静默卸载（`/S _?=$dir`）并断言 exe、快捷方式、注册表项都被删掉。
 - **Linux 打包**：ubuntu-24.04 行出包 `VeriCarry-linux-x64.tar.gz`（`vericarry-tray` + `vericarry-server`
   + `ldd` 解析到 `/lib`、`/usr/lib` 之外的运行时库，含整套 Swift 运行时）。Swift 链接会同时记下
   工具链的 runtime 路径，所以打包用 `patchelf --set-rpath '$ORIGIN'` 把运行路径只钉在包目录：

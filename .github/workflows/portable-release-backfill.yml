@@ -67,6 +67,32 @@ jobs:
           test -n "$staged"
           bash tools/package_linux_deb.sh "$staged" \
             "staging/vericarry_${version}_$(dpkg --print-architecture).deb" "$version"
+      - name: Build the Windows installer from the extracted package when missing
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ls staging/vericarry_*_x64-setup.exe >/dev/null 2>&1; then
+            echo "INSTALLER|already produced by the source run"
+            exit 0
+          fi
+          version="${TAG#v}"
+          win="$PWD/staging/VeriCarry-win-x64"
+          test -f "$win/vericarry-tray.exe"
+          python3 tools/vericarry_icon.py ico "$RUNNER_TEMP/vericarry.ico" 16,32,48,64
+          if ! command -v makensis >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq nsis
+          fi
+          # POSIX makensis spells defines with a dash; Windows accepts the
+          # slash form used in Open Source CI.
+          args=("-DVERSION=$version" "-DSTAGE=$win"
+                "-DOUT=$PWD/staging/vericarry_${version}_x64-setup.exe"
+                "-DICON=$RUNNER_TEMP/vericarry.ico")
+          if [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]]; then
+            args+=("-DVERSIONQUAD=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
+          fi
+          makensis "${args[@]}" tools/vericarry.nsi
       - name: Name the packages after the tag and checksum them
         env:
           TAG: ${{ inputs.release_tag }}
@@ -75,19 +101,22 @@ jobs:
           cd staging
           zip -qr "VeriCarry-${TAG}-win-x64.zip" VeriCarry-win-x64
           mv VeriCarry-linux-x64.tar.gz "VeriCarry-${TAG}-linux-x64.tar.gz"
+          setup="$(ls vericarry_*_x64-setup.exe)"
           deb="$(ls vericarry_*.deb)"
-          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" "$deb" \
-            > "VeriCarry-${TAG}-SHA256SUMS.txt"
+          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "$setup" "$deb" > "VeriCarry-${TAG}-SHA256SUMS.txt"
           cat "VeriCarry-${TAG}-SHA256SUMS.txt"
       - name: Upload packages to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.release_tag }}
         run: |
+          setup="$(basename staging/vericarry_*_x64-setup.exe)"
           deb="$(basename staging/vericarry_*.deb)"
           gh release upload "$TAG" \
             "staging/VeriCarry-${TAG}-win-x64.zip" \
             "staging/VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "staging/${setup}" \
             "staging/${deb}" \
             "staging/VeriCarry-${TAG}-SHA256SUMS.txt" \
             --repo "${{ github.repository }}" --clobber

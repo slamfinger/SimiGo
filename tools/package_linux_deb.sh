@@ -12,6 +12,8 @@
 
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
   echo "usage: $0 <staged-dir> <output.deb> <version> [architecture]" >&2
   exit 2
@@ -53,54 +55,8 @@ Categories=Utility;Development;
 StartupNotify=false
 EOF
 
-python3 - "$root/usr/share/icons/hicolor/64x64/apps/vericarry.png" <<'PY'
-import struct
-import sys
-import zlib
-
-# The same circle-and-"S" glyph the tray publishes through StatusNotifier,
-# rasterised at 64 px for desktop launchers.
-size = 64
-glyph = [
-    [0, 1, 1, 1, 0],
-    [1, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0],
-    [0, 1, 1, 1, 0],
-    [0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 1],
-    [0, 1, 1, 1, 0],
-]
-scale = max(1, size // 11)
-glyph_width, glyph_height = 5 * scale, 7 * scale
-glyph_x, glyph_y = (size - glyph_width) // 2, (size - glyph_height) // 2
-center = (size - 1) / 2.0
-radius = size / 2.0 - 0.5
-
-rows = []
-for y in range(size):
-    row = bytearray([0])
-    for x in range(size):
-        dx, dy = x - center, y - center
-        if dx * dx + dy * dy <= radius * radius:
-            red, green, blue, alpha = 31, 78, 121, 255
-        else:
-            red, green, blue, alpha = 0, 0, 0, 0
-        if glyph_x <= x < glyph_x + glyph_width and glyph_y <= y < glyph_y + glyph_height:
-            if glyph[(y - glyph_y) // scale][(x - glyph_x) // scale]:
-                red, green, blue, alpha = 255, 255, 255, 255
-        row += bytes((red, green, blue, alpha))
-    rows.append(bytes(row))
-
-def chunk(tag, data):
-    return (struct.pack(">I", len(data)) + tag + data
-            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
-
-png = b"\x89PNG\r\n\x1a\n"
-png += chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
-png += chunk(b"IDAT", zlib.compress(b"".join(rows), 9))
-png += chunk(b"IEND", b"")
-open(sys.argv[1], "wb").write(png)
-PY
+python3 "$here/vericarry_icon.py" png \
+  "$root/usr/share/icons/hicolor/64x64/apps/vericarry.png" 64
 
 # Packages owning the system libraries that the executables and the private
 # libraries beside them link against. Looking at both matters: the executables

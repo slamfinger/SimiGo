@@ -1016,6 +1016,33 @@ jobs:
           $files = Get-ChildItem $out -File
           $mb = [math]::Round((($files | Measure-Object Length -Sum).Sum / 1MB), 1)
           Write-Host "PACK|win-x64|$($files.Count) files|$mb MB"
+          # The installer wraps the same staged directory: per-user under
+          # %LOCALAPPDATA%\Programs\VeriCarry, Start Menu shortcut, an
+          # uninstall entry in HKCU, no elevation prompt.
+          $pbx = Get-Content VeriCarry.xcodeproj/project.pbxproj -Raw
+          $version = [regex]::Match($pbx, 'MARKETING_VERSION = ([0-9.]+);').Groups[1].Value
+          $build = [regex]::Match($pbx, 'CURRENT_PROJECT_VERSION = ([0-9]+);').Groups[1].Value
+          if (-not $version -or -not $build) { throw 'could not read the app version from project.pbxproj' }
+          $fullVersion = "$version-$build"
+          $icon = Join-Path $env:RUNNER_TEMP 'vericarry.ico'
+          python tools/vericarry_icon.py ico $icon 16,32,48,64
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            foreach ($candidate in @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe')) {
+              if (Test-Path $candidate) { $makensis = $candidate; break }
+            }
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not (Test-Path $makensis)) { throw "makensis not found: $makensis" }
+          $setup = Join-Path $env:RUNNER_TEMP "vericarry_${fullVersion}_x64-setup.exe"
+          & $makensis "/DVERSION=$fullVersion" "/DVERSIONQUAD=$version.$build" `
+            "/DSTAGE=$out" "/DOUT=$setup" "/DICON=$icon" 'tools\vericarry.nsi'
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
+          if (-not (Test-Path $setup)) { throw "installer not produced: $setup" }
+          Write-Host "INSTALLER|$setup|$([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB"
       # The package is what users run, so exercise its IS path from the
       # unpacked directory instead of only from `.build/debug`, whose nearby
       # resource bundle masked the package's missing one.
@@ -1024,11 +1051,48 @@ jobs:
         timeout-minutes: 5
         shell: bash
         run: bash tools/portable_host_smoke.sh "$RUNNER_TEMP/VeriCarry-win-x64/vericarry-server.exe"
+      # The installer is the artifact users actually run: exercise its silent
+      # install, Start Menu shortcut, registry entry, the installed host, and
+      # its uninstaller on this Windows runner.
+      - name: Install and uninstall the Windows installer
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem "$env:RUNNER_TEMP" -Filter 'vericarry_*_x64-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'no installer found' }
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "installer exited $($install.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\VeriCarry'
+          foreach ($name in @('vericarry-tray.exe', 'vericarry-server.exe', 'Uninstall VeriCarry.exe')) {
+            if (-not (Test-Path (Join-Path $dir $name))) { throw "installer did not place $name" }
+          }
+          $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\VeriCarry\VeriCarry.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'installer did not create the Start Menu shortcut' }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VeriCarry'
+          $entry = Get-ItemProperty -Path $key
+          if ($entry.DisplayName -ne 'VeriCarry' -or -not $entry.DisplayVersion) { throw 'uninstall entry missing' }
+          Write-Host "INSTALL|$($entry.DisplayName)|$($entry.DisplayVersion)|$dir"
+          bash tools/portable_host_smoke.sh "$dir/vericarry-server.exe"
+          $uninstall = Start-Process -FilePath (Join-Path $dir 'Uninstall VeriCarry.exe') -ArgumentList '/S', "_?=$dir" -PassThru -Wait
+          if ($uninstall.ExitCode -ne 0) { throw "uninstaller exited $($uninstall.ExitCode)" }
+          if (Test-Path (Join-Path $dir 'vericarry-server.exe')) { throw 'uninstaller left vericarry-server.exe' }
+          if (Test-Path $shortcut) { throw 'uninstaller left the Start Menu shortcut' }
+          if (Test-Path $key) { throw 'uninstaller left the uninstall registry entry' }
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          Write-Host 'UNINSTALL|clean'
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
           name: VeriCarry-win-x64
           path: ${{ runner.temp }}/VeriCarry-win-x64
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: VeriCarry-win-installer
+          path: ${{ runner.temp }}/vericarry_*_x64-setup.exe
           if-no-files-found: error
       # The Linux shell ships the same way: one directory, two executables,
       # release build. Unlike Windows there is no runtime directory beside the
@@ -1281,6 +1345,10 @@ jobs:
         with:
           name: VeriCarry-linux-deb
           path: staging
+      - uses: actions/download-artifact@v4
+        with:
+          name: VeriCarry-win-installer
+          path: staging
       - name: Name the packages after the tag and checksum them
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -1289,19 +1357,22 @@ jobs:
           cd staging
           zip -qr "VeriCarry-${TAG}-win-x64.zip" VeriCarry-win-x64
           mv VeriCarry-linux-x64.tar.gz "VeriCarry-${TAG}-linux-x64.tar.gz"
+          setup="$(ls vericarry_*_x64-setup.exe)"
           deb="$(ls vericarry_*.deb)"
-          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" "$deb" \
-            > "VeriCarry-${TAG}-SHA256SUMS.txt"
+          sha256sum "VeriCarry-${TAG}-win-x64.zip" "VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "$setup" "$deb" > "VeriCarry-${TAG}-SHA256SUMS.txt"
           cat "VeriCarry-${TAG}-SHA256SUMS.txt"
       - name: Upload packages to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          setup="$(basename staging/vericarry_*_x64-setup.exe)"
           deb="$(basename staging/vericarry_*.deb)"
           gh release upload "$TAG" \
             "staging/VeriCarry-${TAG}-win-x64.zip" \
             "staging/VeriCarry-${TAG}-linux-x64.tar.gz" \
+            "staging/${setup}" \
             "staging/${deb}" \
             "staging/VeriCarry-${TAG}-SHA256SUMS.txt" \
             --repo "${{ github.repository }}" --clobber
