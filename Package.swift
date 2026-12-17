@@ -241,6 +241,7 @@ let package = Package(
                 "Protocol/Wire/HTTPServerDigestRendering.swift",
                 "Protocol/Wire/HTTPServerManagement.swift",
                 "Protocol/Wire/HTTPServerResponses.swift",
+                "Protocol/Wire/HTTPServerResponsesContinuation.swift",
                 "Protocol/Wire/HTTPServerTools.swift",
                 "Protocol/Wire/ResponsesPassthrough.swift",
                 "Protocol/Wire/StreamTokenFilter.swift",

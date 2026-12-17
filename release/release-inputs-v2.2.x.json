@@ -1529,6 +1529,10 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponses.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesContinuation.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesContinuation.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerTools.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerTools.swift"
     },
