@@ -561,8 +561,20 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseAnswerReuse.swift"
     },
     {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseChatSession.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseChatSession.swift"
+    },
+    {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDependencies.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDependencies.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseExternalFiles.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseExternalFiles.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseLegacyGraph.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseLegacyGraph.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseManagedContinuation.swift",
