@@ -21,6 +21,7 @@
 - **重构后复验**（2026-12-18，提交 `ed504db1`，ESISDatabase 结算消费/结算摘要两域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `f8b53076`，ESISDatabase 双源依赖/失效域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `34eb00be`，ESISDatabase 源身份/受管续接两域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
+- **重构后复验**（2026-12-18，提交 `0b1ab889`，ESISDatabase 外部根/执行状态写两域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 
 ## 2. 本机多 Agent 客户端
 
