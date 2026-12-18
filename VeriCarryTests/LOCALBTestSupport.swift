@@ -85,6 +85,15 @@ class LOCALBTestCase: XCTestCase {
     /// while no listener holds the port, so polling it tells "listener failed
     /// to bind" apart from "still starting" — `HTTPServer.start()` only logs
     /// listener failures, it does not throw on them.
+    ///
+    /// A successful connect only proves the kernel's listen backlog took the
+    /// socket: the server's accept loop may not have run yet, so the probe
+    /// still owes a connection-cap slot. Half-close and wait for the server's
+    /// FIN before returning, so the probe has been accepted and torn down
+    /// before a caller starts counting slots. Without that wait a probe
+    /// accepted after a baseline snapshot takes one of the cap's slots and
+    /// refuses a real test connection (CI flake, run 50257010359; same
+    /// signature as run 44562670568).
     private func waitUntilConnectable(
         port: UInt16, timeout: TimeInterval = 2
     ) -> Bool {
@@ -103,8 +112,23 @@ class LOCALBTestCase: XCTestCase {
                         )
                     }
                 }
+                if connected == 0 {
+                    // The server sees EOF while it waits for the request (or
+                    // its TLS ClientHello), so it closes its side; its slot
+                    // is released before our read returns 0. Bounded by the
+                    // receive timeout for a listener that does not close.
+                    Darwin.shutdown(fd, SHUT_WR)
+                    var receiveTimeout = timeval(tv_sec: 1, tv_usec: 0)
+                    setsockopt(
+                        fd, SOL_SOCKET, SO_RCVTIMEO,
+                        &receiveTimeout,
+                        socklen_t(MemoryLayout<timeval>.size))
+                    var byte: UInt8 = 0
+                    while Darwin.read(fd, &byte, 1) > 0 {}
+                    Darwin.close(fd)
+                    return true
+                }
                 Darwin.close(fd)
-                if connected == 0 { return true }
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
