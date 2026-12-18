@@ -17,44 +17,7 @@ extension HTTPServer {
         preambleMessages: [JSONValue],
         historyMessages: [JSONValue]
     ) {
-
-        var preamble: [JSONValue] = []
-        var history: [JSONValue] = []
-
-        var enteredHistory = false
-
-        for message in messages {
-
-            // Read role at the JSONValue layer, avoiding a full round-trip per message
-            // (JSONValue → JSONEncoder → JSONSerialization) to read one field.
-            // Non-object messages take the jsonValueDictionary == nil branch:
-            // they enter history.
-            guard
-                case .object(let object) = message
-            else {
-                history.append(message)
-                enteredHistory = true
-                continue
-            }
-
-            let role =
-                object["role"]?.string
-
-            if !enteredHistory &&
-                (role == "system" || role == "developer") {
-
-                preamble.append(message)
-
-            } else {
-                enteredHistory = true
-                history.append(message)
-            }
-        }
-
-        return (
-            preamble,
-            history
-        )
+        ResponsesHistory.splitEnvelope(messages)
     }
 
     func mergeResponsesMessages(
@@ -62,56 +25,20 @@ extension HTTPServer {
         currentPreamble: [JSONValue],
         currentHistory: [JSONValue]
     ) -> [JSONValue] {
-
-        var merged: [JSONValue] = []
-
-        if !currentPreamble.isEmpty {
-            merged.append(
-                contentsOf: currentPreamble
-            )
-
-        } else if let parent {
-            merged.append(
-                contentsOf:
-                    parent.preambleMessages
-            )
-        }
-
-        if let parent {
-            merged.append(
-                contentsOf:
-                    parent.historyMessages
-            )
-        }
-
-        merged.append(
-            contentsOf:
-                currentHistory
-        )
-
-        return merged
+        ResponsesHistory.mergeMessages(
+            parentPreamble: parent?.preambleMessages,
+            parentHistory: parent?.historyMessages,
+            currentPreamble: currentPreamble,
+            currentHistory: currentHistory)
     }
 
     func appendParentHistory(
         parent: StoredResponse?,
         currentHistory: [JSONValue]
     ) -> [JSONValue] {
-
-        var result: [JSONValue] = []
-
-        if let parent {
-            result.append(
-                contentsOf:
-                    parent.historyMessages
-            )
-        }
-
-        result.append(
-            contentsOf:
-                currentHistory
-        )
-
-        return result
+        ResponsesHistory.appendParentHistory(
+            parentHistory: parent?.historyMessages,
+            currentHistory: currentHistory)
     }
 
     func appendResponsesAssistantOutput(
@@ -119,47 +46,16 @@ extension HTTPServer {
         content: String,
         calls: [ParsedToolCall]
     ) -> [JSONValue] {
-
-        var result =
-            historyMessages
-
-        var assistant: [String: Any] = [
-            "role": "assistant",
-            "content": content
-        ]
-
-        if !calls.isEmpty {
-            assistant["tool_calls"] =
-                calls.map { call in
-                    [
-                        "id": call.id,
-                        "type": "function",
-                        "function": [
-                            "name": call.name,
-                            "arguments":
-                                call.argumentsJSON
-                        ]
-                    ]
-                }
-        }
-
-        if !content.isEmpty || !calls.isEmpty {
-            result.append(
-                JSONValue.object(
-                    assistant.mapValues {
-                        JSONValue.any($0)
-                    }
-                )
-            )
-        }
-
-        return result
+        ResponsesHistory.appendAssistantOutput(
+            historyMessages: historyMessages,
+            content: content,
+            calls: calls)
     }
 
     func shouldStoreResponse(
         _ json: [String: Any]
     ) -> Bool {
-        (json["store"] as? Bool) ?? true
+        ResponsesHistory.shouldStore(json)
     }
 
     func storeResponse(
