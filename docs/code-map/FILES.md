@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `9a92d7b3`（2026-12-18 现树）。
+**快照**：`main` @ `9884a363`（2026-12-18 现树）。
 
-**口径**：产品源码 266 个 Swift 文件 / 109,541 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 268 个 Swift 文件 / 109,513 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（50 文件 / 30,259 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（52 文件 / 30,266 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -17,9 +17,10 @@
 - **ContinuityContract.swift**（165）— 续接契约类型。
 - **DeclarativeResult.swift**（770）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
-- **ESISDatabase.swift**（5,535）— ES/IS 主库：schema/迁移 v1-v69、事务与语句助手、执行状态与结算读、主题链/spaces/房间、更正/撤销；源身份、受管续接、结算消费、结算摘要、双源依赖、外部根、执行状态写、信息复用/检索记录、会话链接/外部文件索引、旧 JSON 图、房间关闭/回填与空间分配重试已拆到独立扩展。
+- **ESISDatabase.swift**（4,974）— ES/IS 主库：schema/迁移 v1-v69、事务与语句助手、执行状态与结算读、主题链/spaces/房间、更正/撤销；源身份、受管续接、结算消费、结算摘要、双源依赖、外部根、执行状态写、信息复用/检索记录、会话链接/外部文件索引、旧 JSON 图、房间关闭/回填、空间分配重试、源时间回填与 demand 结算缝已拆到独立扩展。
 - **ESISDatabaseAnswerReuse.swift**（1,080）— 信息复用与检索记录扩展：InformationReuseEvent/Error、commitReusedChatTurn、recordInformationReuse、recordInformationRetrieval、informationRetrievalPayload、recordInformationAdvancement 与 commitChatTurnWithSettle。
 - **ESISDatabaseChatSession.swift**（351）— 会话链接与客户端身份扩展：insertChatSessionLink、currentChatStateID、latestUserQuestionText、执行状态身份查询、MCP/客户端身份注册与撤销、ClientExecutionState(s)、chatSessionIDs、结算身份查询、连续性绑定与 discardExecutionState。
+- **ESISDatabaseDemandSettlement.swift**（255）— ES demand / IS 结算缝扩展：InformationDemandRow、demand 生命周期读取与状态推进。
 - **ESISDatabaseDependencies.swift**（1,143）— 双源依赖与本地失效：外部来源位置事件、来源依赖链接、依赖边、失效闭包、有效性事件、风险提示与结算风险报告。
 - **ESISDatabaseExternalFiles.swift**（288）— 外部根/文件索引扩展：upsertRoot、markRootScanned、indexExternalFile、importDirectoryNames、ensureSpaceForRoot、外部文件标题读写、indexAgentSession、ExternalFileRow 与 listExternalFiles。
 - **ESISDatabaseLegacyGraph.swift**（234）— 旧 JSON 图导入扩展：LegacyGraphDocument、LegacyImportOutcome、importLegacyGraph 与 verifyReadBack。
@@ -30,6 +31,7 @@
 - **ESISDatabaseSettlementSummary.swift**（560）— 结算摘要扩展：摘要记录/读取/回填、可引用摘要遍历、settlementDependencies、carriedFileContent、upstreamDependencyClosure。
 - **ESISDatabaseSettlementWrite.swift**（645）— 执行状态写扩展：ChildExecutionState、recordExecutionState、insertExecutionStateRow、settleExecStateBranchID 及结算期执行状态写入助手。
 - **ESISDatabaseSourceIdentity.swift**（388）— 源身份解析扩展：结算源身份行、复用查找、修订转移、操作键、结算/状态/推进查询与 insertNativeSettlementRows。
+- **ESISDatabaseSourceTimeBackfill.swift**（313）— 源时间回填扩展：SourceTimeReport、源时间回填查询/更新与诊断。
 - **ESISDatabaseSpaceAssignment.swift**（611）— 空间分配重试队列：重试报告/状态、退避延迟、pending 标记、失败记录与尝试计数、enqueueDigestsWithoutRoom、resetSpaceAssignmentRetries、retryPendingSpaceAssignments 与 assignTurnSpaces。
 - **ESISDatabaseTopicChain.swift**（875）— 主题链存储：topic_chains / genesis / alias / segment / event / delta / assignment 的 append-only 记录与读模型。
 - **ESISIndexSearch.swift**（2,153）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
@@ -222,13 +224,13 @@
 - **ResponsesRequestContract.swift**（248）— 纯 Responses 请求合同：参数解析、message shape 与错误分类。
 - **StreamTokenFilter.swift**（207）— 流式 token 过滤（`NativeSHA256.hexDigest` 指纹，单流单任务）。
 - **TurnDigestRendering.swift**（190）— 纯 Digest 元素渲染规则：shape、元素键/文本替换、工具参数替换、freshness gap 与 trace 行。
-## VeriCarry/Protocol/Context（7 文件 / 1,796 行）— 规范消息层与摘要前缀压实
+## VeriCarry/Protocol/Context（7 文件 / 1,761 行）— 规范消息层与摘要前缀压实
 
 - **AgentShapeProfile.swift**（59）— 不是提问的开场白：按来源分类，供替换门判断。
 - **DigestPrefixCompaction.swift**（334）— 形态②压实生产者（纯函数）：按渲染后轮大小累计触发检查点＋关键锚（数字/单位）＋有界 brief，与渲染门/引擎/KV 解耦。
-- **IRAdapters.swift**（729）— 三入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）。
+- **IRAdapters.swift**（707）— 入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）。
 - **IRCanonical.swift**（175）— canonical context IR 的最小消息层。
-- **IRNormalization.swift**（218）— 三入口唯一的归一化入口。
+- **IRNormalization.swift**（205）— 唯一的归一化入口。
 - **TurnLifecycle.swift**（164）— 一轮生成给线适配器的接口：轮记录、字节出口、结算方式。
 - **VolatileElementSessions.swift**（117）— 易失元素会话记忆：首用户指纹＋元素键。
 

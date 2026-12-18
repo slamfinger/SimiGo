@@ -25,6 +25,7 @@
 - **重构后复验**（2026-12-18，提交 `772be0c2`，ESISDatabase 信息复用/检索记录域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `a2a9a689`，ESISDatabase 会话链接/外部文件索引/旧 JSON 图导入三域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `9a92d7b3`，ESISDatabase 房间关闭/回填与空间分配重试两域拆分后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
+- **重构后复验**（2026-12-18，提交 `9884a363`，ESISDatabase 源时间回填与 demand 结算缝两域拆分＋移除退役 MCP IR 适配面后）：`swift test --filter VeriCarryRuntimeContractTests` 751 tests / 0 failures；12 组 app-hosted 套件（原 10 组＋IRTtests/IRNormalizationTests）102 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 
 ## 2. 本机多 Agent 客户端
 
