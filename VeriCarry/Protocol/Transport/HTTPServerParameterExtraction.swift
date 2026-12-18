@@ -1,0 +1,285 @@
+import Foundation
+import LOCALBCore
+import VeriCarryRuntimeContract
+#if VERICARRY_CORE_PACKAGE
+import VeriCarryInferenceHost
+import VeriCarrySocketTransport
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
+
+extension HTTPServer {
+    // MARK: - Parameter Extraction
+
+    /// Validate the protocol-level tool choice against the declarations that
+    /// reached the runtime. Required/named choices without a matching function
+    /// are rejected before any model work starts.
+    func isToolChoiceSelectionValid(
+        _ selection: ToolChoiceSelection,
+        tools: [JSONValue]?
+    ) -> Bool {
+        switch selection.mode {
+        case .auto:
+            return true
+        case .none:
+            // Declared schemas are legal; the runtime enforces the prohibition.
+            return true
+        case .required, .function:
+            let functionNames = (tools ?? []).compactMap { value -> String? in
+                guard case .object(let tool) = value,
+                      case .string(let type)? = tool["type"],
+                      type == "function",
+                      case .object(let function)? = tool["function"],
+                      case .string(let name)? = function["name"],
+                      !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return nil
+                }
+                return name
+            }
+            guard !functionNames.isEmpty else { return false }
+            if selection.mode == .required { return true }
+            guard let requiredName = selection.functionName else { return false }
+            return functionNames.contains(requiredName)
+        }
+    }
+
+
+    /// IDs visible to Agents through /v1/models. Duplicate extra IDs are
+    /// suppressed so a Cloud API default host cannot publish its model twice.
+    var availableModelIDs: [String] {
+        var seen: Set<String> = [modelId]
+        return [modelId] + additionalModelEntriesProvider().compactMap { entry in
+            guard let identifier = entry["id"] as? String,
+                  !identifier.isEmpty,
+                  seen.insert(identifier).inserted else { return nil }
+            return identifier
+        }
+    }
+
+    /// Missing model preserves the existing default (the primary/local model).
+    ///
+    /// A model id is a route, not a label: it is accepted only when this host can
+    /// serve that exact name — a configured wire, a name on disk (the hardware
+    /// serves one engine, so a name on disk IS a local switch), or the id serving
+    /// now. A name none of those cover is not answered under some other model's
+    /// name; `resolveRequestedModel` probes configured providers first, and a name
+    /// nobody lists is refused.
+    ///
+    /// The id is taken as the route. A `cloud:` prefix left in an old config is
+    /// stripped (`ModelRouteID.normalize`) so a rename never rejects a round;
+    /// routing itself tests for `/`, not for a prefix.
+    func requestedModelID(from json: [String: Any]) -> String? {
+        guard json.keys.contains("model") else { return modelId }
+        guard let raw = json["model"] as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normalized = ModelRouteID.normalize(trimmed)
+        // Resolve `local` at entry to the serving model: downstream attribution,
+        // summary, and branch checks see real ids; the alias never reaches the ledger.
+        // `loaded` is the arbitration's view and can be nil in a runtime that was
+        // started directly (tests, LOCALB); `modelId` is this server's own model and
+        // is the honest fallback — falling back to the alias itself leaked `local`
+        // into every downstream comparison (a `local` + `previous_es_state_id`
+        // request was refused as a cloud-style mix, which is the opposite of what
+        // the alias means).
+        let requested = normalized == ModelRouteID.localAlias
+            ? (ModelArbitration.current.loaded ?? modelId)
+            : normalized
+        guard !requested.isEmpty else { return nil }
+        if availableModelIDs.contains(requested) {
+            // No per-resolution trace: this function is read several times per
+            // request, and the resolved id is already on the response and in the
+            // ledger. Only a name nobody serves is worth a line.
+            return requested
+        }
+        if servableModelID(requested) { return requested }
+        RuntimeTraceLogger.shared.trace("[PROTOCOL] unknown_model name=\(trimmed)")
+        return nil
+    }
+
+    /// The id a client may store and send back on its next turn. The listener's
+    /// own `modelId` is an internal pseudo-route ("vericarry-information-space"),
+    /// not a model: echoing it teaches a client a name that no request can be
+    /// routed to, and the next round is refused. Answer with what actually
+    /// serves, or the `local` alias the host resolves at load.
+    func reportedModelID(_ requested: String? = nil) -> String {
+        guard let requested, requested != modelId else {
+            return ModelArbitration.current.loaded ?? ModelRouteID.localAlias
+        }
+        return requested
+    }
+
+    /// One criterion for both readers of `model`: the request may name a wire
+    /// this host configured, a name on disk (the hardware serves one engine, so a
+    /// name on disk IS a local switch), the id serving now, or the `local` alias.
+    private func servableModelID(_ id: String) -> Bool {
+        if id == ModelRouteID.localAlias || availableModelIDs.contains(id) {
+            return true
+        }
+        let arbitration = ModelArbitration.current
+        return ModelHubCatalog.plan(for: id) != nil
+            || arbitration.loaded == id
+            || arbitration.loading == id
+    }
+
+    /// Cloud means "this host does not load it". `ModelRouteID.isCloud` can only
+    /// test for the `/` of an `org/name`, so a model chosen from an arbitrary
+    /// directory — a bare name this host has weights for — would read as cloud and
+    /// lose the local engine's knobs. The catalogue answers that one question.
+    func isCloudModel(_ id: String?) -> Bool {
+        guard let raw = id else { return false }
+        let normalized = ModelRouteID.normalize(raw)
+        return ModelHubCatalog.plan(for: normalized) == nil
+            && ModelRouteID.isCloud(normalized)
+    }
+
+    /// A request may name a model this host has never seen: a provider's list can
+    /// change after startup, or the name may belong to a profile whose probe ran
+    /// before that provider was configured. Before parsing, ask every configured
+    /// provider whether it lists the id; only a provider's own list turns an
+    /// unknown name into a route. A name nobody lists is refused — never served
+    /// under the local model's name.
+    func resolveRequestedModel(_ json: [String: Any]) async -> String? {
+        guard json.keys.contains("model") else { return nil }
+        guard let raw = json["model"] as? String else {
+            return "model must be a string"
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "model must be a non-empty string"
+        }
+        let normalized = ModelRouteID.normalize(trimmed)
+        if servableModelID(normalized) { return nil }
+        if let probe = unknownModelProbe, await probe(normalized) {
+            return nil
+        }
+        return "Unknown model \"\(trimmed)\": not a local model, and no "
+            + "configured cloud provider lists it"
+    }
+
+    /// These fields rely on a local runtime's branch/KV authority. A request
+    /// routed to a Cloud API model must not accidentally exercise that local
+    /// authority under a different model identity.
+    func usesLocalSnapshotFeatures(
+        _ json: [String: Any],
+        requestedModelID: String
+    ) -> Bool {
+        // Only a CLOUD route is the hazard named above. `isCloud` alone cannot
+        // answer it (a bare name is "cloud" by shape), so the serving model is
+        // exempted first — that is what kept a test harness whose `modelId` is a
+        // bare name working — and a local `org/name` is local by the same
+        // criterion the router uses.
+        guard requestedModelID != modelId,
+              isCloudModel(requestedModelID)
+        else { return false }
+        let fields = [
+            "fork_from_branch", "previous_es_state_id",
+            "continuation_settle",
+            "settlement_consumption", "recompute_policy",
+            "consumer_es_state_id", "idempotency_key",
+        ]
+        return fields.contains { json.keys.contains($0) }
+    }
+
+    func extractConfig(
+        from json: [String: Any]
+    ) -> ModelConfig {
+
+        // UI model settings are the fallback: fields the request leaves unset take
+        // UI values, while explicit fields override them. Sampling parameters on the
+        // model page apply to protocol requests rather than ModelConfig defaults.
+        var config = baseConfigProvider()
+        config.requestedModelID = requestedModelID(from: json) ?? modelId
+
+        // Only an explicit client value counts: `requestedMaxTokens` is non-nil only
+        // when set; cloud forwarding then sends `max_tokens`, else provider default.
+        config.requestedMaxTokens = nil
+        if let maxTokens =
+            json["max_completion_tokens"] as? Int
+            ?? json["max_output_tokens"] as? Int
+            ?? json["max_tokens"] as? Int {
+
+            config.maxTokens =
+                maxTokens
+            config.requestedMaxTokens = maxTokens
+        }
+
+        if let value =
+            (json["temperature"] as? NSNumber)?
+            .floatValue {
+
+            config.temperature =
+                value
+        }
+
+        if let value =
+            (json["top_p"] as? NSNumber)?
+            .floatValue {
+
+            config.topP =
+                value
+        }
+
+        if let value =
+            json["top_k"] as? Int {
+
+            config.topK =
+                value
+        }
+
+        if let value =
+            (json["min_p"] as? NSNumber)?
+            .floatValue {
+
+            config.minP =
+                value
+        }
+
+        if let value =
+            (json["repeat_penalty"] as? NSNumber)?
+            .floatValue {
+
+            config.repeatPenalty =
+                value
+        }
+
+        if let value =
+            (json["presence_penalty"] as? NSNumber)?
+            .floatValue {
+
+            config.presencePenalty =
+                value
+        }
+
+        if let disableThinking =
+            json["disable_thinking"] as? Bool {
+
+            config.disableThinking =
+                disableThinking
+
+        } else if let enableThinking =
+                    json["enable_thinking"] as? Bool {
+
+            config.disableThinking =
+                !enableThinking
+        }
+
+        // Request-level KV config: a `kvFingerprint` change invalidates the old cache.
+        if let kvObj = json["kvCache"] as? [String: Any] {
+            var settings = KVCacheSettings()
+            if let strategy = kvObj["strategy"] as? String {
+                settings.strategy = strategy
+            }
+            if let maxTokens = kvObj["maxTokens"] as? Int {
+                settings.maxTokens = maxTokens
+            }
+            if let preserved = kvObj["preservedPrefixTokens"] as? Int {
+                settings.preservedPrefixTokens = preserved
+            }
+            config.kvCache = settings
+        }
+
+        return config
+    }
+}

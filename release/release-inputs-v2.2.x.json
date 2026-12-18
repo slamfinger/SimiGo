@@ -1553,6 +1553,18 @@
       "output": "VeriCarry/Protocol/Transport/HTTPServer.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Transport/HTTPServerParameterExtraction.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerParameterExtraction.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/HTTPServerParsing.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerParsing.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Transport/HTTPServerResponseHelpers.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerResponseHelpers.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Transport/HTTPServerWireRelay.swift",
       "output": "VeriCarry/Protocol/Transport/HTTPServerWireRelay.swift"
     },
