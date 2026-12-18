@@ -91,77 +91,13 @@ extension HTTPServer {
         // wire either: vericarry answers it from IS, so there is no generation to
         // settle and the answer must not become a ledger row (it would be the
         // "question" of the resumed turn and a digest of compaction noise).
-        if HTTPServer.isClientCompactionRequest(turn.query) {
-            do {
-                _ = try turn.db.commitChatTurn(
-                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: text, model: turn.modelID, createdAt: Date(),
-                    eligibility: turn.eligibility, requestID: turn.requestID)
-            } catch {
-                RuntimeTraceLogger.shared.trace(
-                    "[CHAT_COMMIT_REJECT] wire=responses reason=\"\(error)\" "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
-                throw error
-            }
-            RuntimeTraceLogger.shared.trace(
-                "[SETTLE_SKIP] wire=responses reason=compaction_call "
-                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
-                    + "settlement_written=0 turn_index=0")
-            return nil
-        }
-        guard !text.isEmpty else {
-            // A leg that only asked for a tool answers the SAME question with a
-            // tool request; the round's answer arrives in a later leg. It is not
-            // a round: commit its rows so the pending turn does not terminalize
-            // as `failed` and land a no-reply digest row, but never take a turn
-            // number. Otherwise the tool leg lands `[DIGEST_NOREPLY]
-            // digest=empty` and the round that actually answered can no longer
-            // be anchored.
-            guard producedToolCalls else { return nil }
-            do {
-                _ = try turn.db.commitChatTurn(
-                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: "", model: turn.modelID, createdAt: Date(),
-                    eligibility: turn.eligibility, requestID: turn.requestID)
-            } catch {
-                RuntimeTraceLogger.shared.trace(
-                    "[CHAT_COMMIT_REJECT] wire=responses reason=\"\(error)\" "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
-                throw error
-            }
-            RuntimeTraceLogger.shared.trace(
-                "[SETTLE_SKIP] wire=responses reason=tool_leg "
-                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
-                    + "settlement_written=0 turn_index=0")
-            return nil
-        }
-        if turn.eligibility != .ordinary || !completion.isSettleable || producedToolCalls {
-            do {
-                _ = try turn.db.commitChatTurn(
-                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: text, model: turn.modelID, createdAt: Date(),
-                    eligibility: turn.eligibility, requestID: turn.requestID)
-            } catch {
-                RuntimeTraceLogger.shared.trace(
-                    "[CHAT_COMMIT_REJECT] wire=responses reason=\"\(error)\" "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
-                throw error
-            }
-            if turn.eligibility != .ordinary {
-                RuntimeTraceLogger.shared.trace(
-                    "[SETTLE_SKIP] wire=responses reason=internal_operation "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
-            } else if !completion.isSettleable {
-                RuntimeTraceLogger.shared.trace(
-                    "[SETTLE_SKIP] wire=responses completion=\(completion.wireName) "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
-            } else {
-                RuntimeTraceLogger.shared.trace(
-                    "[SETTLE_SKIP] wire=responses reason=tool_calls "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
-            }
-            return nil
-        }
+        guard try settleGateAllowsSettlement(
+            wire: "responses",
+            turn: turn,
+            text: text,
+            completion: completion,
+            producedToolCalls: producedToolCalls
+        ) else { return nil }
 
         // The frozen snapshot may replay a demand whose retrieval bytes are the
         // same but whose basis moved (a client commit between turns). Settling

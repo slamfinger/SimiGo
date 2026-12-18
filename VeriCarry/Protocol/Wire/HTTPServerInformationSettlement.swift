@@ -9,6 +9,96 @@ import Dispatch
 
 extension HTTPServer {
 
+    /// Shared settle gate for the chat and responses wires: decides whether a
+    /// produced turn may take a turn number and write a settlement.
+    ///
+    /// Three shapes never settle, and all of them still commit their
+    /// conversation row (so the pending turn does not terminalize as `failed`)
+    /// without taking a turn number:
+    ///   - a client compaction round trip (`reason=compaction_call`);
+    ///   - a tool-only leg with empty text (`reason=tool_leg`) — the round's
+    ///     answer arrives in a later leg;
+    ///   - a non-ordinary (internal) operation, an unsettleable completion, or
+    ///     a turn that produced tool calls.
+    ///
+    /// Returns true when the caller should go on to settle; false means this
+    /// call already handled the turn (or there was nothing to commit) and the
+    /// caller must stop. `wire` is the trace tag; `toolLegEchoSuffix` keeps the
+    /// chat wire's existing ` echo=<n>` field on the tool-leg line.
+    func settleGateAllowsSettlement(
+        wire: String,
+        turn: InformationTurn,
+        text: String,
+        completion: GenerationCompletion,
+        producedToolCalls: Bool,
+        toolLegEchoSuffix: String = ""
+    ) throws -> Bool {
+        // The client's own compaction round trip is not a conversation turn: the
+        // "question" is the compactor's instruction and the "answer" is the
+        // summary that replaces the history. Serving it completes the request;
+        // it must take no turn number and write no digest, or every compaction
+        // lands two phantom turns in the ledger (13 of 36 on session 01a24438).
+        // Commit the transcript row so the pending turn does not terminalize as
+        // failed — same rule the tool-leg path below applies.
+        if Self.isClientCompactionRequest(turn.query) {
+            try commitNonSettledChatTurn(wire: wire, turn: turn, text: text)
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=\(wire) reason=compaction_call "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return false
+        }
+        // A leg that only asked for a tool answers the SAME question with a
+        // tool request; the round's answer arrives in a later leg. It is not a
+        // round: commit its rows so the pending turn does not terminalize as
+        // `failed` and land a no-reply digest row, but never take a turn number.
+        if text.isEmpty {
+            guard producedToolCalls else { return false }
+            try commitNonSettledChatTurn(wire: wire, turn: turn, text: "")
+            RuntimeTraceLogger.shared.trace(
+                "[SETTLE_SKIP] wire=\(wire) reason=tool_leg\(toolLegEchoSuffix) "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
+                    + "settlement_written=0 turn_index=0")
+            return false
+        }
+        if turn.eligibility != .ordinary || !completion.isSettleable || producedToolCalls {
+            try commitNonSettledChatTurn(wire: wire, turn: turn, text: text)
+            if turn.eligibility != .ordinary {
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_SKIP] wire=\(wire) reason=internal_operation "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
+            } else if !completion.isSettleable {
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_SKIP] wire=\(wire) completion=\(completion.wireName) "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
+            } else {
+                RuntimeTraceLogger.shared.trace(
+                    "[SETTLE_SKIP] wire=\(wire) reason=tool_calls "
+                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
+            }
+            return false
+        }
+        return true
+    }
+
+    /// Commits a turn that will not settle, and turns a commit failure into the
+    /// existing `[CHAT_COMMIT_REJECT]` trace before rethrowing.
+    private func commitNonSettledChatTurn(
+        wire: String, turn: InformationTurn, text: String
+    ) throws {
+        do {
+            _ = try turn.db.commitChatTurn(
+                sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                assistantText: text, model: turn.modelID, createdAt: Date(),
+                eligibility: turn.eligibility, requestID: turn.requestID)
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[CHAT_COMMIT_REJECT] wire=\(wire) reason=\"\(error)\" "
+                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
+            throw error
+        }
+    }
+
     /// Settle the produced turn: chat text into the IS, then one authoritative
     /// transaction for ES state + settlement + producer identity + advancement.
     ///
@@ -30,94 +120,20 @@ extension HTTPServer {
         toolCallArguments: [String] = []
     ) throws -> LiveDigestJob? {
         let text = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The client's own compaction round trip is not a conversation turn: the
-        // "question" is the compactor's instruction and the "answer" is the
-        // summary that replaces the history. Serving it completes the request;
-        // it must take no turn number and write no digest, or every compaction
-        // lands two phantom turns in the ledger (13 of 36 on session 01a24438).
-        // Commit the transcript row so the pending turn does not terminalize as
-        // failed — same rule the tool-leg path below applies.
-        if Self.isClientCompactionRequest(turn.query) {
-            do {
-                _ = try turn.db.commitChatTurn(
-                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: text, model: turn.modelID,
-                    createdAt: Date(),
-                    eligibility: turn.eligibility, requestID: turn.requestID)
-            } catch {
-                RuntimeTraceLogger.shared.trace(
-                    "[CHAT_COMMIT_REJECT] wire=chat reason=\"\(error)\" "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
-                throw error
-            }
-            RuntimeTraceLogger.shared.trace(
-                "[SETTLE_SKIP] wire=chat reason=compaction_call "
-                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
-                    + "settlement_written=0 turn_index=0")
-            return nil
-        }
         // A leg's text can be its own tool-argument JSON. qoder's first leg on
         // 0e124ca9 wrote {"title":"更新 VeriCarry 代码图谱"} as content plus a tool
         // call, and that JSON was booked as a turn, a digest and a settlement
         // summary. Text that only restates the call IS the call, not an answer.
         let echoesCall = producedToolCalls
             && Self.echoesToolCall(text, toolCallArguments)
-        guard !text.isEmpty || echoesCall else {
-            // A leg that only asked for a tool answers the SAME question with a
-            // tool request; the round's answer arrives in a later leg. It is not
-            // a round: commit its rows so the pending turn does not terminalize
-            // as `failed` and land a no-reply digest row, but never take a turn
-            // number. Same rule the responses wire already applies
-            // (`[SETTLE_SKIP] wire=responses reason=tool_leg`).
-            guard producedToolCalls else { return nil }
-            do {
-                _ = try turn.db.commitChatTurn(
-                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: echoesCall ? text : "", model: turn.modelID,
-                    createdAt: Date(),
-                    eligibility: turn.eligibility, requestID: turn.requestID)
-            } catch {
-                RuntimeTraceLogger.shared.trace(
-                    "[CHAT_COMMIT_REJECT] wire=chat reason=\"\(error)\" "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
-                throw error
-            }
-            RuntimeTraceLogger.shared.trace(
-                "[SETTLE_SKIP] wire=chat reason=tool_leg "
-                    + "echo=\(echoesCall ? 1 : 0) "
-                    + "session=\(RuntimeTraceLogger.short(turn.sessionID)) "
-                    + "settlement_written=0 turn_index=0")
-            return nil
-        }
-        // Non-settled turns remain ordinary conversation history, but a final
-        // ordinary answer commits only with its authoritative ES/IS rows.
-        if turn.eligibility != .ordinary || !completion.isSettleable || producedToolCalls {
-            do {
-                _ = try turn.db.commitChatTurn(
-                    sessionID: turn.sessionID, userMessageID: turn.userMessageID,
-                    assistantText: text, model: turn.modelID, createdAt: Date(),
-                    eligibility: turn.eligibility, requestID: turn.requestID)
-            } catch {
-                RuntimeTraceLogger.shared.trace(
-                    "[CHAT_COMMIT_REJECT] wire=chat reason=\"\(error)\" "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) committed=0")
-                throw error
-            }
-            if turn.eligibility != .ordinary {
-                RuntimeTraceLogger.shared.trace(
-                    "[SETTLE_SKIP] wire=chat reason=internal_operation "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
-            } else if !completion.isSettleable {
-                RuntimeTraceLogger.shared.trace(
-                    "[SETTLE_SKIP] wire=chat completion=\(completion.wireName) "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
-            } else {
-                RuntimeTraceLogger.shared.trace(
-                    "[SETTLE_SKIP] wire=chat reason=tool_calls "
-                        + "session=\(RuntimeTraceLogger.short(turn.sessionID)) settlement_written=0")
-            }
-            return nil
-        }
+        guard try settleGateAllowsSettlement(
+            wire: "chat",
+            turn: turn,
+            text: text,
+            completion: completion,
+            producedToolCalls: producedToolCalls,
+            toolLegEchoSuffix: " echo=\(echoesCall ? 1 : 0)"
+        ) else { return nil }
         do {
             // A retry of the same question may have superseded the rendered
             // demand mid-generation; re-bind to the current candidate only when
