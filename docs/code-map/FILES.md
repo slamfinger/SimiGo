@@ -2,36 +2,36 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`cleanup/disk-kv-residue`（2026-12-13 现树；基线 `df84f03e`）。
+**快照**：`main` @ `cc634dc4`（2026-12-18 现树）。
 
-**口径**：产品源码 192 个 Swift 文件 / 99,917 行（排除 `*Tests*`、`tools/` 与 4 个 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 242 个 Swift 文件 / 109,267 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（37 文件 / 30,181 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（37 文件 / 30,205 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
 - **ChatRoundText.swift**（31）— 会话轮文本小件。
 - **ContinuityContract.swift**（165）— 续接契约类型。
-- **DeclarativeResult.swift**（752）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
+- **DeclarativeResult.swift**（770）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
-- **ESISDatabase.swift**（12,388）— ES/IS 主库：结算/准入/会话/依赖/摘要/更正/撤销＋迁移 v1-v69（三文件主件）。
+- **ESISDatabase.swift**（12,374）— ES/IS 主库：结算/准入/会话/依赖/摘要/更正/撤销＋迁移 v1-v69（三文件主件）。
 - **ESISDatabaseTopicChain.swift**（875）— 主题链存储：topic_chains / genesis / alias / segment / event / delta / assignment 的 append-only 记录与读模型。
 - **ESISIndexSearch.swift**（2,153）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
 - **ESISInfoSpace.swift**（4,071）— IS 记录写入扩展：project note/更正回执/撤回/依赖可见性（D1 片二）。
 - **ESISTopics.swift**（330）— 主题语义持久化：待打标轮查询、打标前上下文、语义结果发布、有效主题定义读取。
 - **EngineRecipe.swift**（241）— 引擎配方描述。
 - **ExecStateContract.swift**（72）— 执行状态后端契约。
-- **ISAdmission.swift**（272）— IS 准入（读端）：缺记录与空值才硬拒；freshness / payload 漂移以 `SettlementRiskNotice` 附着返回，不再走 Refusal（#529）。
+- **ISAdmission.swift**（259）— IS 准入（读端）：缺记录与空值才硬拒；freshness / payload 漂移以 `SettlementRiskNotice` 附着返回，不再走 Refusal（#529）。
 - **ISContextLedger.swift**（314）— IS 上下文台账：冻结渲染块 LRU（仅进程内存）＋已结算摘要内存链（FIFO 64，喂推理不走 IS 读）。
 - **InformationLoop.swift**（2,073）— 产品侧闭环：ES 定 demand → IS 对已结算索引与 chat store 解析 → 结算绑定 → 执行状态记账；检索按 digest 验证，不新增第二条校验路径。
-- **LibC.swift**（309）— 唯一的平台 C 库门：`open` / `openat` / `close` / `read` / `pread` / `lseek` / `stat` / `lstat` / `fstat` / `realpath` / `dup` 包装＋errno 分类＋`FileStat` 时间戳的 Darwin/Glibc/Windows 分支。
+- **LibC.swift**（311）— 唯一的平台 C 库门：`open` / `openat` / `close` / `read` / `pread` / `lseek` / `stat` / `lstat` / `fstat` / `realpath` / `dup` 包装＋errno 分类＋`FileStat` 时间戳的 Darwin/Glibc/Windows 分支。
 - **ManagedContinuation.swift**（576）— 受管续接：pinAnchor 依赖闭包校验（TOCTOU 收口）＋sourceDependencies 声明。
 - **ManagedPaths.swift**（128）— 受管路径（databaseURL 等）。
 - **ManagedRefusal.swift**（301）— 失败记录：身份双前缀拒绝分类。
-- **MechanicalDigest.swift**（662）— 工具腿的机械摘要（version 3）：工具名决定类别（leg 是操作不是文本），切段/选句/引用坐标渲染；未识别才 head/tail 并显式标注。
+- **MechanicalDigest.swift**（701）— 工具腿的机械摘要（version 3）：工具名决定类别（leg 是操作不是文本），切段/选句/引用坐标渲染；未识别才 head/tail 并显式标注。
 - **ModelDiscovery.swift**（206）— 模型目录发现（无缓存，逐次扫）。
 - **ModelRouteID.swift**（46）— 模型 id 的路由判据（协议解析、设置面板、引擎选择、IS 归属同读一处）
 - **ProjectNoteEpoch.swift**（73）— project_notes.recorded_at 的 epoch 归一（与 ESISDatabase.stamp 同口径）
@@ -46,7 +46,7 @@
 - **TopicSemanticGenesis.swift**（161）— 主题范围的 append-only 澄清：身份在 topic_chains，按 genesis 段内容寻址。
 - **TopicSemanticRouter.swift**（165）— 显式主题引用解析；未命中/多命中保持 ambiguous，不臆造相似度。
 - **TopicSemanticWire.swift**（133）— 主题语义的模型线格式：prompt 组装＋严格 JSON 解析（malformed / unknown topic 拒绝）
-- **TurnDigest.swift**（933）— 轮摘要：prompt/parse/sourceSHA256/staleSource 分类。
+- **TurnDigest.swift**（934）— 轮摘要：prompt/parse/sourceSHA256/staleSource 分类。
 - **WindowsFileSystem.swift**（309）— Windows 上的 fd→HANDLE 映射与 POSIX 形状的文件调用（`LibC` 门的非 Apple 实现）。
 
 ## VeriCarry2Experimental（17 文件 / 2,704 行）— MLX 载体（执行状态、分段引擎、内存前缀身份）
@@ -74,7 +74,7 @@
 - **ExternalBrain.swift**（77）— 外部引用与来源证明的值类型：记录网关「何时打开过该 URL」的声明，不重新抓取或校验页面。
 - **GatewayExternalSource.swift**（201）— 网关 `POST /v1/research` 的零依赖客户端（请求固定带 `X-VeriCarry-Request-Scope: internal`，外部检索不落成本产品会话轮）。
 
-## VeriCarryCollection（22 文件 / 8,035 行）— 会话采集与独立导出 target
+## VeriCarryCollection（22 文件 / 8,734 行）— 会话采集与独立导出 target
 
 - **Adapters/AIStudioSource.swift**（305）— AI Studio 会话目录适配器：定位/解析/判卷（TranscriptSource 实现）。
 - **Adapters/ChatGPTSource.swift**（226）— ChatGPT 导出目录适配器。
@@ -84,35 +84,36 @@
 - **Adapters/OpenCodeSource.swift**（211）— OpenCode SQLite 库适配器（不 conform TranscriptSource，定位符写死 opencode.db）。
 - **Adapters/RolloutSource.swift**（162）— rollout JSONL 会话适配器。
 - **CandidateInbox.swift**（263）— 候选入库包装：cursor＋legacy 迁移，委托中立存储。
-- **CollectionLease.swift**（133）— 采集租约：目录级 lstat 身份＋持有判定（硬化读）。
-- **CollectionRunner.swift**（384）— 采集运行器：DispatchSourceTimer 轮询租约、调度各 adapter 扫描。
+- **CollectionLease.swift**（151）— 采集租约：目录级 lstat 身份＋持有判定（硬化读）。
+- **CollectionRunner.swift**（385）— 采集运行器：DispatchSourceTimer 轮询租约、调度各 adapter 扫描。
 - **CollectionTypes.swift**（321）— 采集类型与 operationKey（共享 sortedKeys 规范化）。
-- **Core/CollectionCandidateInbox.swift**（1,163）— 源中立候选存储：SQLite＋事务＋digest 校验＋quarantine 两阶段（intent→RENAME_EXCL→unlink，全 `*at()` POSIX＋目录 fsync）＋中断恢复。
+- **Core/CollectionCandidateInbox.swift**（1,160）— 源中立候选存储：SQLite＋事务＋digest 校验＋quarantine 两阶段（intent→RENAME_EXCL→unlink，全 `*at()` POSIX＋目录 fsync）＋中断恢复。
 - **Core/CollectionTurn.swift**（147）— 采集轮次行类型（CollectionTurn/Dependency）。
 - **Core/SnapshotReimport.swift**（390）— 快照重导入：基线对账与重扫入口。
-- **Core/SnapshotSupport.swift**（222）— 快照支持：定位符/JSON/timestamp 公共管道（adapter 共享）。
+- **Core/SnapshotSupport.swift**（237）— 快照支持：定位符/JSON/timestamp 公共管道（adapter 共享）。
 - **Core/TranscriptSource.swift**（120）— 采集协议：identity/grading/diagnostic 共享扩展（CO1 收敛点）。
-- **RootFileIdentity.swift**（21）— 硬化文件身份共享 helper（privateRegularFileInfo：S_IFREG+uid+nlink，四处调用点）。
+- **PlatformFile.swift**（682）— 跨平台文件门（POSIX fd / Windows HANDLE）：硬化打开、inode/句柄身份、目录遍历与 rename/unlink 共用（替代旧 RootFileIdentity）。
 - **Transcript.swift**（182）— 会话/轮次/消息解析类型（ContentBlock 等）。
 - **TranscriptClassifier.swift**（154）— 转写行分类器（会话边界判定）。
 - **TranscriptSourceAdapter.swift**（83）— 适配器统一入口（源类型→adapter 绑定）。
-- **TranscriptTailer.swift**（1,850）— 尾随采集机：TranscriptPathAccess 硬化读（O_NOFOLLOW/openat/inode）＋OversizedScan 大文件窗口＋游标 save-verify。
+- **TranscriptTailer.swift**（1,857）— 尾随采集机：TranscriptPathAccess 硬化读（O_NOFOLLOW/openat/inode）＋OversizedScan 大文件窗口＋游标 save-verify。
 - **TurnAccumulator.swift**（724）— 增量轮重建：6 项 fail-closed RetentionLimits＋compaction 断链降级。
 
 ## QoderTurns（1 文件 / 164 行）— 单文件轮次重建工具（vericarry-qoder-turns）
 
 - **main.swift**（164）— 一次性轮次重建：读单个 Qoder 转写文件到 EOF，flush 未闭合轮并输出采集器会发出的 JSON 事件（含轮内 `vericarry_chat_round` 调用的行区间归属）。
 
-## LOCALBCore（8 文件 / 6,127 行）— 局域网信任域（vendored，swift-crypto）
+## LOCALBCore（9 文件 / 6,441 行）— 局域网信任域（vendored，swift-crypto）
 
-- **LOCALBFileHost.swift**（410）— 唯一的文件门：POSIX `flock` / `openat(O_NOFOLLOW)` / 模式位，Windows `LockFileEx` / `CreateFileW(OPEN_REPARSE_POINT)` / `CREATE_NEW`；所有权在 Windows 上是配置文件 ACL。
+- **LOCALBFileHost.swift**（414）— 唯一的文件门：POSIX `flock` / `openat(O_NOFOLLOW)` / 模式位，Windows `LockFileEx` / `CreateFileW(OPEN_REPARSE_POINT)` / `CREATE_NEW`；所有权在 Windows 上是配置文件 ACL。
 - **LOCALBHostBootstrap.swift**（208）— 局域网主机侧引导：配对所需的本机身份与端点装配入口。
 - **LOCALBI0Support.swift**（1,094）— I0 冻结支持层：SRS 表示/信封编解码（RFC 8785 JCS numeric-free 闭模型），自 frozen blob verbatim 提取、测试强制字节 parity，禁重构。
 - **LOCALBPairingCoordinator.swift**（1,348）— 配对协议状态机：challenge 防重放（ledger）＋Proof V1/V2＋一次性 secret＋字段/事件编解码＋HTTP 请求帧，24 类型。
 - **LOCALBProductionSigner.swift**（978）— 生产签名器：请求签名/证明生成；无 `Security` 时密钥存取落在托管根下的私有文件。
 - **LOCALBRegistryStore.swift**（1,058）— append-only 事件日志：hash 链（headHash/sequence/lineage fail-closed）＋durable append＋loadVerified；根身份复核经 `LOCALBFileHost`。
 - **LOCALBSigningKeyFile.swift**（141）— 无 Keychain 时的记录签名密钥文件：32 字节、单独创建（并发首用只有一个赢家）、每次读复核。
-- **LOCALBTransportIdentityStore.swift**（900）— 传输身份存取：Keychain 作用域（scoped query/add/delete）＋isolatedDefault 兼容别名。
+- **LOCALBTransportIdentityFile.swift**（254）— 无 Keychain 时的 LOCALB 传输身份文件：自签 P-256 证书与私钥，私有文件边界与签名密钥相同。
+- **LOCALBTransportIdentityStore.swift**（946）— 传输身份存取：Keychain 作用域（scoped query/add/delete）＋isolatedDefault 兼容别名。
 
 ## VeriCarryHeadless（4 文件 / 400 行）— 无头 OpenAI 兼容中继（loopback，零第三方依赖）
 
@@ -125,30 +126,78 @@
 
 - **VeriCarryHeadlessMain.swift**（12）— `vericarry-headless` 的 @main 入口。
 
-## VeriCarryServerEntry（1 文件 / 16 行）— vericarry-server 入口
+## VeriCarryServerEntry（1 文件 / 135 行）— vericarry-server 入口
 
-- **VeriCarryServerMain.swift**（17）— `vericarry-server` 的 @main 入口（调用 `PortableHost.run`）。
+- **VeriCarryServerMain.swift**（135）— `vericarry-server` 的 @main 入口：`--install-engine` / `--install-model` / `--collect` / 凭据命令，默认调用 `PortableHost.run`。
 
-## VeriCarry/Protocol/Transport（5 文件 / 4,819 行）— 传输接缝：socket 唯一持有层
+## VeriCarryTray（18 文件 / 5,085 行）— Windows / Linux 便携托盘与原生设置窗
 
-- **HTTPServer.swift**（4,160）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **Autostart.swift**（262）— 开机自启：Windows Run 注册表键 / Linux XDG autostart，系统注册状态为真源。
+- **CollectionBootstrap.swift**（54）— 设置窗“采集”动作：调用同目录 `vericarry-server --collect <dir>`，规则只在宿主一份。
+- **DBusConnection.swift**（420）— Linux 会话总线连接：解析 `DBUS_SESSION_BUS_ADDRESS` unix 传输与 systemd runtime fallback。
+- **DBusWire.swift**（677）— D-Bus wire 编解码子集：hello / 名称 / Properties / DBusMenu，纯字节编解码、无平台依赖。
+- **EngineBootstrap.swift**（72）— 设置窗“安装引擎”：调用 `vericarry-server --install-engine`，版本 pin 与摘要校验留在 EngineInstaller。
+- **HostCommand.swift**（46）— 运行同目录 `vericarry-server` 子命令并返回合并输出，供设置按钮复用宿主规则。
+- **HostLauncher.swift**（156）— 托盘宿主启动：仅当 `/health` 无响应时拉起同目录 host，绝不杀非自己启动的进程。
+- **LinuxSettingsWindow.swift**（833）— Linux GTK3 原生设置窗：运行时加载 libgtk-3，编辑同一 config.json 的网络/模型/引擎/云端/诊断。
+- **LinuxTray.swift**（263）— Linux 托盘：会话总线 StatusNotifierItem + DBusMenu，负责开始/打开设置/退出。
+- **ModelBootstrap.swift**（58）— 设置窗“下载模型”：调用 `vericarry-server --install-model <url>`，GGUF 规则留在 ModelInstaller。
+- **ShellSettings.swift**（342）— 便携 shell 的设置模型：读写 `~/.vericarry/config.json` 中与宿主共享的键，不形成第二配置面。
+- **SingleInstance.swift**（80）— 每用户会话单实例：命名锁/互斥，避免登录自启与手动启动重复。
+- **StatusNotifier.swift**（424）— 托盘菜单动作与状态模型：与 macOS/Windows 同形，仅平台绘制适配器不同。
+- **TrayPlan.swift**（54）— 托盘菜单数据定义：状态/复制地址/重启/设置/退出，无浏览器页面。
+- **TrayResponder.swift**（275）— StatusNotifier 方法调用回答：把 DBus 请求映射为纯数据响应。
+- **Win32SettingsWindow.swift**（746）— Windows 原生 Win32 设置窗：读写同一 config.json 键，匹配 macOS 便携设置页。
+- **Win32Support.swift**（16）— Win32 字符串桥：作用域 UTF-16 NUL 终止缓冲。
+- **Win32Tray.swift**（307）— Windows 通知区托盘：菜单（地址/复制/重启/设置/退出）与设置窗启动。
+
+## VeriCarryTrayEntry（1 文件 / 27 行）— vericarry-tray 入口
+
+- **main.swift**（27）— 便携托盘 @main：Windows 消息循环 / Linux StatusNotifier 运行。
+
+## VeriCarry/Protocol/Transport（6 文件 / 5,352 行）— 传输接缝：socket 唯一持有层
+
+- **HTTPServer.swift**（4,130）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
 - **HTTPServerWireRelay.swift**（237）— 同线格式转发：WireTurn 描述一轮，上游字节原样回写。
 - **NetworkTransport.swift**（210）— Network 适配：`NWConnection` / `NWListener` 适配器与 `NetworkTransport.makeListener(Configuration)`；`NW*` 与 `sec_identity_create` 只在这里，`WireConnection` / `WireListener` 协议在 `WireTransport`。
-- **SocketTransport.swift**（168）— 无 Network 的第二传输：`SocketWireListener` / `SocketWireConnection`，只收 loopback、无 TLS。
-- **WireTransport.swift**（57）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
+- **PlatformTLS.swift**（435）— 非 Apple socket 监听器的平台 OpenSSL TLS 终止：自签身份、证书固定，客户端身份仍交给 LOCALB 挑战。
+- **SocketTransport.swift**（281）— 无 Network 的 socket 传输：`SocketWireListener` / `SocketWireConnection`，loopback 明文或非 Apple 平台 OpenSSL TLS。
+- **WireTransport.swift**（59）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## VeriCarry/Protocol/Wire（10 文件 / 15,778 行）— 四个 wire 面＋管理面
+## VeriCarry/Protocol/Wire（32 文件 / 16,342 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
+- **ChatInformationRules.swift**（169）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类与工具续接判断；无 HTTP/DB 依赖。
+- **ConsumptionContractRenderer.swift**（85）— 纯云端 relay 合同注入：Responses `instructions` / Anthropic `system` / Chat 首条 system 槽位写入与 trace 文本。
 - **ExternalResearch.swift**（121）— 外部信息来源（#389）的产品接线：没有网关配置就不列这个工具。
+- **HTTPServerAnswerReuse.swift**（582）— Chat 自动答案复用：zero-model 消费、commit-first 四路与随结果返回的风险提示。
 - **HTTPServerAnthropic.swift**（352）— Anthropic Messages 入口面（/v1/messages）。
-- **HTTPServerChat.swift**（5,253）— Chat 端点（recordReusedAnswer commit-first 四路＋摘要前缀替换门：rendered ruler / 覆盖 / 连续性 / 轮账校验，一轮滞后容忍，bounded fail-open）。
+- **HTTPServerChat.swift**（204）— Chat 调度入口与共享小件（Reasoning 暴露、身份 helper、失败面）；信息轮/流式/非流式/复用/Digest 渲染已拆到独立文件。
+- **HTTPServerChatInformation.swift**（1,039）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay 与 terminal 处理。
+- **HTTPServerChatNonStreaming.swift**（945）— Chat Completions 非流式端点：参数解析、keepalive、错误面与终端记账。
+- **HTTPServerChatStreaming.swift**（736）— Chat Completions 流式端点与 cloud relay 分派：SSE 事件、取消与 terminal 语义。
 - **HTTPServerCompletions.swift**（792）— Completions 端点（复用共享 SSE 发送器）。
-- **HTTPServerManagement.swift**（1,846）— 管理端点扩展（D4：env/engine_ledger 等）。
-- **HTTPServerResponses.swift**（4,184）— Responses 端点（流式/非流式/预检/risk notices）。
+- **HTTPServerDigestRendering.swift**（1,086）— Digest 渲染门：已结算 digest 替换、元素折叠、锚点/连续性检查与 render trace。
+- **HTTPServerInformationSettlement.swift**（372）— 信息轮结算与 Live Digest 调度：ES/IS 事务、warm digest 与 completion block。
+- **HTTPServerManagement.swift**（1,854）— 管理端点扩展（D4：env/engine_ledger 等）。
+- **HTTPServerResponses.swift**（191）— Responses 公共入口与 Helpers（输出体/响应对象/事件入队）；流式与非流式路径已拆到独立文件。
+- **HTTPServerResponsesContinuation.swift**（530）— Responses 续接准入门：previous_response_id / ES anchor 校验、refusal 与 payload。
+- **HTTPServerResponsesHistory.swift**（103）— Responses 历史包装层：保留原入口，委托 `ResponsesHistory` 纯规则。
+- **HTTPServerResponsesIdentity.swift**（231）— Responses 身份/会话优先级解析：显式 parent、thread/session、agent/branch。
+- **HTTPServerResponsesInformation.swift**（290）— Responses 信息轮：ES demand → IS 检索与注入。
+- **HTTPServerResponsesNonStreaming.swift**（607）— Responses 非流式端点：解析、复用/消费、生成、结算与错误。
+- **HTTPServerResponsesParameters.swift**（324）— Responses 参数解析包装：委托 `ResponsesRequestContract` 并记录浅层 trace。
+- **HTTPServerResponsesState.swift**（507）— Responses 流式状态机：事件序列、工具调用/URL 引用、取消与完成。
+- **HTTPServerResponsesStreaming.swift**（1,015）— Responses 流式端点：SSE 事件顺序、passthrough、compaction 回答与失败终止。
 - **HTTPServerTools.swift**（2,317）— IS/ES 工具层（search / status / roots / settlement / reuse / chat / note / brief 分页＋runInformationTool）；MCP 门 2026-12-12 关闭后不再含 JSON-RPC。
+- **RequestIdentityRules.swift**（160）— 纯请求身份规范化：identifier、显式 agent/session/branch/thread 与拓扑优先级。
+- **ResponsesContinuationPayloads.swift**（75）— 纯 Responses 续接/结算/准入 payload 与风险提示映射。
+- **ResponsesHistory.swift**（125）— 纯 Responses 历史拼装规则（parent history → canonical messages）。
+- **ResponsesOutput.swift**（142）— 纯 Responses 输出体构造：output items、in-progress/completed/failed 与 usage。
 - **ResponsesPassthrough.swift**（553）— 同 wire 上游透传：只读不重编码。
-- **StreamTokenFilter.swift**（210）— 流式 token 过滤（`NativeSHA256.hexDigest` 指纹，单流单任务）。
+- **ResponsesRequestContract.swift**（248）— 纯 Responses 请求合同：参数解析、message shape 与错误分类。
+- **StreamTokenFilter.swift**（207）— 流式 token 过滤（`NativeSHA256.hexDigest` 指纹，单流单任务）。
+- **TurnDigestRendering.swift**（190）— 纯 Digest 元素渲染规则：shape、元素键/文本替换、工具参数替换、freshness gap 与 trace 行。
 
 ## VeriCarry/Protocol/Context（7 文件 / 1,796 行）— 规范消息层与摘要前缀压实
 
@@ -162,25 +211,26 @@
 
 ## VeriCarry/Protocol/Continuation（9 文件 / 1,583 行）— 准入、结算与分支
 
-- **BranchLifecycle.swift**（56）— 分支生命周期小件。
-- **ContinuationAdmission.swift**（80）— 续接准入小件。
+- **BranchLifecycle.swift**（50）— 分支生命周期小件。
+- **ContinuationAdmission.swift**（73）— 续接准入小件。
 - **ContinuationSettlement.swift**（279）— 续接结算（contract 流程）。
-- **ContinuationSettlementAdapter.swift**（117）— 生产结算适配器：把 `ContinuationSettlement` 契约绑到 ES 权威库与原生前缀池；仅 Apple 侧，core 包留空槽 fail-closed。
+- **ContinuationSettlementAdapter.swift**（103）— 生产结算适配器：把 `ContinuationSettlement` 契约绑到 ES 权威库与原生前缀池；仅 Apple 侧，core 包留空槽 fail-closed。
 - **InformationTurnProducer.swift**（17）— 信息轮生产者小件。
 - **ManagedContinuationAdapter.swift**（457）— 受管续接的生产接线：源捕获、模型调用与生产者身份绑定；handler 与值类型留在 `ManagedContinuationEntry`。
 - **ManagedContinuationEntry.swift**（266）— 受管续接入口（handler 与值类型；生产接线在 `ManagedContinuationAdapter`）。
 - **SettlementEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
 - **SettlementEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettlement`），载体中立。
 
-## VeriCarry/Inference/Engine（8 文件 / 6,198 行）— 推理载体（MLX / llama.cpp / 云端）
+## VeriCarry/Inference/Engine（9 文件 / 6,276 行）— 推理载体（MLX / llama.cpp / 云端）
 
 - **CloudAPIRuntime.swift**（437）— 云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度。
 - **GGUFEngineClient.swift**（292）— GGUF 引擎客户端（llama-server 交互）。
+- **MLXCompileCache.swift**（58）— MLX 线程本地编译缓存清理：卸载后释放 traced graph 的 `ArrayDesc` 节点，压低闲置足迹。
 - **MLXSessionOps.swift**（459）— 会话操作扩展（ES 投影/内存分支 fork）。
 - **ManagedGGUF+Slot.swift**（182）— GGUF 槽位活动扩展。
-- **ManagedGGUFRuntime.swift**（323）— GGUF 运行时（settlementConsumption 接线；SlotActivity 扩展）。
-- **NativeMLX.swift**（3,806）— MLX 运行时主件（generate 流/内存池 capture/purge；加载期身份种子教义所在；quiescence/lease 消费方）。
-- **NativeMLXResidency.swift**（312）— MLX 驻留（驻留后端实现）。
+- **ManagedGGUFRuntime.swift**（315）— GGUF 运行时（settlementConsumption 接线；SlotActivity 扩展）。
+- **NativeMLX.swift**（3,823）— MLX 运行时主件（generate 流/内存池 capture/purge；加载期身份种子教义所在；quiescence/lease 消费方）。
+- **NativeMLXResidency.swift**（311）— MLX 驻留（驻留后端实现）。
 - **OversizedRuntime.swift**（399）— 超大上下文运行时（stopGeneration 单调意图＋双 stall 重检）。
 
 ## VeriCarry/Inference/Memory（3 文件 / 486 行）— 进程内前缀池与会话缓存元数据
@@ -192,7 +242,7 @@
 ## VeriCarry/Inference/Policy（9 文件 / 2,855 行）— 门、预算、治理与宿主接缝
 
 - **ExecutionControlling.swift**（100）— 执行控制面。
-- **ExecutionLineage.swift**（94）— 执行谱系。
+- **ExecutionLineage.swift**（84）— 执行谱系。
 - **ExecutionPolicy.swift**（25）— 执行策略（进程内容量仲裁）。
 - **LOCALBHostRuntime.swift**（225）— LOCALB 宿主运行时（双监听器装配）。
 - **LOCALBTransportPolicy.swift**（95）— 传输策略（loopback 明文/LAN TLS 判定）。
@@ -207,16 +257,16 @@
 
 ## VeriCarry/Inference/Observe（3 文件 / 845 行）— 执行状态投影与进度观测
 
-- **ExecutionStateProjection.swift**（88）— 执行状态投影。
+- **ExecutionStateProjection.swift**（84）— 执行状态投影。
 - **NativeMLXObservation.swift**（193）— MLX 观测（observation 结构）。
 - **SlotProgressMonitor.swift**（568）— 槽位进度监视。
 
-## VeriCarry/App（15 文件 / 7,498 行）— macOS UI 壳
+## VeriCarry/App（15 文件 / 7,525 行）— macOS UI 壳
 
 - **BackendSelection.swift**（17）— 后端选择小件。
 - **BootstrapRunner.swift**（70）— 启动引导跑器（loadLegacyGraph 用 lstat 区分 ENOENT 与 I/O 错）。
 - **CollectionLifecycle.swift**（178）— 采集生命周期装配。
-- **Config.swift**（884）— 配置读写与 `ConfigStore`（文件/戳/迁移）＋`Tuning` 校准值＋`APIListenMode` 与 `SourceTimeExport`。
+- **Config.swift**（911）— 配置读写与 `ConfigStore`（文件/戳/迁移）＋`Tuning` 校准值＋`APIListenMode` 与 `SourceTimeExport`。
 - **ExecutionStateGraph.swift**（1,367）— 执行状态图（单 SQLite 权威＋JSON 迁移/投影；fork 经 mutate 权威面）。
 - **ExternalTurnSink.swift**（106）— 外部轮次汇入。
 - **FirstRunWizard.swift**（479）— 首启向导（不自动弹面板、alreadyInstalled 自动收尾）。
@@ -224,38 +274,42 @@
 - **MultiFormatCollection.swift**（295）— 多格式采集入口（codex- 前缀剥离等）。
 - **Settings.swift**（1,629）— 设置界面（~29 @State；contractBox/informationSpaceBox 分节）。
 - **SettingsStatusViews.swift**（111）— 只读状态视图（D7：版本脚注/缺口计数/ownership-retry 三段逐字提取）。
-- **StatusBarCoordinator.swift**（285）— 状态栏协调（菜单装配、processLaunchStartedAt 采样）。
+- **StatusBarCoordinator.swift**（310）— 状态栏协调（菜单装配、processLaunchStartedAt 采样）。
 - **TopicSemanticCoordinator.swift**（164）— 摘要落库后给这一轮打标、必要时开新 genesis 段；不写归属。
 - **TopicSemanticsBackfill.swift**（42）— `--backfill-topic-semantics` 一次性回放：给已有摘要但无语义的历史轮补打标；新轮由 `TopicSemanticCoordinator` 在摘要时写。
 - **TurnDigestScheduler.swift**（1,502）— 摘要调度器：repairLoop 共享骨架＋DigestGenerationGate(limit:1)＋durable ledger refill＋重试分类（有界 badFormat 重试×3＋repeat_penalty）。
 
-## VeriCarry/Headless（4 文件 / 1,188 行）— Apple 侧无头入口（产品引导与 LOCALB 管理）
+## VeriCarry/Headless（7 文件 / 1,888 行）— 无头宿主与安装/采集入口（产品引导、便携宿主与 LOCALB 管理）
 
+- **EngineInstaller.swift**（266）— 跨平台固定版本 llama.cpp 安装器：固定 URL / SHA-256，校验不通过即拒绝，落位托管根 `bin/`。
 - **EnvBootstrapEntry.swift**（144）— 环境引导无头入口。
 - **LocalBManagementEntry.swift**（686）— LOCALB 管理无头入口。
-- **PortableHost.swift**（277）— 非 Apple 宿主：socket 监听＋loopback 明文＋可选 llama.cpp 子进程＋云端模型；无路由或无引擎即拒绝，不冒名降级。
-- **PortableLocalEngine.swift**（69）— 无头宿主的 llama.cpp 子进程：loopback、单模型单槽；不做孤进程清扫与健康重启（归 App 壳）。
+- **ModelInstaller.swift**（226）— GGUF 模型下载器：要求 `.gguf` URL，写隐藏 `.partial`，curl 成功后再改名，支持断点续传。
+- **PortableCollection.swift**（25）— 便携宿主采集入口：把 `MultiFormatCollection` 的一次性结果暴露给 `--collect` 与托盘设置窗。
+- **PortableHost.swift**（469）— 非 Apple 宿主：socket 监听＋可选平台 TLS＋可选 llama.cpp 子进程＋云端模型；读取 config.json 的便携键，无路由或无引擎即拒绝。
+- **PortableLocalEngine.swift**（72）— 无头宿主的 llama.cpp 子进程：loopback、单模型单槽；不做孤进程清扫与健康重启（归 App 壳）。
 
-## VeriCarry/System（12 文件 / 4,576 行）— 系统集成、进程与端口共用层
+## VeriCarry/System（12 文件 / 4,652 行）— 系统集成、进程与端口共用层
 
 - **BackendConfig.swift**（60）— 本地引擎启动配置（可移植）：可执行文件四级解析（custom/shell/managed bin）＋解析来源，供 `ProcessRuntime` 与引擎身份账本使用。
 - **Detector.swift**（340）— 探测器。
 - **EngineIdentityLedger.swift**（295）— 引擎身份账本（只记不判；probeVersion 单探测；append 无 O_APPEND 为已知 P3）。
-- **EngineOrphanSweep.swift**（106）— 引擎孤进程清扫（llama-server 是普通子进程，不随 App 退出）。
-- **EnvManager.swift**（1,862）— 环境管理（runProcess 单流式核/bootstrap/安装校验/probeLlamaServerVersion 单探测）。
+- **EngineOrphanSweep.swift**（111）— 引擎孤进程清扫（llama-server 是普通子进程，不随 App 退出）。
+- **EnvManager.swift**（1,901）— 环境管理（runProcess 单流式核/bootstrap/安装校验/probeLlamaServerVersion 单探测）。
 - **EnvPathHelpers.swift**（30）— HTTP 层从 `EnvManager` 取用的两件路径 helper：稳定 root id（FNV-1a）与已安装工具定位。
 - **FileSHA256.swift**（30）— 流式 SHA-256 文件摘要 helper。
-- **PlatformSockets.swift**（239）— Windows Winsock / POSIX 的 socket 共用层：listen/accept/connect/read/write/close、启动与错误映射。
+- **PlatformSockets.swift**（315）— Windows Winsock / POSIX 的 socket 共用层：listen/accept/connect/read/write/close、启动与错误映射。
 - **ProcessInspection.swift**（174）— 进程表读取（`ps` / Windows 快照）与端口归属查询。
 - **ProcessRunner.swift**（78）— 进程小件（仅 env/hfEndpoint 存活）。
 - **ProcessTermination.swift**（126）— 单进程与进程树终止共用层（含 Linux 僵尸态判定）。
 - **Service.swift**（1,192）— macOS 装配壳（启动路径/端口/清理）；宿主接缝已移到 RuntimeHost.swift。
 
-## VeriCarry/Model（10 文件 / 2,889 行）— 模型身份、目录发现、配置与类型
+## VeriCarry/Model（11 文件 / 3,502 行）— 模型身份、目录发现、配置与类型
 
-- **CloudAPIKeychainStore.swift**（131）— 云 API 凭据的 Keychain 存取（唯一触碰 Security 的云配置件；secret 不进 UserDefaults、profile JSON 与日志）。
+- **CloudAPIKeychainStore.swift**（225）— 云 API 凭据存取：Apple Keychain 或非 Apple `FileSecretStore`；secret 不进 UserDefaults、profile JSON 与日志。
 - **CloudAPIProfile.swift**（154）— 非机密云 API 配置；凭据在 Keychain，按 credentialID 引用。
-- **GGUFModelIdentity.swift**（516）— GGUF 身份：resolve（stamp 缓存）＋streamingSHA256＋FileIdentityParts。
+- **FileSecretStore.swift**（514）— 非 Apple 文件凭据存储：托管根下单 secret 单文件、0600、每次读复核；云 API key 与 LOCALB 身份共用。
+- **GGUFModelIdentity.swift**（521）— GGUF 身份：resolve（stamp 缓存）＋streamingSHA256＋FileIdentityParts。
 - **InferenceNodeCfg.swift**（229）— 节点配置（单端口：listenerPort/apiPort/localCompatibilityPort 恒 nil；isLoopbackBindHost inet_pton）。
 - **InferenceNodeCore.swift**（96）— 跨平台节点常量与纯主机名规则（apiPort / 绑定地址 / mDNS 名）；Bonjour 与 LAN 检测留在 `InferenceNodeCfg`。
 - **ModelContextWindow.swift**（60）— 模型上下文窗口的已知事实（云端 200K 基准；本地按实际加载值）
@@ -273,4 +327,4 @@
 
 - **RuntimeLog.swift**（45）— 运行时日志行与级别；wire 层经此记录，不必命名 AppKit 的 `Service`。
 - **RuntimeStateReporter.swift**（172）— 运行时状态报告（可判定快照，日志-状态分离）。
-- **TraceLogger.swift**（262）— trace 日志（8MB×5 代轮转＋verbose 分档）。
+- **TraceLogger.swift**（267）— trace 日志（8MB×5 代轮转＋verbose 分档）。
