@@ -1577,6 +1577,10 @@
       "output": "VeriCarry/Protocol/Wire/ResponsesHistory.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/ResponsesOutput.swift",
+      "output": "VeriCarry/Protocol/Wire/ResponsesOutput.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/ResponsesPassthrough.swift",
       "output": "VeriCarry/Protocol/Wire/ResponsesPassthrough.swift"
     },
@@ -1963,6 +1967,10 @@
     {
       "path": "VeriCarryTests/ResponsesHistoryTests.swift",
       "output": "VeriCarryTests/ResponsesHistoryTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesOutputTests.swift",
+      "output": "VeriCarryTests/ResponsesOutputTests.swift"
     },
     {
       "path": "VeriCarryTests/ResponsesRequestContractTests.swift",

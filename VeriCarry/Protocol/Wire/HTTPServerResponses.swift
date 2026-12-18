@@ -1563,46 +1563,10 @@ extension HTTPServer {
         calls: [ParsedToolCall],
         toolAddresses: [String: IRToolAddress] = [:]
     ) -> [[String: Any]] {
-
-        var items:
-            [[String: Any]] = []
-
-        if !content.isEmpty {
-
-            items.append([
-                "id":
-                    "msg-\(UUID().uuidString.lowercased())",
-                "type": "message",
-                "status": "completed",
-                "role": "assistant",
-                "content": [[
-                    "type": "output_text",
-                    "text": content,
-                    "annotations": []
-                ]]
-            ])
-        }
-
-        for call in calls {
-
-            var item: [String: Any] = [
-                "id":
-                    "fc-\(UUID().uuidString.lowercased())",
-                "type": "function_call",
-                "status": "completed",
-                "call_id": call.id,
-                "name": call.name,
-                "arguments":
-                    call.argumentsJSON
-            ]
-            if let address = toolAddresses[call.name] {
-                item["name"] = address.name
-                item["namespace"] = address.namespace
-            }
-            items.append(item)
-        }
-
-        return items
+        ResponsesOutput.buildOutput(
+            content: content,
+            calls: calls,
+            toolAddresses: toolAddresses)
     }
 
     func makeInProgressResponse(
@@ -1610,21 +1574,11 @@ extension HTTPServer {
         created: Int,
         json: [String: Any]
     ) -> [String: Any] {
-
-        [
-            "id": responseId,
-            "object": "response",
-            "created_at": created,
-            "status": "in_progress",
-            "model": reportedModelID(requestedModelID(from: json)),
-            "output": [],
-            "error": NSNull(),
-            "incomplete_details": NSNull(),
-            "instructions":
-                json["instructions"] ?? NSNull(),
-            "metadata":
-                json["metadata"] ?? [:]
-        ]
+        ResponsesOutput.makeInProgressResponse(
+            responseId: responseId,
+            created: created,
+            json: json,
+            model: reportedModelID(requestedModelID(from: json)))
     }
 
     /// Build the Responses body for a finished turn. `completion` is the
@@ -1641,92 +1595,20 @@ extension HTTPServer {
         usage: GenerationUsageReport? = nil,
         completion: GenerationCompletion
     ) -> [String: Any] {
-        // usage comes from the real token ledger passed through GenerateCompletionInfo;
-        // no report falls back to all zeros for backward compatibility.
-        let usagePayload: [String: Any] = [
-            "input_tokens": usage?.inputTokens ?? 0,
-            "input_tokens_details": [
-                "cached_tokens": usage?.cachedPromptTokens ?? 0
-            ],
-            "output_tokens": usage?.outputTokens ?? 0,
-            "output_tokens_details": [
-                "reasoning_tokens": 0
-            ],
-            "total_tokens": usage.map { $0.totalTokens } ?? 0
-        ]
-        let incompleteDetails: Any = completion.incompleteReason
-            .map { ["reason": $0] } ?? NSNull()
-
-        return [
-            "id": responseId,
-            "object": "response",
-            "created_at": created,
-            "status": completion == .complete ? "completed" : "incomplete",
-            "completed_at": created,
-            "error": NSNull(),
-            "incomplete_details": incompleteDetails,
-            "instructions":
-                json["instructions"] ?? NSNull(),
-            "model": reportedModelID(requestedModelID(from: json)),
-            "output": output,
-            "parallel_tool_calls":
-                json["parallel_tool_calls"] ?? true,
-            "previous_response_id":
-                json["previous_response_id"] ?? NSNull(),
-            "store":
-                json["store"] ?? true,
-            "temperature":
-                json["temperature"] ?? 1,
-            "text": [
-                "format": [
-                    "type": "text"
-                ]
-            ],
-            "tool_choice":
-                json["tool_choice"] ?? "auto",
-            "tools":
-                json["tools"] ?? [],
-            "top_p":
-                json["top_p"] ?? 1,
-            "truncation":
-                json["truncation"] ?? "disabled",
-            "usage": usagePayload,
-            "user":
-                json["user"] ?? NSNull(),
-            "metadata":
-                json["metadata"] ?? [:]
-        ]
+        ResponsesOutput.makeResponseObject(
+            responseId: responseId,
+            created: created,
+            json: json,
+            output: output,
+            usage: usage,
+            completion: completion,
+            model: reportedModelID(requestedModelID(from: json)))
     }
 
     func extractAssistantText(
         from outputItems: [[String: Any]]
     ) -> String {
-
-        outputItems.compactMap {
-            item -> String? in
-
-            guard
-                (item["type"] as? String)
-                == "message"
-            else {
-                return nil
-            }
-
-            guard
-                let content =
-                    item["content"]
-                    as? [[String: Any]]
-            else {
-                return nil
-            }
-
-            return content
-                .compactMap {
-                    $0["text"] as? String
-                }
-                .joined()
-
-        }.joined()
+        ResponsesOutput.extractAssistantText(from: outputItems)
     }
 
     func enqueueResponsesEvents(

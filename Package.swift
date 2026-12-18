@@ -253,6 +253,7 @@ let package = Package(
                 "Protocol/Wire/HTTPServerResponsesState.swift",
                 "Protocol/Wire/HTTPServerTools.swift",
                 "Protocol/Wire/ResponsesHistory.swift",
+                "Protocol/Wire/ResponsesOutput.swift",
                 "Protocol/Wire/ResponsesPassthrough.swift",
                 "Protocol/Wire/ResponsesRequestContract.swift",
                 "Protocol/Wire/StreamTokenFilter.swift",
