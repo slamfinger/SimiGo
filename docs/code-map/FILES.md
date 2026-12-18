@@ -2,7 +2,7 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `dfdd0741`（2026-12-18 现树）。
+**快照**：`main` @ `41ec0740`（2026-12-18 现树）。
 
 **口径**：产品源码 288 个 Swift 文件 / 109,746 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
@@ -22,19 +22,19 @@
 - **ESISDatabaseCarrier.swift**（238）— IS 物理载体与依赖区间扩展：CarrierReport、IndexEntry/DependencyEntry、readObject、resolveIndexIdentity 及双时钟依赖区间。
 - **ESISDatabaseChatSession.swift**（351）— 会话链接与客户端身份扩展：insertChatSessionLink、currentChatStateID、latestUserQuestionText、执行状态身份查询、MCP/客户端身份注册与撤销、ClientExecutionState(s)、chatSessionIDs、结算身份查询、连续性绑定与 discardExecutionState。
 - **ESISDatabaseCoreHelpers.swift**（259）— 事务/语句/绑定助手扩展：rawExec、begin/commit/rollback、transaction/transactionResult、count、prepare/bind/execBinding/reset/stepRowOrDone、生产者身份绑定与 as-of 快照引用。
-- **ESISDatabaseDemandSettlement.swift**（255）— ES demand / IS 结算缝扩展：InformationDemandRow、demand 生命周期读取与状态推进。
+- **ESISDatabaseDemandSettle.swift**（255）— ES demand / IS 结算缝扩展：InformationDemandRow、demand 生命周期读取与状态推进。
 - **ESISDatabaseDependencies.swift**（1,143）— 双源依赖与本地失效：外部来源位置事件、来源依赖链接、依赖边、失效闭包、有效性事件、风险提示与结算风险报告。
 - **ESISDatabaseExternalFiles.swift**（288）— 外部根/文件索引扩展：upsertRoot、markRootScanned、indexExternalFile、importDirectoryNames、ensureSpaceForRoot、外部文件标题读写、indexAgentSession、ExternalFileRow 与 listExternalFiles。
-- **ESISDatabaseFailureAudit.swift**（506）— C-stage 失败审计扩展：append-only 审计记录、ensureObject、appendIndexEntryInTransaction、appendDependencyInTransaction、backfillCarrierObjectsV8 与 recordMigrationRow。
+- **ESISDatabaseFailureAudit.swift**（506）— C-stage 失败审计扩展：append-only 审计记录、ensureObject、appendIndexEntryTx、appendDependencyTx、backfillCarrierObjectsV8 与 recordMigrationRow。
 - **ESISDatabaseGraphAuthority.swift**（364）— 图读写权威扩展：GraphState 等读权威形状、readGraph/writeGraph 往返。
 - **ESISDatabaseLegacyGraph.swift**（234）— 旧 JSON 图导入扩展：LegacyGraphDocument、LegacyImportOutcome、importLegacyGraph 与 verifyReadBack。
-- **ESISDatabaseManagedContinuation.swift**（328）— 受管续接扩展：payload digest、幂等键、ManagedContinuationPlan/Commit、commitManagedContinuation、续接依赖/文件绑定/结算边、settlementBindings 与 latestSettlementID。
+- **ESISDatabaseManagedCont.swift**（328）— 受管续接扩展：payload digest、幂等键、ManagedContinuationPlan/Commit、commitManagedContinuation、续接依赖/文件绑定/结算边、settlementBindings 与 latestSettlementID。
 - **ESISDatabaseRoomCloseout.swift**（602）— 一次性房间关闭与回填：RoomRule/TurnKey/TurnSpaceReport、房间规则编译匹配、resolveRoom、ensureRoomSchema、turn 证据与 digest 助手、assignTurnSpace 与 reconcileSessionAssignments。
 - **ESISDatabaseRoots.swift**（277）— 外部根扩展：removeRoot（含 detach 快照与失效闭包）、检索范围匹配 retrievalScopeIncludesRoot、listRoots、rootLocatorSnapshot 与 captureRootFiles。
-- **ESISDatabaseSettlementConsumption.swift**（386）— 结算消费扩展：SettlementConsumptionPlan、recordSettlementConsumption、复用声明、settlementConsumption(s) 读取与 SettlementConsumptionRow。
-- **ESISDatabaseSettlementSummary.swift**（560）— 结算摘要扩展：摘要记录/读取/回填、可引用摘要遍历、settlementDependencies、carriedFileContent、upstreamDependencyClosure。
-- **ESISDatabaseSettlementWrite.swift**（645）— 执行状态写扩展：ChildExecutionState、recordExecutionState、insertExecutionStateRow、settleExecStateBranchID 及结算期执行状态写入助手。
-- **ESISDatabaseSourceIdentity.swift**（388）— 源身份解析扩展：结算源身份行、复用查找、修订转移、操作键、结算/状态/推进查询与 insertNativeSettlementRows。
+- **ESISDatabaseSettleConsume.swift**（386）— 结算消费扩展：SettlementConsumptionPlan、recordSettleConsume、复用声明、settlementConsumption(s) 读取与 SettlementConsumptionRow。
+- **ESISDatabaseSettleSummary.swift**（560）— 结算摘要扩展：摘要记录/读取/回填、可引用摘要遍历、settlementDependencies、carriedFileContent、upstreamDependencyClosure。
+- **ESISDatabaseSettleWrite.swift**（645）— 执行状态写扩展：ChildExecutionState、recordExecutionState、insertExecutionStateRow、settleExecStateBranchID 及结算期执行状态写入助手。
+- **ESISDatabaseSourceIdentity.swift**（388）— 源身份解析扩展：结算源身份行、复用查找、修订转移、操作键、结算/状态/推进查询与 insertNativeSettleRows。
 - **ESISDatabaseSourceTimeBackfill.swift**（313）— 源时间回填扩展：SourceTimeReport、源时间回填查询/更新与诊断。
 - **ESISDatabaseSpaces.swift**（323）— spaces/房间维护扩展：SpaceRow/listSpaces、SpaceMergeReport/mergeSpace、房间元数据与人工维护操作。
 - **ESISDatabaseSpaceAssignment.swift**（611）— 空间分配重试队列：重试报告/状态、退避延迟、pending 标记、失败记录与尝试计数、enqueueDigestsWithoutRoom、resetSpaceAssignmentRetries、retryPendingSpaceAssignments 与 assignTurnSpaces。
@@ -46,9 +46,9 @@
 - **ExecStateContract.swift**（72）— 执行状态后端契约。
 - **ISAdmission.swift**（259）— IS 准入（读端）：缺记录与空值才硬拒；freshness / payload 漂移以 `SettlementRiskNotice` 附着返回，不再走 Refusal（#529）。
 - **ISContextLedger.swift**（314）— IS 上下文台账：冻结渲染块 LRU（仅进程内存）＋已结算摘要内存链（FIFO 64，喂推理不走 IS 读）。
-- **InformationLoop.swift**（2,112）— 产品侧闭环：ES 定 demand → IS 对已结算索引与 chat store 解析 → 结算绑定 → 执行状态记账；检索按 digest 验证，不新增第二条校验路径。被后续评估取代的 demand 在依据回来、且存储结果复核一致时复位为 RESOLVED。
+- **InfoLoop.swift**（2,112）— 产品侧闭环：ES 定 demand → IS 对已结算索引与 chat store 解析 → 结算绑定 → 执行状态记账；检索按 digest 验证，不新增第二条校验路径。被后续评估取代的 demand 在依据回来、且存储结果复核一致时复位为 RESOLVED。
 - **LibC.swift**（311）— 唯一的平台 C 库门：`open` / `openat` / `close` / `read` / `pread` / `lseek` / `stat` / `lstat` / `fstat` / `realpath` / `dup` 包装＋errno 分类＋`FileStat` 时间戳的 Darwin/Glibc/Windows 分支。
-- **ManagedContinuation.swift**（576）— 受管续接：pinAnchor 依赖闭包校验（TOCTOU 收口）＋sourceDependencies 声明。
+- **ManagedCont.swift**（576）— 受管续接：pinAnchor 依赖闭包校验（TOCTOU 收口）＋sourceDependencies 声明。
 - **ManagedPaths.swift**（128）— 受管路径（databaseURL 等）。
 - **ManagedRefusal.swift**（301）— 失败记录：身份双前缀拒绝分类。
 - **MechanicalDigest.swift**（701）— 工具腿的机械摘要（version 3）：工具名决定类别（leg 是操作不是文本），切段/选句/引用坐标渲染；未识别才 head/tail 并显式标注。
@@ -58,10 +58,10 @@
 - **RuntimeBackendContract.swift**（67）— 运行时后端契约。
 - **SegmentationTables.swift**（45）— 查询分词读的打包词表（停用词 / 边界字符 / 轮主题 / 轮新近度）；缺表视为打包故障，退化为空表即失败。
 - **SettleIDBinding.swift**（133）— 生产者身份绑定（model+tokenizer 内容摘要行）。
-- **SettlementAuthority.swift**（98）— 结算权威（payload digest 验证）。
-- **SettlementConsumption.swift**（483）— 零模型消费：单事务内重取来源、复用合同、输入摘要、幂等与消费 ES；payload 漂移与 freshness 记通知，不拒绝（R-42）。
-- **SettlementRiskNotice.swift**（72）— 风险通知码（payload_digest_mismatch / invalidated / upstream_invalidated / upstream_missing）：只标注、不删不改结果，与结果一起返回。
-- **SettlementSummaryPolicy.swift**（100）— 摘要策略。
+- **SettleAuthority.swift**（98）— 结算权威（payload digest 验证）。
+- **SettleConsume.swift**（483）— 零模型消费：单事务内重取来源、复用合同、输入摘要、幂等与消费 ES；payload 漂移与 freshness 记通知，不拒绝（R-42）。
+- **SettleRiskNotice.swift**（72）— 风险通知码（payload_digest_mismatch / invalidated / upstream_invalidated / upstream_missing）：只标注、不删不改结果，与结果一起返回。
+- **SettleSummaryPolicy.swift**（100）— 摘要策略。
 - **SnapshotContract.swift**（920）— 快照契约：requireCovered 去重校验＋settled 对象契约。
 - **TopicSemanticGenesis.swift**（161）— 主题范围的 append-only 澄清：身份在 topic_chains，按 genesis 段内容寻址。
 - **TopicSemanticRouter.swift**（165）— 显式主题引用解析；未命中/多命中保持 ambiguous，不臆造相似度。
@@ -141,7 +141,7 @@
 
 ## VeriCarryHeadless（4 文件 / 400 行）— 无头 OpenAI 兼容中继（loopback，零第三方依赖）
 
-- **HeadlessConfiguration.swift**（61）— `vericarry-headless` 的环境配置解析（上游 base URL / key / model / 端口）与错误类型。
+- **HeadlessConfig.swift**（61）— `vericarry-headless` 的环境配置解析（上游 base URL / key / model / 端口）与错误类型。
 - **HeadlessRunner.swift**（20）— 中继主体：装配配置与 loopback 服务器并运行；可执行 target 只留 `main`。
 - **LoopbackHTTPServer.swift**（188）— 无平台依赖的 loopback HTTP/1.1 服务器：手写请求解析与响应写出，socket 只经 `PlatformSockets`。
 - **OpenAIRelay.swift**（131）— `/v1/models`、`chat/completions`、`responses`、`messages` 到上游的 OpenAI 兼容转发。
@@ -183,10 +183,10 @@
 
 - **HTTPServer.swift**（2,430）— HTTP 服务器主件（双监听器/就绪门/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
 - **HTTPServerConnectionContext.swift**（571）— 嵌套 `ConnectionContext`（连接句柄、sendQueue、身份/会话/续接绑定、断开与取消状态、`TransportSecurity`）；`extension HTTPServer` 里保持 `HTTPServer.ConnectionContext` 名字。
-- **HTTPServerParameterExtraction.swift**（285）— 请求参数提取：从 JSON 体/查询串取值的纯读取助手。
+- **HTTPServerParamExtract.swift**（285）— 请求参数提取：从 JSON 体/查询串取值的纯读取助手。
 - **HTTPServerParsing.swift**（426）— 纯请求解析：JSON 体解码、请求头解析与 `readRequest`（请求行/头/长度守卫/分块读）。
 - **HTTPServerResponseHelpers.swift**（261）— 响应写出助手（状态行、头、JSON/错误体与发送小件）。
-- **HTTPServerSSE.swift**（224）— SSE 心跳（`startSSEHeartbeat`）与直写 SSE 传输（`sendImmediateStreamingHeaders` / `serializeHead` / `sendImmediateSSEChunk` / `sendImmediateSSERaw`）。
+- **HTTPServerSSE.swift**（224）— SSE 心跳（`startSSEHeartbeat`）与直写 SSE 传输（`sendStreamingHeaders` / `serializeHead` / `sendImmediateSSEChunk` / `sendImmediateSSERaw`）。
 - **HTTPServerWireRelay.swift**（237）— 同线格式转发：WireTurn 描述一轮，上游字节原样回写。
 - **NetworkTransport.swift**（210）— Network 适配：`NWConnection` / `NWListener` 适配器与 `NetworkTransport.makeListener(Configuration)`；`NW*` 与 `sec_identity_create` 只在这里，`WireConnection` / `WireListener` 协议在 `WireTransport`。
 - **PlatformTLS.swift**（435）— 非 Apple socket 监听器的平台 OpenSSL TLS 终止：自签身份、证书固定，客户端身份仍交给 LOCALB 挑战。
@@ -196,42 +196,42 @@
 ## VeriCarry/Protocol/Wire（43 文件 / 16,526 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
-- **ChatInformationRules.swift**（169）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类与工具续接判断；无 HTTP/DB 依赖。
-- **ConsumptionContractRenderer.swift**（85）— 纯云端 relay 合同注入：Responses `instructions` / Anthropic `system` / Chat 首条 system 槽位写入与 trace 文本。
+- **ChatInfoRules.swift**（169）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类与工具续接判断；无 HTTP/DB 依赖。
+- **ConsumeContractRenderer.swift**（85）— 纯云端 relay 合同注入：Responses `instructions` / Anthropic `system` / Chat 首条 system 槽位写入与 trace 文本。
 - **ExternalResearch.swift**（121）— 外部信息来源（#389）的产品接线：没有网关配置就不列这个工具。
 - **HTTPServerAnswerReuse.swift**（582）— Chat 自动答案复用：zero-model 消费、commit-first 四路与随结果返回的风险提示。
 - **HTTPServerAnthropic.swift**（352）— Anthropic Messages 入口面（/v1/messages）。
 - **HTTPServerBranchRoutes.swift**（195）— 分支路由：/v1/branches 的 fork / delete / list。
 - **HTTPServerChat.swift**（204）— Chat 调度入口与共享小件（Reasoning 暴露、身份 helper、失败面）；信息轮/流式/非流式/复用/Digest 渲染已拆到独立文件。
-- **HTTPServerChatInformation.swift**（1,051）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay、降级包装（prepareInfoTurnDegrading）与 terminal 处理。
+- **HTTPServerChatInfo.swift**（1,051）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay、降级包装（prepareInfoTurnDegrading）与 terminal 处理。
 - **HTTPServerChatNonStreaming.swift**（945）— Chat Completions 非流式端点：参数解析、keepalive、错误面与终端记账。
 - **HTTPServerChatStreaming.swift**（736）— Chat Completions 流式端点与 cloud relay 分派：SSE 事件、取消与 terminal 语义。
 - **HTTPServerChatTools.swift**（206）— IS/ES 工具分件：chat_round / chat_correct 工具入口与 provider 提示。
 - **HTTPServerCompletions.swift**（792）— Completions 端点（复用共享 SSE 发送器）。
 - **HTTPServerDigestRendering.swift**（1,086）— Digest 渲染门：已结算 digest 替换、元素折叠、锚点/连续性检查与 render trace。
 - **HTTPServerExecutionStateTools.swift**（320）— IS/ES 工具分件：执行状态 es_list / es_begin / es_fail / es_discard。
-- **HTTPServerInformationReadTools.swift**（350）— IS/ES 工具分件：is_search / external_research / is_status / roots / reconcile / settlement 读取。
-- **HTTPServerInformationSettlement.swift**（388）— 信息轮结算与 Live Digest 调度：chat/responses 共享结算门（compaction/tool_leg/非可结算判定与 commit）、ES/IS 事务、warm digest 与 completion block。
-- **HTTPServerInformationSettlementTools.swift**（467）— IS/ES 工具分件：declare_reuse / es_consume / es_settle。
-- **HTTPServerManagement.swift**（442）— 中央路由与 LOCALB 权限门：route() 的权限判定与唯一路由 switch；域处理在 *Routes 子件。
-- **HTTPServerManagementReadRoutes.swift**（646）— 管理读路由：search / brief / notes 读 / env / roots / carrier status / settlement / dependency / file / object 与响应 helper。
-- **HTTPServerManagementWriteRoutes.swift**（146）— 管理写路由：客户端凭据签发与吊销、notes 写、chat rounds、roots 注册。
-- **HTTPServerModelManagementRoutes.swift**（347）— 模型路由：模型加载、/v1/models 列表与单项、bootstrap 文档。
+- **HTTPServerInfoReadTools.swift**（350）— IS/ES 工具分件：is_search / external_research / is_status / roots / reconcile / settlement 读取。
+- **HTTPServerInfoSettle.swift**（388）— 信息轮结算与 Live Digest 调度：chat/responses 共享结算门（compaction/tool_leg/非可结算判定与 commit）、ES/IS 事务、warm digest 与 completion block。
+- **HTTPServerInfoSettleTools.swift**（467）— IS/ES 工具分件：declare_reuse / es_consume / es_settle。
+- **HTTPServerMgmt.swift**（442）— 中央路由与 LOCALB 权限门：route() 的权限判定与唯一路由 switch；域处理在 *Routes 子件。
+- **HTTPServerMgmtReadRoutes.swift**（646）— 管理读路由：search / brief / notes 读 / env / roots / carrier status / settlement / dependency / file / object 与响应 helper。
+- **HTTPServerMgmtWriteRoutes.swift**（146）— 管理写路由：客户端凭据签发与吊销、notes 写、chat rounds、roots 注册。
+- **HTTPServerModelMgmtRoutes.swift**（347）— 模型路由：模型加载、/v1/models 列表与单项、bootstrap 文档。
 - **HTTPServerProjectNoteTools.swift**（561）— IS/ES 工具分件：project_brief / topic / project_note 与 brief 分页。
 - **HTTPServerResponses.swift**（191）— Responses 公共入口与 Helpers（输出体/响应对象/事件入队）；流式与非流式路径已拆到独立文件。
-- **HTTPServerResponsesContinuation.swift**（530）— Responses 续接准入门：previous_response_id / ES anchor 校验、refusal 与 payload。
+- **HTTPServerResponsesCont.swift**（530）— Responses 续接准入门：previous_response_id / ES anchor 校验、refusal 与 payload。
 - **HTTPServerResponsesHistory.swift**（103）— Responses 历史包装层：保留原入口，委托 `ResponsesHistory` 纯规则。
 - **HTTPServerResponsesIdentity.swift**（231）— Responses 身份/会话优先级解析：显式 parent、thread/session、agent/branch。
-- **HTTPServerResponsesInformation.swift**（226）— Responses 信息轮：ES demand → IS 检索与注入；不结算分支经共享结算门判定。
+- **HTTPServerResponsesInfo.swift**（226）— Responses 信息轮：ES demand → IS 检索与注入；不结算分支经共享结算门判定。
 - **HTTPServerResponsesNonStreaming.swift**（607）— Responses 非流式端点：解析、复用/消费、生成、结算与错误。
-- **HTTPServerResponsesParameters.swift**（324）— Responses 参数解析包装：委托 `ResponsesRequestContract` 并记录浅层 trace。
+- **HTTPServerResponsesParams.swift**（324）— Responses 参数解析包装：委托 `ResponsesRequestContract` 并记录浅层 trace。
 - **HTTPServerResponsesState.swift**（507）— Responses 流式状态机：事件序列、工具调用/URL 引用、取消与完成。
 - **HTTPServerResponsesStreaming.swift**（1,015）— Responses 流式端点：SSE 事件顺序、passthrough、compaction 回答与失败终止。
-- **HTTPServerSettlementRoutes.swift**（148）— 结算/复用写路由：es settle/consume 工具桥、declare-reuse、reconcile。
+- **HTTPServerSettleRoutes.swift**（148）— 结算/复用写路由：es settle/consume 工具桥、declare-reuse、reconcile。
 - **HTTPServerToolArguments.swift**（296）— IS/ES 工具分件：传输参数解析与严格工具参数校验。
-- **HTTPServerTools.swift**（267）— IS/ES 工具层的公共件：客户端凭据/身份、runInformationTool 路由、复用声明与库打开；按域分件见上（MCP 门 2026-12-12 关闭后不再含 JSON-RPC）。
+- **HTTPServerTools.swift**（267）— IS/ES 工具层的公共件：客户端凭据/身份、runInfoTool 路由、复用声明与库打开；按域分件见上（MCP 门 2026-12-12 关闭后不再含 JSON-RPC）。
 - **RequestIdentityRules.swift**（160）— 纯请求身份规范化：identifier、显式 agent/session/branch/thread 与拓扑优先级。
-- **ResponsesContinuationPayloads.swift**（75）— 纯 Responses 续接/结算/准入 payload 与风险提示映射。
+- **ResponsesContPayloads.swift**（75）— 纯 Responses 续接/结算/准入 payload 与风险提示映射。
 - **ResponsesHistory.swift**（125）— 纯 Responses 历史拼装规则（parent history → canonical messages）。
 - **ResponsesOutput.swift**（142）— 纯 Responses 输出体构造：output items、in-progress/completed/failed 与 usage。
 - **ResponsesPassthrough.swift**（553）— 同 wire 上游透传：只读不重编码。
@@ -244,21 +244,21 @@
 - **DigestPrefixCompaction.swift**（334）— 形态②压实生产者（纯函数）：按渲染后轮大小累计触发检查点＋关键锚（数字/单位）＋有界 brief，与渲染门/引擎/KV 解耦。
 - **IRAdapters.swift**（707）— 入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）。
 - **IRCanonical.swift**（175）— canonical context IR 的最小消息层。
-- **IRNormalization.swift**（205）— 唯一的归一化入口。
+- **IRNorm.swift**（205）— 唯一的归一化入口。
 - **TurnLifecycle.swift**（174）— 一轮生成给线适配器的接口：轮记录、字节出口、结算方式；IS 读失败时降级转发而不是拒绝整轮。
 - **VolatileElementSessions.swift**（117）— 易失元素会话记忆：首用户指纹＋元素键。
 
 ## VeriCarry/Protocol/Continuation（9 文件 / 1,583 行）— 准入、结算与分支
 
 - **BranchLifecycle.swift**（50）— 分支生命周期小件。
-- **ContinuationAdmission.swift**（73）— 续接准入小件。
-- **ContinuationSettlement.swift**（279）— 续接结算（contract 流程）。
-- **ContinuationSettlementAdapter.swift**（103）— 生产结算适配器：把 `ContinuationSettlement` 契约绑到 ES 权威库与原生前缀池；仅 Apple 侧，core 包留空槽 fail-closed。
-- **InformationTurnProducer.swift**（17）— 信息轮生产者小件。
-- **ManagedContinuationAdapter.swift**（457）— 受管续接的生产接线：源捕获、模型调用与生产者身份绑定；handler 与值类型留在 `ManagedContinuationEntry`。
-- **ManagedContinuationEntry.swift**（266）— 受管续接入口（handler 与值类型；生产接线在 `ManagedContinuationAdapter`）。
-- **SettlementEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
-- **SettlementEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettlement`），载体中立。
+- **ContAdmission.swift**（73）— 续接准入小件。
+- **ContSettle.swift**（279）— 续接结算（contract 流程）。
+- **ContSettleAdapter.swift**（103）— 生产结算适配器：把 `ContinuationSettlement` 契约绑到 ES 权威库与原生前缀池；仅 Apple 侧，core 包留空槽 fail-closed。
+- **InfoTurnProducer.swift**（17）— 信息轮生产者小件。
+- **ManagedContAdapter.swift**（457）— 受管续接的生产接线：源捕获、模型调用与生产者身份绑定；handler 与值类型留在 `ManagedContinuationEntry`。
+- **ManagedContEntry.swift**（266）— 受管续接入口（handler 与值类型；生产接线在 `ManagedContinuationAdapter`）。
+- **SettleEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
+- **SettleEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettle`），载体中立。
 
 ## VeriCarry/Inference/Engine（15 文件 / 6,324 行）— 推理载体（MLX / llama.cpp / 云端）
 
@@ -270,11 +270,11 @@
 - **ManagedGGUFRuntime.swift**（315）— GGUF 运行时（settlementConsumption 接线；SlotActivity 扩展）。
 - **NativeMLX.swift**（3,343）— MLX 运行时主件（generate 流/内存池 capture/purge；加载期身份种子教义所在；quiescence/lease 消费方）。
 - **NativeMLXContinuity.swift**（105）— 会话续接签名纯逻辑：`isPrefix`、`firstPrefixMismatch`、`messagesMatchForReuse`、`continuityText`、`prefixDiffLine`（角色＋去尾空白文本＋工具存在性）。
-- **NativeMLXKVCacheConfiguration.swift**（60）— KV 缓存设置映射：`KVCacheSettings` → 官方 `KVCacheConfiguration`（策略预设/容量，非法值 fail-fast）。
+- **NativeMLXKVCacheConfig.swift**（60）— KV 缓存设置映射：`KVCacheSettings` → 官方 `KVCacheConfiguration`（策略预设/容量，非法值 fail-fast）。
 - **NativeMLXMessageProjection.swift**（67）— 消息形态投影：`diagnosticNormalizedMessages`（消息签名诊断投影）与 `assistantToJSON`（助手回显 JSON 形，`makeChatMessages` 的逆）。
 - **NativeMLXResidency.swift**（311）— MLX 驻留（驻留后端实现）。
 - **NativeMLXSessionSelection.swift**（87）— 会话选择纯逻辑：LRU 可驱逐选取与在飞保护、准入前缀比较门、换页/驻留压力原因码、操作租约。
-- **NativeMLXToolEchoNormalization.swift**（143）— 入站转写工具回显归一化：同位置/拆分的 `tool_calls` 对齐到账本规范形（`ToolEchoNormalization`、`normalizeToolEcho`）。
+- **NativeMLXToolEchoNorm.swift**（143）— 入站转写工具回显归一化：同位置/拆分的 `tool_calls` 对齐到账本规范形（`ToolEchoNormalization`、`normalizeToolEcho`）。
 - **NativeMLXToolSpecs.swift**（66）— 工具 schema 成形：`toolsForChoice`（仅具名 function 选择收窄声明）、`makeToolSpecs` 与 `toSendable`（JSON 工具转官方 `ToolSpec`）。
 - **OversizedRuntime.swift**（399）— 超大上下文运行时（stopGeneration 单调意图＋双 stall 重检）。
 
@@ -298,7 +298,7 @@
 
 ## VeriCarry/Inference/Host（1 文件 / 220 行）— 无模型的 ES/IS 宿主
 
-- **InformationSpaceRuntime.swift**（220）— IS 运行时装配。
+- **InfoSpaceRuntime.swift**（220）— IS 运行时装配。
 
 ## VeriCarry/Inference/Observe（3 文件 / 845 行）— 执行状态投影与进度观测
 
@@ -328,7 +328,7 @@
 
 - **EngineInstaller.swift**（266）— 跨平台固定版本 llama.cpp 安装器：固定 URL / SHA-256，校验不通过即拒绝，落位托管根 `bin/`。
 - **EnvBootstrapEntry.swift**（144）— 环境引导无头入口。
-- **LocalBManagementEntry.swift**（686）— LOCALB 管理无头入口。
+- **LocalBMgmtEntry.swift**（686）— LOCALB 管理无头入口。
 - **ModelInstaller.swift**（226）— GGUF 模型下载器：要求 `.gguf` URL，写隐藏 `.partial`，curl 成功后再改名，支持断点续传。
 - **PortableCollection.swift**（25）— 便携宿主采集入口：把 `MultiFormatCollection` 的一次性结果暴露给 `--collect` 与托盘设置窗。
 - **PortableHost.swift**（469）— 非 Apple 宿主：socket 监听＋可选平台 TLS＋可选 llama.cpp 子进程＋云端模型；读取 config.json 的便携键，无路由或无引擎即拒绝。
