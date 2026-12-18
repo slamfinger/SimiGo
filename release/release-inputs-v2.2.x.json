@@ -1569,6 +1569,10 @@
       "output": "VeriCarry/Protocol/Transport/HTTPServerResponseHelpers.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Transport/HTTPServerSSE.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerSSE.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Transport/HTTPServerWireRelay.swift",
       "output": "VeriCarry/Protocol/Transport/HTTPServerWireRelay.swift"
     },
