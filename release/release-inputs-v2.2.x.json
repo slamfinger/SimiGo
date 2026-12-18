@@ -241,6 +241,10 @@
       "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionCandidateInbox.swift"
     },
     {
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionSQLite.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionSQLite.swift"
+    },
+    {
       "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionTurn.swift",
       "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/Core/CollectionTurn.swift"
     },
