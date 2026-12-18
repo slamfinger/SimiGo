@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-18 现树（`main` @ `01b5e0ea`）。
+**快照**：2026-12-18 现树（`main` @ `c1365afa`）。
 **用途**：回答"要在 Windows 或 Linux 上跑 VeriCarry，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -47,7 +47,7 @@
 | Protocol / Transport | 11 | 5,419 | **已随 `VeriCarryHTTPServer` 在两条车道编译** | `Network` 只在 `NetworkTransport.swift`（`#if canImport(Network)`）；`start()` 对 `NetworkTransport.SecurityMode` / `Failure` 的引用都在守卫内，非 Apple 平台走 `.socket`；socket 模式的 TLS 在 Linux 由系统 OpenSSL、在 Windows 由系统 SChannel 进程内终止 |
 | Protocol / Wire | 43 | 16,574 | **已随 `VeriCarryHTTPServer` 在两条车道编译并跑端到端** | `HTTPServerTests`（models / chat completion / 本地引擎 / 上游路由）在 windows-latest 与 ubuntu-24.04 原生执行；Chat/Responses 已按入口、流式、非流式与纯规则拆分；管理路由已按读写/模型/结算/分支分组（LOCALB 门仍在中央 `route()`） |
 | Inference / Policy | 9 | 2,855 | **宿主接缝与治理已在两条车道编译** | `RuntimeHost` / `ToolGovernance` / `LifecycleGates` / `RequestBudget` 随 `VeriCarryInferenceHost` 与 `VeriCarryHTTPServer` 编译；桌面 `ManagedGGUFRuntime` / `ExecutionPolicy` / `ExecutionLineage` 仍在 Apple 侧（见 §5） |
-| Inference / Memory · Engine | 12 | 6,762 | 不可移植 | MLX / llama.cpp 载体 |
+| Inference / Memory · Engine | 14 | 6,767 | 不可移植 | MLX / llama.cpp 载体 |
 | Inference / Host · Observe | 4 | 1,065 | 部分 | 依赖引擎快照类型 |
 | App | 15 | 7,525 | macOS 桌面壳（不可移植） | AppKit / SwiftUI / SystemConfiguration；off-Apple 壳是 `VeriCarryTray` |
 | VeriCarryTray | 18 | 5,085 | **已进跨平台 target** | 托盘 + 设置窗口：Windows Win32 托盘/设置窗、Linux StatusNotifierItem/GTK 设置窗；随 cross-platform 车道编译，并在 Parallels Win11 / Ubuntu 24.04 实跑 |
