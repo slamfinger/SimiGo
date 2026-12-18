@@ -1509,12 +1509,12 @@
       "output": "VeriCarry/Protocol/Wire/ExternalResearch.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift"
-    },
-    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerAnswerReuse.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerAnswerReuse.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerChat.swift",
@@ -1997,20 +1997,20 @@
       "output": "VeriCarryTests/ResponsesContinuationSettlementContractTests.swift"
     },
     {
-      "path": "VeriCarryTests/ResponsesManagedContinuationHTTPTests.swift",
-      "output": "VeriCarryTests/ResponsesManagedContinuationHTTPTests.swift"
-    },
-    {
-      "path": "VeriCarryTests/ResponsesPassthroughTests.swift",
-      "output": "VeriCarryTests/ResponsesPassthroughTests.swift"
-    },
-    {
       "path": "VeriCarryTests/ResponsesHistoryTests.swift",
       "output": "VeriCarryTests/ResponsesHistoryTests.swift"
     },
     {
+      "path": "VeriCarryTests/ResponsesManagedContinuationHTTPTests.swift",
+      "output": "VeriCarryTests/ResponsesManagedContinuationHTTPTests.swift"
+    },
+    {
       "path": "VeriCarryTests/ResponsesOutputTests.swift",
       "output": "VeriCarryTests/ResponsesOutputTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesPassthroughTests.swift",
+      "output": "VeriCarryTests/ResponsesPassthroughTests.swift"
     },
     {
       "path": "VeriCarryTests/ResponsesRequestContractTests.swift",
@@ -2107,6 +2107,10 @@
     {
       "path": "VeriCarryTests/TypesBridgeTests.swift",
       "output": "VeriCarryTests/TypesBridgeTests.swift"
+    },
+    {
+      "path": "docs/ACCEPTANCE_EVIDENCE.md",
+      "output": "docs/ACCEPTANCE_EVIDENCE.md"
     },
     {
       "path": "docs/AGENT-ACCESS.md",

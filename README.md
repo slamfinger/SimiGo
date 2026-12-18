@@ -66,6 +66,7 @@ VeriCarry 为本地与云端 Agent 提供持久化的信息空间与执行连续
 
 - [30 分钟外部入口](docs/REVIEW_ENTRY_30MIN.md)：读三样 · 跑一条最小链 · 给出判断。
 - [Agent API 接入合同](docs/AGENT-ACCESS.md) · [文档导航](docs/README.md) · [代码地图](docs/code-map/README.md)
+- [验收证据索引](docs/ACCEPTANCE_EVIDENCE.md)：多 Agent 客户端、本机大模型、跨平台发行与 Digest 各层级的证据位置与边界。
 - [可移植性底账](docs/code-map/PORTABILITY.md) · [当前未关闭问题](docs/knowledge/open-problems/README.md)
 - [架构决策索引](docs/decisions/README.md) · [裁定落点表](docs/knowledge/ruling-landings.tsv)
 - [研究仓 ES-IS-research](https://github.com/slamfinger/ES-IS-research)：研究假设、实验设计、原始读数与裁定记录。

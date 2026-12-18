@@ -531,7 +531,7 @@ curl -s $BASE/v1/models | jq '.vericarry'
 
 ## 4. 2026-11-28：本地 / Cloud API 双后端的统一 IS 接入
 
-本节描述双后端路由的代码行为。功能分支尚未合并或发行；安装版能力以对应发行物验收记录为准。
+本节描述双后端路由的代码行为（2026-11-28 落位；**2026-12-18：已合并并随 v2.2.8-41 发行**，安装版能力以 [RELEASE.md](../RELEASE.md) 与发布说明为准）。
 
 - 同一 VeriCarry HTTP listener 接收 Chat Completions / Responses。缺省 `model` 走当前本地模型；`model=<provider-model>` 走已配置的 Cloud API provider，路由只看 id 形态（含 `/` 为本地，否则云端），不需要任何前缀。两种请求进入同一 InformationTurn、IS demand、来源片段注入、权威结算和 Digest 替换路径。
 - Cloud API 模型不取得本地 KV / branch / ES continuation 权限；带有本地快照续接语义的字段继续 fail-closed。普通 IS 检索范围（例如 owner 的 `root_ids`）不是 KV 快照权限，仍由共同的 IS 检索路径校验和使用。
@@ -542,4 +542,4 @@ curl -s $BASE/v1/models | jq '.vericarry'
 - 完整结算的本地或 Cloud API 回答写入同一 IS 账本；工具轮中间输出和未完成输出仍不冒充最终 settlement。云端回答的模型身份记录为其模型名本身，不会伪装成当前本地权重身份。
 - Digest 规则：摘要恒为确定性机械抽提——零模型调用、毫秒级、不占 backend，不区分「本地模型是否空闲」。不存在「本地模型生成高质量摘要」，也不存在「机械先落、模型后到再升级」的候补（升级会把已折好的前缀打断一次）。机械摘要经相同的来源载体、问答源 SHA-256 校验与持久化路径，后续仍由既有 Digest substitution gate 决定是否替换历史前缀。
 
-待验收边界：该功能分支需要 macOS/Xcode CI 与真实本地模型、真实 Cloud API 的双路 E2E 验收。代码修改和测试用例不等同于构建通过、真机通过或发行完成。
+验收边界（2026-12-18 更新）：本路径已合并并随 v2.2.8-41 发行；CI、安装版本机读数与各层证据见 [验收证据索引](ACCEPTANCE_EVIDENCE.md)。代码修改和测试用例不等同于构建通过、真机通过或发行完成。

@@ -1,0 +1,49 @@
+# 验收证据索引（2026-12-18）
+
+**性质**：当前状态的证据导航，不是研究记录，也不替代源码与测试。每条只写已经存在、可复核的读数，并标明层级与边界；不复述研究仓的实验过程，不把测试层通过扩大为安装版、第三方 Agent 或跨平台验收。
+
+**用法**：先看本节层级口径，再按条目进入原始记录；引用数字必须带日期与口径。
+
+## 1. 层级口径
+
+| 层级 | 含义 | 原始记录在哪 |
+|---|---|---|
+| 源码 / 单测 | `swift test` 与 Xcode 测试 | `VeriCarryTests/`、`Packages/*/Tests/` |
+| CI | `Open Source CI` 与跨平台车道 | `.github/workflows/`、GitHub Actions 运行记录 |
+| 本机安装版 | 装进 `/Applications` 后跑真实请求 | [v2.2.8 发布说明](releases/RELEASE_NOTES_v2.2.8.md) §九（安装版复验已做） |
+| 本机多 Agent 客户端 | Codex / ZCode / Qoder 在同一安装版窗口内 | [IS 外部轮次合同](architecture/IS_EXTERNAL_TURN_CONTRACT_20261030.md) §11 |
+| 本机大模型操作 | 本机 MLX 模型经受管入口作答 | 本机 `~/.vericarry/logs/native_mlx_trace.log*`；`RealModel*` 测试类 |
+| 跨平台发行 | Windows / Linux 包与安装实跑 | [Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」；[RELEASE.md](../RELEASE.md) |
+
+## 2. 本机多 Agent 客户端
+
+- **证据**：[IS 外部轮次合同](architecture/IS_EXTERNAL_TURN_CONTRACT_20261030.md) §11「三方真实客户端窗口：Codex / ZCode / Qoder（2026-10-30 13:45–14:01）」。安装版 PID 63514、`:8000`；三家客户端各发一条「你好」并走受管入口。
+- **读数**：Codex 用户轮 261→264（`committed`，结算 `D2450577-…` valid/VALID）与 rollout 分析 262→265（`committed`，结算 `0831BE71-…` valid/VALID）；ZCode 263→`53A24744-…` `committed` / valid / VALID；Qoder 258→269 `committed`，答案结算 `27A4CD73-C5BB-4055-8F4C-6802F13DE42D` valid/VALID（14:01:01，墙钟 15 分 03 秒，靠内存前缀池命中完成）。同窗口三条「你好」共享同一 IS 检索块（`replay=1`）。
+- **边界**：这是 2026-10-30 的窗口快照，不是对所有客户端 / wire 的长期保证；ZCode / Qoder 的 scope 归因为推断（需 `VERICARRY_TRACE_CLIENT_HEADERS=1` 才能确认）；证据原件路径 `build/a32/three-agent-live-20261030/` 与 `build/a33/qoder-settled-20261030/` 不在仓内（`build/` 未入库）。
+
+## 3. 本机大模型操作
+
+- **本机 trace**：`~/.vericarry/logs/native_mlx_trace.log.1` 中 `route=ornith-ai/Ornith-1.5-35B-A3B-MLX-4bit` 共 82 行 `[PROTOCOL]` 记录（日志时间 2026-12-17 02:46 – 2026-12-18 01:11），经 Responses 受管入口；2026-12-17 03:09–03:10 的一条本机模型请求（`r=206f3e41`，`toolCalls=1`）产出 Codex app 工具调用，随后记录 `mcp__codex_app_read_thread_terminal` 的工具结果。本机库 `chat_messages` 中该模型累计 1,960 行（最后一条 2026-12-17 17:11 UTC）。
+- **测试**：`VeriCarryTests/` 的 7 个 `RealModel*` 测试类（`GenerationCompletionRealModelE2ETests`、`ResponsesContinuationRealModelE2ETests`、`ToolEchoContinuationRealModelE2ETests`、`RealModelStreamingCancelRetryE2ETests`、`LiveSessionCeilingEvictionRealModelTests`、`MemoryReliefRealModelTests`、`GGUFManagedEntryRealModelE2ETests`），缺本机权重时 `XCTSkip`，不拿 stub 顶替。
+- **边界**：trace 是请求发生时的诊断读数（Release 默认需开诊断日志才有）；样本只代表本机已加载模型与当次配置，不外推到其他模型 / 架构族。
+
+## 4. 跨平台发行
+
+- **GitHub Release**：`v2.2.8-41`（published 2026-12-17T01:24:57Z，target `main`，非 draft / prerelease）共 7 个资产：`VeriCarry-v2.2.8-41-c7578aee.dmg`、`VeriCarry-v2.2.8-41-win-x64.zip`、`vericarry_2.2.8-41_x64-setup.exe`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz`、`vericarry_2.2.8-41_amd64.deb`、`vericarry-2.2.8-41.x86_64.rpm`、`VeriCarry-v2.2.8-41-SHA256SUMS.txt`（覆盖 5 个便携包）。DMG 大小 `23,654,707` bytes、SHA-256 `eed86e3b…f64d` 与 [RELEASE.md](../RELEASE.md) 一致。
+- **实跑取证**：[Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」记录了 Parallels Windows 11（托盘、设置窗、局域网 TLS）、Ubuntu 24.04 GNOME（托盘、GTK 设置窗）、Fedora 45 / Fedora 43 / CentOS Stream 10 容器根文件系统（`dnf install` → `rpm -V` → host 冒烟 PASS → 托盘无会话总线退出 0 → `dnf remove` 清空），以及 CI 的 NSIS 安装 / 卸载与 deb / rpm 打包断言。
+- **CI**：最近一次 `Open Source CI` 成功运行为 run `50115283869`（head `856b941e`，2026-12-17）。之后主线的重构与文档提交尚未 push 到 `origin/main`，因此没有对应 CI 运行。
+- **边界**：[RELEASE.md](../RELEASE.md)「本版未包含」列出的项仍按原件（Developer ID 签名 / 公证、全新机器零配置首启、x86_64 Fedora / RHEL 实跑、人工鼠标点击与面板图标视觉外观等）。
+
+## 5. Digest 与语义充分性
+
+- **渲染层读数**：[README](../README.md)「证据边界」表格（2026-12-14 22:11 快照与 23:58 复算：历史 −49.4% / 被替换元素 −64.3%，字符口径）。只宣称渲染层的量，不宣称 KV 命中、TTFT、速度或成本；口径见 [Digest 读数 ADR](decisions/ADR_DIGEST_METRICS_20261214.md)。
+- **机制与测试**：机械摘要 + L3 source carrier（`TurnDigestText.sourceCarrier` / `digestWithSourceCarrier`，carrier 字段为 `source_id / version / status / supersedes / value`），源码在 `Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TurnDigest.swift`；测试见 `TurnDigestSearchTests`、`TurnDigestReceiptTests`、`DigestPrefixSubstitutionTests`、`DigestPrefixCompactionPureTests`。
+- **充分性边界**：[Open Problems](knowledge/open-problems/README.md) 第 15 条未关闭：研究仓 R-25（2026-12-10）已把 L3 九格线的「9/9」判为不可用证据；**充分性目前无自动检查**，本仓不宣称充分性。
+- **研究仓 2026-12-12 的 100 轮实验**（`ES-IS-research:docs/research/prefix/DIGEST_SUFFICIENCY_100TURN_20261212.md`，未裁定）：100/100 轮落摘要，渲染 23,430 字符，上游实收 96,061 tokens；字面键覆盖 27/29；needle 召回 29/29（按键的 nth-match 裁定后）。仍开着的缺口：答案体 / 工具腿独有且不可推导的事实、token 墙、生产 normal 路径的 IS 块、模型准入。这些是研究 / 产品策略问题，**本仓尚无对应裁定，不据此改产品代码**。
+
+## 6. 不宣称
+
+- 不把测试层通过扩大为安装版、第三方 Agent 或跨平台验收。
+- 不宣称 Digest 的语义充分性；只引用带口径的渲染层读数。
+- 不把 2026-10-30 的三客户端窗口外推为所有客户端 / wire / 版本的长期结论。
+- 不把历史研究读数（含已判不可用的 9/9 线）当作当前产品证据。
