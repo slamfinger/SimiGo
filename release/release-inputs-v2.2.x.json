@@ -569,6 +569,10 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/DirectoryManifestExport.swift"
     },
     {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISChatTurns.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISChatTurns.swift"
+    },
+    {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabase.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabase.swift"
     },
@@ -657,16 +661,32 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseTopicChain.swift"
     },
     {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISExternalTurns.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISExternalTurns.swift"
+    },
+    {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISIndexSearch.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISIndexSearch.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISInfoSpace.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISInfoSpace.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISMcpTurnLedger.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISMcpTurnLedger.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISProjectNotes.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISProjectNotes.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRenderingSnapshots.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRenderingSnapshots.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTopics.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTopics.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTurnDigests.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTurnDigests.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/EngineRecipe.swift",
