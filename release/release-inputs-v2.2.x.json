@@ -1577,6 +1577,10 @@
       "output": "VeriCarry/Protocol/Wire/ResponsesPassthrough.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/ResponsesRequestContract.swift",
+      "output": "VeriCarry/Protocol/Wire/ResponsesRequestContract.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/StreamTokenFilter.swift",
       "output": "VeriCarry/Protocol/Wire/StreamTokenFilter.swift"
     },
@@ -1951,6 +1955,10 @@
     {
       "path": "VeriCarryTests/ResponsesPassthroughTests.swift",
       "output": "VeriCarryTests/ResponsesPassthroughTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesRequestContractTests.swift",
+      "output": "VeriCarryTests/ResponsesRequestContractTests.swift"
     },
     {
       "path": "VeriCarryTests/ResponsesSettlementConsumptionHTTPTests.swift",
