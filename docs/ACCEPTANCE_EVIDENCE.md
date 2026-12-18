@@ -30,6 +30,7 @@
 ## 4. 跨平台发行
 
 - **GitHub Release**：`v2.2.8-41`（published 2026-12-17T01:24:57Z，target `main`，非 draft / prerelease）共 7 个资产：`VeriCarry-v2.2.8-41-c7578aee.dmg`、`VeriCarry-v2.2.8-41-win-x64.zip`、`vericarry_2.2.8-41_x64-setup.exe`、`VeriCarry-v2.2.8-41-linux-x64.tar.gz`、`vericarry_2.2.8-41_amd64.deb`、`vericarry-2.2.8-41.x86_64.rpm`、`VeriCarry-v2.2.8-41-SHA256SUMS.txt`（覆盖 5 个便携包）。DMG 大小 `23,654,707` bytes、SHA-256 `eed86e3b…f64d` 与 [RELEASE.md](../RELEASE.md) 一致。
+- **2026-12-18 复核**：GitHub Releases API 返回的资产 `digest`（sha256）与 [RELEASE.md](../RELEASE.md) 的 DMG 值及 `SHA256SUMS.txt` 的 5 条便携包值逐条一致（DMG `eed86e3b…f64d`、win-x64 `b0be3afa…2cb2`、linux-x64 `420f2d3b…8bb1`、setup.exe `8979bc4d…2a65`、deb `1a3e3bf5…e7c3`、rpm `9ea17c62…e1f6`）。
 - **实跑取证**：[Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」记录了 Parallels Windows 11（托盘、设置窗、局域网 TLS）、Ubuntu 24.04 GNOME（托盘、GTK 设置窗）、Fedora 45 / Fedora 43 / CentOS Stream 10 容器根文件系统（`dnf install` → `rpm -V` → host 冒烟 PASS → 托盘无会话总线退出 0 → `dnf remove` 清空），以及 CI 的 NSIS 安装 / 卸载与 deb / rpm 打包断言。
 - **CI**：最近一次 `Open Source CI` 成功运行为 run `50115283869`（head `856b941e`，2026-12-17）。之后主线的重构与文档提交尚未 push 到 `origin/main`，因此没有对应 CI 运行。
 - **边界**：[RELEASE.md](../RELEASE.md)「本版未包含」列出的项仍按原件（Developer ID 签名 / 公证、全新机器零配置首启、x86_64 Fedora / RHEL 实跑、人工鼠标点击与面板图标视觉外观等）。
