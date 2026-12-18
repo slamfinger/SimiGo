@@ -577,6 +577,10 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseExternalFiles.swift"
     },
     {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseGraphAuthority.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseGraphAuthority.swift"
+    },
+    {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseLegacyGraph.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseLegacyGraph.swift"
     },
@@ -615,6 +619,10 @@
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSpaceAssignment.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSpaceAssignment.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSpaces.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSpaces.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseTopicChain.swift",
