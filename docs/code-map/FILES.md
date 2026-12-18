@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `fe9f08d7`（2026-12-19 现树）。
+**快照**：`main` @ `5da50b27`（2026-12-19 现树）。
 
-**口径**：产品源码 293 个 Swift 文件 / 109,789 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 295 个 Swift 文件 / 109,817 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（62 文件 / 30,428 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（64 文件 / 30,456 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -39,7 +39,9 @@
 - **ESISDatabaseSpaces.swift**（323）— spaces/房间维护扩展：SpaceRow/listSpaces、SpaceMergeReport/mergeSpace、房间元数据与人工维护操作。
 - **ESISDatabaseSpaceAssignment.swift**（611）— 空间分配重试队列：重试报告/状态、退避延迟、pending 标记、失败记录与尝试计数、enqueueDigestsWithoutRoom、resetSpaceAssignmentRetries、retryPendingSpaceAssignments 与 assignTurnSpaces。
 - **ESISDatabaseTopicChain.swift**（875）— 主题链存储：topic_chains / genesis / alias / segment / event / delta / assignment 的 append-only 记录与读模型。
-- **ESISIndexSearch.swift**（2,153）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
+- **ESISRootContentSettlement.swift**（679）— 工作目录内容结算：reconcileRegisteredRoots / settleWorkRootContents，root 扫描、Δ 变更检测与索引结果落库复用。
+- **ESISDemandRetrieval.swift**（810）— 需求驱动检索（execute_demand 语义）：canonicalDemandInput、executeInformationDemand、content hits、settled 文件搜索与 index-only 源读（indexOnlySourceData）。
+- **ESISRootSourceAccess.swift**（692）— 根源文件访问：no-follow 读取（readRootFileNoFollow）、描述符/身份校验、变更检测、sourceFilesystemError 分类与 locator adoption。
 - **ESISChatTurns.swift**（452）— 会话轮持久化：ChatTurnEligibility/Source/State/Terminal/Commit 类型，appendChatMessage / commitChatTurn / openRoundRow / closePendingChatTurn / recordNoReplyTurn / closeStrandedPendingTurns 与 insertChatMessage。
 - **ESISTurnDigests.swift**（937）— 轮摘要：TurnDigestRecord / recordTurnMemory / recordTurnDigest、关键词、forkRebuild、未摘要轮与缺口计数。
 - **ESISExternalTurns.swift**（917）— 外部提供方轮次（recorded → verified → retrievable）：recordExternalTurn / recordExternalResponse / verifyExternalTurn、更正与 provenance；末尾为 external-web 素材的 `ExternalMaterialSource` 与 `recordExternalMaterial`。
