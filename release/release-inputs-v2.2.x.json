@@ -1533,6 +1533,10 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerChatStreaming.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerChatTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerChatTools.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift"
     },
@@ -1541,12 +1545,28 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerDigestRendering.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerExecutionStateTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerExecutionStateTools.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerInformationReadTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerInformationReadTools.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlement.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlement.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlementTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlementTools.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerProjectNoteTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerProjectNoteTools.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponses.swift",
@@ -1583,6 +1603,10 @@
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerToolArguments.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerToolArguments.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerTools.swift",
@@ -2391,6 +2415,10 @@
     {
       "path": "docs/releases/PACK_v2.2.7-build59_20261203.md",
       "output": "docs/releases/PACK_v2.2.7-build59_20261203.md"
+    },
+    {
+      "path": "docs/releases/PACK_v2.2.8-build42_20261218.md",
+      "output": "docs/releases/PACK_v2.2.8-build42_20261218.md"
     },
     {
       "path": "docs/releases/README.md",
