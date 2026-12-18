@@ -1381,6 +1381,10 @@
       "output": "VeriCarry/Inference/Engine/NativeMLXToolEchoNormalization.swift"
     },
     {
+      "path": "VeriCarry/Inference/Engine/NativeMLXToolSpecs.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXToolSpecs.swift"
+    },
+    {
       "path": "VeriCarry/Inference/Engine/OversizedRuntime.swift",
       "output": "VeriCarry/Inference/Engine/OversizedRuntime.swift"
     },
