@@ -254,6 +254,7 @@ let package = Package(
                 "Protocol/Wire/HTTPServerResponsesState.swift",
                 "Protocol/Wire/HTTPServerTools.swift",
                 "Protocol/Wire/RequestIdentityRules.swift",
+                "Protocol/Wire/ResponsesContinuationPayloads.swift",
                 "Protocol/Wire/ResponsesHistory.swift",
                 "Protocol/Wire/ResponsesOutput.swift",
                 "Protocol/Wire/ResponsesPassthrough.swift",

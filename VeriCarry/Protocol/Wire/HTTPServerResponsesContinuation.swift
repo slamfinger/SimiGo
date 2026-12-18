@@ -465,24 +465,8 @@ extension HTTPServer {
         policy: RecomputePolicy,
         anchor: String
     ) -> [String: Any] {
-        [
-            "outcome": result.reusedExecution
-                ? "replayed"
-                : (result.recomputed ? "recomputed" : "committed"),
-            "execution_id": result.executionID,
-            "es_state_id": result.childESStateID,
-            "parent_es_state_id": anchor,
-            "settlement_id": result.settlementID,
-            "declared_snapshot_id": result.declaredSnapshotID,
-            "final_snapshot_id": result.finalSnapshotID,
-            "idempotency_fingerprint": result.fingerprint,
-            "model_calls": result.modelCalls,
-            "settlements_written": result.settlementsWritten,
-            "replayable": result.replayable.map { $0 as Any } ?? NSNull(),
-            "recomputed": result.recomputed,
-            "reused_execution": result.reusedExecution,
-            "recompute_policy": policy.rawValue,
-        ]
+        ResponsesContinuationPayloads.managedContinuationPayload(
+            result, policy: policy, anchor: anchor)
     }
 
     /// Slice 8 Part 2: make the admitted child ES the EXECUTION/CACHE identity of
@@ -527,21 +511,7 @@ extension HTTPServer {
 
     /// Success payload merged into the completed response body.
     func settlementPayload(_ outcome: ContinuationSettlementOutcome) -> [String: Any] {
-        [
-            "settlement_id": outcome.settlementID,
-            "identity_binding_published": outcome.identityBindingPublished,
-            // Child ES identity: the settlement belongs to this state, and it is
-            // the anchor a subsequent continuation must pass as
-            // `previous_es_state_id`.
-            "child_es_state_id": outcome.childESStateID,
-            "risk_notices": outcome.riskNotices.map { notice -> [String: Any] in
-                [
-                    "code": notice.code,
-                    "settlement_id": notice.settlementID,
-                    "detail": notice.detail,
-                ]
-            }
-        ]
+        ResponsesContinuationPayloads.settlementPayload(outcome)
     }
 
     /// Add the actual admission decision to a completed response. The risk
@@ -552,18 +522,8 @@ extension HTTPServer {
         context: ConnectionContext
     ) {
         guard let binding = context.continuationBinding else { return }
-        response["continuation_admission"] = [
-            "outcome": binding.riskNotices.isEmpty ? "verified" : "accepted_with_risk",
-            "parent_es_state_id": binding.parentESStateID,
-            "parent_settlement_id": binding.parentSettlementID,
-            "risk_notices": binding.riskNotices.map { notice -> [String: Any] in
-                [
-                    "code": notice.code,
-                    "settlement_id": notice.settlementID,
-                    "detail": notice.detail,
-                ]
-            },
-        ]
+        response["continuation_admission"] =
+            ResponsesContinuationPayloads.continuationAdmissionPayload(binding)
     }
 
 

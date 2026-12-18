@@ -1581,6 +1581,10 @@
       "output": "VeriCarry/Protocol/Wire/RequestIdentityRules.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/ResponsesContinuationPayloads.swift",
+      "output": "VeriCarry/Protocol/Wire/ResponsesContinuationPayloads.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/ResponsesHistory.swift",
       "output": "VeriCarry/Protocol/Wire/ResponsesHistory.swift"
     },
@@ -1963,6 +1967,10 @@
     {
       "path": "VeriCarryTests/ResponsesContinuationHTTPIntegrationTests.swift",
       "output": "VeriCarryTests/ResponsesContinuationHTTPIntegrationTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ResponsesContinuationPayloadsTests.swift",
+      "output": "VeriCarryTests/ResponsesContinuationPayloadsTests.swift"
     },
     {
       "path": "VeriCarryTests/ResponsesContinuationRealModelE2ETests.swift",
