@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `c1365afa`（2026-12-18 现树）。
+**快照**：`main` @ `37966c2b`（2026-12-18 现树）。
 
-**口径**：产品源码 284 个 Swift 文件 / 109,751 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 285 个 Swift 文件 / 109,762 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -260,7 +260,7 @@
 - **SettlementEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
 - **SettlementEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettlement`），载体中立。
 
-## VeriCarry/Inference/Engine（11 文件 / 6,281 行）— 推理载体（MLX / llama.cpp / 云端）
+## VeriCarry/Inference/Engine（12 文件 / 6,292 行）— 推理载体（MLX / llama.cpp / 云端）
 
 - **CloudAPIRuntime.swift**（437）— 云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度。
 - **GGUFEngineClient.swift**（292）— GGUF 引擎客户端（llama-server 交互）。
@@ -268,7 +268,8 @@
 - **MLXSessionOps.swift**（459）— 会话操作扩展（ES 投影/内存分支 fork）。
 - **ManagedGGUF+Slot.swift**（182）— GGUF 槽位活动扩展。
 - **ManagedGGUFRuntime.swift**（315）— GGUF 运行时（settlementConsumption 接线；SlotActivity 扩展）。
-- **NativeMLX.swift**（3,598）— MLX 运行时主件（generate 流/内存池 capture/purge；加载期身份种子教义所在；quiescence/lease 消费方）。
+- **NativeMLX.swift**（3,504）— MLX 运行时主件（generate 流/内存池 capture/purge；加载期身份种子教义所在；quiescence/lease 消费方）。
+- **NativeMLXContinuity.swift**（105）— 会话续接签名纯逻辑：`isPrefix`、`firstPrefixMismatch`、`messagesMatchForReuse`、`continuityText`、`prefixDiffLine`（角色＋去尾空白文本＋工具存在性）。
 - **NativeMLXResidency.swift**（311）— MLX 驻留（驻留后端实现）。
 - **NativeMLXSessionSelection.swift**（87）— 会话选择纯逻辑：LRU 可驱逐选取与在飞保护、准入前缀比较门、换页/驻留压力原因码、操作租约。
 - **NativeMLXToolEchoNormalization.swift**（143）— 入站转写工具回显归一化：同位置/拆分的 `tool_calls` 对齐到账本规范形（`ToolEchoNormalization`、`normalizeToolEcho`）。
