@@ -96,20 +96,6 @@ final class IRNormalizationTests: XCTestCase {
         XCTAssertNil(IRNormalization.responses(chatFormMessages: messages, tools: nil))
     }
 
-    func testMCPFragmentCarriesCallAndResult() throws {
-        let arguments = try Self.decode(#"{"ticket": "L41"}"#, as: JSONValue.self)
-        let ingress = try XCTUnwrap(
-            IRNormalization.mcp(
-                name: "vericarry_project_brief", arguments: arguments,
-                callID: "mcp:brief", resultText: "ok"))
-        XCTAssertEqual(ingress.surface, .mcp)
-        XCTAssertEqual(ingress.conversation.messages.count, 2)
-        XCTAssertEqual(ingress.conversation.messages[0].role, .assistant)
-        XCTAssertEqual(ingress.conversation.messages[0].toolCalls?.first?.name, "vericarry_project_brief")
-        XCTAssertEqual(ingress.conversation.messages[1].role, .tool)
-        XCTAssertEqual(ingress.renderedText, "ok")
-    }
-
     // MARK: - ② normalisation idempotence
 
     func testNormalizationIsIdempotentThroughChatFormRendering() throws {

@@ -21,7 +21,6 @@ nonisolated public enum IRSurface: String, Sendable, Equatable {
     case chatCompletions = "chat.completions"
     case responses
     case anthropic
-    case mcp
 }
 
 nonisolated public struct IRNormalization: Sendable, Equatable {
@@ -66,18 +65,6 @@ nonisolated public struct IRNormalization: Sendable, Equatable {
                 messages: chatFormMessages, tools: tools)
         else { return nil }
         return IRNormalization(surface: .responses, conversation: conversation)
-    }
-
-    /// MCP tools/call: non-conversational — one (call → result) tool-interaction fragment.
-    public static func mcp(
-        name: String, arguments: JSONValue, callID: String, resultText: String? = nil
-    ) -> IRNormalization? {
-        let adapter = MCPIRAdapter()
-        guard let call = try? adapter.adaptCall(name: name, arguments: arguments, callID: callID)
-        else { return nil }
-        let messages =
-            resultText.map { [call, adapter.adaptResult(text: $0, callID: callID)] } ?? [call]
-        return IRNormalization(surface: .mcp, conversation: IRConversation(messages: messages))
     }
 
     /// Anthropic Messages wire: system plus messages, tool results folded into

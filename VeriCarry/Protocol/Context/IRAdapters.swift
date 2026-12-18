@@ -670,29 +670,7 @@ nonisolated public struct AnthropicIRAdapter: Sendable {
     }
 }
 
-/// MCP ingress → IR. MCP is not a session ingress: one tools/call is a tool
-/// interaction fragment of (name, arguments) → text block. isError is
-/// delivery-surface metadata, not message-layer data; error accounting has its own path.
-nonisolated public struct MCPIRAdapter: Sendable {
-    public init() {}
-
-    public func adaptCall(name: String, arguments: JSONValue, callID: String) throws -> IRMessage {
-        guard !name.isEmpty else {
-            throw IRAdapterError.missingField("mcp tool name")
-        }
-        let argumentsJSON = ChatIRAdapter.canonicalJSON(arguments) ?? "{}"
-        return IRMessage(
-            role: .assistant,
-            content: nil,
-            toolCalls: [IRToolCall(callID: callID, name: name, argumentsJSON: argumentsJSON)])
-    }
-
-    public func adaptResult(text: String, callID: String) -> IRMessage {
-        IRMessage(role: .tool, content: [.text(text)], toolCallID: callID)
-    }
-}
-
-/// Shared observation surface over the chat, responses, and mcp ingresses:
+/// Shared observation surface over the chat and responses ingresses:
 /// request entry records IR convergence into trace (face, ok, first 16 hex of
 /// sha256(canonicalBytes), message/tool counts) for the digest chain and
 /// fork-point consumers. Observation is fail-open: a parse failure only records

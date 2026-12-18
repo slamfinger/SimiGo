@@ -113,23 +113,6 @@ final class IRTests: XCTestCase {
         XCTAssertEqual(try chat.canonicalBytes(), try responses.canonicalBytes())
     }
 
-    // MARK: - MCP adapter
-
-    func testMCPAdapterMapsCallAndResult() throws {
-        let adapter = MCPIRAdapter()
-        let call = try adapter.adaptCall(
-            name: "vericarry_is_search",
-            arguments: .object(["query": .string("digest fork")]),
-            callID: "req-1")
-        XCTAssertEqual(call.role, .assistant)
-        XCTAssertEqual(call.toolCalls?.first?.name, "vericarry_is_search")
-        XCTAssertTrue(call.toolCalls?.first?.argumentsJSON.contains("\"query\"") == true)
-        let result = adapter.adaptResult(text: "2 hits", callID: "req-1")
-        XCTAssertEqual(result.role, .tool)
-        XCTAssertEqual(result.toolCallID, "req-1")
-        XCTAssertEqual(result.content, [.text("2 hits")])
-    }
-
     // MARK: - Byte stability (same input, same output)
 
     func testCanonicalBytesAreStableAcrossRuns() throws {
