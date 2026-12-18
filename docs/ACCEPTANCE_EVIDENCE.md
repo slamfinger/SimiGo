@@ -15,6 +15,8 @@
 | 本机大模型操作 | 本机 MLX 模型经受管入口作答 | 本机 `~/.vericarry/logs/native_mlx_trace.log*`；`RealModel*` 测试类 |
 | 跨平台发行 | Windows / Linux 包与安装实跑 | [Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」；[RELEASE.md](../RELEASE.md) |
 
+- **本机测试基线**（2026-12-18，提交 `cc634dc4` 的验证记录）：`build-for-testing` PASS；`ResponsesSettlementConsumptionHTTPTests` 12/12、`SettlementConsumptionEntryParsingTests` 1/1；14 组 app-hosted 套件 168 tests / 0 failures（此前 P0 基线的 4 failures 已按 R-42 合同对齐修正并纳入 macOS CI）。
+
 ## 2. 本机多 Agent 客户端
 
 - **证据**：[IS 外部轮次合同](architecture/IS_EXTERNAL_TURN_CONTRACT_20261030.md) §11「三方真实客户端窗口：Codex / ZCode / Qoder（2026-10-30 13:45–14:01）」。安装版 PID 63514、`:8000`；三家客户端各发一条「你好」并走受管入口。
