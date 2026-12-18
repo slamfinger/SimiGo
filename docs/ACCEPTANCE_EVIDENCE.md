@@ -10,7 +10,7 @@
 |---|---|---|
 | 源码 / 单测 | `swift test` 与 Xcode 测试 | `VeriCarryTests/`、`Packages/*/Tests/` |
 | CI | `Open Source CI` 与跨平台车道 | `.github/workflows/`、GitHub Actions 运行记录 |
-| 本机安装版 | 装进 `/Applications` 后跑真实请求 | [build 42 打包记录](releases/PACK_v2.2.8-build42_20261218.md)「已验证（本机）」；[v2.2.8 发布说明](releases/RELEASE_NOTES_v2.2.8.md) §九（构建 41） |
+| 本机安装版 | 装进 `/Applications` 后跑真实请求 | [build 43 打包记录](releases/PACK_v2.2.8-build43_20261218.md)「已验证（本机）」；[build 42 记录](releases/PACK_v2.2.8-build42_20261218.md)；[v2.2.8 发布说明](releases/RELEASE_NOTES_v2.2.8.md) §九（构建 41） |
 | 本机多 Agent 客户端 | Codex / ZCode / Qoder 在同一安装版窗口内 | [IS 外部轮次合同](architecture/IS_EXTERNAL_TURN_CONTRACT_20261030.md) §11 |
 | 本机大模型操作 | 本机 MLX 模型经受管入口作答 | 本机 `~/.vericarry/logs/native_mlx_trace.log*`；`RealModel*` 测试类 |
 | 跨平台发行 | Windows / Linux 包与安装实跑 | [Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」；[RELEASE.md](../RELEASE.md) |
@@ -50,6 +50,7 @@
 - **2026-12-18 复核**：GitHub Releases API 返回的资产 `digest`（sha256）与 [RELEASE.md](../RELEASE.md) 的 DMG 值及 `SHA256SUMS.txt` 的 5 条便携包值逐条一致（DMG `eed86e3b…f64d`、win-x64 `b0be3afa…2cb2`、linux-x64 `420f2d3b…8bb1`、setup.exe `8979bc4d…2a65`、deb `1a3e3bf5…e7c3`、rpm `9ea17c62…e1f6`）。
 - **实跑取证**：[Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」记录了 Parallels Windows 11（托盘、设置窗、局域网 TLS）、Ubuntu 24.04 GNOME（托盘、GTK 设置窗）、Fedora 45 / Fedora 43 / CentOS Stream 10 容器根文件系统（`dnf install` → `rpm -V` → host 冒烟 PASS → 托盘无会话总线退出 0 → `dnf remove` 清空），以及 CI 的 NSIS 安装 / 卸载与 deb / rpm 打包断言。
 - **本机 build 42 安装版（未上传 Release）**：[build 42 打包记录](releases/PACK_v2.2.8-build42_20261218.md)记录 DMG `VeriCarry-v2.2.8-42-c2297455.dmg`（23,687,114 bytes，SHA-256 `2fca8ee1…3f9c`）装进 `/Applications` 后的真实请求与 MLX 模型输出；GitHub Release 最新发布仍为 `v2.2.8-41`。
+- **本机 build 43 安装版（未上传 Release）**：[build 43 打包记录](releases/PACK_v2.2.8-build43_20261218.md)记录 DMG `VeriCarry-v2.2.8-43-7ae3e422.dmg`（23,649,785 bytes，SHA-256 `13ffd0ce…56d8`）装进 `/Applications` 后的真实请求（含 409 修复的实机读数：同会话同路由 5 轮 `completed`、0 次 `REJECT`）；GitHub Release 最新发布仍为 `v2.2.8-41`。
 - **CI**：最近一次 `Open Source CI` 成功运行为 run `50270979963`（head `6bf73076`，2026-12-18），覆盖工具层拆分、code-map 快照、打包记录修正、LOCALB 就绪探测竞态修正与验收证据更新。此前同主线的一次运行 `50257010359`（head `90dbf499`）仅因 `LOCALBRequestAuthWiringTests.testConnectionCapRefusesExcessAndReleasesIncompleteRequestSlots` 的就绪探测竞态失败（4 条断言，与 run 44562670568 同签名）；测试侧修正见 `2917448a`（探测等待服务端关闭后再返回），本地 secure lane 28/28 × 3 轮通过。2026-12-18 晚在该修正之上用当前树的隔离测试宿主复跑 5 轮：`LOCALBRequestAuthWiringTests` **28/28 × 5（140 用例，0 失败）**，每轮约 24s。
 - **边界**：[RELEASE.md](../RELEASE.md)「本版未包含」列出的项仍按原件（Developer ID 签名 / 公证、全新机器零配置首启、x86_64 Fedora / RHEL 实跑、人工鼠标点击与面板图标视觉外观等）。
 
