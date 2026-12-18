@@ -1369,6 +1369,14 @@
       "output": "VeriCarry/Inference/Engine/NativeMLXResidency.swift"
     },
     {
+      "path": "VeriCarry/Inference/Engine/NativeMLXSessionSelection.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXSessionSelection.swift"
+    },
+    {
+      "path": "VeriCarry/Inference/Engine/NativeMLXToolEchoNormalization.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXToolEchoNormalization.swift"
+    },
+    {
       "path": "VeriCarry/Inference/Engine/OversizedRuntime.swift",
       "output": "VeriCarry/Inference/Engine/OversizedRuntime.swift"
     },
