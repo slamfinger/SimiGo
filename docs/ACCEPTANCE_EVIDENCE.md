@@ -10,7 +10,7 @@
 |---|---|---|
 | 源码 / 单测 | `swift test` 与 Xcode 测试 | `VeriCarryTests/`、`Packages/*/Tests/` |
 | CI | `Open Source CI` 与跨平台车道 | `.github/workflows/`、GitHub Actions 运行记录 |
-| 本机安装版 | 装进 `/Applications` 后跑真实请求 | [v2.2.8 发布说明](releases/RELEASE_NOTES_v2.2.8.md) §九（安装版复验已做） |
+| 本机安装版 | 装进 `/Applications` 后跑真实请求 | [v2.2.8 发布说明](releases/RELEASE_NOTES_v2.2.8.md) §九（含「安装版复验已做」条目） |
 | 本机多 Agent 客户端 | Codex / ZCode / Qoder 在同一安装版窗口内 | [IS 外部轮次合同](architecture/IS_EXTERNAL_TURN_CONTRACT_20261030.md) §11 |
 | 本机大模型操作 | 本机 MLX 模型经受管入口作答 | 本机 `~/.vericarry/logs/native_mlx_trace.log*`；`RealModel*` 测试类 |
 | 跨平台发行 | Windows / Linux 包与安装实跑 | [Portable shell ADR](decisions/ADR_PORTABLE_SHELL_20261215.md)「取证」；[RELEASE.md](../RELEASE.md) |
@@ -39,7 +39,7 @@
 
 ## 5. Digest 与语义充分性
 
-- **渲染层读数**：[README](../README.md)「证据边界」表格（2026-12-14 22:11 快照与 23:58 复算：历史 −49.4% / 被替换元素 −64.3%，字符口径）。只宣称渲染层的量，不宣称 KV 命中、TTFT、速度或成本；口径见 [Digest 读数 ADR](decisions/ADR_DIGEST_METRICS_20261214.md)。
+- **渲染层读数**：[README](../README.md)「证据边界」表格（2026-12-14 23:58 复算：历史 −49.4% / 被替换元素 −64.3%；22:11 快照为 −49.5% / −64.4%；均为字符口径）。只宣称渲染层的量，不宣称 KV 命中、TTFT、速度或成本；口径见 [Digest 读数 ADR](decisions/ADR_DIGEST_METRICS_20261214.md)。
 - **机制与测试**：机械摘要 + L3 source carrier（`TurnDigestText.sourceCarrier` / `digestWithSourceCarrier`，carrier 字段为 `source_id / version / status / supersedes / value`），源码在 `Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/TurnDigest.swift`；测试见 `TurnDigestSearchTests`、`TurnDigestReceiptTests`、`DigestPrefixSubstitutionTests`、`DigestPrefixCompactionPureTests`。
 - **充分性边界**：[Open Problems](knowledge/open-problems/README.md) 第 15 条未关闭：研究仓 R-25（2026-12-10）已把 L3 九格线的「9/9」判为不可用证据；**充分性目前无自动检查**，本仓不宣称充分性。
 - **研究仓 2026-12-12 的 100 轮实验**（`ES-IS-research:docs/research/prefix/DIGEST_SUFFICIENCY_100TURN_20261212.md`，未裁定）：100/100 轮落摘要，渲染 23,430 字符，上游实收 96,061 tokens；字面键覆盖 27/29；needle 召回 29/29（按键的 nth-match 裁定后）。仍开着的缺口：答案体 / 工具腿独有且不可推导的事实、token 墙、生产 normal 路径的 IS 块、模型准入。这些是研究 / 产品策略问题，**本仓尚无对应裁定，不据此改产品代码**。
