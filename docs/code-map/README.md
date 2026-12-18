@@ -1,6 +1,6 @@
 # VeriCarry 代码骨架入口（CODE_MAP）
 
-**快照**：`main` @ `41ec0740`，2026-12-18 现树。
+**快照**：`main` @ `35974db2`，2026-12-19 现树。
 **范围**：产品源码 288 个 Swift 文件 / 109,746 行（排除测试、`tools/` 与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
@@ -111,6 +111,6 @@ ES/IS 核心文件公共前缀：`Packages/VeriCarryRuntime/Sources/VeriCarryRun
 
 ## 6. 更新
 
-本页与 [逐文件字典](FILES.md) 随 `main` @ `41ec0740`（2026-12-18）现树重算（288 文件 / 109,746 行）。
+本页与 [逐文件字典](FILES.md) 随 `main` @ `35974db2`（2026-12-19）现树复核（288 文件 / 109,746 行；自 `41ec0740` 起无产品 Swift 文件变动，计数不变）。
 计数口径：`git ls-files` 中 `VeriCarry/` 与 `Packages/*/Sources/` 下的产品 Swift 文件，排除 `*Tests*`、`tools/` 与所有 `Package.swift`；
 行数按 `wc -l`；`VeriCarryTests/` 不计入。代码变动后同步重算模块计数并重新生成 FILES.md，不要只改单条数字。

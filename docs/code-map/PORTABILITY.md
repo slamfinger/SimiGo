@@ -1,6 +1,6 @@
 # 移植地图：Windows / Linux
 
-**快照**：2026-12-18 现树（`main` @ `41ec0740`）。
+**快照**：2026-12-19 现树（`main` @ `35974db2`）。
 **用途**：回答"要在 Windows 或 Linux 上跑 VeriCarry，得动哪里"。本页只写现状与缺口，不写计划。
 
 ## 1. 判定口径
@@ -18,12 +18,13 @@
 `swift test --filter`，只有被选中的 target 才会被编译和执行；根包里没有的东西不在它的覆盖内。
 最近记录：`VeriCarryHTTPServer`（完整 Wire 层）已在 windows-latest 与 ubuntu-24.04 车道真实编译，
 并通过 `VeriCarryHTTPServerTests` 端到端（models / chat completion / 本地引擎 / 上游路由）。最近一次为
-#533 的 run 49063256007。
+run 50341327328（head `35974db2`，2026-12-19）：windows-latest 与 ubuntu-24.04 均 success
+（Portable server tests：42 / 41 例，1 skipped，0 failures）。
 
 同两条车道还链接**可执行体**并实跑它：`swift build --product vericarry-server` 之后由
 `tools/portable_host_smoke.sh` 启动进程、经 socket 后端读 `/v1/models` 后杀掉（#538）。这条检查
 不接触任何上游（`/v1/models` 只读已声明的上游表），所以它证明的是"这个平台能链接、能起监听、
-能应答"，而不是某个模型能推理。run 49138333663：windows-latest 与 ubuntu-24.04 均 PASS。
+能应答"，而不是某个模型能推理。run 50341327328：windows-latest 与 ubuntu-24.04 均 PASS。
 
 ## 2. 模块现状
 
@@ -259,12 +260,14 @@ Windows 走 `CreateToolhelp32Snapshot`（映像名 + 父 PID）。判定不变�
    `bin/`，因此 `libllama-server-impl.so` / `llama-server-impl.dll` 这类旁挂库跟着到位——这是
    `llama-server` 本身只有 30 KB / 10 KB 的原因。**临时目录（`VERICARRY_HOME`）里的实跑证据**：
    ubuntu-24.04 与本机 macOS 均为 `bin/llama-server`，windows-latest 为 `bin/llama-server.exe`，
-   三条车道 run 49148186945。macOS 不走这条路：它按钉住的源码自建。
+   三条车道 run 49148186945；2026-12-19 run 50341327328 两条车道复核仍为 `bin/llama-server`
+   （30,840 bytes）与 `bin/llama-server.exe`（10,240 bytes）。macOS 不走这条路：它按钉住的源码自建。
 
    引擎装好之后**真跑一次推理**也已进车道：`tools/portable_local_inference_smoke.sh` 用安装好的
    引擎加一份钉住摘要的 88 MB SmolLM2-135M Q2_K（`741ad12b…14fb9`），`VERICARRY_HOME` 指向全新临时目录
    （IS 空，200 不可能是复用结果），要求 `/v1/chat/completions` 返回非空内容。run 49151918723：
-   ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）。这条证明的是"本地权重经
+   ubuntu-24.04 与 windows-latest 均 PASS（引擎加载到回字约 2–3 s）；run 50341327328（2026-12-19）
+   两条车道复核同样 PASS。这条证明的是"本地权重经
    llama.cpp 子进程出字"，不是吞吐数字：车道显式 `VERICARRY_ENGINE_NGL=0`。
 3. **凭据保管**：已落地（2026-12-14）；平台后端已补（2026-12-17）。非 Apple 的云 API key 与记录签名密钥都经 `PlatformSecretStore`：Windows 落 `secrets/<id>` 的 DPAPI 信封（`vc-dpapi-v1:`，仍读旧明文）；Linux 优先 libsecret（`dlopen` 运行时解析），Secret Service 不可达或集合被锁时回落到同一文件后端（`secrets/` 一个凭据一个文件，见 §3「便携宿主」）。信任边界是 Keychain 文件本来就写明的那个：用户托管根下、只有本用户能进、每次读都复核；Windows 没有 mode 位，文件后端的边界是用户配置文件继承的 ACL，能复核的是重解析点与链接数；DPAPI / libsecret 接住后不再依赖文件权限。Linux 真桌面会话里 gnome-keyring 处于锁定集合时存储会回落到文件后端（`secret_password_store_sync: Cannot create an item in a locked collection`），这是设计内的回落，不是错误。
 
