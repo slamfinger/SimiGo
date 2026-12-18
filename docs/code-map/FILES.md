@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `cc634dc4`（2026-12-18 现树）。
+**快照**：`main` @ `203ad99b`（2026-12-18 现树）。
 
-**口径**：产品源码 242 个 Swift 文件 / 109,267 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 248 个 Swift 文件 / 109,417 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -164,7 +164,7 @@
 - **SocketTransport.swift**（281）— 无 Network 的 socket 传输：`SocketWireListener` / `SocketWireConnection`，loopback 明文或非 Apple 平台 OpenSSL TLS。
 - **WireTransport.swift**（59）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## VeriCarry/Protocol/Wire（32 文件 / 16,342 行）— 四个 wire 面＋管理面
+## VeriCarry/Protocol/Wire（38 文件 / 16,492 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
 - **ChatInformationRules.swift**（169）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类与工具续接判断；无 HTTP/DB 依赖。
@@ -176,10 +176,15 @@
 - **HTTPServerChatInformation.swift**（1,039）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay 与 terminal 处理。
 - **HTTPServerChatNonStreaming.swift**（945）— Chat Completions 非流式端点：参数解析、keepalive、错误面与终端记账。
 - **HTTPServerChatStreaming.swift**（736）— Chat Completions 流式端点与 cloud relay 分派：SSE 事件、取消与 terminal 语义。
+- **HTTPServerChatTools.swift**（206）— IS/ES 工具分件：chat_round / chat_correct 工具入口与 provider 提示。
 - **HTTPServerCompletions.swift**（792）— Completions 端点（复用共享 SSE 发送器）。
 - **HTTPServerDigestRendering.swift**（1,086）— Digest 渲染门：已结算 digest 替换、元素折叠、锚点/连续性检查与 render trace。
+- **HTTPServerExecutionStateTools.swift**（320）— IS/ES 工具分件：执行状态 es_list / es_begin / es_fail / es_discard。
+- **HTTPServerInformationReadTools.swift**（350）— IS/ES 工具分件：is_search / external_research / is_status / roots / reconcile / settlement 读取。
 - **HTTPServerInformationSettlement.swift**（372）— 信息轮结算与 Live Digest 调度：ES/IS 事务、warm digest 与 completion block。
+- **HTTPServerInformationSettlementTools.swift**（467）— IS/ES 工具分件：declare_reuse / es_consume / es_settle。
 - **HTTPServerManagement.swift**（1,854）— 管理端点扩展（D4：env/engine_ledger 等）。
+- **HTTPServerProjectNoteTools.swift**（561）— IS/ES 工具分件：project_brief / topic / project_note 与 brief 分页。
 - **HTTPServerResponses.swift**（191）— Responses 公共入口与 Helpers（输出体/响应对象/事件入队）；流式与非流式路径已拆到独立文件。
 - **HTTPServerResponsesContinuation.swift**（530）— Responses 续接准入门：previous_response_id / ES anchor 校验、refusal 与 payload。
 - **HTTPServerResponsesHistory.swift**（103）— Responses 历史包装层：保留原入口，委托 `ResponsesHistory` 纯规则。
@@ -189,7 +194,8 @@
 - **HTTPServerResponsesParameters.swift**（324）— Responses 参数解析包装：委托 `ResponsesRequestContract` 并记录浅层 trace。
 - **HTTPServerResponsesState.swift**（507）— Responses 流式状态机：事件序列、工具调用/URL 引用、取消与完成。
 - **HTTPServerResponsesStreaming.swift**（1,015）— Responses 流式端点：SSE 事件顺序、passthrough、compaction 回答与失败终止。
-- **HTTPServerTools.swift**（2,317）— IS/ES 工具层（search / status / roots / settlement / reuse / chat / note / brief 分页＋runInformationTool）；MCP 门 2026-12-12 关闭后不再含 JSON-RPC。
+- **HTTPServerToolArguments.swift**（296）— IS/ES 工具分件：传输参数解析与严格工具参数校验。
+- **HTTPServerTools.swift**（267）— IS/ES 工具层的公共件：客户端凭据/身份、runInformationTool 路由、复用声明与库打开；按域分件见上（MCP 门 2026-12-12 关闭后不再含 JSON-RPC）。
 - **RequestIdentityRules.swift**（160）— 纯请求身份规范化：identifier、显式 agent/session/branch/thread 与拓扑优先级。
 - **ResponsesContinuationPayloads.swift**（75）— 纯 Responses 续接/结算/准入 payload 与风险提示映射。
 - **ResponsesHistory.swift**（125）— 纯 Responses 历史拼装规则（parent history → canonical messages）。
@@ -198,7 +204,6 @@
 - **ResponsesRequestContract.swift**（248）— 纯 Responses 请求合同：参数解析、message shape 与错误分类。
 - **StreamTokenFilter.swift**（207）— 流式 token 过滤（`NativeSHA256.hexDigest` 指纹，单流单任务）。
 - **TurnDigestRendering.swift**（190）— 纯 Digest 元素渲染规则：shape、元素键/文本替换、工具参数替换、freshness gap 与 trace 行。
-
 ## VeriCarry/Protocol/Context（7 文件 / 1,796 行）— 规范消息层与摘要前缀压实
 
 - **AgentShapeProfile.swift**（59）— 不是提问的开场白：按来源分类，供替换门判断。
