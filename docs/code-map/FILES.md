@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `772be0c2`（2026-12-18 现树）。
+**快照**：`main` @ `a2a9a689`（2026-12-18 现树）。
 
-**口径**：产品源码 261 个 Swift 文件 / 109,519 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 264 个 Swift 文件 / 109,534 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（45 文件 / 30,237 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（48 文件 / 30,252 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -17,9 +17,12 @@
 - **ContinuityContract.swift**（165）— 续接契约类型。
 - **DeclarativeResult.swift**（770）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
-- **ESISDatabase.swift**（7,599）— ES/IS 主库：schema/迁移 v1-v69、事务与语句助手、执行状态与结算读、主题链/spaces/房间、更正/撤销；源身份、受管续接、结算消费、结算摘要、双源依赖、外部根、执行状态写与信息复用/检索记录已拆到独立扩展。
+- **ESISDatabase.swift**（6,741）— ES/IS 主库：schema/迁移 v1-v69、事务与语句助手、执行状态与结算读、主题链/spaces/房间、更正/撤销；源身份、受管续接、结算消费、结算摘要、双源依赖、外部根、执行状态写、信息复用/检索记录、会话链接/外部文件索引与旧 JSON 图导入已拆到独立扩展。
 - **ESISDatabaseAnswerReuse.swift**（1,080）— 信息复用与检索记录扩展：InformationReuseEvent/Error、commitReusedChatTurn、recordInformationReuse、recordInformationRetrieval、informationRetrievalPayload、recordInformationAdvancement 与 commitChatTurnWithSettle。
+- **ESISDatabaseChatSession.swift**（351）— 会话链接与客户端身份扩展：insertChatSessionLink、currentChatStateID、latestUserQuestionText、执行状态身份查询、MCP/客户端身份注册与撤销、ClientExecutionState(s)、chatSessionIDs、结算身份查询、连续性绑定与 discardExecutionState。
 - **ESISDatabaseDependencies.swift**（1,143）— 双源依赖与本地失效：外部来源位置事件、来源依赖链接、依赖边、失效闭包、有效性事件、风险提示与结算风险报告。
+- **ESISDatabaseExternalFiles.swift**（288）— 外部根/文件索引扩展：upsertRoot、markRootScanned、indexExternalFile、importDirectoryNames、ensureSpaceForRoot、外部文件标题读写、indexAgentSession、ExternalFileRow 与 listExternalFiles。
+- **ESISDatabaseLegacyGraph.swift**（234）— 旧 JSON 图导入扩展：LegacyGraphDocument、LegacyImportOutcome、importLegacyGraph 与 verifyReadBack。
 - **ESISDatabaseManagedContinuation.swift**（328）— 受管续接扩展：payload digest、幂等键、ManagedContinuationPlan/Commit、commitManagedContinuation、续接依赖/文件绑定/结算边、settlementBindings 与 latestSettlementID。
 - **ESISDatabaseRoots.swift**（277）— 外部根扩展：removeRoot（含 detach 快照与失效闭包）、检索范围匹配 retrievalScopeIncludesRoot、listRoots、rootLocatorSnapshot 与 captureRootFiles。
 - **ESISDatabaseSettlementConsumption.swift**（386）— 结算消费扩展：SettlementConsumptionPlan、recordSettlementConsumption、复用声明、settlementConsumption(s) 读取与 SettlementConsumptionRow。
