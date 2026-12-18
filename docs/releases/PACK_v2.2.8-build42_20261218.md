@@ -39,8 +39,8 @@
 - 打包核对：`hdiutil verify` → VALID；挂载后 `codesign --verify --deep --strict` 通过
   （`flags=0x2(adhoc)`、`TeamIdentifier=not set`）；包内 `CFBundleVersion` 读回 42；
   `VeriCarry.app` 24 个文件，无 sqlite / jsonl / log；`nm` 无 `___profc_` 覆盖插桩；
-  二进制内 `/Users/` 字面量 0。
-- 路径擦除：`redact_binary_paths.py` 对 `/Users/` 与 `mr.simi` 各 3,036 处等长擦除，
+  二进制内本地主目录路径字面量 0。
+- 路径擦除：`redact_binary_paths.py` 对本地主目录前缀与本机用户名各 3,036 处等长擦除，
   `leftover forbidden literals: none`，随后 adhoc 重签。
 - 装机：`tools/install_dmg.sh` 把 build 42 换入 `/Applications/VeriCarry.app`
   （SHA-256 前 8 位校验 `c2297455`），旧包留在
