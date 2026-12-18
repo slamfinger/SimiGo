@@ -1,5 +1,8 @@
 import Foundation
 import VeriCarryRuntimeContract
+#if VERICARRY_CORE_PACKAGE
+import VeriCarryInferenceHost
+#endif
 
 /// Pure Responses request-contract rules, lifted out of the HTTPServer
 /// extension so they can be read and tested without an HTTP connection.
@@ -156,6 +159,66 @@ enum ResponsesRequestContract {
     enum ResultContractVerdict {
         case usable(Data)
         case refused(ContinuationTerminal)
+    }
+
+    /// Continuation-anchor, settle flag, managed continuation fields and
+    /// result-contract validation, resolved together so the parser does not
+    /// carry the order-dependent gate logic itself.
+    struct ContinuationFields {
+        let esStateIDPresent: Bool
+        let esStateID: String?
+        let continuationSettle: Bool
+        let requestShapeError: ContinuationTerminal?
+        let resultContract: Data?
+        let resultContractError: ContinuationTerminal?
+        let settlementConsumptionPresent: Bool
+        let settlementConsumptionRaw: Any?
+        let managed: ManagedContinuationFields
+    }
+
+    static func continuationFields(in json: [String: Any]) -> ContinuationFields {
+        let esAnchorPresent = json.keys.contains("previous_es_state_id")
+        let esAnchorValue = (json["previous_es_state_id"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let settleFlagPresent = json.keys.contains("continuation_settle")
+        let settleFlagNumber = json["continuation_settle"] as? NSNumber
+        let settleFlagIsBoolean = settleFlagNumber.map {
+            JSONValue.isBoolean($0)
+        } ?? false
+        let esSettleRequested = settleFlagIsBoolean
+            ? (json["continuation_settle"] as? Bool ?? false) : false
+        let managedFields = ManagedContinuationFields.parse(json)
+        let requestShapeError: ContinuationTerminal?
+        if settleFlagPresent && !settleFlagIsBoolean {
+            requestShapeError = .invalidContinuationSettle
+        } else {
+            requestShapeError = nil
+        }
+
+        // Validate a declared task-level contract here, while parsing: the
+        // refusal is then reported before generation, by the same gate that
+        // already runs ahead of every model call.
+        var resultContract: Data?
+        var resultContractError: ContinuationTerminal?
+        if requestShapeError == nil, json.keys.contains("result_contract") {
+            switch validatedResultContract(
+                json["result_contract"], settleRequested: esSettleRequested)
+            {
+            case .usable(let data): resultContract = data
+            case .refused(let terminal): resultContractError = terminal
+            }
+        }
+
+        return ContinuationFields(
+            esStateIDPresent: esAnchorPresent,
+            esStateID: esAnchorValue,
+            continuationSettle: esSettleRequested,
+            requestShapeError: requestShapeError,
+            resultContract: resultContract,
+            resultContractError: resultContractError,
+            settlementConsumptionPresent: json.keys.contains("settlement_consumption"),
+            settlementConsumptionRaw: json["settlement_consumption"],
+            managed: managedFields)
     }
 
     static func validatedResultContract(

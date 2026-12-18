@@ -115,4 +115,49 @@ final class ResponsesRequestContractTests: XCTestCase {
         }
         XCTAssertEqual(terminal, .resultContractInvalid(detail: "CONTRACT_ID_REQUIRED"))
     }
+
+    func testContinuationFieldsTrimAnchorAndAcceptBooleanSettle() {
+        let fields = ResponsesRequestContract.continuationFields(in: [
+            "previous_es_state_id": "  es-123  ",
+            "continuation_settle": true,
+            "settlement_consumption": ["not": "interpreted here"],
+        ])
+        XCTAssertTrue(fields.esStateIDPresent)
+        XCTAssertEqual(fields.esStateID, "es-123")
+        XCTAssertTrue(fields.continuationSettle)
+        XCTAssertNil(fields.requestShapeError)
+        XCTAssertTrue(fields.settlementConsumptionPresent)
+        XCTAssertNotNil(fields.settlementConsumptionRaw)
+    }
+
+    func testContinuationFieldsRejectNonBooleanSettleBeforeContractValidation() {
+        let fields = ResponsesRequestContract.continuationFields(in: [
+            "continuation_settle": "true",
+            "result_contract": ["schema_version": "vericarry.result-contract/v1"],
+        ])
+        XCTAssertFalse(fields.continuationSettle)
+        XCTAssertEqual(fields.requestShapeError, .invalidContinuationSettle)
+        XCTAssertNil(fields.resultContract)
+        XCTAssertNil(fields.resultContractError)
+    }
+
+    func testContinuationFieldsReportResultContractWithoutSettlement() {
+        let fields = ResponsesRequestContract.continuationFields(in: [
+            "result_contract": [
+                "schema_version": "vericarry.result-contract/v1",
+                "contract_id": "vericarry.tests.result",
+            ],
+        ])
+        XCTAssertNil(fields.requestShapeError)
+        XCTAssertNil(fields.resultContract)
+        XCTAssertEqual(fields.resultContractError, .resultContractWithoutSettlement)
+    }
+
+    func testContinuationFieldsRecordAnchorPresenceEvenWhenNotAString() {
+        let fields = ResponsesRequestContract.continuationFields(in: [
+            "previous_es_state_id": 42,
+        ])
+        XCTAssertTrue(fields.esStateIDPresent)
+        XCTAssertNil(fields.esStateID)
+    }
 }
