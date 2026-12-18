@@ -1497,6 +1497,10 @@
       "output": "VeriCarry/Protocol/Wire/AnthropicMessagesStream.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/ChatInformationRules.swift",
+      "output": "VeriCarry/Protocol/Wire/ChatInformationRules.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/ExternalResearch.swift",
       "output": "VeriCarry/Protocol/Wire/ExternalResearch.swift"
     },
@@ -1683,6 +1687,10 @@
     {
       "path": "VeriCarryTests/ChatAnswerReuseHTTPTests.swift",
       "output": "VeriCarryTests/ChatAnswerReuseHTTPTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ChatInformationRulesTests.swift",
+      "output": "VeriCarryTests/ChatInformationRulesTests.swift"
     },
     {
       "path": "VeriCarryTests/ChatPassthroughTests.swift",

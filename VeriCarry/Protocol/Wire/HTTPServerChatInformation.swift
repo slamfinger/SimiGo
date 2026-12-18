@@ -307,40 +307,11 @@ extension HTTPServer {
     /// nothing on its own. Compared as JSON, not bytes: the same object can be rendered
     /// with different whitespace or key order.
     static func echoesToolCall(_ text: String, _ arguments: [String]) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let field = trimmed.data(using: .utf8),
-              let echoed = try? JSONDecoder().decode(JSONValue.self, from: field)
-        else { return false }
-        for raw in arguments {
-            let call = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if call == trimmed { return true }
-            guard !call.isEmpty, let data = call.data(using: .utf8),
-                  let decoded = try? JSONDecoder().decode(JSONValue.self, from: data)
-            else { continue }
-            if decoded == echoed { return true }
-        }
-        return false
+        ChatInformationRules.echoesToolCall(text, arguments)
     }
 
     static func embeddedPrimaryQuestion(_ text: String) -> String? {
-        let lines = text.components(separatedBy: .newlines)
-        var question: [String] = []
-        var collecting = false
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed == "Assistant:" || trimmed.hasPrefix("Assistant: ") {
-                if collecting { break }
-            } else if trimmed.hasPrefix("User:") {
-                if collecting { break }
-                collecting = true
-                question.append(String(trimmed.dropFirst("User:".count)))
-            } else if collecting {
-                question.append(line)
-            }
-        }
-        let value = question.joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return collecting && !value.isEmpty ? value : nil
+        ChatInformationRules.embeddedPrimaryQuestion(text)
     }
 
     /// Does this user block carry a conversation instead of asking one question?
@@ -353,47 +324,13 @@ extension HTTPServer {
     /// `User:` line is a user speaking ("User: 你好" as a first question), not a
     /// transcript.
     nonisolated static func carriesConversationTranscript(_ text: String) -> Bool {
-        if embeddedPrimaryQuestion(text) != nil {
-            let hasAnswerLine = text.components(separatedBy: .newlines).contains {
-                let line = $0.trimmingCharacters(in: .whitespaces)
-                return line == "Assistant:" || line.hasPrefix("Assistant: ")
-            }
-            if hasAnswerLine { return true }
-        }
-        let lowered = text.lowercased()
-        return lowered.contains("<conversation>")
-            && lowered.contains("</conversation>")
-            && lowered.contains("<user>")
-            && lowered.contains("<assistant>")
+        ChatInformationRules.carriesConversationTranscript(text)
     }
 
     static func settlementDeclaration(
         from json: [String: Any], headers: [String: String]
     ) -> (identity: ESISDatabase.DeclaredSourceIdentity, key: String?) {
-        let metadata = json["metadata"] as? [String: Any]
-        let clientMetadata = json["client_metadata"] as? [String: Any]
-        func declared(_ field: String) -> String? {
-            let header = headers["x-vericarry-" + field.replacingOccurrences(of: "_", with: "-")]
-            let candidates: [Any?] = [
-                metadata?["vericarry_" + field], clientMetadata?["vericarry_" + field], header,
-            ]
-            for candidate in candidates {
-                if let text = candidate as? String {
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { return trimmed }
-                } else if let number = candidate as? NSNumber {
-                    return number.stringValue
-                }
-            }
-            return nil
-        }
-        let identity = ESISDatabase.DeclaredSourceIdentity(
-            sourceType: declared("source_type"),
-            sourceSessionID: declared("source_session_id"),
-            sourceTurnID: declared("source_turn_id"),
-            sourceMessageID: declared("source_message_id"),
-            sourceRevision: declared("source_revision"))
-        return (identity, declared("idempotency_key"))
+        ChatInformationRules.settlementDeclaration(from: json, headers: headers)
     }
 
     /// Semantic eligibility is declared by the client, never inferred from the
@@ -407,24 +344,7 @@ extension HTTPServer {
     static func turnEligibility(
         from json: [String: Any], headers: [String: String]
     ) -> ESISDatabase.ChatTurnEligibility {
-        // Not inferred from the output cap: a short answer is still an answer, and
-        // a client that wants a one-word reply sets a small cap for it. Reading the
-        // cap as "this must be a label" silently deleted every such turn from
-        // memory (no ledger row, no settlement, no reuse) — reproduced 2026-12-09
-        // by the capped-turn E2E, whose 12-token answer never reached the IS path.
-        let declared = [
-            (json["metadata"] as? [String: Any])?["vericarry_request_scope"] as? String,
-            (json["client_metadata"] as? [String: Any])?["vericarry_request_scope"] as? String,
-            headers["x-vericarry-request-scope"],
-        ]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .first { !$0.isEmpty }
-        switch declared {
-        case "internal", "internal_operation", "internal-op":
-            return .internalOperation
-        default:
-            return .ordinary
-        }
+        ChatInformationRules.turnEligibility(from: json, headers: headers)
     }
 
     /// Env-gated provenance capture for a client's per-request declaration
@@ -475,20 +395,7 @@ extension HTTPServer {
     }
 
     static func isCurrentToolContinuation(_ messages: [JSONValue]) -> Bool {
-        let tail: ArraySlice<JSONValue>
-        if let lastUser = messages.lastIndex(where: { $0.object?["role"]?.string == "user" }) {
-            tail = messages[(lastUser + 1)...]
-        } else {
-            tail = messages[...]
-        }
-        return tail.contains(where: { message in
-            let object = message.object
-            if object?["role"]?.string == "tool" { return true }
-            if case .array(let calls)? = object?["tool_calls"] {
-                return !calls.isEmpty
-            }
-            return false
-        })
+        ChatInformationRules.isCurrentToolContinuation(messages)
     }
 
     /// Tool continuation check prefers ingress-normalized semantic surface (shared by
@@ -496,7 +403,7 @@ extension HTTPServer {
     static func toolContinuation(
         _ messages: [JSONValue], ingress: IRNormalization?
     ) -> Bool {
-        ingress?.conversation.continuesToolExchange ?? isCurrentToolContinuation(messages)
+        ChatInformationRules.toolContinuation(messages, ingress: ingress)
     }
 
     /// Resolve the turn's information demand BEFORE generation and persist the
@@ -1142,11 +1049,7 @@ extension HTTPServer {
     /// with text? A title/suggestion request is system + question only; a real
     /// turn (including a tool-loop continuation) always carries one.
     nonisolated static func carriesConversation(_ messages: [JSONValue]) -> Bool {
-        messages.contains { message in
-            guard let role = message.object?["role"]?.string,
-                  role == "assistant" || role == "tool" else { return false }
-            return !(message.object?["content"]?.messageText ?? "").isEmpty
-        }
+        ChatInformationRules.carriesConversation(messages)
     }
 
     /// A one-shot question asked beside the conversation: the client's title or
@@ -1171,8 +1074,12 @@ extension HTTPServer {
         firstSighting: Bool = false, carriesTranscript: Bool = false,
         repeatsStoredQuestion: Bool = false
     ) -> Bool {
-        guard tools?.isEmpty ?? true, !carriesConversation(messages) else { return false }
-        if !surfaceMatches { return true }
-        return firstSighting && (carriesTranscript || repeatsStoredQuestion)
+        ChatInformationRules.isSideCall(
+            messages: messages,
+            tools: tools,
+            surfaceMatches: surfaceMatches,
+            firstSighting: firstSighting,
+            carriesTranscript: carriesTranscript,
+            repeatsStoredQuestion: repeatsStoredQuestion)
     }
 }
