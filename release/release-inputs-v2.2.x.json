@@ -1577,6 +1577,10 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerTools.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/RequestIdentityRules.swift",
+      "output": "VeriCarry/Protocol/Wire/RequestIdentityRules.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/ResponsesHistory.swift",
       "output": "VeriCarry/Protocol/Wire/ResponsesHistory.swift"
     },
@@ -1943,6 +1947,10 @@
     {
       "path": "VeriCarryTests/RequestBudgetTests.swift",
       "output": "VeriCarryTests/RequestBudgetTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/RequestIdentityRulesTests.swift",
+      "output": "VeriCarryTests/RequestIdentityRulesTests.swift"
     },
     {
       "path": "VeriCarryTests/ResponsesAnswerReuseHTTPTests.swift",

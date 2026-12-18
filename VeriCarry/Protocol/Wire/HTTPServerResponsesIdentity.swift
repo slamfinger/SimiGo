@@ -201,167 +201,21 @@ extension HTTPServer {
         from json: [String: Any],
         headers: [String: String]
     ) -> String? {
-
-        if let value =
-            normalizeIdentifier(
-                json["thread_id"] as? String
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizeIdentifier(
-                json["threadId"] as? String
-            ) {
-            return value
-        }
-
-        if let metadata =
-            json["client_metadata"] as? [String: Any],
-           let value =
-            normalizeIdentifier(
-                metadata["thread_id"] as? String
-            ) {
-            return value
-        }
-
-        if let metadata =
-            json["metadata"] as? [String: Any],
-           let value =
-            normalizeIdentifier(
-                metadata["thread_id"] as? String
-            ) {
-            return value
-        }
-
-        if let raw =
-            normalizedHeaderValue(
-                headers["x-codex-turn-metadata"]
-            ),
-           let data =
-            raw.data(using: .utf8),
-           let object =
-            try? JSONSerialization.jsonObject(
-                with: data
-            ) as? [String: Any],
-           let value =
-            normalizeIdentifier(
-                object["thread_id"] as? String
-            ) {
-            return value
-        }
-
-        for key in [
-            "thread-id",
-            "x-codex-thread-id",
-            "x-thread-id"
-        ] {
-            if let value =
-                normalizeIdentifier(
-                    headers[key]
-                ) {
-                return value
-            }
-        }
-
-        return nil
+        RequestIdentityRules.resolveThreadId(from: json, headers: headers)
     }
 
     func resolveExplicitSession(
         from json: [String: Any],
         headers: [String: String]
     ) -> String? {
-
-        if let value =
-            normalizeIdentifier(
-                json["session_id"] as? String
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizeIdentifier(
-                json["conversation_id"] as? String
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizedHeaderValue(
-                headers["x-vericarry-session"]
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizedHeaderValue(
-                headers["x-session-id"]
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizedHeaderValue(
-                headers["session-id"]
-            ) {
-            return value
-        }
-
-        if let metadata =
-            json["client_metadata"] as? [String: Any],
-           let value =
-            normalizeIdentifier(
-                metadata["session_id"] as? String
-            ) {
-            return value
-        }
-
-        if let metadata =
-            json["metadata"] as? [String: Any],
-           let value =
-            normalizeIdentifier(
-                metadata["session_id"] as? String
-            ) {
-            return value
-        }
-
-        return nil
+        RequestIdentityRules.resolveExplicitSession(from: json, headers: headers)
     }
 
     func resolveExplicitBranch(
         from json: [String: Any],
         headers: [String: String]
     ) -> String? {
-
-        if let value =
-            normalizeIdentifier(
-                json["logical_branch_id"] as? String
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizeIdentifier(
-                json["branch_id"] as? String
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizedHeaderValue(
-                headers["x-logical-branch-id"]
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizedHeaderValue(
-                headers["x-branch-id"]
-            ) {
-            return value
-        }
-
-        return nil
+        RequestIdentityRules.resolveExplicitBranch(from: json, headers: headers)
     }
 
     func normalizedSessionTopology(
@@ -370,30 +224,7 @@ extension HTTPServer {
         sessionId: String,
         branchId: String?
     ) {
-
-        let normalized =
-            normalizeIdentifier(raw) ?? raw
-
-        if normalized.contains("/") {
-            let parts =
-                normalized.split(
-                    separator: "/",
-                    maxSplits: 1,
-                    omittingEmptySubsequences: true
-                )
-
-            if parts.count == 2,
-               !parts[0].isEmpty,
-               !parts[1].isEmpty {
-
-                return (String(parts[0]), String(parts[1]))
-            }
-        }
-
-        return (
-            normalized,
-            nil
-        )
+        RequestIdentityRules.normalizedSessionTopology(raw)
     }
 
 

@@ -2686,92 +2686,20 @@ public final class HTTPServer: @unchecked Sendable {
     func normalizedHeaderValue(
         _ value: String?
     ) -> String? {
-        normalizeIdentifier(value)
+        RequestIdentityRules.normalizedHeaderValue(value)
     }
 
     func normalizeIdentifier(
         _ value: String?
     ) -> String? {
-
-        guard let value else {
-            return nil
-        }
-
-        let trimmed =
-            value.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            )
-
-        guard !trimmed.isEmpty else {
-            return nil
-        }
-
-        if trimmed.count <= 128 {
-            return trimmed
-        }
-
-        let prefix =
-            String(trimmed.prefix(64))
-
-        // Same bytes as the `Crypto` digest this used to format byte by byte,
-        // without an import the core package cannot supply off Apple.
-        let digest = NativeSHA256.hexDigest(Data(trimmed.utf8)).prefix(16)
-
-        return "\(prefix)_\(digest)"
+        RequestIdentityRules.normalizeIdentifier(value)
     }
 
     func resolveExplicitAgentId(
         from json: [String: Any],
         headers: [String: String]
     ) -> String? {
-
-        if let value =
-            normalizeIdentifier(
-                json["agent_id"] as? String
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizeIdentifier(
-                headers["x-vericarry-agent"]
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizeIdentifier(
-                headers["x-agent-id"]
-            ) {
-            return value
-        }
-
-        if let value =
-            normalizeIdentifier(
-                json["agent"] as? String
-            ) {
-            return value
-        }
-
-        if let metadata =
-            json["metadata"] as? [String: Any] {
-
-            if let value =
-                normalizeIdentifier(
-                    metadata["agent_id"] as? String
-                ) {
-                return value
-            }
-
-            if let value =
-                normalizeIdentifier(
-                    metadata["agent"] as? String
-                ) {
-                return value
-            }
-        }
-
-        return nil
+        RequestIdentityRules.resolveExplicitAgentId(from: json, headers: headers)
     }
 
     /// The standalone Session this HTTP request uses when no explicit Session is given.
