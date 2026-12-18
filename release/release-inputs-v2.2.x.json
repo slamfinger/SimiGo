@@ -269,6 +269,18 @@
       "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptClassifier.swift"
     },
     {
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptCursorStore.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptCursorStore.swift"
+    },
+    {
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptPathAccess.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptPathAccess.swift"
+    },
+    {
+      "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptScanner.swift",
+      "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptScanner.swift"
+    },
+    {
       "path": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptSourceAdapter.swift",
       "output": "Packages/VeriCarryCollection/Sources/VeriCarryCollection/TranscriptSourceAdapter.swift"
     },
