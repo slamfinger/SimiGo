@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `0a9e5289`（2026-12-18 现树）。
+**快照**：`main` @ `ed504db1`（2026-12-18 现树）。
 
-**口径**：产品源码 253 个 Swift 文件 / 109,487 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 255 个 Swift 文件 / 109,497 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（37 文件 / 30,205 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（39 文件 / 30,215 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -17,7 +17,9 @@
 - **ContinuityContract.swift**（165）— 续接契约类型。
 - **DeclarativeResult.swift**（770）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
-- **ESISDatabase.swift**（12,374）— ES/IS 主库：结算/准入/会话/依赖/摘要/更正/撤销＋迁移 v1-v69（三文件主件）。
+- **ESISDatabase.swift**（11,438）— ES/IS 主库：schema/迁移 v1-v69、事务与语句助手、执行状态与结算写、源身份、主题链/spaces/房间、更正/撤销；结算消费与摘要已拆到独立扩展。
+- **ESISDatabaseSettlementConsumption.swift**（386）— 结算消费扩展：SettlementConsumptionPlan、recordSettlementConsumption、复用声明、settlementConsumption(s) 读取与 SettlementConsumptionRow。
+- **ESISDatabaseSettlementSummary.swift**（560）— 结算摘要扩展：摘要记录/读取/回填、可引用摘要遍历、settlementDependencies、carriedFileContent、upstreamDependencyClosure。
 - **ESISDatabaseTopicChain.swift**（875）— 主题链存储：topic_chains / genesis / alias / segment / event / delta / assignment 的 append-only 记录与读模型。
 - **ESISIndexSearch.swift**（2,153）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
 - **ESISInfoSpace.swift**（4,071）— IS 记录写入扩展：project note/更正回执/撤回/依赖可见性（D1 片二）。
