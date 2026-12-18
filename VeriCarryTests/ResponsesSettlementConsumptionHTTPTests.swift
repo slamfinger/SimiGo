@@ -441,8 +441,9 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
     }
 
     @MainActor
-    func testInvalidatedSourceIsRefusedAsSourceNotValid() async throws {
-        let source = try stageConsumableSource(value: "INVALIDATED-8877", query: "alpha facts")
+    func testInvalidatedSourceIsConsumedWithRiskNotice() async throws {
+        let value = "INVALIDATED-8877"
+        let source = try stageConsumableSource(value: value, query: "alpha facts")
         let db = try XCTUnwrap(ExecutionStateGraphStore().esis)
         let invalidated = try db.invalidateSettlement(source)
         XCTAssertTrue(invalidated.contains(source), "the source itself must be invalid")
@@ -451,25 +452,43 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         let before = try ledger()
         let o = try await dispatch(body: consumptionBody(settlementID: source))
 
-        XCTAssertEqual(o.status, 422, String(decoding: o.raw, as: UTF8.self))
-        let info = try XCTUnwrap(errorInfo(o))
-        XCTAssertEqual(info["error_kind"] as? String, "SETTLEMENT_CONSUMPTION_REFUSED")
-        XCTAssertEqual(info["reason_code"] as? String, "source_not_valid")
-        XCTAssertEqual(o.generate, 0, "a refused admission performs no model work")
-        XCTAssertNil(o.body["settlement_consumption"])
-        XCTAssertEqual(try ledger(), before,
-                       "refusal must not write a consumption row or derived settlement")
+        XCTAssertEqual(o.status, 200, String(decoding: o.raw, as: UTF8.self))
+        XCTAssertEqual(o.generate, 0, "consumption must not call the model")
+        XCTAssertEqual(outputText(o), value, "the settled value is preserved")
+        let payload = try XCTUnwrap(
+            o.body["settlement_consumption"] as? [String: Any])
+        XCTAssertEqual(payload["outcome"] as? String, "consumed")
+        XCTAssertEqual(payload["model_calls"] as? Int, 0)
+        XCTAssertEqual(payload["source_settlement_id"] as? String, source)
+        let notices = try XCTUnwrap(
+            payload["risk_notices"] as? [[String: Any]])
+        XCTAssertTrue(
+            notices.contains {
+                $0["code"] as? String == SettlementRiskNotice.invalidated
+                    && $0["settlement_id"] as? String == source
+            },
+            "an invalidated source is consumed with an invalidated notice, not refused")
+        let after = try ledger()
+        XCTAssertEqual(after.settlements, before.settlements + 1,
+                       "consumption commits a derived settlement")
+        XCTAssertEqual(after.states, before.states + 1,
+                       "consumption commits a consumer state")
+        XCTAssertEqual(after.consumptions, before.consumptions + 1,
+                       "consumption commits one consumption row")
+        XCTAssertEqual(after.edges, before.edges + 1,
+                       "consumption records the dependency edge")
     }
 
     @MainActor
-    func testUpstreamDependencyInvalidIsRefusedAsDependencyInvalid() async throws {
+    func testUpstreamDependencyInvalidIsConsumedWithRiskNotice() async throws {
         let dependency = try stageConsumableSource(value: "DEPENDENCY-8888", query: "beta facts")
-        let source = try stageConsumableSource(value: "DEPENDENT-8899", query: "alpha facts")
+        let value = "DEPENDENT-8899"
+        let source = try stageConsumableSource(value: value, query: "alpha facts")
         let db = try XCTUnwrap(ExecutionStateGraphStore().esis)
 
         // The dependency is invalidated BEFORE the edge is recorded, so the
-        // source's own validity row stays "valid": admission has to refuse on
-        // the upstream closure, not on the named source.
+        // source's own validity row stays "valid": admission has to report the
+        // upstream closure finding, not the named source, in its notice.
         try db.invalidateSettlement(dependency)
         try db.addDependency(fromSettlement: source, toSettlement: dependency)
         XCTAssertEqual(try db.settlementValidity(source), "valid")
@@ -480,14 +499,31 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         let before = try ledger()
         let o = try await dispatch(body: consumptionBody(settlementID: source))
 
-        XCTAssertEqual(o.status, 422, String(decoding: o.raw, as: UTF8.self))
-        let info = try XCTUnwrap(errorInfo(o))
-        XCTAssertEqual(info["error_kind"] as? String, "SETTLEMENT_CONSUMPTION_REFUSED")
-        XCTAssertEqual(info["reason_code"] as? String, "dependency_invalid")
-        XCTAssertEqual(o.generate, 0, "a refused admission performs no model work")
-        XCTAssertNil(o.body["settlement_consumption"])
-        XCTAssertEqual(try ledger(), before,
-                       "refusal must not write a consumption row or derived settlement")
+        XCTAssertEqual(o.status, 200, String(decoding: o.raw, as: UTF8.self))
+        XCTAssertEqual(o.generate, 0, "consumption must not call the model")
+        XCTAssertEqual(outputText(o), value, "the settled value is preserved")
+        let payload = try XCTUnwrap(
+            o.body["settlement_consumption"] as? [String: Any])
+        XCTAssertEqual(payload["outcome"] as? String, "consumed")
+        XCTAssertEqual(payload["model_calls"] as? Int, 0)
+        XCTAssertEqual(payload["source_settlement_id"] as? String, source)
+        let notices = try XCTUnwrap(
+            payload["risk_notices"] as? [[String: Any]])
+        XCTAssertTrue(
+            notices.contains {
+                $0["code"] as? String == SettlementRiskNotice.upstreamInvalidated
+                    && $0["settlement_id"] as? String == dependency
+            },
+            "an invalid upstream dependency is consumed with an upstream notice")
+        let after = try ledger()
+        XCTAssertEqual(after.settlements, before.settlements + 1,
+                       "consumption commits a derived settlement")
+        XCTAssertEqual(after.states, before.states + 1,
+                       "consumption commits a consumer state")
+        XCTAssertEqual(after.consumptions, before.consumptions + 1,
+                       "consumption commits one consumption row")
+        XCTAssertEqual(after.edges, before.edges + 1,
+                       "consumption records the dependency edge")
     }
 
     @MainActor

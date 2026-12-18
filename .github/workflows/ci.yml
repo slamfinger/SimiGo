@@ -337,6 +337,7 @@ jobs:
               Path("VeriCarryTests/LOCALBBranchLifecycleTests.swift"),
               Path("VeriCarryTests/ProducerIdentityWeightsTests.swift"),
               Path("VeriCarryTests/ResponsesContinuationSettlementContractTests.swift"),
+              Path("VeriCarryTests/ResponsesSettlementConsumptionHTTPTests.swift"),
               Path("VeriCarryTests/EngineIdentityLedgerTests.swift"),
               Path("VeriCarryTests/ResponsesContinuationHTTPIntegrationTests.swift"),
               Path("VeriCarryTests/ResponsesContinuationAdmissionGateTests.swift"),
@@ -414,6 +415,8 @@ jobs:
             -only-testing:VeriCarryTests/LOCALBBranchLifecycleTests \
             -only-testing:VeriCarryTests/ProducerIdentityWeightsTests \
             -only-testing:VeriCarryTests/ResponsesContinuationSettlementContractTests \
+            -only-testing:VeriCarryTests/ResponsesSettlementConsumptionHTTPTests \
+            -only-testing:VeriCarryTests/SettlementConsumptionEntryParsingTests \
             -only-testing:VeriCarryTests/EngineIdentityLedgerTests \
             -only-testing:VeriCarryTests/ResponsesContinuationHTTPIntegrationTests \
             -only-testing:VeriCarryTests/ResponsesContinuationAdmissionGateTests \
@@ -475,6 +478,8 @@ jobs:
             -only-testing:VeriCarryTests/LOCALBBranchLifecycleTests \
             -only-testing:VeriCarryTests/ProducerIdentityWeightsTests \
             -only-testing:VeriCarryTests/ResponsesContinuationSettlementContractTests \
+            -only-testing:VeriCarryTests/ResponsesSettlementConsumptionHTTPTests \
+            -only-testing:VeriCarryTests/SettlementConsumptionEntryParsingTests \
             -only-testing:VeriCarryTests/EngineIdentityLedgerTests \
             -only-testing:VeriCarryTests/ResponsesContinuationHTTPIntegrationTests \
             -only-testing:VeriCarryTests/ResponsesContinuationAdmissionGateTests \
