@@ -63,13 +63,15 @@ final class SocketTransportHTTPTests: XCTestCase {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // The IS answer cache keys on the question, so each run asks its own.
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": "socket-transport-test-model",
-            "messages": [["role": "user", "content": "hello"]],
+            "messages": [["role": "user", "content": "hello \(UUID().uuidString)"]],
             "stream": false,
         ])
         let (replyData, replyResponse) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((replyResponse as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertTrue(String(decoding: replyData, as: UTF8.self).contains("socket reply text"))
+        let replyBody = String(decoding: replyData, as: UTF8.self)
+        XCTAssertEqual((replyResponse as? HTTPURLResponse)?.statusCode, 200, replyBody)
+        XCTAssertTrue(replyBody.contains("socket reply text"), replyBody)
     }
 }
