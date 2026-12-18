@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `41b4532d`（2026-12-18 现树）。
+**快照**：`main` @ `033764ac`（2026-12-18 现树）。
 
-**口径**：产品源码 270 个 Swift 文件 / 109,521 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 272 个 Swift 文件 / 109,529 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（54 文件 / 30,274 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（56 文件 / 30,282 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -17,12 +17,14 @@
 - **ContinuityContract.swift**（165）— 续接契约类型。
 - **DeclarativeResult.swift**（770）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
-- **ESISDatabase.swift**（4,295）— ES/IS 主库：schema/迁移 v1-v69、载体保护与语句助手、失败审计、事务/绑定助手、生产者身份绑定、依赖区间与 as-of 快照引用；结算、依赖、源身份、受管续接、消费、摘要、外部根/文件、执行状态写、信息复用/检索记录、会话链接、旧 JSON 图、房间关闭/回填、空间分配重试、源时间回填、demand 结算缝、spaces/房间维护与图读写权威已拆到独立扩展。
+- **ESISDatabase.swift**（3,559）— ES/IS 主库：schema/迁移 v1-v69、事务/绑定助手、生产者身份绑定与 as-of 快照引用；IS 载体与依赖区间、失败审计、结算、依赖、源身份、受管续接、消费、摘要、外部根/文件、执行状态写、信息复用/检索记录、会话链接、旧 JSON 图、房间关闭/回填、空间分配重试、源时间回填、demand 结算缝、spaces/房间维护与图读写权威已拆到独立扩展。
 - **ESISDatabaseAnswerReuse.swift**（1,080）— 信息复用与检索记录扩展：InformationReuseEvent/Error、commitReusedChatTurn、recordInformationReuse、recordInformationRetrieval、informationRetrievalPayload、recordInformationAdvancement 与 commitChatTurnWithSettle。
+- **ESISDatabaseCarrier.swift**（238）— IS 物理载体与依赖区间扩展：CarrierReport、IndexEntry/DependencyEntry、readObject、resolveIndexIdentity 及双时钟依赖区间。
 - **ESISDatabaseChatSession.swift**（351）— 会话链接与客户端身份扩展：insertChatSessionLink、currentChatStateID、latestUserQuestionText、执行状态身份查询、MCP/客户端身份注册与撤销、ClientExecutionState(s)、chatSessionIDs、结算身份查询、连续性绑定与 discardExecutionState。
 - **ESISDatabaseDemandSettlement.swift**（255）— ES demand / IS 结算缝扩展：InformationDemandRow、demand 生命周期读取与状态推进。
 - **ESISDatabaseDependencies.swift**（1,143）— 双源依赖与本地失效：外部来源位置事件、来源依赖链接、依赖边、失效闭包、有效性事件、风险提示与结算风险报告。
 - **ESISDatabaseExternalFiles.swift**（288）— 外部根/文件索引扩展：upsertRoot、markRootScanned、indexExternalFile、importDirectoryNames、ensureSpaceForRoot、外部文件标题读写、indexAgentSession、ExternalFileRow 与 listExternalFiles。
+- **ESISDatabaseFailureAudit.swift**（506）— C-stage 失败审计扩展：append-only 审计记录、ensureObject、appendIndexEntryInTransaction、appendDependencyInTransaction、backfillCarrierObjectsV8 与 recordMigrationRow。
 - **ESISDatabaseGraphAuthority.swift**（364）— 图读写权威扩展：GraphState 等读权威形状、readGraph/writeGraph 往返。
 - **ESISDatabaseLegacyGraph.swift**（234）— 旧 JSON 图导入扩展：LegacyGraphDocument、LegacyImportOutcome、importLegacyGraph 与 verifyReadBack。
 - **ESISDatabaseManagedContinuation.swift**（328）— 受管续接扩展：payload digest、幂等键、ManagedContinuationPlan/Commit、commitManagedContinuation、续接依赖/文件绑定/结算边、settlementBindings 与 latestSettlementID。
