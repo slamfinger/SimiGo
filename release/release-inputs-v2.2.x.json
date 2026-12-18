@@ -1517,6 +1517,10 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerAnthropic.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerBranchRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerBranchRoutes.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerChat.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerChat.swift"
     },
@@ -1565,6 +1569,18 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerManagementReadRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerManagementReadRoutes.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerManagementWriteRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerManagementWriteRoutes.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerModelManagementRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerModelManagementRoutes.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerProjectNoteTools.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerProjectNoteTools.swift"
     },
@@ -1603,6 +1619,10 @@
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerSettlementRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerSettlementRoutes.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerToolArguments.swift",
