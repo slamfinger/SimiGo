@@ -1581,6 +1581,10 @@
       "output": "VeriCarry/Protocol/Wire/StreamTokenFilter.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/TurnDigestRendering.swift",
+      "output": "VeriCarry/Protocol/Wire/TurnDigestRendering.swift"
+    },
+    {
       "path": "VeriCarry/System/BackendConfig.swift",
       "output": "VeriCarry/System/BackendConfig.swift"
     },
@@ -2027,6 +2031,10 @@
     {
       "path": "VeriCarryTests/TurnDigestReceiptTests.swift",
       "output": "VeriCarryTests/TurnDigestReceiptTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/TurnDigestRenderingTests.swift",
+      "output": "VeriCarryTests/TurnDigestRenderingTests.swift"
     },
     {
       "path": "VeriCarryTests/TurnDigestRetryTests.swift",

@@ -254,6 +254,7 @@ let package = Package(
                 "Protocol/Wire/HTTPServerTools.swift",
                 "Protocol/Wire/ResponsesPassthrough.swift",
                 "Protocol/Wire/StreamTokenFilter.swift",
+                "Protocol/Wire/TurnDigestRendering.swift",
                 "System/EngineIdentityLedger.swift",
                 "System/EnvPathHelpers.swift",
                 "System/FileSHA256.swift",

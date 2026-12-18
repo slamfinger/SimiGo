@@ -79,7 +79,7 @@ extension HTTPServer {
         let previous = VolatileElementSessions.renderedSHAs(session: sessionID)
         VolatileElementSessions.recordRenderedSHAs(session: sessionID, shas: shas)
         guard emit else { return }
-        let shape = Self.renderedShape(previous: previous, current: shas)
+        let shape = TurnDigestRendering.renderedShape(previous: previous, current: shas)
         let head = String(
             TurnDigestText.sourceSHA256(
                 shas.prefix(32).joined(separator: "\u{1e}")).prefix(16))
@@ -87,21 +87,6 @@ extension HTTPServer {
             "[RENDER_SHAPE] session=\(RuntimeTraceLogger.short(sessionID))"
                 + " prev=\(previous?.count ?? 0) cur=\(shas.count)"
                 + " lcp=\(shape.lcp) head=\(head) action=\(shape.action)")
-    }
-
-    /// Longest common prefix of two rendered-sha arrays, and the verdict it
-    /// supports: `append` only when every previous message kept its bytes and
-    /// the array did not shrink.
-    static func renderedShape(
-        previous: [String]?, current: [String]
-    ) -> (lcp: Int, action: String) {
-        guard let previous else { return (0, "first") }
-        var lcp = 0
-        while lcp < min(previous.count, current.count), previous[lcp] == current[lcp] {
-            lcp += 1
-        }
-        return (lcp, lcp == previous.count && current.count >= previous.count
-            ? "append" : "diverged")
     }
 
     /// Build the machine transcript from IS rather than trusting the Agent's
@@ -280,64 +265,6 @@ extension HTTPServer {
         }
     }
 
-    /// Text-only: `string` is replaced directly; pure-text parts merge into one.
-    /// Counts, role, tool_calls, positions fixed; rendering stable; non-text parts stay
-    static func substitutingElementText(
-        _ message: JSONValue, with digest: String
-    ) -> JSONValue? {
-        guard var object = message.object, let content = object["content"] else {
-            return nil
-        }
-        switch content {
-        case .string:
-            object["content"] = .string(digest)
-            return .object(object)
-        case .array(let parts):
-            var head: [String: JSONValue]?
-            for part in parts {
-                guard let item = part.object else { return nil }
-                if let type = item["type"]?.string, type != "text" { return nil }
-                guard item["text"]?.string != nil else { return nil }
-                if head == nil { head = item }
-            }
-            guard var first = head else { return nil }
-            first["text"] = .string(digest)
-            object["content"] = .array([.object(first)])
-            return .object(object)
-        default:
-            return nil
-        }
-    }
-
-    /// Element-key replacement: one mechanical summary per assistant/tool element,
-    /// keyed by `sha256(role + 0x1e + sha256(text))`: a byte-identical resend leaves
-    /// key and summary unchanged, so replacement is prefix stability, not an exception.
-    ///
-    /// The question and system are never rewritten: they anchor the stable prefix.
-    /// Every assistant/tool element folds on the request that carries it: the prompt
-    /// gets the digest, not the raw leg. The raw text is read from this request's
-    /// array and fed to the digest function; nothing is retained between requests.
-    /// Short elements are identity, so element count == summary count.
-    static func elementKey(role: String, textSHA256: String) -> String {
-        TurnDigestText.sourceSHA256(
-            role + "\u{1e}" + textSHA256 + "\u{1e}v\(MechanicalDigest.version)")
-    }
-
-    /// Element keys that are actually summary-eligible in this request: assistant/tool,
-    /// non-empty text. Rendering uses the same keys, so the two cannot diverge.
-    static func elementKeys(in messages: [JSONValue]) -> Set<String> {
-        var keys: Set<String> = []
-        for message in messages {
-            guard let role = message.object?["role"]?.string,
-                  role == "assistant" || role == "tool" else { continue }
-            let text = message.object?["content"]?.messageText ?? ""
-            guard !text.isEmpty else { continue }
-            keys.insert(elementKey(
-                role: role, textSHA256: TurnDigestText.sourceSHA256(text)))
-        }
-        return keys
-    }
-
     /// One mechanical digest per assistant/tool element and per tool-call argument,
     /// in the client's order. This is the rendering layer, not a criterion.
     ///
@@ -386,7 +313,7 @@ extension HTTPServer {
             guard let role = array[index].object?["role"]?.string,
                   role == "assistant" || role == "tool" else { continue }
             let text = array[index].object?["content"]?.messageText ?? ""
-            if !text.isEmpty, !Self.carriesDigest(text) {
+            if !text.isEmpty, !TurnDigestRendering.carriesDigest(text) {
                 elements += 1
                 let op = role == "tool"
                     ? MechanicalDigest.Operation.named(
@@ -394,7 +321,7 @@ extension HTTPServer {
                     : .unknown
                 if let computed = digest(role: role, text: text, op: op),
                    computed != text,
-                   let rewritten = Self.substitutingElementText(out[index], with: computed) {
+                   let rewritten = TurnDigestRendering.substitutingElementText(out[index], with: computed) {
                     out[index] = rewritten
                     replaced += 1
                     bytesIn += text.utf8.count
@@ -408,7 +335,7 @@ extension HTTPServer {
             var changed = false
             for call in calls {
                 let arguments = call.object?["function"]?.object?["arguments"]?.string ?? ""
-                guard !arguments.isEmpty, !Self.carriesDigest(arguments) else {
+                guard !arguments.isEmpty, !TurnDigestRendering.carriesDigest(arguments) else {
                     digests.append("")
                     continue
                 }
@@ -426,7 +353,7 @@ extension HTTPServer {
                 digests.append(computed ?? "")
             }
             if changed,
-               let rewritten = Self.substitutingToolCallArguments(out[index], digests: digests) {
+               let rewritten = TurnDigestRendering.substitutingToolCallArguments(out[index], digests: digests) {
                 out[index] = rewritten
                 replaced += 1
             }
@@ -499,42 +426,6 @@ extension HTTPServer {
             needIndex: original.count, recordShape: true,
             wire: wire, windowTokens: windowTokens)
         return folded == base ? nil : folded
-    }
-
-    /// Already a digest: the turn header / pointer / brief the decision layer
-    /// writes, or a summary this layer produced. Never folded twice.
-    static func carriesDigest(_ text: String) -> Bool {
-        text.hasPrefix("[Earlier turn ") || text.hasPrefix("[Compacted turns ")
-            || text.hasPrefix("[元素摘要") || text.hasPrefix("[leg v")
-    }
-
-    /// Rewrites `tool_calls[].function.arguments` in place. Ids, names, types and
-    /// positions stay; only the argument text shrinks, exactly like content.
-    static func substitutingToolCallArguments(
-        _ message: JSONValue, digests: [String]
-    ) -> JSONValue? {
-        guard var object = message.object,
-              case .array(let calls)? = object["tool_calls"],
-              calls.count == digests.count
-        else { return nil }
-        var rebuilt: [JSONValue] = []
-        rebuilt.reserveCapacity(calls.count)
-        var changed = false
-        for (call, digest) in zip(calls, digests) {
-            guard !digest.isEmpty,
-                  var callObject = call.object,
-                  var function = callObject["function"]?.object,
-                  let arguments = function["arguments"]?.string,
-                  arguments != digest
-            else { rebuilt.append(call); continue }
-            function["arguments"] = .string(digest)
-            callObject["function"] = .object(function)
-            rebuilt.append(.object(callObject))
-            changed = true
-        }
-        guard changed else { return nil }
-        object["tool_calls"] = .array(rebuilt)
-        return .object(object)
     }
 
     /// Render the history segment (between the leading trunk and the current
@@ -628,7 +519,7 @@ extension HTTPServer {
         // does the first user question match. No window ID: the window is ours,
         // the first question is what the client sent.
         let firstUserSHA = VolatileElementSessions.firstUserSHA(in: original)
-        let liveKeys = Self.elementKeys(in: original)
+        let liveKeys = TurnDigestRendering.elementKeys(in: original)
         let promptChars = Self.promptChars(of: original)
         let observation = VolatileElementSessions.note(
             session: sessionID, firstUserSHA: firstUserSHA,
@@ -1133,72 +1024,6 @@ extension HTTPServer {
             needIndex: needIndex, messages: messages)
     }
 
-    /// True when every message in `[from, to)` is a user message whose text is a
-    /// client-injected preamble — the only gap material stale enough to replace.
-    /// "Preamble" is structural: the block has nothing left after its envelope tags
-    /// are stripped. No client name, no prefix table.
-    static func isStaleEnvironmentGap(
-        _ messages: [JSONValue], from: Int, to: Int
-    ) -> Bool {
-        guard from < to, from >= 0, to <= messages.count else { return false }
-        return messages[from..<to].allSatisfy { message in
-            guard message.object?["role"]?.string == "user" else { return false }
-            let body = (message.object?["content"]?.messageText ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return InformationLoop.envelopeStripped(body).isEmpty
-        }
-    }
-
-    /// What a substitution changed, measured on the client's own array. The
-    /// invariant prefix is `[0, prefixEnd)`: those elements are byte-identical
-    /// to what the client sent, so consecutive requests must report the same
-    /// `prefix_sha`. `folded` counts rewritten elements; `kept` must equal the
-    /// message count, because substitution never adds or removes one.
-    static func digestSpanTraceLine(
-        session: String,
-        prefixEnd: Int,
-        folded: Int,
-        kept: Int,
-        needIndex: Int,
-        messages: [JSONValue],
-        rendered: [JSONValue]? = nil
-    ) -> String {
-        let prefix = messages[..<min(max(prefixEnd, 0), messages.count)]
-            .compactMap { $0.object?["content"]?.messageText }
-        let chars = prefix.reduce(0) { $0 + $1.count }
-        let sha = TurnDigestText.sourceSHA256(prefix.joined(separator: "\u{1e}"))
-        // `prefix_sha` covers only the head we never touch. Whatever this
-        // rendering rewrites needs its own reading, or "the prefix is stable"
-        // says nothing about the bytes that changed. That span is
-        // `[prefixEnd, prefixEnd + folded)` — the elements the fold replaced.
-        // It must hash the same on every request until a checkpoint re-cuts it.
-        // Widening it to `needIndex` or to the whole array only re-measures the
-        // verbatim tail, which grows every turn.
-        let out = rendered ?? messages
-        let lo = min(max(prefixEnd, 0), out.count)
-        let hi = min(max(prefixEnd + folded, lo), out.count)
-        let outSha = TurnDigestText.sourceSHA256(
-            out[lo..<hi]
-                .compactMap { $0.object?["content"]?.messageText }
-                .joined(separator: "\u{1e}"))
-        // `prefix_chars`/`out_sha` measure the fold, not the saving. A span line
-        // that cannot be read against the client's own size answers "did the head
-        // stay put" but not "was it worth folding": the two totals below are the
-        // same array before and after the rewrite, so their difference is the
-        // fold's net effect on this request.
-        let inChars = messages.reduce(0) {
-            $0 + ($1.object?["content"]?.messageText ?? "").count
-        }
-        let outChars = out.reduce(0) {
-            $0 + ($1.object?["content"]?.messageText ?? "").count
-        }
-        return "[DIGEST_SPAN] session=\(session)"
-            + " span=in_place folded=\(folded) kept=\(kept) need=\(needIndex)"
-            + " prefix_messages=\(prefix.count) prefix_chars=\(chars)"
-            + " decision_in=\(inChars) decision_out=\(outChars)"
-            + " prefix_sha=\(sha.prefix(16)) out_sha=\(outSha.prefix(16))"
-    }
-
     /// Rewrite element TEXT in place. Nothing is inserted, deleted, reordered or
     /// re-roled — `out.count == messages.count` and every role/tool_call id is
     /// the client's own — which is what lets the next request anchor on the same
@@ -1219,11 +1044,43 @@ extension HTTPServer {
             object["content"] = .string(text)
             out[index] = .object(object)
         }
-        RuntimeTraceLogger.shared.trace(Self.digestSpanTraceLine(
+        RuntimeTraceLogger.shared.trace(TurnDigestRendering.digestSpanTraceLine(
             session: RuntimeTraceLogger.short(sessionID),
             prefixEnd: prefixEnd, folded: applied.count, kept: out.count,
             needIndex: needIndex, messages: messages, rendered: out))
         return out
+    }
+
+    // MARK: - Pure rendering rule forwarders
+
+    // The rules live in `TurnDigestRendering`; these forwarders keep the
+    // existing `HTTPServer.*` entry points that tests and callers use.
+
+    static func renderedShape(
+        previous: [String]?, current: [String]
+    ) -> (lcp: Int, action: String) {
+        TurnDigestRendering.renderedShape(previous: previous, current: current)
+    }
+
+    static func isStaleEnvironmentGap(
+        _ messages: [JSONValue], from: Int, to: Int
+    ) -> Bool {
+        TurnDigestRendering.isStaleEnvironmentGap(messages, from: from, to: to)
+    }
+
+    static func digestSpanTraceLine(
+        session: String,
+        prefixEnd: Int,
+        folded: Int,
+        kept: Int,
+        needIndex: Int,
+        messages: [JSONValue],
+        rendered: [JSONValue]? = nil
+    ) -> String {
+        TurnDigestRendering.digestSpanTraceLine(
+            session: session, prefixEnd: prefixEnd, folded: folded,
+            kept: kept, needIndex: needIndex, messages: messages,
+            rendered: rendered)
     }
 
 }
