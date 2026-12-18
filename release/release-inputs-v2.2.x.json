@@ -1501,6 +1501,10 @@
       "output": "VeriCarry/Protocol/Wire/ChatInformationRules.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/ConsumptionContractRenderer.swift",
+      "output": "VeriCarry/Protocol/Wire/ConsumptionContractRenderer.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/ExternalResearch.swift",
       "output": "VeriCarry/Protocol/Wire/ExternalResearch.swift"
     },
@@ -1727,6 +1731,10 @@
     {
       "path": "VeriCarryTests/ConsumptionContractAttachTests.swift",
       "output": "VeriCarryTests/ConsumptionContractAttachTests.swift"
+    },
+    {
+      "path": "VeriCarryTests/ConsumptionContractRendererTests.swift",
+      "output": "VeriCarryTests/ConsumptionContractRendererTests.swift"
     },
     {
       "path": "VeriCarryTests/ContinuationAdmissionSettlementBindingTests.swift",

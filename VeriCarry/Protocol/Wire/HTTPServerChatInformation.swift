@@ -83,7 +83,7 @@ extension HTTPServer {
         claim: String,
         noteID: String
     ) -> [JSONValue] {
-        let marker = "[VeriCarry IS 消费协议]"
+        let marker = ConsumptionContractRenderer.marker
         guard !claim.isEmpty else { return messages }
         guard var first = messages.first?.object,
               let role = first["role"]?.string,
@@ -133,11 +133,7 @@ extension HTTPServer {
         return (note.claim, note.noteID)
     }
 
-    enum ContractRelayWire {
-        case chat
-        case responses
-        case anthropic
-    }
+    typealias ContractRelayWire = ConsumptionContractWire
 
     /// A cloud route forwards the client's own body upstream, so the contract has
     /// to be written into that body's system slot or the upstream model never sees
@@ -154,54 +150,12 @@ extension HTTPServer {
     static func carryingContract(
         _ json: [String: Any], wire: ContractRelayWire, claim: String, noteID: String
     ) -> [String: Any] {
-        let marker = "[VeriCarry IS 消费协议]"
-        guard !claim.isEmpty else { return json }
-        let block = marker + " note_id: " + noteID + "\n" + claim
-        var body = json
-        switch wire {
-        case .responses:
-            let existing = body["instructions"] as? String ?? ""
-            guard !existing.contains(marker) else { return json }
-            body["instructions"] = existing.isEmpty ? block : block + "\n\n" + existing
-            RuntimeTraceLogger.shared.trace(
-                "[CONTRACT] relay wire=responses slot=instructions bytes="
-                    + "\(claim.utf8.count)")
-        case .anthropic:
-            switch body["system"] {
-            case let text as String:
-                guard !text.contains(marker) else { return json }
-                body["system"] = block + "\n\n" + text
-            case let blocks as [[String: Any]]:
-                guard !blocks.contains(where: {
-                    ($0["text"] as? String)?.contains(marker) == true
-                }) else { return json }
-                body["system"] = [["type": "text", "text": block]] + blocks
-            default:
-                body["system"] = block
-            }
-            RuntimeTraceLogger.shared.trace("[CONTRACT] relay wire=anthropic slot=system")
-        case .chat:
-            var messages = body["messages"] as? [[String: Any]] ?? []
-            var inserted = 0
-            if var first = messages.first, (first["role"] as? String) == "system" {
-                if let text = first["content"] as? String {
-                    guard !text.contains(marker) else { return json }
-                    first["content"] = block + "\n\n" + text
-                } else if let parts = first["content"] as? [[String: Any]] {
-                    first["content"] = [["type": "text", "text": block]] + parts
-                } else {
-                    first["content"] = block
-                }
-                messages[0] = first
-            } else {
-                messages.insert(["role": "system", "content": block], at: 0)
-                inserted = 1
-            }
-            body["messages"] = messages
-            RuntimeTraceLogger.shared.trace(
-                "[CONTRACT] relay wire=chat slot=messages[0] inserted=\(inserted)")
+        let result = ConsumptionContractRenderer.relay(
+            json, wire: wire, claim: claim, noteID: noteID)
+        if let trace = result.trace {
+            RuntimeTraceLogger.shared.trace(trace)
         }
-        return body
+        return result.body
     }
 
     private static func ownerConsumeContractFromStore() -> (claim: String, noteID: String)? {
