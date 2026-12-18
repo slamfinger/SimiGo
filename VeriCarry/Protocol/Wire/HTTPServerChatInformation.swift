@@ -786,6 +786,18 @@ extension HTTPServer {
             traceFields.append("candidate_demand=\(shortCandidateDemand)")
         }
         if snapshot.candidateChanged { traceFields.append("frozenStale=1") }
+        // A source that dropped out of the retrieval (unreadable, or its bytes
+        // no longer match the index) moves the demand basis and silently
+        // changes the block. Without these two counts the only trace of that
+        // was the candidate demand id changing on the next line.
+        if !candidateResolution.unavailableSourceIDs.isEmpty {
+            traceFields.append(
+                "sources_unavailable=\(candidateResolution.unavailableSourceIDs.count)")
+        }
+        if !candidateResolution.changedSourceIDs.isEmpty {
+            traceFields.append(
+                "sources_changed=\(candidateResolution.changedSourceIDs.count)")
+        }
         if eligibility == .internalOperation { traceFields.append("eligibility=internal") }
         RuntimeTraceLogger.shared.trace(traceFields.joined(separator: " "))
         RuntimeTraceLogger.shared.trace("[PERF] prepare " + perfMarks.joined(separator: " "))

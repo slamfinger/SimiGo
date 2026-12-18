@@ -499,25 +499,12 @@ extension ESISDatabase {
             // supersedes the old one. Knowledge is shared across sessions, but
             // request state is not: another request — including a no-session
             // call — must never supersede this demand.
-            try execBinding("""
-            UPDATE information_demands SET state='SUPERSEDED'
-            WHERE (
-                (client_identity_id IS NOT NULL AND client_identity_id IS ?)
-                OR (client_identity_id IS NULL AND continuity_id IS NOT NULL
-                    AND continuity_id IS ?)
-                OR (client_identity_id IS NULL AND continuity_id IS NULL
-                    AND session_id IS ?)
-            ) AND request_identity IS ? AND query=?
-              AND demand_id<>? AND demand_id<>? AND state='RESOLVED';
-            """) { stmt in
-                try bind(stmt, 1, write.clientIdentityID)
-                try bind(stmt, 2, write.continuityID)
-                try bind(stmt, 3, write.sessionID)
-                try bind(stmt, 4, write.requestIdentity)
-                try bind(stmt, 5, write.query)
-                try bind(stmt, 6, write.demandID)
-                try bind(stmt, 7, write.retainingDemandID ?? "")
-            }
+            try supersedeResolvedDemandsTx(
+                demandID: write.demandID, sessionID: write.sessionID,
+                continuityID: write.continuityID,
+                clientIdentityID: write.clientIdentityID,
+                requestIdentity: write.requestIdentity, query: write.query,
+                retainingDemandID: write.retainingDemandID)
             // Candidates are not written to the dependency table: write.inputs is this
             // retrieval's candidate set, not a dependency of the result.
             // `settlement_bindings` and content-settle; a repeat adds hundreds of rows.
@@ -544,6 +531,79 @@ extension ESISDatabase {
         return InformationRetrievalCommit(
             retrievalSettlementID: settlementID,
             resultSHA256: resultSHA, resultObjectID: resultObjectID)
+    }
+
+    /// Retire every other RESOLVED resolution of this question in this request
+    /// chain. Only RESOLVED rows move: an ADVANCED demand carries a settled
+    /// answer and a SUPERSEDED one is already retired.
+    private func supersedeResolvedDemandsTx(
+        demandID: String, sessionID: String?, continuityID: String?,
+        clientIdentityID: String?, requestIdentity: String?, query: String,
+        retainingDemandID: String?
+    ) throws {
+        try execBinding("""
+        UPDATE information_demands SET state='SUPERSEDED'
+        WHERE (
+            (client_identity_id IS NOT NULL AND client_identity_id IS ?)
+            OR (client_identity_id IS NULL AND continuity_id IS NOT NULL
+                AND continuity_id IS ?)
+            OR (client_identity_id IS NULL AND continuity_id IS NULL
+                AND session_id IS ?)
+        ) AND request_identity IS ? AND query=?
+          AND demand_id<>? AND demand_id<>? AND state='RESOLVED';
+        """) { stmt in
+            try bind(stmt, 1, clientIdentityID)
+            try bind(stmt, 2, continuityID)
+            try bind(stmt, 3, sessionID)
+            try bind(stmt, 4, requestIdentity)
+            try bind(stmt, 5, query)
+            try bind(stmt, 6, demandID)
+            try bind(stmt, 7, retainingDemandID ?? "")
+        }
+    }
+
+    /// Put a superseded demand back at the head of its question's demand chain.
+    ///
+    /// A basis can come back. An external source unreadable for one evaluation
+    /// drops out of `file_inputs` (and moves the basis), and when it is
+    /// readable again the evaluation hashes to the demand id an earlier
+    /// resolve already recorded — the row that stray evaluation superseded.
+    /// Its retrieval is immutable and the caller has already verified the
+    /// stored result against this exact evaluation field by field, so it is
+    /// today's result again: the resolution that displaced it is retired and
+    /// this row returns to RESOLVED, advanceable and cache-servable like any
+    /// current resolution. Without this the returning basis is refused with
+    /// invalidTransition forever; a new request id cannot help, because the
+    /// demand id hashes the basis, not the request.
+    ///
+    /// Only rows still in RESOLVED are retired (see `supersedeResolvedDemandsTx`),
+    /// so a demand an answer already advanced keeps its state. A superseded row
+    /// was never advanced — the supersede pass only touches RESOLVED rows — so
+    /// no advancement depends on the row that leaves the head.
+    @discardableResult
+    public func reinstateSupersededDemand(
+        demandID: String, sessionID: String?, continuityID: String? = nil,
+        clientIdentityID: String? = ESISDatabase.ownerNamespace,
+        requestIdentity: String?, query: String,
+        retainingDemandID: String? = nil
+    ) throws -> Bool {
+        try transactionResult {
+            guard let existing = try informationDemand(demandID: demandID),
+                  existing.state == "SUPERSEDED", existing.query == query
+            else { return false }
+            try supersedeResolvedDemandsTx(
+                demandID: demandID, sessionID: sessionID,
+                continuityID: continuityID, clientIdentityID: clientIdentityID,
+                requestIdentity: requestIdentity, query: query,
+                retainingDemandID: retainingDemandID)
+            let reinstated = try execBinding("""
+            UPDATE information_demands SET state='RESOLVED'
+            WHERE demand_id=? AND state='SUPERSEDED';
+            """) { stmt in
+                try bind(stmt, 1, demandID)
+            }
+            return reinstated == 1
+        }
     }
 
     /// Caller owns the transaction. Records the successful population for

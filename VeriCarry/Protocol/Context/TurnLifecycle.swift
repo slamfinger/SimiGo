@@ -110,18 +110,28 @@ extension HTTPServer {
         await context.registerLifecycle()
 
         do {
-            let information = try prepareInformationTurn(
-                json: json,
-                headers: headers,
-                agentId: agentId,
-                messages: messages,
-                sessionID: informationScope,
-                queryOverride: Self.lastGenuineUserText(currentInput)
-                    ?? Self.lastGenuineUserText(messages),
-                clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
-                toolChoice: toolChoice,
-                tools: tools,
-                toolContinuation: toolContinuation)
+            // Same contract as every local generation path: a failed IS read
+            // must not reject a turn that can still be generated. The relay
+            // forwards the client's own bytes and only settles from them, so
+            // an unreadable IS means "this turn has no IS turn to settle", not
+            // "this turn may not run". Without this wrapper a demand refusal
+            // (invalidTransition / retrievalSettlementUnavailable) would leave
+            // this path as the one place where a 409 killed the whole turn.
+            let information = try Self.prepareInfoTurnDegrading(messages) {
+                try prepareInformationTurn(
+                    json: json,
+                    headers: headers,
+                    agentId: agentId,
+                    messages: messages,
+                    sessionID: informationScope,
+                    queryOverride: Self.lastGenuineUserText(currentInput)
+                        ?? Self.lastGenuineUserText(messages),
+                    clientIdentityID: context.clientIdentityID
+                        ?? ESISDatabase.ownerNamespace,
+                    toolChoice: toolChoice,
+                    tools: tools,
+                    toolContinuation: toolContinuation)
+            }
             pendingTurn = information.turn
         } catch {
             let failure = Self.clientFacingFailure(error)

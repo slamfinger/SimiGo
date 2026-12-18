@@ -1242,6 +1242,109 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         XCTAssertEqual(try db.count("information_advancements"), 1)
     }
 
+    /// A basis can move away and come back: an external source unreadable for
+    /// one evaluation drops out of `file_inputs`, the stray evaluation hashes
+    /// to its own demand id and retires the earlier one as SUPERSEDED, and when
+    /// the source is readable again the returning basis hashes to the retired
+    /// id. That must reuse the immutable retrieval — reinstated as the head of
+    /// the question's demand chain — not refuse the turn forever with
+    /// invalidTransition (measured 2026-12-18 22:09:57, six retries, six 409s:
+    /// a new request id cannot move a demand id that hashes the basis).
+    func testResolveReinstatesSupersededDemandWhenBasisReturns() throws {
+        let (url, db) = try open("demand-superseded-return")
+        let root = try makeWorkRoot()
+        defer { db.close(); cleanup(url); try? FileManager.default.removeItem(at: root) }
+        try write("needle lives here", to: root, name: "a.md")
+        try db.settleWorkRootContents(rootID: "work", rootURL: root, carryText: false)
+        let loop = InformationLoop(database: db)
+        let demand = InformationLoop.Demand(
+            sessionID: "s-flap", requestIdentity: "request-flap",
+            query: "needle", includeChat: false)
+        let first = try loop.resolve(demand)
+        XCTAssertFalse(first.reused)
+
+        // The stray evaluation of another basis for the same question, in the
+        // same request chain, retires the earlier resolution.
+        _ = try db.recordInformationRetrieval(.init(
+            demandID: "demand-stray", stateID: nil, sessionID: "s-flap",
+            requestIdentity: "explicit:request-flap", query: "needle",
+            rootIDs: [], includeChat: false, inputDigest: "demand-stray",
+            payload: Data("{\"stray\":true}".utf8), hitCount: 0, itemIDs: [], inputs: []))
+        XCTAssertEqual(
+            try db.informationDemand(demandID: first.demandID)?.state, "SUPERSEDED",
+            "the stray evaluation retires the earlier resolution of the question")
+
+        // The basis is back: reuse the immutable retrieval instead of refusing.
+        let again = try loop.resolve(demand)
+        XCTAssertEqual(again.demandID, first.demandID)
+        XCTAssertTrue(again.reused)
+        XCTAssertEqual(again.retrievalSettlementID, first.retrievalSettlementID)
+        XCTAssertEqual(again.itemIDs, first.itemIDs)
+        XCTAssertEqual(
+            try db.informationDemand(demandID: first.demandID)?.state, "RESOLVED",
+            "the returning resolution is the head of the demand chain again")
+        XCTAssertEqual(
+            try db.informationDemand(demandID: "demand-stray")?.state, "SUPERSEDED",
+            "the stray resolution is retired in its turn")
+
+        // Reinstated, the demand is advanceable again: an answer settles on it.
+        _ = try loop.settleTurn(
+            generatedText: "answer", resolution: again,
+            stateID: "S-flap", parentStateID: nil, position: 0,
+            modelIdentity: "model-a", identity: .init(model: "m", tokenizer: "t"),
+            sessionID: "s-flap")
+        XCTAssertEqual(
+            try db.informationDemand(demandID: first.demandID)?.state, "ADVANCED")
+        XCTAssertEqual(try db.count("information_advancements"), 1)
+    }
+
+    /// Reinstating is not a licence to serve a superseded payload blindly: the
+    /// stored result must still be what the current evaluation produces. A
+    /// divergence leaves the row SUPERSEDED and refuses the read as before.
+    func testSupersededDemandWithDivergentPayloadIsNotReinstated() throws {
+        let (url, db) = try open("demand-superseded-diverge")
+        defer { db.close(); cleanup(url) }
+        let messageID = try db.appendChatMessage(
+            sessionID: "source-chat", role: "assistant",
+            content: "needle is in the original note",
+            model: nil, createdAt: Date())
+        let loop = InformationLoop(database: db)
+        let demand = InformationLoop.Demand(
+            sessionID: "consumer-superseded",
+            requestIdentity: "request-superseded-diverge",
+            query: "needle", includeChat: true,
+            chatSessionIDs: ["source-chat"])
+        let first = try loop.resolve(demand)
+        XCTAssertEqual(first.hits.map(\.itemID), ["chat:source-chat/\(messageID)"])
+        _ = try db.recordInformationRetrieval(.init(
+            demandID: "demand-stray-diverge", stateID: nil,
+            sessionID: "consumer-superseded",
+            requestIdentity: "explicit:request-superseded-diverge", query: "needle",
+            rootIDs: [], includeChat: true, inputDigest: "demand-stray-diverge",
+            payload: Data("{\"stray\":true}".utf8), hitCount: 0, itemIDs: [], inputs: []))
+        XCTAssertEqual(
+            try db.informationDemand(demandID: first.demandID)?.state, "SUPERSEDED")
+
+        // Out-of-band bytes drift keeps the row's identity and stored digest.
+        var raw: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &raw), SQLITE_OK)
+        defer { sqlite3_close(raw) }
+        let mutation = "UPDATE chat_messages SET content_object_id=NULL, "
+            + "content='changed bytes' WHERE id=\(messageID);"
+        XCTAssertEqual(sqlite3_exec(raw, mutation, nil, nil, nil), SQLITE_OK)
+
+        XCTAssertThrowsError(try loop.resolve(demand)) { error in
+            guard let databaseError = error as? ESISDatabase.DatabaseError,
+                  case .sql(let detail) = databaseError else {
+                return XCTFail("expected cached-result divergence refusal, got: \(error)")
+            }
+            XCTAssertTrue(detail.contains("cached retrieval result diverges"), detail)
+        }
+        XCTAssertEqual(
+            try db.informationDemand(demandID: first.demandID)?.state, "SUPERSEDED",
+            "a divergent superseded row must not be reinstated")
+    }
+
     func testSupersededOrMissingDemandCannotBeAdvanced() throws {
         let (url, db) = try open("demand-advance-guards")
         defer { db.close(); cleanup(url) }

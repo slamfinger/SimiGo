@@ -903,6 +903,9 @@ public struct InformationLoop {
             includeChat: demand.includeChat, unindexedTerms: unindexedTerms,
             emptyReason: emptyReason, candidatesExamined: candidatesExamined,
             echoExcluded: echoExcluded) {
+            try reinstateIfSuperseded(
+                demandID: demandID, demand: demand,
+                requestIdentity: requestIdentity, query: query)
             return cached
         }
 
@@ -996,7 +999,7 @@ public struct InformationLoop {
                     citedSettlements: citedSettlements))
         } catch let error as ESISDatabase.InformationDemandError {
             func cachedIfStillCurrent() throws -> Resolution? {
-                try cachedResolution(
+                guard let cached = try cachedResolution(
                     demandID: demandID, stateID: demand.stateID,
                     sessionID: demand.sessionID, continuityID: demand.continuityID,
                     clientIdentityID: demand.clientIdentityID,
@@ -1008,6 +1011,11 @@ public struct InformationLoop {
                     emptyReason: emptyReason,
                     candidatesExamined: candidatesExamined,
                     echoExcluded: echoExcluded)
+                else { return nil }
+                try reinstateIfSuperseded(
+                    demandID: demandID, demand: demand,
+                    requestIdentity: requestIdentity, query: query)
+                return cached
             }
             switch error {
             case .retrievalPayloadConflict:
@@ -1017,11 +1025,14 @@ public struct InformationLoop {
                 // matches its own current evaluation field by field.
                 guard let cached = try cachedIfStillCurrent() else { throw error }
                 return cached
-            case .invalidTransition(_, let from, _) where from == "ADVANCED":
+            case .invalidTransition(_, let from, _)
+                where from == "ADVANCED" || from == "SUPERSEDED":
                 // A demand advanced by an earlier answer stays resolvable: the
                 // retrieval settlement is immutable and another answer may
                 // advance from the same parent. Reuse it only when the current
                 // evaluation still matches; otherwise surface the refusal.
+                // A demand superseded by a stray evaluation whose basis has
+                // come back is the same case, and is reinstated there.
                 if let cached = try cachedIfStillCurrent() { return cached }
                 throw error
             default:
@@ -1070,9 +1081,17 @@ public struct InformationLoop {
         echoExcluded: Int
     ) throws -> Resolution? {
         guard let row = try database.informationDemand(demandID: demandID),
-              row.state == "RESOLVED" || row.state == "ADVANCED" else {
+              row.state == "RESOLVED" || row.state == "ADVANCED"
+                || row.state == "SUPERSEDED" else {
             return nil
         }
+        // SUPERSEDED is readable here too: a basis can move away and come back
+        // (an external source unreadable for one evaluation, readable again the
+        // next), and the row's retrieval is immutable. The caller reinstates
+        // the row through `reinstateIfSuperseded` once this verification proves
+        // the stored result is still what the current evaluation produces.
+        // Until then it cannot be advanced: `recordInformationAdvancement`
+        // refuses SUPERSEDED.
         // A row in a settled state whose payload is unreadable is not a cache
         // miss. The payload read joins `settlement_current_validity`, so it goes
         // nil both when nothing was ever settled under this id and when the
@@ -1134,6 +1153,26 @@ public struct InformationLoop {
             emptyReason: decoded.emptyReason ?? emptyReason,
             candidatesExamined: decoded.candidatesExamined ?? candidatesExamined,
             echoExcluded: decoded.echoExcluded ?? echoExcluded)
+    }
+
+    /// A cached evaluation whose demand a later resolve superseded is still
+    /// today's result when the basis hashes back to it. Putting the row back at
+    /// the head of the question's demand chain keeps it advanceable, so the
+    /// answer that will be generated from those bytes can still settle against
+    /// the retrieval that produced them. Without this the turn is refused with
+    /// `invalidTransition(SUPERSEDED → RESOLVED)` forever — the demand id
+    /// hashes the basis, so a new request id cannot move it.
+    private func reinstateIfSuperseded(
+        demandID: String, demand: Demand, requestIdentity: String, query: String
+    ) throws {
+        guard try database.informationDemand(demandID: demandID)?.state == "SUPERSEDED"
+        else { return }
+        _ = try database.reinstateSupersededDemand(
+            demandID: demandID, sessionID: demand.sessionID,
+            continuityID: demand.continuityID,
+            clientIdentityID: demand.clientIdentityID,
+            requestIdentity: requestIdentity, query: query,
+            retainingDemandID: demand.retainingDemandID)
     }
 
     /// A bounded, citable context block. Only verified line fragments are
