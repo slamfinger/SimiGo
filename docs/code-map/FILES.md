@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `ccd959cc`（2026-12-18 现树）。
+**快照**：`main` @ `e25b0888`（2026-12-18 现树）。
 
-**口径**：产品源码 276 个 Swift 文件 / 109,691 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 277 个 Swift 文件 / 109,717 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -175,9 +175,10 @@
 
 - **main.swift**（27）— 便携托盘 @main：Windows 消息循环 / Linux StatusNotifier 运行。
 
-## VeriCarry/Protocol/Transport（9 文件 / 5,389 行）— 传输接缝：socket 唯一持有层
+## VeriCarry/Protocol/Transport（10 文件 / 5,415 行）— 传输接缝：socket 唯一持有层
 
-- **HTTPServer.swift**（3,195）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/enqueueSend/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **HTTPServer.swift**（2,650）— HTTP 服务器主件（双监听器/就绪门/SSE 单发送器/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **HTTPServerConnectionContext.swift**（571）— 嵌套 `ConnectionContext`（连接句柄、sendQueue、身份/会话/续接绑定、断开与取消状态、`TransportSecurity`）；`extension HTTPServer` 里保持 `HTTPServer.ConnectionContext` 名字。
 - **HTTPServerParameterExtraction.swift**（285）— 请求参数提取：从 JSON 体/查询串取值的纯读取助手。
 - **HTTPServerParsing.swift**（426）— 纯请求解析：JSON 体解码、请求头解析与 `readRequest`（请求行/头/长度守卫/分块读）。
 - **HTTPServerResponseHelpers.swift**（261）— 响应写出助手（状态行、头、JSON/错误体与发送小件）。
