@@ -1,7 +1,7 @@
 # VeriCarry 代码骨架入口（CODE_MAP）
 
-**快照**：`main` @ `203ad99b`，2026-12-18 现树。
-**范围**：产品源码 248 个 Swift 文件 / 109,417 行（排除测试、`tools/` 与 `Package.swift`）。
+**快照**：`main` @ `0a9e5289`，2026-12-18 现树。
+**范围**：产品源码 253 个 Swift 文件 / 109,487 行（排除测试、`tools/` 与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 **移植**：Windows / Linux 的目标与缺口见 [PORTABILITY.md](PORTABILITY.md)。
@@ -22,7 +22,7 @@
 | VeriCarryTray | 18 | 5,085 | Windows / Linux 便携托盘与原生设置窗 |
 | VeriCarryTrayEntry | 1 | 27 | `vericarry-tray` 入口 |
 | VeriCarry/Protocol/Transport | 6 | 5,352 | 传输接缝：socket 唯一持有层 |
-| VeriCarry/Protocol/Wire | 38 | 16,492 | 四个 wire 面＋管理面 |
+| VeriCarry/Protocol/Wire | 43 | 16,562 | 四个 wire 面＋管理面 |
 | VeriCarry/Protocol/Context | 7 | 1,796 | 规范消息层与摘要前缀压实 |
 | VeriCarry/Protocol/Continuation | 9 | 1,583 | 准入、结算与分支 |
 | VeriCarry/Inference/Engine | 9 | 6,276 | 推理载体（MLX / llama.cpp / 云端） |
@@ -36,22 +36,22 @@
 | VeriCarry/Model | 11 | 3,502 | 模型身份、目录发现、配置与类型 |
 | VeriCarry/Lifecycle | 2 | 1,276 | 运行时生命周期 |
 | VeriCarry/Observability | 3 | 484 | 运行状态与 trace |
-| **合计** | **248** | **109,417** | |
+| **合计** | **253** | **109,487** | |
 
 ## 2. 模块依赖
 
-`VeriCarryRuntimeContract` 被 98 个产品文件 import，覆盖 16 个模块：
+`VeriCarryRuntimeContract` 被 103 个产品文件 import，覆盖 16 个模块：
 
-- App 13 · Wire 31 · Continuation 8 · Context 4 · System 6 · Headless 6 · Engine 5 ·
+- App 13 · Wire 36 · Continuation 8 · Context 4 · System 6 · Headless 6 · Engine 5 ·
   Model 5 · Policy 3 · Transport 2 · Memory 2 · Observability 2 · Host 1 · Lifecycle 1 ·
   Tray 3 · VeriCarry2Experimental 6。
 
 其余跨模块 import（按 import 语句数计，同一文件的两个条件分支各计一次）：
 
 ```text
-VeriCarryRuntimeContract ← 98（上列）
-VeriCarryInferenceHost   ← 60（根包 target：Contract 之外的宿主接缝、策略与类型）
-LOCALBCore               ← 12（Engine · Wire · Transport · Headless · Policy · Host）
+VeriCarryRuntimeContract ← 103（上列）
+VeriCarryInferenceHost   ← 65（根包 target：Contract 之外的宿主接缝、策略与类型）
+LOCALBCore               ← 17（Engine 4 · Wire 6 · Transport 2 · Headless 3 · Policy 1 · Host 1）
 VeriCarry2Experimental   ← 7（Engine 4 · Memory 2 · Host 1）
 VeriCarryHTTPServer      ← 5（ServerEntry 1 · Tray 4）
 VeriCarryCollection      ← 4（App 3 · QoderTurns 1）
@@ -73,7 +73,7 @@ ES/IS 核心文件公共前缀：`Packages/VeriCarryRuntime/Sources/VeriCarryRun
 |---|---|---|
 | App 启动 | `VeriCarry/App/MenuApp.swift`（344） | `StatusBarCoordinator.swift`（310）→ `VeriCarry/System/Service.swift`（1,192） |
 | 服务宿主 | `VeriCarry/System/Service.swift`（1,192） | `VeriCarry/Inference/Host/InformationSpaceRuntime.swift`（220，无模型）或 `Engine/NativeMLX.swift`（3,823）/ `ManagedGGUFRuntime.swift`（315） |
-| HTTP | `VeriCarry/Protocol/Transport/HTTPServer.swift`（4,130） | `Wire/HTTPServerTools.swift`（267，子件 350 / 467 / 320 / 561 / 206 / 296）/ `HTTPServerChat.swift`（204，子件 1,039 / 945 / 736 / 1,086）/ `HTTPServerCompletions.swift`（792）/ `HTTPServerResponses.swift`（191，流式 1,015 / 非流式 607）/ `HTTPServerManagement.swift`（1,854） |
+| HTTP | `VeriCarry/Protocol/Transport/HTTPServer.swift`（4,130） | `Wire/HTTPServerTools.swift`（267，子件 350 / 467 / 320 / 561 / 206 / 296）/ `HTTPServerChat.swift`（204，子件 1,039 / 945 / 736 / 1,086）/ `HTTPServerCompletions.swift`（792）/ `HTTPServerResponses.swift`（191，流式 1,015 / 非流式 607）/ `HTTPServerManagement.swift`（442，子件 646 / 146 / 347 / 148 / 195） |
 | off-Apple 宿主 | `Packages/VeriCarryServerEntry/Sources/VeriCarryServerEntry/VeriCarryServerMain.swift`（135） | `VeriCarry/Headless/PortableHost.swift`（469）→ `PortableLocalEngine.swift`（72）/ `SocketTransport.swift`（281）/ `PlatformTLS.swift`（435） |
 | 无头中继 | `Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessRunner.swift`（20） | `LoopbackHTTPServer.swift`（188）→ `OpenAIRelay.swift`（131） |
 | ES/IS 启动 | `Bootstrap.swift`（205） | `ESISDatabase.swift`（12,374）＋ `ESISInfoSpace.swift`（4,071）＋ `ESISIndexSearch.swift`（2,153） |
@@ -111,6 +111,6 @@ ES/IS 核心文件公共前缀：`Packages/VeriCarryRuntime/Sources/VeriCarryRun
 
 ## 6. 更新
 
-本页与 [逐文件字典](FILES.md) 随 `main` @ `203ad99b`（2026-12-18）现树重算（248 文件 / 109,417 行）。
+本页与 [逐文件字典](FILES.md) 随 `main` @ `0a9e5289`（2026-12-18）现树重算（253 文件 / 109,487 行）。
 计数口径：`git ls-files` 中 `VeriCarry/` 与 `Packages/*/Sources/` 下的产品 Swift 文件，排除 `*Tests*`、`tools/` 与所有 `Package.swift`；
 行数按 `wc -l`；`VeriCarryTests/` 不计入。代码变动后同步重算模块计数并重新生成 FILES.md，不要只改单条数字。
