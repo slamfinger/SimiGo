@@ -282,8 +282,8 @@ final class ESISDatabaseTests: XCTestCase {
         // The schema's SQL and integrity_check result exceed this deliberately
         // tiny value, forcing SQLite to report SQLITE_TOOBIG while executing
         // PRAGMA integrity_check rather than returning a corruption row.
-        let previousLimit = db.setSQLiteLengthLimitForTesting(1)
-        defer { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
+        let previousLimit = db.setSQLiteLenLimitForTesting(1)
+        defer { _ = db.setSQLiteLenLimitForTesting(previousLimit) }
 
         XCTAssertThrowsError(try db.integrityCheck()) { error in
             guard let databaseError = error as? ESISDatabase.DatabaseError,
@@ -367,8 +367,8 @@ final class ESISDatabaseTests: XCTestCase {
 
         // Keep the 64-byte object address readable, but make the 1 KiB content
         // row exceed SQLite's length limit when readObject steps its SELECT.
-        let previousLimit = db.setSQLiteLengthLimitForTesting(256)
-        defer { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
+        let previousLimit = db.setSQLiteLenLimitForTesting(256)
+        defer { _ = db.setSQLiteLenLimitForTesting(previousLimit) }
 
         let assertSQLiteTooBig: (Error) -> Void = { error in
             guard let databaseError = error as? ESISDatabase.DatabaseError,
@@ -483,9 +483,9 @@ final class ESISDatabaseTests: XCTestCase {
         let url = tempURL("bind-failure")
         let db = try ESISDatabase(url: url)
         try db.runMigrations()
-        let previousLimit = db.setSQLiteLengthLimitForTesting(64)
+        let previousLimit = db.setSQLiteLenLimitForTesting(64)
         defer {
-            _ = db.setSQLiteLengthLimitForTesting(previousLimit)
+            _ = db.setSQLiteLenLimitForTesting(previousLimit)
             db.close()
             cleanup(url)
         }

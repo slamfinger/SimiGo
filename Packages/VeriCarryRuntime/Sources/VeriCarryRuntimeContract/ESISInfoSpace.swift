@@ -223,7 +223,7 @@ extension ESISDatabase {
                 }
                 // Append-only index, same rule as a corrected body: the newest
                 // entry is the text this row now holds.
-                _ = try appendIndexEntryInTransaction(
+                _ = try appendIndexEntryTx(
                     identity: "chat:\(write.sessionID)/\(existing)", objectID: objectID)
             }
             try promoteChatUserRow(write)
@@ -426,7 +426,7 @@ extension ESISDatabase {
             try bind(stmt, 11, requestID)
         }
         let rowID = sqlite3_last_insert_rowid(handle)
-        _ = try appendIndexEntryInTransaction(
+        _ = try appendIndexEntryTx(
             identity: "chat:\(sessionID)/\(rowID)", objectID: objectID)
         // Chat is information in the same space as files: one item registry,
         // one content-addressed payload, no second copy.
@@ -1603,7 +1603,7 @@ extension ESISDatabase {
         for role in ["user", "assistant"] {
             if let existing = try externalRowEntry(
                 sessionID: sessionID, requestID: requestID, role: role) {
-                try validateExternalRetryMetadata(
+                try validateRetryMetadata(
                     existing: existing, sessionID: sessionID, requestID: requestID,
                     role: role, provider: provider, model: model, eligibility: eligibility)
             }
@@ -1614,7 +1614,7 @@ extension ESISDatabase {
     /// provenance. Provider/model are audit fields, and eligibility decides
     /// whether the external row may ever become retrievable; none can silently
     /// change while reusing the same (session, request, role) identity.
-    private func validateExternalRetryMetadata(
+    private func validateRetryMetadata(
         existing: (id: Int64, digest: String, provider: String?, model: String?, turnState: String),
         sessionID: String, requestID: String, role: String,
         provider: String, model: String?, eligibility: ChatTurnEligibility
@@ -1844,7 +1844,7 @@ extension ESISDatabase {
                 try bind(s, 3, row.id)
             }
             // Append-only index: old entries keep the original object, new ones the corrected body.
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "chat:\(sessionID)/\(row.id)", objectID: objectID)
             // The summary derives from the body: once the body changes, the old summary no
             // longer represents this turn. Kept in place, discovery paths would serve a stale
@@ -1896,7 +1896,7 @@ extension ESISDatabase {
         try deleteTurnDigest(sessionID: sessionID, turnIndex: turn)
         // These tables are lazily created. Clear them when present, but do not make
         // a first-time correction fail by assuming the room subsystem was opened.
-        try clearSpaceAssignmentArtifacts(sessionID: sessionID, turnIndex: turn)
+        try clearSpaceAssignment(sessionID: sessionID, turnIndex: turn)
         return turn
     }
 

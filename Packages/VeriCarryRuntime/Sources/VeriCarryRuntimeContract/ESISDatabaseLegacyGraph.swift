@@ -128,7 +128,7 @@ extension ESISDatabase {
                 try recordSettleValidityEventTx(
                     settlementID: c.id.uuidString, validity: "valid", cause: nil,
                     at: Self.stamp(c.createdAt))
-                _ = try appendIndexEntryInTransaction(
+                _ = try appendIndexEntryTx(
                     identity: "settlement:\(c.id.uuidString)", objectID: payloadObject)
                 // Also land the checkpoint in the ES-owned checkpoints table so a
                 // post-retirement readGraph() reproduces the graph, not only the

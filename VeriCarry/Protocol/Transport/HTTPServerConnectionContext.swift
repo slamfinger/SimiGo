@@ -231,7 +231,7 @@ extension HTTPServer {
             }
         }
 
-        func setContinuationBinding(_ binding: ContinuationRequestBinding?) {
+        func setContBinding(_ binding: ContinuationRequestBinding?) {
             stateLock.withLock {
                 _continuationBinding = binding
             }
@@ -268,7 +268,7 @@ extension HTTPServer {
         /// A queued request must still observe peer disconnect. Generation has not
         /// started (`_generationStarted=false`), so a disconnect cancels the request and
         /// dequeues it rather than detach, letting an unconsumed turn hold the engine.
-        func armPeerCloseWatchWhileWaiting() {
+        func armPeerCloseWatchWhileWait() {
             let armed: Bool = stateLock.withLock {
                 guard !_closed, !_peerCloseWatcherArmed else {
                     return false
@@ -387,7 +387,7 @@ extension HTTPServer {
         /// already-completed generation while ES/IS is written. The detached
         /// task handle is retained for Runtime shutdown, which remains the one
         /// authority allowed to override the claim.
-        func claimCompletedTurnSettlement() -> Bool {
+        func claimTurnSettle() -> Bool {
             stateLock.withLock {
                 guard _generationStarted,
                       !_cancellationSignalled,
@@ -402,7 +402,7 @@ extension HTTPServer {
             }
         }
 
-        /// Why `claimCompletedTurnSettlement` would refuse, in the same lock.
+        /// Why `claimTurnSettle` would refuse, in the same lock.
         /// A silent `return` on that guard is indistinguishable from a turn
         /// that never generated: both end as `state=failed committed=0` with no
         /// settle trace.

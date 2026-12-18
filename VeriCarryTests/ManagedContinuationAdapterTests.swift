@@ -327,7 +327,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         line: UInt = #line
     ) async -> ManagedRefusal.Refusal? {
         do {
-            _ = try await runNativeManagedContinuation(
+            _ = try await runNativeManagedCont(
                 request: request, modelPath: modelPath, generate: generate)
             XCTFail("expected a typed refusal", file: file, line: line)
             return nil
@@ -351,7 +351,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         let stub = Stub()
         stub.configure(text: "MANAGED-ANSWER-9001")
 
-        let result = try await runNativeManagedContinuation(
+        let result = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "fresh-9001"),
             modelPath: modelPath, generate: generator(stub))
 
@@ -400,12 +400,12 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         let stub = Stub()
         stub.configure(text: "REPLAY-VALUE-9002")
 
-        _ = try await runNativeManagedContinuation(
+        _ = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "replay-9002"),
             modelPath: modelPath, generate: generator(stub))
         XCTAssertEqual(stub.calls, 1)
 
-        let replay = try await runNativeManagedContinuation(
+        let replay = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "replay-9002"),
             modelPath: modelPath, generate: generator(stub))
 
@@ -421,7 +421,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         let anchor = try stageAnchor(db)
         let stub = Stub()
         stub.configure(text: "REPLAY-RECEIPT-INTEGRITY")
-        let first = try await runNativeManagedContinuation(
+        let first = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "corrupt-receipt-replay"),
             modelPath: modelPath, generate: generator(stub))
         XCTAssertEqual(first.content, "REPLAY-RECEIPT-INTEGRITY")
@@ -436,7 +436,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
             "a damaged receipt must not be converted into an empty answer")
         let before = try ledger(db)
         do {
-            _ = try await runNativeManagedContinuation(
+            _ = try await runNativeManagedCont(
                 request: makeRequest(anchor: anchor, key: "corrupt-receipt-replay"),
                 modelPath: modelPath, generate: generator(stub))
             XCTFail("a corrupt committed receipt must not be replayed")
@@ -455,7 +455,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         let stub = Stub()
         stub.configure(text: "FIRST-9003")
 
-        let first = try await runNativeManagedContinuation(
+        let first = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "never-9003"),
             modelPath: modelPath, generate: generator(stub))
         try rewriteNotes("alpha beta gamma delta")
@@ -478,13 +478,13 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         let stub = Stub()
         stub.configure(text: "FIRST-9004")
 
-        let first = try await runNativeManagedContinuation(
+        let first = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "recompute-9004"),
             modelPath: modelPath, generate: generator(stub))
         try rewriteNotes("alpha beta gamma delta")
         stub.configure(text: "SECOND-9004")
 
-        let second = try await runNativeManagedContinuation(
+        let second = try await runNativeManagedCont(
             request: makeRequest(
                 anchor: first.childESStateID, policy: .allowSafeRecompute,
                 key: "recompute-9004b"),
@@ -512,7 +512,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         let stub = Stub()
         stub.configure(text: "KEYED-9005")
 
-        _ = try await runNativeManagedContinuation(
+        _ = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: "conflict-9005"),
             modelPath: modelPath, generate: generator(stub))
         try rewriteNotes("alpha beta gamma epsilon")
@@ -586,7 +586,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
 
         func run(_ request: ManagedContinuationRequest) async -> RaceOutcome {
             do {
-                let result = try await runNativeManagedContinuation(
+                let result = try await runNativeManagedCont(
                     request: request, modelPath: modelPath, generate: generate)
                 return RaceOutcome(
                     committed: true, modelCalls: result.modelCalls,
@@ -642,7 +642,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
         XCTAssertEqual(after.states, before.states + 1)
         XCTAssertEqual(after.settlements, before.settlements + 1)
 
-        let replay = try await runNativeManagedContinuation(
+        let replay = try await runNativeManagedCont(
             request: makeRequest(anchor: anchor, key: key),
             modelPath: modelPath, generate: generator(stub))
         XCTAssertTrue(replay.reusedExecution, "the committed lane is now the replay owner")
@@ -808,7 +808,7 @@ final class ManagedContinuationAdapterTests: XCTestCase {
             // The refusal is not a cacheable terminal either: a second attempt with
             // a finished generation is an ordinary fresh run, not a replay of the
             // unfinished one.
-            let fresh = try await runNativeManagedContinuation(
+            let fresh = try await runNativeManagedCont(
                 request: makeRequest(anchor: anchor, key: "t1-\(verdict.wireName)-retry"),
                 modelPath: modelPath, generate: generator(stub))
             XCTAssertFalse(fresh.reusedExecution)

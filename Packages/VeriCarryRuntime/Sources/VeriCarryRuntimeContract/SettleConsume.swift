@@ -365,7 +365,7 @@ public enum SettlementConsumption {
                 // after the original consumption. Keep the original consumption
                 // basis immutable, but append this new acceptance to the same
                 // settlement's risk ledger inside the current write transaction.
-                try db.recordRiskNoticesInTransaction(
+                try db.recordRiskNoticesTx(
                     repeatAdmitted.riskNotices,
                     forSettlementID: existing.consumerSettlementID)
                 return .consumed(Consumed(
@@ -422,7 +422,7 @@ public enum SettlementConsumption {
                 extractField: declaration.extractField,
                 basisJSON: basisJSON,
                 consumedAt: request.consumedAt)
-            let commit = try db.recordSettlementConsumption(plan)
+            let commit = try db.recordSettleConsume(plan)
             return .consumed(Consumed(
                 consumptionID: commit.consumptionID,
                 sourceSettlementID: request.sourceSettlementID,

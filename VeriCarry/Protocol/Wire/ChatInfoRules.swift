@@ -54,7 +54,7 @@ enum ChatInformationRules {
     /// Does this user block carry a conversation instead of asking one
     /// question? Both `User:`/`Assistant:` lines and a complete
     /// `<conversation>` envelope count; a lone `User:` line does not.
-    nonisolated static func carriesConversationTranscript(_ text: String) -> Bool {
+    nonisolated static func textHasTranscript(_ text: String) -> Bool {
         if embeddedPrimaryQuestion(text) != nil {
             let hasAnswerLine = text.components(separatedBy: .newlines).contains {
                 let line = $0.trimmingCharacters(in: .whitespaces)
@@ -119,7 +119,7 @@ enum ChatInformationRules {
         }
     }
 
-    nonisolated static func isCurrentToolContinuation(_ messages: [JSONValue]) -> Bool {
+    nonisolated static func isCurrentToolCont(_ messages: [JSONValue]) -> Bool {
         let tail: ArraySlice<JSONValue>
         if let lastUser = messages.lastIndex(where: { $0.object?["role"]?.string == "user" }) {
             tail = messages[(lastUser + 1)...]
@@ -138,10 +138,10 @@ enum ChatInformationRules {
 
     /// Tool continuation prefers the ingress-normalized semantic surface and
     /// falls back to the wire array only when outside the IR.
-    nonisolated static func toolContinuation(
+    nonisolated static func toolCont(
         _ messages: [JSONValue], ingress: IRNormalization?
     ) -> Bool {
-        ingress?.conversation.continuesToolExchange ?? isCurrentToolContinuation(messages)
+        ingress?.conversation.continuesToolExchange ?? isCurrentToolCont(messages)
     }
 
     /// An assistant or tool message carrying text means this array is a real

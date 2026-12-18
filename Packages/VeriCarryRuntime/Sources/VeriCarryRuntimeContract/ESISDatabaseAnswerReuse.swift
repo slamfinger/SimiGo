@@ -36,7 +36,7 @@ extension ESISDatabase {
     ) throws -> Int64 {
         try transactionResult {
             let assistantID = try insertChatTurnRows(chatTurn)
-            _ = try insertInformationReuseEvent(
+            _ = try insertInfoReuseEvent(
                 sourceSettlementID: sourceSettlementID,
                 sourceStateID: sourceStateID,
                 demandID: demandID,
@@ -67,7 +67,7 @@ extension ESISDatabase {
         reusedAt: Date = Date()
     ) throws -> InformationReuseEvent {
         try transactionResult {
-            try insertInformationReuseEvent(
+            try insertInfoReuseEvent(
                 sourceSettlementID: sourceSettlementID,
                 sourceStateID: sourceStateID,
                 demandID: demandID,
@@ -80,7 +80,7 @@ extension ESISDatabase {
 
     /// Caller owns the transaction, allowing a reuse event to commit together
     /// with the chat transcript that records the answer being served.
-    private func insertInformationReuseEvent(
+    private func insertInfoReuseEvent(
         sourceSettlementID: String,
         sourceStateID: String,
         demandID: String,
@@ -420,9 +420,9 @@ extension ESISDatabase {
             }
             try recordSettleValidityEventTx(
                 settlementID: settlementID, validity: "valid", cause: nil, at: now)
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "settlement:\(settlementID)", objectID: resultObjectID)
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "demand:\(write.demandID)", objectID: resultObjectID)
 
             try execBinding("""
@@ -520,7 +520,7 @@ extension ESISDatabase {
                 try insertVerifiedSourceScopeTx(scope)
             }
             for binding in write.sourceBindings {
-                try insertVerifiedSourceBindingTx(
+                try insertVerifiedBindingTx(
                     settlementID: settlementID, binding: binding)
             }
             for cited in write.citedSettlements {
@@ -753,7 +753,7 @@ extension ESISDatabase {
 
     /// Caller owns the transaction. Inserts one source binding only after the
     /// indexed revision still matches the digest the retrieval actually read.
-    private func insertVerifiedSourceBindingTx(
+    private func insertVerifiedBindingTx(
         settlementID: String, binding: SourceBinding
     ) throws {
         let stmt = try prepare("""
@@ -906,7 +906,7 @@ extension ESISDatabase {
             try bind(stmt, 5, toSettlement)
             try bind(stmt, 6, kind)
         }
-        _ = try appendDependencyInTransaction(
+        _ = try appendDependencyTx(
             dependencyID: "settlement:\(fromSettlement) -> settlement:\(toSettlement)",
             contentAddress: address, reason: kind)
     }
@@ -1069,7 +1069,7 @@ extension ESISDatabase {
                 try bind(stmt, 5, write.retrievalSettlementID)
             }
             if let address = try settlementPayloadObject(write.retrievalSettlementID) {
-                _ = try appendDependencyInTransaction(
+                _ = try appendDependencyTx(
                     dependencyID: "settlement:\(write.settlementID) -> settlement:\(write.retrievalSettlementID)",
                     contentAddress: address,
                     reason: "information-demand")

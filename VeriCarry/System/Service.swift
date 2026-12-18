@@ -762,7 +762,7 @@ public final class Service: ObservableObject {
         refreshCloudAPIProvider()
         // Cloud API is a request route on the shared product HTTPServer, not
         // a competing listener. The IS host keeps it available with no local weights.
-        await internalStartInfoSpaceService()
+        await startInfoSpaceService()
         if isRunning {
             RuntimeStateReporter.shared.setContext(
                 backend: "Cloud API",
@@ -781,7 +781,7 @@ public final class Service: ObservableObject {
 
         isStarting = true
         defer { isStarting = false }
-        await internalStartInfoSpaceService()
+        await startInfoSpaceService()
     }
 
     private func startLocal(expectedKind: ModelKind) async {
@@ -817,7 +817,7 @@ public final class Service: ObservableObject {
             // the provider and keeps serving its routes on the host.
             await internalStartCloudAPI()
         } else if hostMode == .informationSpace {
-            await internalStartInfoSpaceService()
+            await startInfoSpaceService()
         } else if hostMode == .model {
             await internalStart(path: modelPath)
         }
@@ -848,7 +848,7 @@ public final class Service: ObservableObject {
         }
     }
 
-    private func internalStartInfoSpaceService() async {
+    private func startInfoSpaceService() async {
         // Returning to the host backend unloads the local engine; the listener stays put.
         await stopLocalEngine()
         // The host serves no model, so discovery and the runtime state file must
@@ -874,7 +874,7 @@ public final class Service: ObservableObject {
         // runtime, fail, and restart the listener every 10 s.
         await refreshModelChoices()
         // Failed incremental attribution retries persist across restarts.
-        TurnDigestScheduler.replayRoomAssignmentsAtLaunch()
+        TurnDigestScheduler.replayRoomAssignAtLaunch()
         // Summary backlog is memory-only: lost on exit, rebuilt from gaps in the store.
         TurnDigestScheduler.replayPendingDigestsAtLaunch()
         // Turn accounting and timing need no model: complete on open, no user Start.
@@ -899,13 +899,13 @@ public final class Service: ObservableObject {
 
         guard !path.isEmpty else {
             ModelArbitration.fail()
-            await fallBackToInformationSpaceHost(after: "路径为空")
+            await fallBackToInfoSpaceHost(after: "路径为空")
             return
         }
 
         guard FileManager.default.fileExists(atPath: path) else {
             ModelArbitration.fail()
-            await fallBackToInformationSpaceHost(after: "模型文件不存在：\(path)")
+            await fallBackToInfoSpaceHost(after: "模型文件不存在：\(path)")
             return
         }
 
@@ -947,7 +947,7 @@ public final class Service: ObservableObject {
             guard FileManager.default.fileExists(atPath: backendConfig.executable) else {
                 let errorMessage = "❌ 未找到 llama-server 可执行文件"
                 Self.log(errorMessage, level: .error)
-                await fallBackToInformationSpaceHost(after: "未找到 llama-server 可执行文件")
+                await fallBackToInfoSpaceHost(after: "未找到 llama-server 可执行文件")
                 return
             }
 
@@ -978,7 +978,7 @@ public final class Service: ObservableObject {
             hostMode = .model
             status = "● 运行中 (\(statusLabel))"
             // Failed incremental attribution retries persist across restarts.
-            TurnDigestScheduler.replayRoomAssignmentsAtLaunch()
+            TurnDigestScheduler.replayRoomAssignAtLaunch()
             // Summary backlog is memory-only: lost on exit, rebuilt from store gaps.
             TurnDigestScheduler.replayPendingDigestsAtLaunch()
             // Turn accounting and timing need no model: complete on open, no Start.
@@ -1031,19 +1031,19 @@ public final class Service: ObservableObject {
             // model load success. Every failure path of `internalStart` must restore
             // that host to the port; stopping the host up front and never restoring it
             // leaves port 8000 with no listener and MCP gone.
-            await fallBackToInformationSpaceHost(after: error.localizedDescription)
+            await fallBackToInfoSpaceHost(after: error.localizedDescription)
         }
     }
 
     /// Hand the same port back to the model-less information space host, per the
     /// `stopModelService()` contract: model absence (user stop, start failure) must
     /// not take MCP or IS read/write down; status keeps the failure reason visible.
-    private func fallBackToInformationSpaceHost(after reason: String) async {
+    private func fallBackToInfoSpaceHost(after reason: String) async {
         // Nothing is serving after this point, and the discovery list must not
         // keep claiming one is.
         ModelArbitration.fail()
         Self.log("↩️ 模型未启动，回落到信息空间服务：\(reason)", level: .warning)
-        await internalStartInfoSpaceService()
+        await startInfoSpaceService()
         if hostMode == .informationSpace {
             status = "● 运行中 (信息空间服务) — 模型启动失败：\(reason)"
         } else {

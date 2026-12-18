@@ -3,61 +3,61 @@ import XCTest
 
 final class KVCacheSettingsTests: XCTestCase {
     func testNilSettingsMapToNilConfiguration() throws {
-        XCTAssertNil(try NativeMLX.makeKVCacheConfiguration(nil))
+        XCTAssertNil(try NativeMLX.makeKVCacheConfig(nil))
     }
 
     func testAffinePresetsMapToOfficialStrategies() throws {
-        let fourBit = try NativeMLX.makeKVCacheConfiguration(
+        let fourBit = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "affine4"))
         XCTAssertEqual(fourBit?.strategy, .affine(.fourBit))
 
-        let eightBit = try NativeMLX.makeKVCacheConfiguration(
+        let eightBit = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "affine8"))
         XCTAssertEqual(eightBit?.strategy, .affine(.eightBit))
     }
 
     func testTurboPresetsMapToOfficialStrategies() throws {
-        let quality = try NativeMLX.makeKVCacheConfiguration(
+        let quality = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "turboQuality"))
         XCTAssertEqual(quality?.strategy, .turboQuant(.qualityFirst))
 
-        let balanced = try NativeMLX.makeKVCacheConfiguration(
+        let balanced = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "turboBalanced"))
         XCTAssertEqual(balanced?.strategy, .turboQuant(.balanced))
 
-        let memory = try NativeMLX.makeKVCacheConfiguration(
+        let memory = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "turboMemory"))
         XCTAssertEqual(memory?.strategy, .turboQuant(.memoryFirst))
     }
 
     func testFullPrecisionIsTheDefaultStrategy() throws {
-        let none = try NativeMLX.makeKVCacheConfiguration(KVCacheSettings())
+        let none = try NativeMLX.makeKVCacheConfig(KVCacheSettings())
         XCTAssertEqual(none?.strategy, .fullPrecision)
 
-        let explicit = try NativeMLX.makeKVCacheConfiguration(
+        let explicit = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "fullPrecision"))
         XCTAssertEqual(explicit?.strategy, .fullPrecision)
     }
 
     func testCapacityMappingUsesOfficialDefaults() throws {
-        let config = try NativeMLX.makeKVCacheConfiguration(
+        let config = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "affine4", maxTokens: 8192))
         XCTAssertEqual(config?.capacity?.maxTokens, 8192)
         XCTAssertEqual(config?.capacity?.preservedPrefixTokens, 4)
 
-        let custom = try NativeMLX.makeKVCacheConfiguration(
+        let custom = try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(maxTokens: 4096, preservedPrefixTokens: 8))
         XCTAssertEqual(custom?.capacity?.maxTokens, 4096)
         XCTAssertEqual(custom?.capacity?.preservedPrefixTokens, 8)
     }
 
     func testUnknownStrategyFailsFast() {
-        XCTAssertThrowsError(try NativeMLX.makeKVCacheConfiguration(
+        XCTAssertThrowsError(try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(strategy: "aggressive")))
     }
 
     func testPreservedPrefixRequiresCapacity() {
-        XCTAssertThrowsError(try NativeMLX.makeKVCacheConfiguration(
+        XCTAssertThrowsError(try NativeMLX.makeKVCacheConfig(
             KVCacheSettings(preservedPrefixTokens: 8)))
     }
 

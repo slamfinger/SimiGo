@@ -10,7 +10,7 @@ import Dispatch
 extension HTTPServer {
     // MARK: - Settlement, consumption and reuse tools
 
-    static func runInformationSettlementTool(
+    static func runInfoSettleTool(
         name: String, arguments: [String: Any],
         databaseURL: URL, clientIdentityID: String?
     ) throws -> [String: Any] {
@@ -219,7 +219,7 @@ extension HTTPServer {
             let retrievalID = try strictOptionalString(arguments, "retrieval_settlement_id") ?? ""
             let actions = try strictOptionalStringArray(arguments, "actions")
                 ?? ["external.mcp.settle"]
-            let dependencyEntries = try strictOptionalJSONObjectArray(arguments, "dependencies") ?? []
+            let dependencyEntries = try strictOptionalJSONArray(arguments, "dependencies") ?? []
             for entry in dependencyEntries {
                 _ = try requiredString(entry, "dependency_id")
                 _ = try requiredString(entry, "content_address")

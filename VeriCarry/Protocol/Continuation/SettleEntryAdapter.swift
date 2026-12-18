@@ -2,7 +2,7 @@ import Foundation
 import VeriCarryRuntimeContract
 
 // The production wiring of the settlement-consumption contract: the one
-// native consumption transaction. `SettlementEntry.swift` keeps only the
+// native consumption transaction. `SettleEntry.swift` keeps only the
 // handler and the values the HTTP layer parses and reports.
 
 // MARK: - Production adapter (carrier-neutral wiring)
@@ -13,7 +13,7 @@ import VeriCarryRuntimeContract
 func makeSettleConsumeHandler() -> SettlementConsumptionHandler {
     return { entry in
         try await MainActor.run {
-            try ProducerIdentity.consumeSettlement(entry: entry)
+            try ProducerIdentity.consumeSettle(entry: entry)
         }
     }
 }

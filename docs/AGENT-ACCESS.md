@@ -202,7 +202,7 @@ digest 基线之前返回：透传就是全部处理。不记账，否则会留�
 
 **不复用的已知情况**：Chat 请求带非空 `tools` 时跳过复用短路（工具轮不当作可复用问答）；
 这类轮次仍然前置检索并结算。Responses 的复用短路同样跳过工具续轮：请求尾部（最后一条
-user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项时 `isToolContinuation`
+user 之后）含 `role: tool` 项，或父响应 output 含 `function_call` 项时 `isToolCont`
 为真，两条 Responses 路径都直接进入生成
 （`VeriCarry/Protocol/Wire/HTTPServerResponses.swift:963`、`:1313`、`:1855`）。
 
@@ -422,7 +422,7 @@ vericarry_es_fail(state_id, detail, [phase, evidence, model_calls, settlements_w
 `settlement_consumption` opt-in）在写事务里第一步就读 `settlement_reuse_contracts`
 （`SettlementConsumption.consume`）：**未声明者一律拒绝、零生成**——库内是
 `Refusal.contractUndeclared`，wire 上是 `contract_undeclared`
-（`SettlementEntry.swift:309`），无论其文本与来源多么一致。这是合同要求，
+（`SettleEntry.swift:309`），无论其文本与来源多么一致。这是合同要求，
 不是缺陷。
 
 2026-11-16 owner 裁定开了三个入口，**同一个门**（都落到同一个库调用，无第二套声明权威）：

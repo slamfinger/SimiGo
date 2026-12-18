@@ -16,7 +16,7 @@ import VeriCarryRuntimeContract
 ///
 ///   signed HTTPS POST /v1/responses
 ///     -> handleResponsesNonStreaming / handleResponsesStreaming
-///     -> managedContinuationPreflight -> managedContinuationStep -> terminal
+///     -> managedContPreflight -> managedContStep -> terminal
 ///
 /// Runs only with the three isolated roots injected (`VERICARRY_HOME`,
 /// `VERICARRY_CACHE_ROOT`, `VERICARRY_STATE_GRAPH_STORE`); otherwise XCTSkip.

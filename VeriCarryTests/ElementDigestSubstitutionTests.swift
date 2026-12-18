@@ -138,12 +138,12 @@ final class SideCallClassifierTests: XCTestCase {
         <conversation><turn><user>查看进展</user>\
         <assistant>已装机</assistant></turn></conversation>
         """
-        XCTAssertTrue(HTTPServer.carriesConversationTranscript(tagged))
-        XCTAssertTrue(HTTPServer.carriesConversationTranscript(
+        XCTAssertTrue(HTTPServer.textHasTranscript(tagged))
+        XCTAssertTrue(HTTPServer.textHasTranscript(
             "User: 查看进展\nAssistant: 已装机"))
-        XCTAssertFalse(HTTPServer.carriesConversationTranscript(
+        XCTAssertFalse(HTTPServer.textHasTranscript(
             "查看vericarry产品最新进展"))
-        XCTAssertFalse(HTTPServer.carriesConversationTranscript(
+        XCTAssertFalse(HTTPServer.textHasTranscript(
             "<conversation><user>只有一半"))
     }
 
@@ -151,11 +151,11 @@ final class SideCallClassifierTests: XCTestCase {
     /// transcript. Only a line with an answer behind it is.
     func testLoneUserLineIsAQuestionNotATranscript() {
         let text = "User: 你好\n请解释这句话"
-        XCTAssertFalse(HTTPServer.carriesConversationTranscript(text))
+        XCTAssertFalse(HTTPServer.textHasTranscript(text))
         XCTAssertFalse(HTTPServer.isSideCall(
             messages: [message("system", "你是助手"), message("user", text)],
             tools: nil, surfaceMatches: true, firstSighting: true,
-            carriesTranscript: HTTPServer.carriesConversationTranscript(text),
+            carriesTranscript: HTTPServer.textHasTranscript(text),
             repeatsStoredQuestion: false),
             "a first question must keep its turn")
     }

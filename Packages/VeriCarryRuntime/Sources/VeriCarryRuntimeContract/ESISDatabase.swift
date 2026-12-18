@@ -2823,7 +2823,7 @@ public final class ESISDatabase {
             try transaction {
                 // The settlement payload's JSON wrapper enters the search projection; the
                 // same fact body, another content-addressed is_objects row, does not.
-                // insertNativeSettlementRows registers new settlements by same rule;
+                // insertNativeSettleRows registers new settlements by same rule;
                 // projection is derived; backfill adds and rewrites no object bytes.
                 _ = try backfillSettlementFactBodies()
                 try recordMigrationRow(58, "vericarry-settlement-fact-body-v58")
@@ -3134,7 +3134,7 @@ public final class ESISDatabase {
         // leave a maintenance verdict behind.
         if freedPages > 400, !readOnly {
             do {
-                try Self.vacuumViaMaintenanceConnection(at: url)
+                try Self.vacuumViaMaintenance(at: url)
                 clearVacuumFailure()
             } catch {
                 recordVacuumFailure(freedPages: freedPages, error: "\(error)")
@@ -3210,7 +3210,7 @@ public final class ESISDatabase {
                 action: "attach", reason: "schema-v50-path-backfill")
             if let digest = row.contentDigest {
                 let valueAddress = try ensureObject(Data(digest.utf8))
-                _ = try appendDependencyInTransaction(
+                _ = try appendDependencyTx(
                     dependencyID: dependencyID,
                     contentAddress: valueAddress,
                     reason: "schema-v50-source-revision-backfill")
@@ -3251,7 +3251,7 @@ public final class ESISDatabase {
     /// CANTOPEN(14). A short-lived maintenance connection without NOFOLLOW
     /// carries only this statement; product connections keep the hardening.
     /// Lock contention still reports BUSY and retries at the next open.
-    private static func vacuumViaMaintenanceConnection(at url: URL) throws {
+    private static func vacuumViaMaintenance(at url: URL) throws {
         var db: OpaquePointer?
         let rc = sqlite3_open_v2(
             canonicalLeafPath(for: url), &db,

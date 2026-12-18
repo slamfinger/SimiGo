@@ -17,7 +17,7 @@ extension HTTPServer {
         let messages: [JSONValue]
         let tools: [JSONValue]?
         let toolChoice: ToolChoiceSelection?
-        let toolContinuation: Bool
+        let toolCont: Bool
         let config: ModelConfig
     }
 
@@ -66,7 +66,7 @@ extension HTTPServer {
             currentInput: turn.messages,
             tools: turn.tools,
             toolChoice: turn.toolChoice,
-            toolContinuation: turn.toolContinuation,
+            toolCont: turn.toolCont,
             informationScope: Self.informationScope(
                 agentId: turn.agentId, messages: turn.messages),
             endpoint: endpointName(for: style), context: context
@@ -139,7 +139,7 @@ extension HTTPServer {
             currentInput: turn.messages,
             tools: turn.tools,
             toolChoice: turn.toolChoice,
-            toolContinuation: turn.toolContinuation,
+            toolCont: turn.toolCont,
             informationScope: Self.informationScope(
                 agentId: turn.agentId, messages: turn.messages),
             endpoint: endpointName(for: style), context: context

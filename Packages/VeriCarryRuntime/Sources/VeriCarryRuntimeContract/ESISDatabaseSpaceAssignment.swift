@@ -102,7 +102,7 @@ extension ESISDatabase {
             // A correction may commit after this worker fetched its retry row.
             // Discard the stale retry and assignment rather than reporting it pending.
             guard try turnHasDigest(sessionID: sessionID, turnIndex: turnIndex) else {
-                try clearSpaceAssignmentArtifacts(sessionID: sessionID, turnIndex: turnIndex)
+                try clearSpaceAssignment(sessionID: sessionID, turnIndex: turnIndex)
                 return .staleSourceDiscarded
             }
             // Another worker may have completed the assignment while this worker
@@ -178,7 +178,7 @@ extension ESISDatabase {
 
     /// Remove room state whose digest has been invalidated. Room tables are lazy,
     /// so correction must not create them just to discover there is nothing to clear.
-    func clearSpaceAssignmentArtifacts(sessionID: String, turnIndex: Int) throws {
+    func clearSpaceAssignment(sessionID: String, turnIndex: Int) throws {
         if try tableExists("space_turns") {
             try execBinding("""
             DELETE FROM space_turns WHERE session_id=? AND turn_index=?;

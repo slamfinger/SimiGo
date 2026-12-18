@@ -10,7 +10,7 @@ extension HTTPServer {
     /// The HTTP door onto one MCP tool. A client that speaks plain HTTP — no MCP
     /// configuration, no tool registry — asks and reports through the same
     /// implementation the tool path uses, so the two cannot drift.
-    func handleVericarryToolBridgeRequest(
+    func handleVericarryToolBridge(
         _ request: HTTPRequest, context: ConnectionContext,
         tool: String, errorCode: String
     ) async throws {
@@ -25,7 +25,7 @@ extension HTTPServer {
         }
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let result = try HTTPServer.runInformationTool(
+            let result = try HTTPServer.runInfoTool(
                 name: tool, arguments: arguments, clientIdentityID: scope)
             sendJSON(result, status: 200, on: context.connection, context: context)
         } catch let error as InformationToolError {
@@ -96,7 +96,7 @@ extension HTTPServer {
 
     /// POST /v1/vericarry/is/reconcile — re-derive validity for registered roots.
     /// Body is optional: {"category": "work", "max_age_seconds": 0}.
-    func handleVericarryReconcileRequest(
+    func handleVericarryReconcile(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         var category = "work"

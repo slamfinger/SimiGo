@@ -195,7 +195,7 @@ final class ManagedGGUFRuntime: Runtime, @unchecked Sendable {
                     continuationAdmission: { esStateID in
                         let modelPath = info.path
                         let admitted = try await MainActor.run {
-                            try ProducerIdentity.recoverForContinuation(
+                            try ProducerIdentity.recoverForCont(
                                 stateID: esStateID, modelPath: modelPath)
                         }
                         return ContinuationAdmissionOutcome(

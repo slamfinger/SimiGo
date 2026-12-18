@@ -16,7 +16,7 @@ import VeriCarryRuntimeContract
 ///
 ///   signed HTTPS POST /v1/responses
 ///     -> HTTPServer.route -> handleResponses(Non)Streaming
-///     -> prepareInformationTurn (real ES demand + IS resolve)
+///     -> prepareInfoTurn (real ES demand + IS resolve)
 ///     -> reusableAnswer gate (same question + live settlement/dependency; identity is provenance)
 ///     -> completed response carrying `vericarry.model_calls = 0`
 ///

@@ -297,7 +297,7 @@ extension SettlementConsumption.Refusal {
 
 /// Pure classification: typed failures keep their terminal; anything else is a
 /// 500 engine error, never a 422 business refusal.
-func settlementConsumptionTerminal(for error: Error) -> ContinuationTerminal {
+func settleConsumeTerminal(for error: Error) -> ContinuationTerminal {
     if let failure = error as? SettlementConsumptionFailure {
         return failure.terminal
     }

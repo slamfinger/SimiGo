@@ -31,7 +31,7 @@ private func legacyKeychainUnlock(
 ) -> OSStatus
 
 @_silgen_name("SecTrustedApplicationCreateFromPath")
-private func legacyTrustedApplicationCreate(
+private func legacyTrustedAppCreate(
     _ path: UnsafePointer<CChar>?, _ app: inout SecTrustedApplication?
 ) -> OSStatus
 
@@ -751,7 +751,7 @@ extension Sequence where Element == UInt8 {
 public enum LOCALBItemACL {
     public static func anyApplication() -> SecAccess? {
         var anyApp: SecTrustedApplication?
-        guard legacyTrustedApplicationCreate(nil, &anyApp) == errSecSuccess,
+        guard legacyTrustedAppCreate(nil, &anyApp) == errSecSuccess,
             let anyApp
         else { return nil }
         var access: SecAccess?

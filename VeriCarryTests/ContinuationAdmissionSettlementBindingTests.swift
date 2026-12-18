@@ -74,7 +74,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
         let store = ExecutionStateGraphStore()
         let parent = try stagedParent(store: store, value: "A")
 
-        let admitted = try store.admitContinuation(stateID: parent.id, consumer: consumer)
+        let admitted = try store.admitCont(stateID: parent.id, consumer: consumer)
         XCTAssertEqual(admitted.recoveredValue, "A")
         XCTAssertEqual(admitted.verifiedBindings["next_input"], .string("A"))
 
@@ -86,7 +86,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
 
         // The correct output settles against the ADMITTED value.
         let child = "es-child-a-\(UUID().uuidString.lowercased())"
-        let commit = try store.settleContinuationResult(
+        let commit = try store.settleContResult(
             generatedText: "RESULT=A",
             parentStateID: parent.id,
             parentSettlementID: admitted.settlementID,
@@ -99,7 +99,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
         // The output matching the MUTATED ES field is refused, and leaves no
         // child ES and no settlement behind.
         let refusedChild = "es-child-b-\(UUID().uuidString.lowercased())"
-        XCTAssertThrowsError(try store.settleContinuationResult(
+        XCTAssertThrowsError(try store.settleContResult(
             generatedText: "RESULT=B",
             parentStateID: parent.id,
             parentSettlementID: admitted.settlementID,
@@ -107,7 +107,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
             verifiedBindings: admitted.verifiedBindings,
             producerIdentity: consumer)) { error in
             XCTAssertEqual(
-                continuationSettlementTerminal(for: error).errorKind,
+                contSettleTerminal(for: error).errorKind,
                 "NATIVE_RESULT_CONTRACT_REJECTED",
                 "a value that only matches mutable ES state must not settle")
         }
@@ -122,10 +122,10 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
         let store = ExecutionStateGraphStore()
         let parent = try stagedParent(store: store, value: "CHAIN-A")
         let parentPosition = try XCTUnwrap(store.state(parent.id)).position
-        let admitted = try store.admitContinuation(stateID: parent.id, consumer: consumer)
+        let admitted = try store.admitCont(stateID: parent.id, consumer: consumer)
 
         let child = "es-child-chain-\(UUID().uuidString.lowercased())"
-        let commit = try store.settleContinuationResult(
+        let commit = try store.settleContResult(
             generatedText: "RESULT=CHAIN-A",
             parentStateID: parent.id,
             parentSettlementID: admitted.settlementID,
@@ -150,7 +150,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
         XCTAssertEqual(receipts.filter { $0.id.uuidString == commit.settlementID }.first?.stateID, child)
 
         // Chainability: the returned child id admits on its own.
-        let next = try store.admitContinuation(stateID: child, consumer: consumer)
+        let next = try store.admitCont(stateID: child, consumer: consumer)
         XCTAssertEqual(next.recoveredValue, "CHAIN-A")
         XCTAssertEqual(next.settlementID, commit.settlementID)
     }
@@ -161,10 +161,10 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
     func testChildIdentityIsExclusiveAndRequiresALiveParent() throws {
         let store = ExecutionStateGraphStore()
         let parent = try stagedParent(store: store, value: "EXCL-A")
-        let admitted = try store.admitContinuation(stateID: parent.id, consumer: consumer)
+        let admitted = try store.admitCont(stateID: parent.id, consumer: consumer)
         let child = "es-child-exclusive-\(UUID().uuidString.lowercased())"
 
-        try store.settleContinuationResult(
+        try store.settleContResult(
             generatedText: "RESULT=EXCL-A",
             parentStateID: parent.id,
             parentSettlementID: admitted.settlementID,
@@ -173,7 +173,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
             producerIdentity: consumer)
 
         // The same child id can never be re-created (no second settlement).
-        XCTAssertThrowsError(try store.settleContinuationResult(
+        XCTAssertThrowsError(try store.settleContResult(
             generatedText: "RESULT=EXCL-A",
             parentStateID: parent.id,
             parentSettlementID: admitted.settlementID,
@@ -184,7 +184,7 @@ final class ContinuationAdmissionSettlementBindingTests: XCTestCase {
         // A discarded parent cannot be continued, and nothing is written.
         try store.discard(parent)
         let afterDiscard = "es-child-after-discard-\(UUID().uuidString.lowercased())"
-        XCTAssertThrowsError(try store.settleContinuationResult(
+        XCTAssertThrowsError(try store.settleContResult(
             generatedText: "RESULT=EXCL-A",
             parentStateID: parent.id,
             parentSettlementID: admitted.settlementID,

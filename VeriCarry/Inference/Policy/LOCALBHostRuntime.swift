@@ -82,7 +82,7 @@ enum LOCALBHostRuntime {
     /// Loads the persisted trusted checkpoint. Returns nil only when the
     /// file is absent (host not activated); a present-but-corrupt file is a
     /// fail-closed error, not a silent first-run state.
-    static func loadPersistedTrustedCheckpoint(
+    static func loadPersistedCheckpoint(
         in hostDirectory: URL
     ) throws -> LOCALBRegistryCheckpoint? {
         let url = checkpointURL(in: hostDirectory)
@@ -155,7 +155,7 @@ enum LOCALBHostRuntime {
         transportIdentityStore: LOCALBTransportIdentityStore =
             LOCALBTransportIdentityStore()
     ) throws -> Resolution {
-        guard let checkpoint = try loadPersistedTrustedCheckpoint(
+        guard let checkpoint = try loadPersistedCheckpoint(
             in: hostDirectory
         ) else {
             return .notInitialized

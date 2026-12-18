@@ -324,7 +324,7 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
             "{\"model\":\"localb-b3-wiring-test\","
             + "\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
 
-        for headerName in HTTPServer.localbIdentitySelectionHeaders()
+        for headerName in HTTPServer.localbIdentityHeaders()
             .sorted() {
             let (challenge, _) = try fetchChallenge(
                 host, method: "POST", target: "/v1/chat/completions"
@@ -449,7 +449,7 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
             ]
         )
         XCTAssertTrue(
-            HTTPServer.localbIdentitySelectionHeaders()
+            HTTPServer.localbIdentityHeaders()
                 .isDisjoint(with: headers.keys)
         )
 
@@ -462,7 +462,7 @@ final class LOCALBRequestAuthWiringTests: LOCALBTestCase {
     }
 
     func testIdentitySelectionViolationPredicate() {
-        for name in HTTPServer.localbIdentitySelectionHeaders() {
+        for name in HTTPServer.localbIdentityHeaders() {
             XCTAssertNotNil(
                 HTTPServer.localbIdentityViolation(
                     in: [name: "value"]

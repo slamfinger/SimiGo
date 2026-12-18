@@ -296,18 +296,18 @@ nonisolated enum ProducerIdentity {
     /// fail-closed refusal. It returns the FULL `Admitted` record — the value
     /// alone would drop the bindings the settlement gate is required to use —
     /// and throws only the product `ContinuationAdmissionFailure`. Reuses the
-    /// existing `ExecutionStateGraphStore.admitContinuation` -> native
+    /// existing `ExecutionStateGraphStore.admitCont` -> native
     /// `ISAdmission` authority; it opens no second settlement gate or
     /// database.
     @MainActor
-    static func recoverForContinuation(
+    static func recoverForCont(
         stateID: String,
         modelPath: String
     ) throws -> ISAdmission.Admitted {
         let store = ExecutionStateGraphStore()
         let consumer = identity(fromPath: modelPath)
         do {
-            return try store.admitContinuation(
+            return try store.admitCont(
                 stateID: stateID, consumer: consumer)
         } catch let refusal as ISAdmission.Refusal {
             // Known, typed IS semantic refusal -> business input refusal (422).
@@ -319,7 +319,7 @@ nonisolated enum ProducerIdentity {
             // Contract fix B: an UNEXPECTED internal fault (authority/store
             // unavailable, SQLite/IO failure, unclassified engine error) is NOT a
             // business input refusal. Rethrow it as-is so the route's
-            // `continuationAdmissionTerminal` maps it to 500 ADMISSION_ENGINE_ERROR
+            // `contAdmissionTerminal` maps it to 500 ADMISSION_ENGINE_ERROR
             // instead of silently downgrading it to 422 INPUT_ADMISSION_REFUSED.
             throw error
         }
@@ -330,7 +330,7 @@ nonisolated enum ProducerIdentity {
     /// consumer Execution State is fresh, and every refusal is a typed failure —
     /// nothing falls back to generation here.
     @MainActor
-    static func consumeSettlement(
+    static func consumeSettle(
         entry: SettlementConsumptionEntry
     ) throws -> SettlementConsumptionOutcome {
         let store = ExecutionStateGraphStore()
@@ -349,7 +349,7 @@ nonisolated enum ProducerIdentity {
             resultContractJSON: InformationLoop.chatResultContractJSON,
             consumedAt: Date())
         do {
-            switch try store.consumeSettlement(request) {
+            switch try store.consumeSettle(request) {
             case .consumed(let consumed):
                 return .consumed(SettlementConsumptionReceipt(
                     consumptionID: consumed.consumptionID,
@@ -411,7 +411,7 @@ nonisolated enum ProducerIdentity {
     /// closed as unavailable — no settled value is ever produced off Apple.
     /// Stage 4 supplies the portable store.
     @MainActor
-    static func consumeSettlement(
+    static func consumeSettle(
         entry: SettlementConsumptionEntry
     ) throws -> SettlementConsumptionOutcome {
         throw SettlementConsumptionFailure.unavailable

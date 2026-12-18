@@ -84,7 +84,7 @@ extension HTTPServer {
 
     // MARK: - Text Completions / Streaming
 
-    func handleTextCompletionsStreaming(
+    func handleCompletionsStream(
         _ json: [String: Any],
         headers: [String: String],
         context: ConnectionContext
@@ -203,7 +203,7 @@ extension HTTPServer {
         responseHeaders["X-Request-Id"] =
             context.requestId
 
-        guard sendImmediateStreamingHeaders(
+        guard sendStreamingHeaders(
             status: 200,
             headers: responseHeaders,
             context: context
@@ -263,7 +263,7 @@ extension HTTPServer {
 
                 { [weak self, weak context] text in
                     if let self, let context {
-                        self.stopDetachedOrphanIfContended(context)
+                        self.stopDetachedOrphanIfBusy(context)
                     }
 
                     guard
@@ -556,7 +556,7 @@ extension HTTPServer {
 
                 { [weak self, weak context] text in
                     if let self, let context {
-                        self.stopDetachedOrphanIfContended(context)
+                        self.stopDetachedOrphanIfBusy(context)
                     }
 
                     fullContent.mutate {

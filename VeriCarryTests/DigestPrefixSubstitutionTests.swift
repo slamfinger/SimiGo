@@ -14,9 +14,9 @@ import VeriCarryRuntimeContract
 /// Every assertion goes through the real dispatch:
 ///
 ///   signed HTTPS POST /v1/chat/completions
-///     -> prepareInformationTurn (real ES demand + IS resolve + substitution)
+///     -> prepareInfoTurn (real ES demand + IS resolve + substitution)
 ///     -> generateHandler (a counter that captures the rendered messages)
-///     -> settleInformationTurn (real settlement + flag-gated digest scheduling)
+///     -> settleInfoTurn (real settlement + flag-gated digest scheduling)
 ///
 /// Anchors: default-OFF zero change · substitution correctness (ordered chain,
 /// trunk/frontier intact) · fail-open gates (missing digest, ledger mismatch) ·

@@ -401,8 +401,8 @@
       "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/TLSTestClient.swift"
     },
     {
-      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessConfiguration.swift",
-      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessConfiguration.swift"
+      "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessConfig.swift",
+      "output": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessConfig.swift"
     },
     {
       "path": "Packages/VeriCarryHeadless/Sources/VeriCarryHeadless/HeadlessRunner.swift",
@@ -589,8 +589,8 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseCoreHelpers.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDemandSettlement.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDemandSettlement.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDemandSettle.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDemandSettle.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseDependencies.swift",
@@ -613,8 +613,8 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseLegacyGraph.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseManagedContinuation.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseManagedContinuation.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseManagedCont.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseManagedCont.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseRoomCloseout.swift",
@@ -625,16 +625,16 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseRoots.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettlementConsumption.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettlementConsumption.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettleConsume.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettleConsume.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettlementSummary.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettlementSummary.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettleSummary.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettleSummary.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettlementWrite.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettlementWrite.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettleWrite.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSettleWrite.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseSourceIdentity.swift",
@@ -685,16 +685,16 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ISContextLedger.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/InformationLoop.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/InformationLoop.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/InfoLoop.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/InfoLoop.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/LibC.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/LibC.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedContinuation.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedContinuation.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedCont.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedCont.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ManagedPaths.swift",
@@ -745,24 +745,24 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SegmentationTables.swift"
     },
     {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleAuthority.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleAuthority.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleConsume.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleConsume.swift"
+    },
+    {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleIDBinding.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleIDBinding.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementAuthority.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementAuthority.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleRiskNotice.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleRiskNotice.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementConsumption.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementConsumption.swift"
-    },
-    {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementRiskNotice.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementRiskNotice.swift"
-    },
-    {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementSummaryPolicy.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettlementSummaryPolicy.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleSummaryPolicy.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SettleSummaryPolicy.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/SnapshotContract.swift",
@@ -1317,8 +1317,8 @@
       "output": "VeriCarry/Headless/EnvBootstrapEntry.swift"
     },
     {
-      "path": "VeriCarry/Headless/LocalBManagementEntry.swift",
-      "output": "VeriCarry/Headless/LocalBManagementEntry.swift"
+      "path": "VeriCarry/Headless/LocalBMgmtEntry.swift",
+      "output": "VeriCarry/Headless/LocalBMgmtEntry.swift"
     },
     {
       "path": "VeriCarry/Headless/ModelInstaller.swift",
@@ -1369,8 +1369,8 @@
       "output": "VeriCarry/Inference/Engine/NativeMLXContinuity.swift"
     },
     {
-      "path": "VeriCarry/Inference/Engine/NativeMLXKVCacheConfiguration.swift",
-      "output": "VeriCarry/Inference/Engine/NativeMLXKVCacheConfiguration.swift"
+      "path": "VeriCarry/Inference/Engine/NativeMLXKVCacheConfig.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXKVCacheConfig.swift"
     },
     {
       "path": "VeriCarry/Inference/Engine/NativeMLXMessageProjection.swift",
@@ -1385,8 +1385,8 @@
       "output": "VeriCarry/Inference/Engine/NativeMLXSessionSelection.swift"
     },
     {
-      "path": "VeriCarry/Inference/Engine/NativeMLXToolEchoNormalization.swift",
-      "output": "VeriCarry/Inference/Engine/NativeMLXToolEchoNormalization.swift"
+      "path": "VeriCarry/Inference/Engine/NativeMLXToolEchoNorm.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXToolEchoNorm.swift"
     },
     {
       "path": "VeriCarry/Inference/Engine/NativeMLXToolSpecs.swift",
@@ -1397,8 +1397,8 @@
       "output": "VeriCarry/Inference/Engine/OversizedRuntime.swift"
     },
     {
-      "path": "VeriCarry/Inference/Host/InformationSpaceRuntime.swift",
-      "output": "VeriCarry/Inference/Host/InformationSpaceRuntime.swift"
+      "path": "VeriCarry/Inference/Host/InfoSpaceRuntime.swift",
+      "output": "VeriCarry/Inference/Host/InfoSpaceRuntime.swift"
     },
     {
       "path": "VeriCarry/Inference/Memory/NativeMLXPrefixPool.swift",
@@ -1541,8 +1541,8 @@
       "output": "VeriCarry/Protocol/Context/IRCanonical.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Context/IRNormalization.swift",
-      "output": "VeriCarry/Protocol/Context/IRNormalization.swift"
+      "path": "VeriCarry/Protocol/Context/IRNorm.swift",
+      "output": "VeriCarry/Protocol/Context/IRNorm.swift"
     },
     {
       "path": "VeriCarry/Protocol/Context/TurnLifecycle.swift",
@@ -1557,36 +1557,36 @@
       "output": "VeriCarry/Protocol/Continuation/BranchLifecycle.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/ContinuationAdmission.swift",
-      "output": "VeriCarry/Protocol/Continuation/ContinuationAdmission.swift"
+      "path": "VeriCarry/Protocol/Continuation/ContAdmission.swift",
+      "output": "VeriCarry/Protocol/Continuation/ContAdmission.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/ContinuationSettlement.swift",
-      "output": "VeriCarry/Protocol/Continuation/ContinuationSettlement.swift"
+      "path": "VeriCarry/Protocol/Continuation/ContSettle.swift",
+      "output": "VeriCarry/Protocol/Continuation/ContSettle.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/ContinuationSettlementAdapter.swift",
-      "output": "VeriCarry/Protocol/Continuation/ContinuationSettlementAdapter.swift"
+      "path": "VeriCarry/Protocol/Continuation/ContSettleAdapter.swift",
+      "output": "VeriCarry/Protocol/Continuation/ContSettleAdapter.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/InformationTurnProducer.swift",
-      "output": "VeriCarry/Protocol/Continuation/InformationTurnProducer.swift"
+      "path": "VeriCarry/Protocol/Continuation/InfoTurnProducer.swift",
+      "output": "VeriCarry/Protocol/Continuation/InfoTurnProducer.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/ManagedContinuationAdapter.swift",
-      "output": "VeriCarry/Protocol/Continuation/ManagedContinuationAdapter.swift"
+      "path": "VeriCarry/Protocol/Continuation/ManagedContAdapter.swift",
+      "output": "VeriCarry/Protocol/Continuation/ManagedContAdapter.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/ManagedContinuationEntry.swift",
-      "output": "VeriCarry/Protocol/Continuation/ManagedContinuationEntry.swift"
+      "path": "VeriCarry/Protocol/Continuation/ManagedContEntry.swift",
+      "output": "VeriCarry/Protocol/Continuation/ManagedContEntry.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/SettlementEntry.swift",
-      "output": "VeriCarry/Protocol/Continuation/SettlementEntry.swift"
+      "path": "VeriCarry/Protocol/Continuation/SettleEntry.swift",
+      "output": "VeriCarry/Protocol/Continuation/SettleEntry.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Continuation/SettlementEntryAdapter.swift",
-      "output": "VeriCarry/Protocol/Continuation/SettlementEntryAdapter.swift"
+      "path": "VeriCarry/Protocol/Continuation/SettleEntryAdapter.swift",
+      "output": "VeriCarry/Protocol/Continuation/SettleEntryAdapter.swift"
     },
     {
       "path": "VeriCarry/Protocol/Transport/HTTPServer.swift",
@@ -1597,8 +1597,8 @@
       "output": "VeriCarry/Protocol/Transport/HTTPServerConnectionContext.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Transport/HTTPServerParameterExtraction.swift",
-      "output": "VeriCarry/Protocol/Transport/HTTPServerParameterExtraction.swift"
+      "path": "VeriCarry/Protocol/Transport/HTTPServerParamExtract.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerParamExtract.swift"
     },
     {
       "path": "VeriCarry/Protocol/Transport/HTTPServerParsing.swift",
@@ -1637,12 +1637,12 @@
       "output": "VeriCarry/Protocol/Wire/AnthropicMessagesStream.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/ChatInformationRules.swift",
-      "output": "VeriCarry/Protocol/Wire/ChatInformationRules.swift"
+      "path": "VeriCarry/Protocol/Wire/ChatInfoRules.swift",
+      "output": "VeriCarry/Protocol/Wire/ChatInfoRules.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/ConsumptionContractRenderer.swift",
-      "output": "VeriCarry/Protocol/Wire/ConsumptionContractRenderer.swift"
+      "path": "VeriCarry/Protocol/Wire/ConsumeContractRenderer.swift",
+      "output": "VeriCarry/Protocol/Wire/ConsumeContractRenderer.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/ExternalResearch.swift",
@@ -1665,8 +1665,8 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerChat.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerChatInformation.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerChatInformation.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerChatInfo.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerChatInfo.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerChatNonStreaming.swift",
@@ -1693,32 +1693,32 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerExecutionStateTools.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerInformationReadTools.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerInformationReadTools.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerInfoReadTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerInfoReadTools.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlement.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlement.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerInfoSettle.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerInfoSettle.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlementTools.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlementTools.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerInfoSettleTools.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerInfoSettleTools.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerMgmt.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerMgmt.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerManagementReadRoutes.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerManagementReadRoutes.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerMgmtReadRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerMgmtReadRoutes.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerManagementWriteRoutes.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerManagementWriteRoutes.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerMgmtWriteRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerMgmtWriteRoutes.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerModelManagementRoutes.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerModelManagementRoutes.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerModelMgmtRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerModelMgmtRoutes.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerProjectNoteTools.swift",
@@ -1729,8 +1729,8 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponses.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesContinuation.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesContinuation.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesCont.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesCont.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesHistory.swift",
@@ -1741,16 +1741,16 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesIdentity.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesInformation.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesInformation.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesInfo.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesInfo.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesNonStreaming.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesNonStreaming.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesParameters.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesParameters.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesParams.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesParams.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesState.swift",
@@ -1761,8 +1761,8 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/HTTPServerSettlementRoutes.swift",
-      "output": "VeriCarry/Protocol/Wire/HTTPServerSettlementRoutes.swift"
+      "path": "VeriCarry/Protocol/Wire/HTTPServerSettleRoutes.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerSettleRoutes.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerToolArguments.swift",
@@ -1777,8 +1777,8 @@
       "output": "VeriCarry/Protocol/Wire/RequestIdentityRules.swift"
     },
     {
-      "path": "VeriCarry/Protocol/Wire/ResponsesContinuationPayloads.swift",
-      "output": "VeriCarry/Protocol/Wire/ResponsesContinuationPayloads.swift"
+      "path": "VeriCarry/Protocol/Wire/ResponsesContPayloads.swift",
+      "output": "VeriCarry/Protocol/Wire/ResponsesContPayloads.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/ResponsesHistory.swift",

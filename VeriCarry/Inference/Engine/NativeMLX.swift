@@ -760,7 +760,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
                         // the settlement gate binds THIS request's result against
                         // exactly what this admission verified.
                         let admitted = try await MainActor.run {
-                            try ProducerIdentity.recoverForContinuation(
+                            try ProducerIdentity.recoverForCont(
                                 stateID: esStateID, modelPath: modelPath)
                         }
                         return ContinuationAdmissionOutcome(
@@ -1818,7 +1818,7 @@ public final class NativeMLX: Runtime, @unchecked Sendable {
 
         let thinkingDisabled = config.disableThinking
         let kvSettings = config.kvCache ?? baseConfig.kvCache
-        let kvConfiguration = try Self.makeKVCacheConfiguration(kvSettings)
+        let kvConfiguration = try Self.makeKVCacheConfig(kvSettings)
         var params = GenerateParameters(
             maxTokens: config.maxTokens > 0 ? config.maxTokens : baseConfig.maxTokens,
             maxKVSize: RuntimeTuning.maxKVSize,

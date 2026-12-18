@@ -117,7 +117,7 @@ extension ESISDatabase {
                 idempotencyKey: plan.idempotencyKey,
                 branchID: plan.childState.branchID)
             let settlementID = UUID().uuidString
-            try insertNativeSettlementRows(
+            try insertNativeSettleRows(
                 plan.settled, settlementID: settlementID, stateID: plan.childState.id,
                 inputSnapshotObjectID: finalObjectID)
             try insertIdentityBindingRows(settlementID: settlementID, identity: plan.identity)
@@ -284,7 +284,7 @@ extension ESISDatabase {
             try bind(stmt, 5, to)
             try bind(stmt, 6, kind)
         }
-        _ = try appendDependencyInTransaction(
+        _ = try appendDependencyTx(
             dependencyID: "settlement:\(from) -> settlement:\(to)",
             contentAddress: objectID, reason: kind)
     }

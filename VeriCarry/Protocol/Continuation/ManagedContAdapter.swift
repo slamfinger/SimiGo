@@ -6,8 +6,8 @@ import VeriCarryInferenceHost
 
 // The production wiring of the managed-continuation contract: the source
 // capture, the model call and the producer identity that
-// `runNativeManagedContinuation` binds to `ManagedContinuation.run`.
-// `ManagedContinuationEntry.swift` keeps only the handler and the values the
+// `runNativeManagedCont` binds to `ManagedContinuation.run`.
+// `ManagedContEntry.swift` keeps only the handler and the values the
 // HTTP layer parses and reports.
 
 /// What `lstat` would say about a path without following it. Windows has no
@@ -58,7 +58,7 @@ func makeMLXManagedContHandler(
     generate: @escaping ManagedContinuationGenerate
 ) -> ManagedContinuationHandler {
     { request in
-        try await runNativeManagedContinuation(
+        try await runNativeManagedCont(
             request: request, modelPath: modelPath, generate: generate)
     }
 }
@@ -327,7 +327,7 @@ final class ManagedProduced: @unchecked Sendable {
 
 /// The product's single managed pipeline: P1 → S → G → P2 through the core, with
 /// the runtime's real source capture, model call and settlement gate.
-func runNativeManagedContinuation(
+func runNativeManagedCont(
     request: ManagedContinuationRequest,
     modelPath: String,
     generate: @escaping ManagedContinuationGenerate

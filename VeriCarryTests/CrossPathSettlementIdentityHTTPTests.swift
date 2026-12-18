@@ -218,13 +218,13 @@ final class CrossPathSettlementIdentityHTTPTests: XCTestCase {
             arguments["demand_id"] = demand.id
             arguments["retrieval_settlement_id"] = demand.settlementID
         }
-        return try HTTPServer.runInformationTool(
+        return try HTTPServer.runInfoTool(
             name: "vericarry_es_settle", arguments: arguments,
             databaseURL: ManagedPaths.databaseURL)
     }
 
     private func retrievalDemand(session: String, query: String) throws -> RetrievalDemand {
-        let result = try HTTPServer.runInformationTool(
+        let result = try HTTPServer.runInfoTool(
             name: "vericarry_is_search",
             arguments: [
                 "query": query, "session_id": session,
@@ -237,7 +237,7 @@ final class CrossPathSettlementIdentityHTTPTests: XCTestCase {
     }
 
     private func beginMCPState() throws -> String {
-        let begun = try HTTPServer.runInformationTool(
+        let begun = try HTTPServer.runInfoTool(
             name: "vericarry_es_begin",
             arguments: [
                 "model": "cross-path-cloud-model",
@@ -289,7 +289,7 @@ final class CrossPathSettlementIdentityHTTPTests: XCTestCase {
     /// (chat rows excluded so the count is about settled knowledge, not the
     /// conversation transcript).
     private func retrievableSettlements(for token: String) throws -> [[String: Any]] {
-        let search = try HTTPServer.runInformationTool(
+        let search = try HTTPServer.runInfoTool(
             name: "vericarry_is_search",
             arguments: ["query": token, "include_chat": false],
             databaseURL: ManagedPaths.databaseURL)

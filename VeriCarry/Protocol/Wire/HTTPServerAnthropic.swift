@@ -87,7 +87,7 @@ extension HTTPServer {
             currentInput: turn.messages,
             tools: turn.tools,
             toolChoice: turn.toolChoice,
-            toolContinuation: turn.toolContinuation,
+            toolCont: turn.toolCont,
             informationScope: Self.informationScope(
                 agentId: turn.agentId, messages: turn.messages),
             endpoint: "anthropic", context: context
@@ -238,7 +238,7 @@ extension HTTPServer {
             messages: ir?.conversation.renderResponsesMessages() ?? [],
             tools: tools,
             toolChoice: Self.anthropicToolChoice(json["tool_choice"]),
-            toolContinuation: ir?.conversation.continuesToolExchange ?? false,
+            toolCont: ir?.conversation.continuesToolExchange ?? false,
             config: extractConfig(from: json))
     }
 
@@ -294,7 +294,7 @@ extension HTTPServer {
             messages: messages,
             tools: tools,
             toolChoice: toolChoice,
-            toolContinuation: ir.conversation.continuesToolExchange,
+            toolCont: ir.conversation.continuesToolExchange,
             config: config)
     }
 

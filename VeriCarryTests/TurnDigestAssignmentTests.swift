@@ -65,7 +65,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
             wasRunning: TurnDigestScheduler.isRoomAssignmentRetryMonitorRunning,
             previousInterval: TurnDigestScheduler.retryMonitorInterval
         )
-        TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
+        TurnDigestScheduler.stopRoomAssignMonitor()
         TurnDigestScheduler.retryMonitorInterval = interval
         return previous
     }
@@ -73,7 +73,7 @@ final class TurnDigestAssignmentTests: XCTestCase {
     private func restoreRoomAssignmentRetryMonitor(
         _ previous: (wasRunning: Bool, previousInterval: TimeInterval)
     ) {
-        TurnDigestScheduler.stopRoomAssignmentRetryMonitor()
+        TurnDigestScheduler.stopRoomAssignMonitor()
         TurnDigestScheduler.retryMonitorInterval = previous.previousInterval
         if previous.wasRunning {
             TurnDigestScheduler.startRoomAssignRetryMonitor()

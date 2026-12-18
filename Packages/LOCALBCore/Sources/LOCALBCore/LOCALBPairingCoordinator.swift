@@ -1128,7 +1128,7 @@ public struct LOCALBPairingCoordinator {
             expectedClientKeyFingerprint: expectedFingerprint,
             status: .issued
         )
-        let issuedCheckpoint = try registryStore.appendPairingCredentialIssued(
+        let issuedCheckpoint = try registryStore.appendPairingIssued(
             credential, checkpoint: preIssueCheckpoint
         )
         let secretBase64URL = Data(rawSecret).base64EncodedString()
@@ -1321,7 +1321,7 @@ public struct LOCALBPairingCoordinator {
     @discardableResult
     public func revokePairingCredential(credentialID: String, reason: String,
                                         checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
-        try registryStore.appendPairingCredentialRevocation(
+        try registryStore.appendPairingRevocation(
             credentialID: credentialID, reason: reason, checkpoint: checkpoint
         )
     }

@@ -14,7 +14,7 @@ extension HTTPServer {
     /// already been sent (the caller must return without generating).
     ///
     /// Continuation response contract v0.1 (structured `error_kind` /
-    /// `reason_code` in the JSON body; see ContinuationSettlement.swift):
+    /// `reason_code` in the JSON body; see ContSettle.swift):
     ///
     /// * anchor absent, no settle flag  -> `parsed.canonicalMessages` unchanged.
     /// * anchor absent + settle flag    -> 400 SETTLEMENT_WITHOUT_ANCHOR, no
@@ -90,7 +90,7 @@ extension HTTPServer {
             // settlement attribution and the returned child id are the same
             // identity — not a decoration added after the fact.
             let childESStateID = "es-" + UUID().uuidString.lowercased()
-            context.setContinuationBinding(
+            context.setContBinding(
                 ContinuationRequestBinding(
                     parentESStateID: anchor,
                     parentSettlementID: outcome.settlementID,
@@ -115,7 +115,7 @@ extension HTTPServer {
             guard !context.closed, !Task.isCancelled else {
                 return nil
             }
-            sendTerminal(continuationAdmissionTerminal(for: error), context: context)
+            sendTerminal(contAdmissionTerminal(for: error), context: context)
             return nil
         }
     }
@@ -170,7 +170,7 @@ extension HTTPServer {
                         verifiedBindings: binding.verifiedBindings,
                         contractJSON: parsed.resultContract)))
         } catch {
-            sendTerminal(continuationSettlementTerminal(for: error), context: context)
+            sendTerminal(contSettleTerminal(for: error), context: context)
             return .refused
         }
     }
@@ -187,7 +187,7 @@ extension HTTPServer {
     /// Parse the typed payload strictly, then drive the injected consumption
     /// authority. Nothing here calls the model; a refusal writes its terminal
     /// and the dispatch must return.
-    func settlementConsumptionStep(
+    func settleConsumeStep(
         parsed: ResponsesParsedRequest,
         context: ConnectionContext
     ) async -> SettlementConsumptionDispatch {
@@ -199,7 +199,7 @@ extension HTTPServer {
             }
             entry = try SettlementConsumptionEntry.parse(raw)
         } catch {
-            sendTerminal(settlementConsumptionTerminal(for: error), context: context)
+            sendTerminal(settleConsumeTerminal(for: error), context: context)
             return .refused
         }
         guard let handler = settlementConsumption else {
@@ -214,7 +214,7 @@ extension HTTPServer {
                 return .recompute(reason: reason)
             }
         } catch {
-            sendTerminal(settlementConsumptionTerminal(for: error), context: context)
+            sendTerminal(settleConsumeTerminal(for: error), context: context)
             return .refused
         }
     }
@@ -299,7 +299,7 @@ extension HTTPServer {
     /// * policy + settlement_consumption   -> 400 recompute_policy_conflict
     /// * policy + continuation_settle      -> 422 (the managed commit settles)
     /// * policy + no usable anchor         -> 422 INPUT_ADMISSION_REFUSED
-    func managedContinuationPreflight(
+    func managedContPreflight(
         parsed: ResponsesParsedRequest,
         context: ConnectionContext
     ) -> ManagedContinuationPreflight {
@@ -340,7 +340,7 @@ extension HTTPServer {
                 settlementConsumptionPresent: parsed.settlementConsumptionPresent,
                 raw: parsed.managed.policyRaw)
         } catch {
-            sendTerminal(managedContinuationTerminal(for: error), context: context)
+            sendTerminal(managedContTerminal(for: error), context: context)
             return .refused
         }
         // The managed commit owns its settlement; a second legacy settle request
@@ -367,7 +367,7 @@ extension HTTPServer {
 
     /// Drive the injected managed pipeline (P1 → S → G → P2) for one request.
     /// The handler owns the DB and the model; this layer only reports.
-    func managedContinuationStep(
+    func managedContStep(
         parsed: ResponsesParsedRequest,
         policy: RecomputePolicy,
         anchor: String,
@@ -396,7 +396,7 @@ extension HTTPServer {
                     config: parsed.config))
             return .completed(result)
         } catch {
-            sendTerminal(managedContinuationTerminal(for: error), context: context)
+            sendTerminal(managedContTerminal(for: error), context: context)
             return .refused
         }
     }
@@ -424,7 +424,7 @@ extension HTTPServer {
             output: output,
             usage: result.usage,
             completion: .complete)
-        response["managed_continuation"] = managedContinuationPayload(
+        response["managed_continuation"] = managedContPayload(
             result, policy: policy, anchor: anchor)
         // A replay produced no new turn, so it must not enter response history
         // as if the model had generated it again.
@@ -439,7 +439,7 @@ extension HTTPServer {
                 preambleMessages: parsed.preambleMessages,
                 historyMessages: appendParentHistory(
                     parent: parsed.parent,
-                    currentHistory: appendResponsesAssistantOutput(
+                    currentHistory: appendResponsesOutput(
                         historyMessages: parsed.currentHistoryMessages,
                         content: result.content,
                         calls: result.toolCalls)),
@@ -460,12 +460,12 @@ extension HTTPServer {
         }
     }
 
-    func managedContinuationPayload(
+    func managedContPayload(
         _ result: ManagedContinuationResult,
         policy: RecomputePolicy,
         anchor: String
     ) -> [String: Any] {
-        ResponsesContinuationPayloads.managedContinuationPayload(
+        ResponsesContinuationPayloads.managedContPayload(
             result, policy: policy, anchor: anchor)
     }
 

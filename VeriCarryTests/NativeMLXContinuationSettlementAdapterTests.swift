@@ -287,7 +287,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
 
         // Admission seam: the settlement this adapter published is admissible by
         // the continuation path that follows, THROUGH THE CHILD id it returned.
-        let admitted = try fresh.admitContinuation(
+        let admitted = try fresh.admitCont(
             stateID: outcome.childESStateID, consumer: own)
         XCTAssertEqual(admitted.recoveredValue, value)
     }
@@ -310,7 +310,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
                 verifiedBindings: ["next_input": .string("ADAPTER-REFUSE-6312")]))
         }
         let unwrapped = try XCTUnwrap(error, "a violating output must be refused")
-        let terminal = continuationSettlementTerminal(for: unwrapped)
+        let terminal = contSettleTerminal(for: unwrapped)
         XCTAssertEqual(terminal.status, 422)
         XCTAssertEqual(terminal.errorKind, "NATIVE_RESULT_CONTRACT_REJECTED")
 
@@ -355,7 +355,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
                        "the settled row must record which result-contract it was settled under")
         XCTAssertEqual(fresh.state(restatedChild)?.nextInput, value)
         XCTAssertEqual(
-            try fresh.admitContinuation(stateID: restatedChild, consumer: own).recoveredValue,
+            try fresh.admitCont(stateID: restatedChild, consumer: own).recoveredValue,
             value, "a restated child stays admissible — the restatement chain continues")
 
         // Derivation arm: a well-formed RESULT= carrying a NEW value passes the
@@ -372,7 +372,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
                 verifiedBindings: ["next_input": .string(value)]))
         }
         let unwrapped = try XCTUnwrap(error, "a derived (non-restated) value must be refused")
-        let terminal = continuationSettlementTerminal(for: unwrapped)
+        let terminal = contSettleTerminal(for: unwrapped)
         XCTAssertEqual(terminal.status, 422)
         XCTAssertEqual(terminal.errorKind, "NATIVE_RESULT_CONTRACT_REJECTED")
         // It is the equals_binding constraint that refuses, not the RESULT=
@@ -391,7 +391,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
 
     /// T7 (#6 opened): derivation is authorized by a TASK-LEVEL contract, never by
     /// silently swapping the default. Supplying a versioned deriving contract (its
-    /// own `contract_id`, no `equals_binding` pin) to `settleContinuationResult`
+    /// own `contract_id`, no `equals_binding` pin) to `settleContResult`
     /// settles a NEW value computed from the verified input; the settlement row
     /// records that contract's id / schema version / digest, and the child still
     /// depends on the admission-verified parent through the continuation-parent
@@ -408,7 +408,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let derivingContractJSON = Data(#"{"schema_version":"vericarry.result-contract/v1","contract_id":"vericarry.continuation.derivation.test","fields":{"content":{"pattern":"^RESULT=(.+)$","capture_group":1,"type":"string","normalize":"trim","nonempty":true}},"constraints":[]}"#.utf8)
 
         let child = "es-child-\(UUID().uuidString.lowercased())"
-        let commit = try store().settleContinuationResult(
+        let commit = try store().settleContResult(
             generatedText: "RESULT=\(derived)",
             parentStateID: anchor.stateID,
             parentSettlementID: anchor.settlementID,
@@ -448,7 +448,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
 
         // The derived child stays admissible — the chain continues under provenance.
         XCTAssertEqual(
-            try fresh.admitContinuation(stateID: child, consumer: own).recoveredValue,
+            try fresh.admitCont(stateID: child, consumer: own).recoveredValue,
             derived)
     }
 
@@ -456,7 +456,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
     /// production adapter, not just through a store call a test made up.
     ///
     /// `ContinuationSettlementRequest.contractJSON` is the only channel a
-    /// transport has; this drives it through `settleForNativeMLXContinuation`
+    /// transport has; this drives it through `settleForNativeMLXCont`
     /// (the exact body the HTTPServer closure calls) and reads the recorded
     /// v36 columns back from SQLite. A nil contract must still settle under the
     /// restatement default, byte-identically to before the field existed.
@@ -468,7 +468,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let derivingContractJSON = Data(#"{"schema_version":"vericarry.result-contract/v1","contract_id":"vericarry.continuation.derivation.plumbing-test","fields":{"content":{"pattern":"^RESULT=(.+)$","capture_group":1,"type":"string","normalize":"trim","nonempty":true}},"constraints":[]}"#.utf8)
 
         let child = "es-child-\(UUID().uuidString.lowercased())"
-        let outcome = try settleForNativeMLXContinuation(
+        let outcome = try settleForNativeMLXCont(
             store: store(),
             request: ContinuationSettlementRequest(
                 generatedText: "RESULT=\(derived)",
@@ -490,7 +490,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
 
         // No contract supplied -> restatement default, same as before §III.
         let restatedChild = "es-child-\(UUID().uuidString.lowercased())"
-        let restated = try settleForNativeMLXContinuation(
+        let restated = try settleForNativeMLXCont(
             store: store(),
             request: ContinuationSettlementRequest(
                 generatedText: "RESULT=\(value)",
@@ -532,7 +532,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let weakContractJSON = Data(#"{"schema_version":"vericarry.result-contract/v1","contract_id":"vericarry.continuation.weak.experiment","fields":{"content":{"pattern":"^OUT=(.*)$","capture_group":1,"type":"string","normalize":"trim"}},"constraints":[]}"#.utf8)
 
         let child = "es-child-\(UUID().uuidString.lowercased())"
-        let outcome = try settleForNativeMLXContinuation(
+        let outcome = try settleForNativeMLXCont(
             store: store(),
             request: ContinuationSettlementRequest(
                 generatedText: generated,
@@ -563,7 +563,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         // (1)+(4) a consumer that never saw the contract reuses the value.
         let stranger = SettlementIdentityBinding.Identity(
             model: "stranger-model", tokenizer: "stranger-tokenizer")
-        let admitted = try store().admitContinuation(
+        let admitted = try store().admitCont(
             stateID: outcome.childESStateID, consumer: stranger)
         XCTAssertEqual(admitted.recoveredValue, "whatever-the-model-said-6601",
                        "reuse returns exactly the settled bytes; no rule is re-run")
@@ -575,7 +575,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         // The next hop may use the SAME weak rule again and still be a distinct
         // record: same discipline, new settlement, nothing overwritten.
         let grandChild = "es-child-\(UUID().uuidString.lowercased())"
-        let second = try settleForNativeMLXContinuation(
+        let second = try settleForNativeMLXCont(
             store: store(),
             request: ContinuationSettlementRequest(
                 generatedText: "OUT=second-hop",
@@ -611,7 +611,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
                 childESStateID: "es-child-\(UUID().uuidString.lowercased())",
                 verifiedBindings: ["next_input": .string("anything")]))
         }
-        let terminal = continuationSettlementTerminal(for: try XCTUnwrap(error))
+        let terminal = contSettleTerminal(for: try XCTUnwrap(error))
         XCTAssertEqual(terminal.status, 500)
         XCTAssertEqual(terminal.errorKind, "SETTLEMENT_ENGINE_ERROR")
         XCTAssertNotEqual(terminal.errorKind, "NATIVE_RESULT_CONTRACT_REJECTED")
@@ -650,7 +650,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
         let own = ProducerIdentity.identity(fromPath: modelPath!)
         XCTAssertTrue(own.isSpecified,
                       "the stand-in must resolve a real identity, otherwise this test proves nothing")
-        let admitted = try fresh.admitContinuation(
+        let admitted = try fresh.admitCont(
             stateID: outcome.childESStateID, consumer: own)
         XCTAssertEqual(admitted.recoveredValue, "ADAPTER-IDENTITY-6313")
 
@@ -658,7 +658,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
             model: "borrowed-model-digest", tokenizer: "borrowed-tokenizer-digest")
         // Semantic reuse is not gated on identity: the value is reusable, and the
         // producer's rows ride along as provenance.
-        let borrowedAdmission = try fresh.admitContinuation(
+        let borrowedAdmission = try fresh.admitCont(
             stateID: outcome.childESStateID, consumer: borrowed)
         XCTAssertEqual(borrowedAdmission.recoveredValue, "ADAPTER-IDENTITY-6313")
         XCTAssertFalse(borrowedAdmission.producerBindings.isEmpty,
@@ -708,7 +708,7 @@ final class NativeMLXContinuationSettlementAdapterTests: XCTestCase {
                 childESStateID: child,
                 verifiedBindings: ["next_input": .string("ADAPTER-ATOMIC-6314")]))
         }
-        let terminal = continuationSettlementTerminal(for: try XCTUnwrap(
+        let terminal = contSettleTerminal(for: try XCTUnwrap(
             error, "injected identity binding failure must fail the request"))
         XCTAssertEqual(terminal.status, 500)
         XCTAssertEqual(terminal.errorKind, "SETTLEMENT_ENGINE_ERROR")

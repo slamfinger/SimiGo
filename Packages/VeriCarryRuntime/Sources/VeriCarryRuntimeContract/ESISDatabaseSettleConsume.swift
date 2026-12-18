@@ -48,7 +48,7 @@ extension ESISDatabase {
     /// linked to the source through both `dependency_edges` and the append-only
     /// dependency ledger. It is therefore chainable but never mistakable for a
     /// model generation.
-    func recordSettlementConsumption(
+    func recordSettleConsume(
         _ plan: SettlementConsumptionPlan
     ) throws -> SettlementConsumptionCommit {
         let settled = try SettlementAuthority.authorize(
@@ -73,7 +73,7 @@ extension ESISDatabase {
             branchID: plan.consumerState.branchID,
             clientIdentityID: plan.clientIdentityID)
 
-        try insertNativeSettlementRows(
+        try insertNativeSettleRows(
             settled, settlementID: consumerSettlementID,
             stateID: plan.consumerState.id,
             validationStatusOverride: "DERIVED_CONSUMPTION")
@@ -112,7 +112,7 @@ extension ESISDatabase {
             try bind(stmt, 5, plan.sourceSettlementID)
         }
         if let address = try settlementPayloadObject(plan.sourceSettlementID) {
-            _ = try appendDependencyInTransaction(
+            _ = try appendDependencyTx(
                 dependencyID: "settlement:\(consumerSettlementID) -> settlement:\(plan.sourceSettlementID)",
                 contentAddress: address,
                 reason: "settlement-consumption")

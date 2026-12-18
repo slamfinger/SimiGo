@@ -158,7 +158,7 @@ extension ESISDatabase {
     }
 
     /// Test seam for deterministic SQLite bind failures; not part of the public API.
-    func setSQLiteLengthLimitForTesting(_ limit: Int32) -> Int32 {
+    func setSQLiteLenLimitForTesting(_ limit: Int32) -> Int32 {
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, limit)
     }
 

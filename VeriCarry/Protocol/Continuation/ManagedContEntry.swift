@@ -248,7 +248,7 @@ extension ManagedContinuationFailure {
 
 /// Pure classification: typed failures keep their terminal; anything else is the
 /// entry's existing 500 bucket, never a 422 business refusal.
-func managedContinuationTerminal(for error: Error) -> ContinuationTerminal {
+func managedContTerminal(for error: Error) -> ContinuationTerminal {
     if let failure = error as? ManagedContinuationFailure {
         return failure.terminal
     }

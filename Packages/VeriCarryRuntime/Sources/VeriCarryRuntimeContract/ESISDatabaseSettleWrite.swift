@@ -166,7 +166,7 @@ extension ESISDatabase {
     public func recordNativeSettlement(_ settled: SettlementAuthority.SettledResult, stateID: String?) throws -> String {
         let settlementID = UUID().uuidString
         try transaction {
-            try insertNativeSettlementRows(settled, settlementID: settlementID, stateID: stateID)
+            try insertNativeSettleRows(settled, settlementID: settlementID, stateID: stateID)
         }
         return settlementID
     }
@@ -203,7 +203,7 @@ extension ESISDatabase {
                 checkpointIDsJSON: checkpointIDsJSON,
                 branchID: state.branchID
             )
-            try insertNativeSettlementRows(
+            try insertNativeSettleRows(
                 settled,
                 settlementID: settlementID.uuidString,
                 stateID: state.id
@@ -513,7 +513,7 @@ extension ESISDatabase {
                             sessionID: chatSessionID, stateID: hit.stateID,
                             modelIdentity: chatModelIdentity)
                     }
-                    try recordRiskNoticesInTransaction(
+                    try recordRiskNoticesTx(
                         riskNotices, forSettlementID: hit.settlementID.uuidString)
                     return
                 }
@@ -562,7 +562,7 @@ extension ESISDatabase {
                     branchID: childState.branchID,
                     clientIdentityID: clientIdentityID)
             }
-            try insertNativeSettlementRows(
+            try insertNativeSettleRows(
                 settled, settlementID: settlementID, stateID: stateID,
                 inputSnapshotObjectID: inputSnapshotObjectID)
             try insertIdentityBindingRows(
@@ -571,7 +571,7 @@ extension ESISDatabase {
             // become authoritative while silently dropping a source it claims,
             // and a dependency that cannot be recorded rolls the settle back.
             for dependency in declaredDependencies {
-                _ = try appendDependencyInTransaction(
+                _ = try appendDependencyTx(
                     dependencyID: Self.settlementDependencyID(
                         settlementID: settlementID, dependencyID: dependency.dependencyID),
                     contentAddress: dependency.contentAddress,
@@ -601,7 +601,7 @@ extension ESISDatabase {
                     throw DatabaseError.sql(
                         "settlement dependency object address missing for \(dependency.settlementID)")
                 }
-                _ = try appendDependencyInTransaction(
+                _ = try appendDependencyTx(
                     dependencyID: "settlement:\(settlementID) -> settlement:\(dependency.settlementID)",
                     contentAddress: address,
                     reason: dependency.kind)
@@ -629,7 +629,7 @@ extension ESISDatabase {
                     sessionID: chatSessionID, stateID: stateID,
                     modelIdentity: chatModelIdentity)
             }
-            try recordRiskNoticesInTransaction(riskNotices, forSettlementID: settlementID)
+            try recordRiskNoticesTx(riskNotices, forSettlementID: settlementID)
         }
         if let reuse {
             return SettlementWithAdvancement(

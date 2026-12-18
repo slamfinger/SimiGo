@@ -384,7 +384,7 @@ extension HTTPServer {
         // in v1. Shape/policy refusals keep their precise terminal; a
         // well-formed C request is refused BEFORE the SSE 200 head, so a real
         // client never sees a 200 that carries a mid-stream refusal.
-        switch managedContinuationPreflight(parsed: parsed, context: context) {
+        switch managedContPreflight(parsed: parsed, context: context) {
         case .refused:
             return
         case .inert:
@@ -435,18 +435,18 @@ extension HTTPServer {
                 information = try Self.prepareInfoTurnDegrading(
                     hoistedContinuationMessages
                 ) {
-                    try prepareInformationTurn(
+                    try prepareInfoTurn(
                         json: json,
                         headers: headers,
                         agentId: parsed.agentId,
                         messages: hoistedContinuationMessages,
-                        sessionID: responsesInformationScope(
+                        sessionID: responsesInfoScope(
                             parsed: parsed, json: json, headers: headers),
                         queryOverride: Self.lastGenuineUserText(parsed.currentInputMessages)
                             ?? Self.lastGenuineUserText(parsed.canonicalMessages),
                         clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                         toolChoice: parsed.config.toolChoice, tools: parsed.tools,
-                        toolContinuation: Self.isToolContinuation(parsed))
+                        toolCont: Self.isToolCont(parsed))
                 }
             } catch {
                 // Same reason as TurnLifecycle's failure line: the NSError bridge
@@ -468,7 +468,7 @@ extension HTTPServer {
             // A settled answer never reaches the model, so it is never refused
             // Within the prefill budget, reuse wins over invoking the model.
             do {
-                if !Self.isToolContinuation(parsed), let turn = information.turn {
+                if !Self.isToolCont(parsed), let turn = information.turn {
                     hoistedReuse = try reusableAnswer(for: turn)
                 }
             } catch {
@@ -624,18 +624,18 @@ extension HTTPServer {
                 information = hoistedInformation
             } else {
                 information = try Self.prepareInfoTurnDegrading(continuationMessages) {
-                    try prepareInformationTurn(
+                    try prepareInfoTurn(
                         json: json,
                         headers: headers,
                         agentId: parsed.agentId,
                         messages: continuationMessages,
-                        sessionID: responsesInformationScope(
+                        sessionID: responsesInfoScope(
                             parsed: parsed, json: json, headers: headers),
                         queryOverride: Self.lastGenuineUserText(parsed.currentInputMessages)
                             ?? Self.lastGenuineUserText(parsed.canonicalMessages),
                         clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                         toolChoice: parsed.config.toolChoice, tools: parsed.tools,
-                        toolContinuation: Self.isToolContinuation(parsed))
+                        toolCont: Self.isToolCont(parsed))
                 }
             }
             pendingInformationTurn = information.turn
@@ -649,7 +649,7 @@ extension HTTPServer {
             let reuseCandidate: ReusableAnswer?
             if hoistedInformation != nil {
                 reuseCandidate = hoistedReuse
-            } else if !Self.isToolContinuation(parsed), let turn = information.turn {
+            } else if !Self.isToolCont(parsed), let turn = information.turn {
                 reuseCandidate = try reusableAnswer(for: turn)
             } else {
                 reuseCandidate = nil
@@ -704,7 +704,7 @@ extension HTTPServer {
 
                 { [weak self, weak context] text in
                     if let self, let context {
-                        self.stopDetachedOrphanIfContended(context)
+                        self.stopDetachedOrphanIfBusy(context)
                     }
 
                     guard
@@ -755,7 +755,7 @@ extension HTTPServer {
             )
 
             guard !Task.isCancelled,
-                  context.claimCompletedTurnSettlement() else {
+                  context.claimTurnSettle() else {
                 let refusal = Task.isCancelled
                     ? "task_cancelled" : context.settlementClaimRefusal()
                 let scope = RuntimeTraceLogger.short(information.turn?.sessionID ?? "-")
@@ -777,7 +777,7 @@ extension HTTPServer {
                 extractAssistantText(from: finalOutput)
 
             if let turn = information.turn {
-                warmDigestJob = try settleResponsesInformationTurn(
+                warmDigestJob = try settleResponsesInfoTurn(
                     turn,
                     assistantText: finalContent,
                     settlementID: nil,
@@ -786,7 +786,7 @@ extension HTTPServer {
                     producedToolCalls: !toolCalls.value.isEmpty)
             } else {
                 let scope = RuntimeTraceLogger.short(
-                    responsesInformationScope(parsed: parsed, json: json, headers: headers))
+                    responsesInfoScope(parsed: parsed, json: json, headers: headers))
                 RuntimeTraceLogger.shared.trace(
                     "[SETTLE_ABORT] wire=responses reason=no_information_turn "
                         + "content=\(finalContent.count)B session=\(scope)")
@@ -796,7 +796,7 @@ extension HTTPServer {
                 toolCalls.value
 
             let currentHistory =
-                appendResponsesAssistantOutput(
+                appendResponsesOutput(
                     historyMessages:
                         parsed.currentHistoryMessages,
                     content: finalContent,

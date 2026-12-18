@@ -83,13 +83,13 @@ final class TurnDigestRenderingTests: XCTestCase {
                 ]),
             ]),
         ])
-        let replaced = TurnDigestRendering.substitutingToolCallArguments(
+        let replaced = TurnDigestRendering.substitutingToolArgs(
             call, digests: ["[digest]"])
         let callObject = replaced?.object?["tool_calls"]?.array?.first?.object
         XCTAssertEqual(callObject?["id"]?.string, "call-1")
         XCTAssertEqual(callObject?["function"]?.object?["name"]?.string, "lookup")
         XCTAssertEqual(callObject?["function"]?.object?["arguments"]?.string, "[digest]")
-        XCTAssertNil(TurnDigestRendering.substitutingToolCallArguments(
+        XCTAssertNil(TurnDigestRendering.substitutingToolArgs(
             call, digests: ["[digest]", "[extra]"]))
     }
 

@@ -126,7 +126,7 @@ extension HTTPServer {
         // never generates, stores or settles anything.
         var managedPolicy: RecomputePolicy?
         var managedAnchor: String?
-        switch managedContinuationPreflight(parsed: parsed, context: context) {
+        switch managedContPreflight(parsed: parsed, context: context) {
         case .refused:
             return
         case .inert:
@@ -194,7 +194,7 @@ extension HTTPServer {
         // written and NOTHING generated.
         var consumptionNote: [String: Any]?
         if parsed.settlementConsumptionPresent {
-            switch await settlementConsumptionStep(parsed: parsed, context: context) {
+            switch await settleConsumeStep(parsed: parsed, context: context) {
             case .refused:
                 failureReason = "settlement_consumption_refused"
                 return
@@ -226,7 +226,7 @@ extension HTTPServer {
         // the model call and the commit. It returns before the ordinary
         // generation path, which stays unreachable for C-scope requests.
         if let managedPolicy, let managedAnchor {
-            switch await managedContinuationStep(
+            switch await managedContStep(
                 parsed: parsed,
                 policy: managedPolicy,
                 anchor: managedAnchor,
@@ -282,18 +282,18 @@ extension HTTPServer {
             // context fragment is prepended; the SAME turn object later
             // settles the produced result and advances that demand.
             let information = try Self.prepareInfoTurnDegrading(continuationMessages) {
-                try prepareInformationTurn(
+                try prepareInfoTurn(
                     json: json,
                     headers: headers,
                     agentId: parsed.agentId,
                     messages: continuationMessages,
-                    sessionID: responsesInformationScope(
+                    sessionID: responsesInfoScope(
                         parsed: parsed, json: json, headers: headers),
                     queryOverride: Self.lastGenuineUserText(parsed.currentInputMessages)
                         ?? Self.lastGenuineUserText(parsed.canonicalMessages),
                     clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                     toolChoice: parsed.config.toolChoice, tools: parsed.tools,
-                    toolContinuation: Self.isToolContinuation(parsed))
+                    toolCont: Self.isToolCont(parsed))
             }
             pendingInformationTurn = information.turn
             let turnMessages = information.messages
@@ -312,7 +312,7 @@ extension HTTPServer {
             // what a reuse can actually deliver. (The streaming path refuses
             // settle outright before this gate, so this wire is where the two
             // could meet.)
-            if consumptionNote == nil, !Self.isToolContinuation(parsed),
+            if consumptionNote == nil, !Self.isToolCont(parsed),
                 !parsed.continuationSettle,
                 let turn = information.turn, let reuse = try reusableAnswer(for: turn),
                 recordReusedAnswer(reuse, turn: turn) {
@@ -367,7 +367,7 @@ extension HTTPServer {
 
                 { [weak self, weak context] text in
                     if let self, let context {
-                        self.stopDetachedOrphanIfContended(context)
+                        self.stopDetachedOrphanIfBusy(context)
                     }
 
                     fullContent.mutate {
@@ -389,7 +389,7 @@ extension HTTPServer {
             keepalive.settle()
 
             guard !Task.isCancelled,
-                  context.claimCompletedTurnSettlement() else {
+                  context.claimTurnSettle() else {
                 return
             }
 
@@ -422,7 +422,7 @@ extension HTTPServer {
             }
 
             if let turn = information.turn {
-                warmDigestJob = try settleResponsesInformationTurn(
+                warmDigestJob = try settleResponsesInfoTurn(
                     turn,
                     assistantText: content,
                     settlementID: settlementOutcome?.settlementID,
@@ -462,7 +462,7 @@ extension HTTPServer {
             }
 
             let currentHistory =
-                appendResponsesAssistantOutput(
+                appendResponsesOutput(
                     historyMessages:
                         parsed.currentHistoryMessages,
                     content: content,

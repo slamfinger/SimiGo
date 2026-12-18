@@ -59,7 +59,7 @@ extension HTTPServer {
         }
         do {
             let scope = context.clientIdentityID ?? ESISDatabase.ownerNamespace
-            let result = try HTTPServer.runInformationTool(
+            let result = try HTTPServer.runInfoTool(
                 name: "vericarry_project_note",
                 arguments: arguments,
                 clientIdentityID: scope)
@@ -79,10 +79,10 @@ extension HTTPServer {
     ///
     /// Same as notes: reuse vericarry_chat_round, no re-implemented settlement or
     /// validation. turn_index is server-assigned; callers cannot supply it.
-    func handleVericarryChatRoundRequest(
+    func handleVericarryChatRound(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
-        try await handleVericarryToolBridgeRequest(
+        try await handleVericarryToolBridge(
             request, context: context,
             tool: "vericarry_chat_round", errorCode: "ROUND_WRITE_FAILED")
     }
@@ -90,7 +90,7 @@ extension HTTPServer {
     /// PUT/POST /v1/vericarry/roots {"path": "/abs/work/dir"} — register (or
     /// refresh) a work root in the authoritative database. Absolute paths
     /// only; the directory must exist. Idempotent.
-    func handleVericarryRootsPutRequest(
+    func handleVericarryRootsPut(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         let body = request.body

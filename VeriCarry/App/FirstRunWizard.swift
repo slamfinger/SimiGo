@@ -57,7 +57,7 @@ enum FirstRunWizard {
     /// No-op when already in /Applications; a different target is replaced via Trash.
     /// Trashing the old copy is the install-scenario semantic, not data loss.
     @MainActor
-    static func moveToApplicationsAndRelaunch() -> Bool {
+    static func moveToAppsAndRelaunch() -> Bool {
         let src = Bundle.main.bundleURL
         let apps = "/Applications"
         if src.deletingLastPathComponent().path == apps { return true }
@@ -381,7 +381,7 @@ struct FirstRunWizardView: View {
                     Button("暂不") { finish() }
                     Spacer()
                     Button("移动并重启") {
-                        if FirstRunWizard.moveToApplicationsAndRelaunch() {
+                        if FirstRunWizard.moveToAppsAndRelaunch() {
                             _ = finishAndClose()
                         } else {
                             moveResult = "移动失败（可能正在从只读介质运行）：请手动拖入 /Applications"

@@ -21,7 +21,7 @@ enum ResponsesContinuationPayloads {
         }
     }
 
-    static func managedContinuationPayload(
+    static func managedContPayload(
         _ result: ManagedContinuationResult,
         policy: RecomputePolicy,
         anchor: String

@@ -732,7 +732,7 @@ private func asRelationStatus(_ v: SRSJSONValue) throws -> SRSRelationStatus {
     return r
 }
 
-private func asSettlementStatus(_ v: SRSJSONValue) throws -> SRSSettlementStatus {
+private func asSettleStatus(_ v: SRSJSONValue) throws -> SRSSettlementStatus {
     let s = try asString(v)
     guard let r = SRSSettlementStatus(rawValue: s) else { throw SRSDecodeError.fail(.schemaValidationFailed) }
     return r
@@ -797,7 +797,7 @@ extension PersistentSRSRecord {
                                      "canonical_identity_rule", "provenance_bindings"])
         r.settledBinding = try asBinding(try settled.value("binding"))
         r.settlementID = try asString(try settled.value("settlement_id"), minLength: 1)
-        r.settlementStatus = try asSettlementStatus(try settled.value("status"))
+        r.settlementStatus = try asSettleStatus(try settled.value("status"))
         r.sourceRelationIdentity = try asString(try settled.value("source_relation_identity"), minLength: 1)
         r.resultIdentity = try asString(try settled.value("result_identity"), minLength: 1)
         r.requiresCanonicalIdentityRule = try asBool(try settled.value("requires_canonical_identity_rule"))
@@ -847,13 +847,13 @@ extension PersistentSRSRecord {
         let provenance = try asObj(try root.value("provenance"))
         try provenance.validateAllowed(["bindings", "lifecycle", "boundary"])
         r.provenanceBindings = try asBindingArray(try provenance.value("bindings"))
-        r.provenanceLifecycle = try asSettlementStatus(try provenance.value("lifecycle"))
+        r.provenanceLifecycle = try asSettleStatus(try provenance.value("lifecycle"))
         r.provenanceBoundary = try asBinding(try provenance.value("boundary"))
 
         let lifecycle = try asObj(try root.value("lifecycle"))
         try lifecycle.validateAllowed(["bindings", "lifecycle", "boundary"])
         r.lifecycleBindings = try asBindingArray(try lifecycle.value("bindings"))
-        r.lifecycleStatus = try asSettlementStatus(try lifecycle.value("lifecycle"))
+        r.lifecycleStatus = try asSettleStatus(try lifecycle.value("lifecycle"))
         r.lifecycleBoundary = try asBinding(try lifecycle.value("boundary"))
 
         let freshness = try asObj(try root.value("freshness"))

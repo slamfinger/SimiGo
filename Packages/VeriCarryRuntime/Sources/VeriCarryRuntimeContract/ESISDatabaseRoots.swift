@@ -271,7 +271,7 @@ extension ESISDatabase {
                     inode: String(read.inode),
                     modificationNanoseconds: String(read.modificationNanoseconds))))
         }
-        try verifyRootDescriptorStillNamed(rootFD, path: expected.path)
+        try verifyRootDescriptorName(rootFD, path: expected.path)
         return snapshots
     }
 }

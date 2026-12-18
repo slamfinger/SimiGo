@@ -106,7 +106,7 @@ enum EnvBootstrapEntry {
             report["localb"] = ["status": "operational"]
         }
 
-        let encoder = JSONSerialization.jsonSerializerCompatDictionary(report)
+        let encoder = JSONSerialization.jsonCompatDictionary(report)
         let data = (try? JSONSerialization.data(
             withJSONObject: encoder, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         let text = String(data: data, encoding: .utf8) ?? "{}"
@@ -138,7 +138,7 @@ private extension JSONSerialization {
     /// nothing: the bootstrap report is built exclusively from dictionaries,
     /// arrays and strings/numbers, so a non-conforming value is a programming
     /// error best surfaced by the serialization try? above.
-    static func jsonSerializerCompatDictionary(_ value: Any) -> [String: Any] {
+    static func jsonCompatDictionary(_ value: Any) -> [String: Any] {
         value as? [String: Any] ?? ["unserializable": String(describing: type(of: value))]
     }
 }

@@ -18,7 +18,7 @@ import VeriCarryRuntimeContract
 ///     -> HTTPServer.route (protected-route gate)
 ///     -> handleResponsesNonStreaming / handleResponsesStreaming
 ///     -> continuationGate -> the REAL admission authority
-///        (`ProducerIdentity.recoverForContinuation`, exactly the closure
+///        (`ProducerIdentity.recoverForCont`, exactly the closure
 ///        NativeMLX wires at the HTTPServer construction site)
 ///     -> generateHandler  (a TEXT stand-in, no model load — this is the ONLY
 ///        substituted component)
@@ -300,7 +300,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
     ///   settlement. An admission-only request must not extend it.
     /// * the **information lineage** — every completed turn settles its own answer
     ///   into a parentless `chat-<uuid>` root state so a later identical demand can
-    ///   be served with zero model calls (`settleResponsesInformationTurn` →
+    ///   be served with zero model calls (`settleResponsesInfoTurn` →
     ///   `settleTurn`; committed in `c68b64ba` 2026-10-27, two days after these
     ///   continuation tests were written, and written whether or not reuse reads
     ///   are enabled). It is another feature's durable record, not a continuation
@@ -399,7 +399,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
             admission = { esStateID in
                 stub.bumpAdmission()
                 let admitted = try await MainActor.run {
-                    try ProducerIdentity.recoverForContinuation(
+                    try ProducerIdentity.recoverForCont(
                         stateID: esStateID, modelPath: mp)
                 }
                 return ContinuationAdmissionOutcome(
@@ -593,7 +593,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
             "the authoritative settlement row must belong to the child ES")
 
         // Chainability through the real admission authority.
-        let chained = try freshStore().admitContinuation(stateID: childID, consumer: own)
+        let chained = try freshStore().admitCont(stateID: childID, consumer: own)
         XCTAssertEqual(chained.recoveredValue, value)
         XCTAssertEqual(chained.settlementID, responseID)
 
@@ -703,7 +703,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
         XCTAssertEqual(accepted.settlement, 1)
         let payload = try XCTUnwrap(settlementPayload(accepted))
         let childID = try XCTUnwrap(payload["child_es_state_id"] as? String)
-        let settled = try freshStore().admitContinuation(stateID: childID, consumer: own)
+        let settled = try freshStore().admitCont(stateID: childID, consumer: own)
         XCTAssertEqual(settled.recoveredValue, "A",
                        "the child settlement must carry the ADMITTED value, not the mutated ES field")
 
@@ -835,7 +835,7 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
 
     @MainActor
     func testAdmissionRefusalIs422NotSilentFallback() async throws {
-        // A phantom anchor: real recoverForContinuation -> admitContinuation
+        // A phantom anchor: real recoverForCont -> admitCont
         // refuses (no settled, identity-verifiable IS record) as a typed refusal.
         let ghost = "es-state-no-such-anchor-\(UUID().uuidString)"
         let o = try await dispatch(
@@ -1125,9 +1125,9 @@ final class ResponsesContinuationHTTPIntegrationTests: XCTestCase {
 
     /// Contract fix B regression, driven through the SAME closure NativeMLX wires
     /// (not a stub). When the authoritative store itself faults — SQLite cannot
-    /// open its database file, so `ensureESIS()` fails, `admitContinuation` throws
+    /// open its database file, so `ensureESIS()` fails, `admitCont` throws
     /// `ExecutionGraphError.storeUnavailable`, a NON-`ISAdmission.Refusal`
-    /// error — the real `recoverForContinuation` must surface it so the route
+    /// error — the real `recoverForCont` must surface it so the route
     /// returns 500 ADMISSION_ENGINE_ERROR. The pre-fix behaviour swallowed it into
     /// a 422 INPUT_ADMISSION_REFUSED. Contrast test 8 (route mapping via an
     /// injected stub) and test 6 (a genuine semantic refusal still 422).

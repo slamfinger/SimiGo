@@ -41,7 +41,7 @@ extension HTTPServer {
             currentHistory: currentHistory)
     }
 
-    func appendResponsesAssistantOutput(
+    func appendResponsesOutput(
         historyMessages: [JSONValue],
         content: String,
         calls: [ParsedToolCall]

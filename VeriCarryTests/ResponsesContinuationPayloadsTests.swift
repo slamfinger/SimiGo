@@ -36,7 +36,7 @@ final class ResponsesContinuationPayloadsTests: XCTestCase {
                 reusedExecution: reusedExecution)
         }
 
-        let committed = ResponsesContinuationPayloads.managedContinuationPayload(
+        let committed = ResponsesContinuationPayloads.managedContPayload(
             result(recomputed: false, reusedExecution: false),
             policy: .allowSafeRecompute,
             anchor: "es-parent")
@@ -53,14 +53,14 @@ final class ResponsesContinuationPayloadsTests: XCTestCase {
         XCTAssertTrue(committed["replayable"] is NSNull)
         XCTAssertEqual(committed["recompute_policy"] as? String, "allow_safe_recompute")
 
-        let recomputed = ResponsesContinuationPayloads.managedContinuationPayload(
+        let recomputed = ResponsesContinuationPayloads.managedContPayload(
             result(recomputed: true, reusedExecution: false),
             policy: .never,
             anchor: "es-parent")
         XCTAssertEqual(recomputed["outcome"] as? String, "recomputed")
         XCTAssertEqual(recomputed["recompute_policy"] as? String, "never")
 
-        let replayed = ResponsesContinuationPayloads.managedContinuationPayload(
+        let replayed = ResponsesContinuationPayloads.managedContPayload(
             result(recomputed: true, reusedExecution: true),
             policy: .never,
             anchor: "es-parent")

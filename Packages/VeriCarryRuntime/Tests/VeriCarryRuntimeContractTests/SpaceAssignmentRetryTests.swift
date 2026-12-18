@@ -934,7 +934,7 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
 
         var previousLimit: Int32?
         db.beforeSpaceAssignmentInsertBindingsForTesting = {
-            previousLimit = db.setSQLiteLengthLimitForTesting(1)
+            previousLimit = db.setSQLiteLenLimitForTesting(1)
         }
         XCTAssertThrowsError(
             try db.assignTurnSpace(sessionID: "s1", turnIndex: 1)
@@ -942,7 +942,7 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
             assertTooBigBindingFailure($0)
         }
         db.beforeSpaceAssignmentInsertBindingsForTesting = nil
-        if let previousLimit { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
+        if let previousLimit { _ = db.setSQLiteLenLimitForTesting(previousLimit) }
 
         XCTAssertNotNil(previousLimit, "the binding failure hook must run")
         XCTAssertEqual(db.preparedStmtCountForTesting(), baselineStatements,
@@ -961,13 +961,13 @@ final class SpaceAssignmentSQLiteErrorPropagationTests: XCTestCase {
 
         var previousLimit: Int32?
         db.beforeSpaceAssignmentInsertBindingsForTesting = {
-            previousLimit = db.setSQLiteLengthLimitForTesting(1)
+            previousLimit = db.setSQLiteLenLimitForTesting(1)
         }
         XCTAssertThrowsError(try db.assignTurnSpaces()) {
             assertTooBigBindingFailure($0)
         }
         db.beforeSpaceAssignmentInsertBindingsForTesting = nil
-        if let previousLimit { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
+        if let previousLimit { _ = db.setSQLiteLenLimitForTesting(previousLimit) }
 
         XCTAssertNotNil(previousLimit, "the binding failure hook must run")
         XCTAssertEqual(db.preparedStmtCountForTesting(), baselineStatements,

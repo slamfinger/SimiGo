@@ -32,7 +32,7 @@ import VeriCarryRuntimeContract
 /// Restate, not derive: `ExecutionStateGraph.referenceResultContractJSON` is the
 /// contract a settling continuation is authorized under — `^RESULT=(.+)$` plus an
 /// `equals_binding` against the `next_input` binding that `ISAdmission.admit`
-/// mints from the recovered value (ContinuationSettlement.swift:306,
+/// mints from the recovered value (ContSettle.swift:306,
 /// ExecutionStateGraph.swift:408/540). Measured 2026-11-10: a continuation that
 /// answered `TASK=…/ANSWER=<value+1>` reached the engine, streamed 20 content
 /// deltas and 40 bytes of text, and was then refused

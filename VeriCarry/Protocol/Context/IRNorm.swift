@@ -81,7 +81,7 @@ nonisolated public struct IRNormalization: Sendable, Equatable {
 
 extension IRConversation {
     /// Tool-continuation decision, same semantics on all three surfaces. The wire version
-    /// (`HTTPServer.isCurrentToolContinuation`) is the fallback when IR is unavailable here.
+    /// (`HTTPServer.isCurrentToolCont`) is the fallback when IR is unavailable here.
     public var continuesToolExchange: Bool {
         tailAfterLastUser.contains { $0.role == .tool || !($0.toolCalls ?? []).isEmpty }
     }

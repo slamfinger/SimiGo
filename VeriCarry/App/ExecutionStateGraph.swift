@@ -450,7 +450,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// The default continuation contract is restatement-after-recovery:
     /// `equals_binding` to `next_input` commits the recovered value verbatim.
     /// Derivation is opened separately by supplying a task-level contract
-    /// (carrying its own `contract_id`) to `settleContinuationResult`; this
+    /// (carrying its own `contract_id`) to `settleContResult`; this
     /// constant stays the restatement default and is never silently swapped for a
     /// deriving contract.
     nonisolated static let referenceResultContractJSON: Data = Data("{\"schema_version\":\"vericarry.result-contract/v1\",\"contract_id\":\"vericarry.continuation.restatement\",\"fields\":{\"content\":{\"pattern\":\"^RESULT=(.+)$\",\"capture_group\":1,\"type\":\"string\",\"normalize\":\"trim\",\"nonempty\":true}},\"constraints\":[{\"kind\":\"equals_binding\",\"field\":\"content\",\"binding\":\"next_input\"}]}".utf8)
@@ -589,7 +589,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// are recorded on the settlement row. The gate validates the contract BEFORE
     /// any write, so a deriving contract that rejects leaves zero rows.
     @discardableResult
-    func settleContinuationResult(
+    func settleContResult(
         generatedText: String,
         parentStateID: String,
         parentSettlementID: String,
@@ -695,7 +695,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// not refusals. Producer model/tokenizer identity remains provenance
     /// for semantic reuse; the physical KV bind site enforces exact identity when
     /// it considers restoring a producer's KV representation.
-    func admitContinuation(
+    func admitCont(
         stateID: String,
         consumer: SettlementIdentityBinding.Identity
     ) throws -> ISAdmission.Admitted {
@@ -710,7 +710,7 @@ final class ExecutionStateGraphStore: ObservableObject {
     /// explicitly named settlement into a fresh Execution State. Validity,
     /// dependency closure, identity, contract terms and the canonical input are
     /// all re-verified inside that transaction; no model is invoked.
-    func consumeSettlement(
+    func consumeSettle(
         _ request: SettlementConsumption.Request
     ) throws -> SettlementConsumption.Outcome {
         guard let db = ensureESIS() else {

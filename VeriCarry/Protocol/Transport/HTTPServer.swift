@@ -1358,7 +1358,7 @@ public final class HTTPServer: @unchecked Sendable {
             // already "a contended orphan yields"; this only applies it at the
             // moment the orphan exists instead of at its first generated chunk.
             if !requestAdmission.waitingRequestIDs().isEmpty {
-                stopDetachedOrphanIfContended(context)
+                stopDetachedOrphanIfBusy(context)
             }
 
             // The slot returns on task end; at once if the task ended or is absent before dequeue.
@@ -1489,7 +1489,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// client that resends on timeout becomes a livelock where no round ever completes.
     /// With nobody waiting, or only same-question retries waiting, the round runs to
     /// completion.
-    nonisolated func stopDetachedOrphanIfContended(_ context: ConnectionContext) {
+    nonisolated func stopDetachedOrphanIfBusy(_ context: ConnectionContext) {
         guard context.detachedByClient else { return }
         guard orphanShouldYield(context) else { return }
         stopDetachedOrphan(context)
@@ -1497,7 +1497,7 @@ public final class HTTPServer: @unchecked Sendable {
 
     /// New request queues for the engine: an in-flight orphan of another question yields.
     ///
-    /// The only difference from `stopDetachedOrphanIfContended` is when it fires:
+    /// The only difference from `stopDetachedOrphanIfBusy` is when it fires:
     /// that path waits until the orphan emits its first chunk, when the prefill has
     /// already finished and committed and a cancel only turns the paid prefill into
     /// `memPoolCaptureRefused`. Here the cancel happens as the retry enters the
@@ -1588,7 +1588,7 @@ public final class HTTPServer: @unchecked Sendable {
                     + "endpoint=\(endpoint) model=\(modelID)")
             return .provider
         }
-        context.armPeerCloseWatchWhileWaiting()
+        context.armPeerCloseWatchWhileWait()
         // This request is about to take the engine window: an in-flight orphan yields at
         // prefill, rather than finishing a paid prefill and then being killed (see below).
         // yieldDetachedOrphans).
@@ -1788,7 +1788,7 @@ public final class HTTPServer: @unchecked Sendable {
         return ["/models", "/chat/completions", "/completions"].contains(routePath)
     }
 
-    nonisolated static func isOwnerOnlyInformationRoute(
+    nonisolated static func isOwnerOnlyInfoRoute(
         method: String, path: String
     ) -> Bool {
         switch (method, path) {
@@ -1816,7 +1816,7 @@ public final class HTTPServer: @unchecked Sendable {
     /// headers). On protected routes a client may select execution
     /// identity ONLY through signed JSON fields such as `agent_id`,
     /// `session_id`, `branch_id`, or `thread_id`.
-    nonisolated static func localbIdentitySelectionHeaders()
+    nonisolated static func localbIdentityHeaders()
         -> Set<String> {
         [
             "x-vericarry-agent",
@@ -1843,7 +1843,7 @@ public final class HTTPServer: @unchecked Sendable {
     nonisolated static func localbIdentityViolation(
         in headers: [String: String]
     ) -> String? {
-        for name in localbIdentitySelectionHeaders().sorted() {
+        for name in localbIdentityHeaders().sorted() {
             if let value = headers[name],
                !value.trimmingCharacters(in: .whitespacesAndNewlines)
                 .isEmpty {

@@ -54,7 +54,7 @@ extension HTTPServer {
         /// This request continues a tool exchange: the tail after the last user
         /// message carries a tool result. Such a turn must generate; it is never
         /// served from the settled answer of the question that led into it.
-        let toolContinuation: Bool
+        let toolCont: Bool
         /// Fix 1: pre-substitution snapshot for the post-admission coverage
         /// refresh. nil when substitution is OFF or there is no genuine need.
         var presubstitution: PresubstitutionRender?
@@ -125,7 +125,7 @@ extension HTTPServer {
     /// Owner policy, read the same way the MCP handshake reads it. A missing or
     /// unreadable contract is not an error here: the turn proceeds without the
     /// block rather than failing retrieval over a note.
-    static func ownerConsumptionContract(_ db: ESISDatabase) -> (claim: String, noteID: String)? {
+    static func ownerConsumeContract(_ db: ESISDatabase) -> (claim: String, noteID: String)? {
         guard let note = try? db.currentProjectNote(
             kind: ESISDatabase.scopedKind("contract", scope: ESISDatabase.ownerNamespace)),
               !note.claim.isEmpty
@@ -143,7 +143,7 @@ extension HTTPServer {
     static func carryingContract(
         _ json: [String: Any], wire: ContractRelayWire
     ) -> [String: Any] {
-        guard let stored = Self.ownerConsumeContractFromStore() else { return json }
+        guard let stored = Self.ownerConsumeFromStore() else { return json }
         return carryingContract(json, wire: wire, claim: stored.claim, noteID: stored.noteID)
     }
 
@@ -158,11 +158,11 @@ extension HTTPServer {
         return result.body
     }
 
-    private static func ownerConsumeContractFromStore() -> (claim: String, noteID: String)? {
+    private static func ownerConsumeFromStore() -> (claim: String, noteID: String)? {
         guard let db = try? ESISDatabase(
             url: ManagedPaths.databaseURL, createIfNeeded: false)
         else { return nil }
-        return Self.ownerConsumptionContract(db)
+        return Self.ownerConsumeContract(db)
     }
 
     /// Close only an uncompleted local user row. Successful settlement, reuse,
@@ -277,8 +277,8 @@ extension HTTPServer {
     /// tags only count when both ends of the envelope are present, and a lone
     /// `User:` line is a user speaking ("User: 你好" as a first question), not a
     /// transcript.
-    nonisolated static func carriesConversationTranscript(_ text: String) -> Bool {
-        ChatInformationRules.carriesConversationTranscript(text)
+    nonisolated static func textHasTranscript(_ text: String) -> Bool {
+        ChatInformationRules.textHasTranscript(text)
     }
 
     static func settlementDeclaration(
@@ -348,16 +348,16 @@ extension HTTPServer {
             sessionID: diagnosticSessionID, reason: "answer_reuse", previousStage: "B5")
     }
 
-    static func isCurrentToolContinuation(_ messages: [JSONValue]) -> Bool {
-        ChatInformationRules.isCurrentToolContinuation(messages)
+    static func isCurrentToolCont(_ messages: [JSONValue]) -> Bool {
+        ChatInformationRules.isCurrentToolCont(messages)
     }
 
     /// Tool continuation check prefers ingress-normalized semantic surface (shared by
     /// all three); falls back to wire only when outside the IR (`ingress == nil`).
-    static func toolContinuation(
+    static func toolCont(
         _ messages: [JSONValue], ingress: IRNormalization?
     ) -> Bool {
-        ChatInformationRules.toolContinuation(messages, ingress: ingress)
+        ChatInformationRules.toolCont(messages, ingress: ingress)
     }
 
     /// Resolve the turn's information demand BEFORE generation and persist the
@@ -418,7 +418,7 @@ extension HTTPServer {
             itemIDs: [])
     }
 
-    func prepareInformationTurn(
+    func prepareInfoTurn(
         json: [String: Any],
         headers: [String: String],
         agentId: String?,
@@ -429,7 +429,7 @@ extension HTTPServer {
         diagnosticRequestID: String? = nil,
         toolChoice: ToolChoiceSelection? = nil,
         tools: [JSONValue]? = nil,
-        toolContinuation: Bool = false
+        toolCont: Bool = false
     ) throws -> (messages: [JSONValue], turn: InformationTurn?) {
         // Stage timing for the pre-generation half of a turn. Without it a slow
         // turn is indistinguishable from slow inference: the trace only records
@@ -523,12 +523,12 @@ extension HTTPServer {
             // turn that started the loop: the contract must ride both, or the
             // first tool leg lands on a prefix that lost ~700 bytes at index 0.
             var contracted = messages
-            if let contract = Self.ownerConsumptionContract(db) {
+            if let contract = Self.ownerConsumeContract(db) {
                 contracted = Self.consumingContractMessages(
                     messages, claim: contract.claim, noteID: contract.noteID)
             }
             guard Self.digestPrefixSubstitutionEnabled else { return (contracted, nil) }
-            let folded = elementOnlySubstitutedMessages(
+            let folded = elementOnlySubMessages(
                 sessionID: infoSession, original: messages, messages: contracted,
                 windowTokens: ModelContextWindow.tokens(for: selectedModelID),
                 wire: wire)
@@ -566,7 +566,7 @@ extension HTTPServer {
             if Self.isSideCall(
                 messages: messages, tools: tools, surfaceMatches: surface.matches,
                 firstSighting: surface.firstSighting,
-                carriesTranscript: Self.carriesConversationTranscript(rawQuery),
+                carriesTranscript: Self.textHasTranscript(rawQuery),
                 repeatsStoredQuestion: repeats) {
                 RuntimeTraceLogger.shared.trace(
                     "[SIDE_CALL] session=\(RuntimeTraceLogger.short(infoSession))"
@@ -814,12 +814,12 @@ extension HTTPServer {
         if let parent {
             guard let parentPosition = try db.executionStatePosition(parent) else {
                 throw ESISDatabase.DatabaseError.sql(
-                    "prepareInformationTurn: parent state has no position")
+                    "prepareInfoTurn: parent state has no position")
             }
             let (nextPosition, overflow) = parentPosition.addingReportingOverflow(1)
             guard !overflow else {
                 throw ESISDatabase.DatabaseError.sql(
-                    "prepareInformationTurn: parent position overflow")
+                    "prepareInfoTurn: parent position overflow")
             }
             position = nextPosition
         } else {
@@ -857,7 +857,7 @@ extension HTTPServer {
         }
         guard userMessageID > 0 else {
             throw ESISDatabase.DatabaseError.sql(
-                "prepareInformationTurn: appendChatMessage returned an invalid row ID")
+                "prepareInfoTurn: appendChatMessage returned an invalid row ID")
         }
         // The producer fingerprint can be absent while the turn still runs
         // (e.g. an MLX snapshot whose weight identity cannot be resolved).
@@ -882,13 +882,13 @@ extension HTTPServer {
             auxDeclared: auxDeclared,
             transcriptAuxiliary: embeddedQuestion != nil,
             rootIDs: rootIDs,
-            toolContinuation: toolContinuation)
+            toolCont: toolCont)
         turn.renderedBlockMatchesCandidate = !snapshot.candidateChanged
         // Rendering array only: `original` keeps the client bytes for anchoring,
         // `augmented` is what the engine sees. The contract is attached before the
         // pre-substitution snapshot so a post-admission re-render reproduces it.
         var augmented = messages
-        if let contract = Self.ownerConsumptionContract(db) {
+        if let contract = Self.ownerConsumeContract(db) {
             augmented = Self.consumingContractMessages(
                 messages, claim: contract.claim, noteID: contract.noteID)
         }

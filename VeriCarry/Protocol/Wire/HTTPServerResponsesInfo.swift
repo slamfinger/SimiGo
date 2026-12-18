@@ -32,10 +32,10 @@ extension HTTPServer {
     /// form, where a Responses `function_call_output` item arrives as `role:
     /// "tool"`; only the tail after the last user message counts, so a long
     /// session that used tools earlier still reuses ordinary repeats.
-    static func isToolContinuation(_ parsed: ResponsesParsedRequest) -> Bool {
+    static func isToolCont(_ parsed: ResponsesParsedRequest) -> Bool {
         let tailContinues: Bool
         if let ingress = parsed.ingress {
-            // Tail check uses three-surface semantics (chat toolContinuation).
+            // Tail check uses three-surface semantics (chat toolCont).
             tailContinues = ingress.conversation.tailHasToolResult
         } else {
             let items = parsed.currentInputMessages
@@ -55,7 +55,7 @@ extension HTTPServer {
     /// execution session is request-scoped (a new id every turn), so the key is
     /// derived from the opening messages instead. This never changes the
     /// execution session feeding the runtime.
-    func responsesInformationScope(
+    func responsesInfoScope(
         parsed: ResponsesParsedRequest,
         json: [String: Any],
         headers: [String: String]
@@ -78,7 +78,7 @@ extension HTTPServer {
     /// `completion` is the engine's verdict for THIS turn. A turn that did not
     /// finish stays in the conversation but is never registered as a settled
     /// result, so an unfinished answer can never be consumed or reused later.
-    func settleResponsesInformationTurn(
+    func settleResponsesInfoTurn(
         _ turn: InformationTurn,
         assistantText: String,
         settlementID: String?,
@@ -91,7 +91,7 @@ extension HTTPServer {
         // wire either: vericarry answers it from IS, so there is no generation to
         // settle and the answer must not become a ledger row (it would be the
         // "question" of the resumed turn and a digest of compaction noise).
-        guard try settleGateAllowsSettlement(
+        guard try settleGatePasses(
             wire: "responses",
             turn: turn,
             text: text,
@@ -215,7 +215,7 @@ extension HTTPServer {
             preambleMessages: parsed.preambleMessages,
             historyMessages: appendParentHistory(
                 parent: parsed.parent,
-                currentHistory: appendResponsesAssistantOutput(
+                currentHistory: appendResponsesOutput(
                     historyMessages: parsed.currentHistoryMessages,
                     content: reuse.text, calls: [])),
             output: output,

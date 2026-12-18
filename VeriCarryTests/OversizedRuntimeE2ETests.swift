@@ -28,7 +28,7 @@ final class OversizedRuntimeE2ETests: XCTestCase {
             incoming: Int, served: Int, prefixMatches: Bool,
             servedRole: String?, incomingRole: String?
         ) -> Bool {
-            OversizedRuntime.isValidContinuation(
+            OversizedRuntime.isValidCont(
                 incomingCount: incoming,
                 servedCount: served,
                 prefixMatches: prefixMatches,

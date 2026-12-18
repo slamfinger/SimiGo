@@ -16,7 +16,7 @@ extension HTTPServer {
         do {
             let arguments = try Self.informationSearchArguments(
                 body: request.body, requestTarget: request.requestTarget)
-            let result = try Self.runInformationSearch(
+            let result = try Self.runInfoSearch(
                 arguments: arguments, databaseURL: ManagedPaths.databaseURL,
                 clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace)
             sendJSON(result, status: 200, on: context.connection, context: context)
@@ -124,7 +124,7 @@ extension HTTPServer {
             var arguments: [String: Any] = ["kind": kind]
             if let section { arguments["section"] = section }
             if let query { arguments["query"] = query }
-            let read = try HTTPServer.runInformationTool(
+            let read = try HTTPServer.runInfoTool(
                 name: "vericarry_project_brief",
                 arguments: arguments,
                 clientIdentityID: scope)
@@ -206,7 +206,7 @@ extension HTTPServer {
     /// which generation it is, not an isolated fact, or a superseded conclusion reads
     /// as current. The native replacement for a direct sqlite read: local
     /// clients read through this route instead of opening the database file.
-    func handleVericarryNotesReadRequest(
+    func handleVericarryNotesRead(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         let prefix = (vericarryQueryItem(request, "note_id") ?? "").uppercased()
@@ -354,7 +354,7 @@ extension HTTPServer {
         do {
             let arguments = try Self.informationStatusArguments(
                 requestTarget: request.requestTarget)
-            let result = try Self.runInformationStatus(
+            let result = try Self.runInfoStatus(
                 arguments: arguments, databaseURL: ManagedPaths.databaseURL)
             sendJSON(result, status: 200, on: context.connection, context: context)
         } catch let error as InformationToolError {
@@ -430,7 +430,7 @@ extension HTTPServer {
 
     /// GET /v1/vericarry/is/settlement?id=... — read a settled result back with its
     /// verified payload, producer bindings, validity, and dependency revisions.
-    func handleVericarrySettlementRequest(
+    func handleVericarrySettle(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         guard let id = vericarryQueryItem(request, "id"), !id.isEmpty else {
@@ -498,7 +498,7 @@ extension HTTPServer {
     }
 
     /// GET /v1/vericarry/is/dependency?id=... — current revision plus full history.
-    func handleVericarryDependencyRequest(
+    func handleVericarryDependency(
         _ request: HTTPRequest, context: ConnectionContext
     ) async throws {
         guard let id = vericarryQueryItem(request, "id"), !id.isEmpty else {

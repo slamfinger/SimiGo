@@ -439,7 +439,7 @@ extension HTTPServer {
                 "[IS_REUSE_SKIP] reason=disabled session=\(RuntimeTraceLogger.short(turn.sessionID))")
             return nil
         }
-        guard !turn.toolContinuation else {
+        guard !turn.toolCont else {
             RuntimeTraceLogger.shared.trace(
                 "[IS_REUSE_SKIP] reason=tool_continuation session=\(RuntimeTraceLogger.short(turn.sessionID))")
             return nil
@@ -538,7 +538,7 @@ extension HTTPServer {
             headers["X-Client-Request-Id"] = clientRequestId
         }
         guard
-            sendImmediateStreamingHeaders(
+            sendStreamingHeaders(
                 status: 200, headers: headers, context: context)
         else { return false }
 

@@ -320,7 +320,7 @@ public struct LOCALBRegistryStore {
 
     /// Persist the credential digest and binding only; the bearer secret is never stored.
     @discardableResult
-    func appendPairingCredentialIssued(_ credential: LOCALBPairingCredentialEntry,
+    func appendPairingIssued(_ credential: LOCALBPairingCredentialEntry,
                                       checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
         try withLock(exclusive: true, createRootIfMissing: false) { root in
             let state = try replayJournal(root: root)
@@ -466,7 +466,7 @@ public struct LOCALBRegistryStore {
     }
 
     @discardableResult
-    func appendPairingCredentialRevocation(credentialID: String, reason: String,
+    func appendPairingRevocation(credentialID: String, reason: String,
                                            checkpoint: LOCALBRegistryCheckpoint) throws -> LOCALBRegistryCheckpoint {
         try withLock(exclusive: true, createRootIfMissing: false) { root in
             let state = try replayJournal(root: root)

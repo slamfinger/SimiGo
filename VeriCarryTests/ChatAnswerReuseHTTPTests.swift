@@ -16,7 +16,7 @@ import VeriCarryRuntimeContract
 ///
 ///   signed HTTPS POST /v1/chat/completions (stream: true)
 ///     -> HTTPServer.route -> handleChatCompletionsStreaming
-///     -> prepareInformationTurn (real ES demand + IS resolve)
+///     -> prepareInfoTurn (real ES demand + IS resolve)
 ///     -> reusableAnswer gate (same question + live settlement/dependency; identity is provenance)
 ///     -> serveReusedAnswerStream (one content chunk + stop + [DONE])
 ///
@@ -641,7 +641,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
             cancelGeneration: true, detach: true, claimDetachSlot: { true })
         XCTAssertTrue(detachedClose.detached)
         XCTAssertFalse(detachedClose.shouldCancelGeneration)
-        XCTAssertTrue(detached.claimCompletedTurnSettlement())
+        XCTAssertTrue(detached.claimTurnSettle())
 
         // A normal cancellation sets the cancellation latch and cannot claim.
         let (cancelled, cancelledConnection) = makeContext("cancelled")
@@ -650,13 +650,13 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         let cancelledClose = cancelled.closeAndTakeRequestTask(
             cancelGeneration: true, detach: false)
         XCTAssertTrue(cancelledClose.shouldCancelGeneration)
-        XCTAssertFalse(cancelled.claimCompletedTurnSettlement())
+        XCTAssertFalse(cancelled.claimTurnSettle())
 
         // A later client close cannot cancel a generation already finalizing.
         let (claimed, claimedConnection) = makeContext("claimed")
         defer { claimedConnection.cancel() }
         XCTAssertTrue(claimed.markGenerationStarted())
-        XCTAssertTrue(claimed.claimCompletedTurnSettlement())
+        XCTAssertTrue(claimed.claimTurnSettle())
         var lateSlotClaimed = false
         let lateClose = claimed.closeAndTakeRequestTask(
             cancelGeneration: true, detach: true, claimDetachSlot: {
@@ -672,7 +672,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         let (runtimeCancelled, runtimeConnection) = makeContext("runtime-cancelled")
         defer { runtimeConnection.cancel() }
         XCTAssertTrue(runtimeCancelled.markGenerationStarted())
-        XCTAssertTrue(runtimeCancelled.claimCompletedTurnSettlement())
+        XCTAssertTrue(runtimeCancelled.claimTurnSettle())
         runtimeCancelled.markCancelledByRuntime()
         let runtimeClose = runtimeCancelled.closeAndTakeRequestTask(
             cancelGeneration: true, detach: false)
@@ -712,7 +712,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         XCTAssertNotNil(yielded.takeDetachedRequestTask())
         yieldedTask.cancel()
         XCTAssertFalse(
-            yielded.claimCompletedTurnSettlement(),
+            yielded.claimTurnSettle(),
             "a yielded orphan must not settle after its task was taken")
 
         // Claim wins over yield: the finalization is no longer a candidate.
@@ -724,12 +724,12 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         let claimedClose = claimed.closeAndTakeRequestTask(
             cancelGeneration: true, detach: true, claimDetachSlot: { true })
         XCTAssertTrue(claimedClose.detached)
-        XCTAssertTrue(claimed.claimCompletedTurnSettlement())
+        XCTAssertTrue(claimed.claimTurnSettle())
         XCTAssertNil(
             claimed.takeDetachedRequestTask(),
             "a claimed finalization is no longer an orphan candidate")
         XCTAssertFalse(
-            claimed.claimCompletedTurnSettlement(),
+            claimed.claimTurnSettle(),
             "the finalization claim is one-shot")
         claimedTask.cancel()
 
@@ -741,7 +741,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         let lateTask = sleepingTask()
         XCTAssertTrue(late.setRequestTask(lateTask))
         XCTAssertTrue(late.markGenerationStarted())
-        XCTAssertTrue(late.claimCompletedTurnSettlement())
+        XCTAssertTrue(late.claimTurnSettle())
         var lateSlotClaimed = false
         let lateClose = late.closeAndTakeRequestTask(
             cancelGeneration: true, detach: true, claimDetachSlot: {
@@ -765,7 +765,7 @@ final class ChatAnswerReuseHTTPTests: XCTestCase {
         let detachedClose = claimedDetached.closeAndTakeRequestTask(
             cancelGeneration: true, detach: true, claimDetachSlot: { true })
         XCTAssertTrue(detachedClose.detached)
-        XCTAssertTrue(claimedDetached.claimCompletedTurnSettlement())
+        XCTAssertTrue(claimedDetached.claimTurnSettle())
         let ordinaryLateClose = claimedDetached.closeAndTakeRequestTask(
             cancelGeneration: true, detach: true, claimDetachSlot: { true })
         XCTAssertNil(

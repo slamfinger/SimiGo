@@ -69,12 +69,12 @@ extension HTTPServer {
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
             information = try Self.prepareInfoTurnDegrading(messages) {
-                try prepareInformationTurn(
+                try prepareInfoTurn(
                     json: json, headers: headers, agentId: agentId, messages: messages,
                     clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                     diagnosticRequestID: context.requestId,
                     toolChoice: config.toolChoice, tools: tools,
-                    toolContinuation: Self.toolContinuation(messages, ingress: ingress))
+                    toolCont: Self.toolCont(messages, ingress: ingress))
             }
         } catch {
             MessageSignatureDiagnostics.setTerminalReason("prepare_information_turn_failed")
@@ -305,7 +305,7 @@ extension HTTPServer {
 
                 { [weak self, weak context] text in
                     if let self, let context {
-                        self.stopDetachedOrphanIfContended(context)
+                        self.stopDetachedOrphanIfBusy(context)
                     }
 
                     fullContent.mutate {
@@ -330,7 +330,7 @@ extension HTTPServer {
             keepalive.settle()
 
             guard !Task.isCancelled,
-                  context.claimCompletedTurnSettlement() else {
+                  context.claimTurnSettle() else {
                 return
             }
 
@@ -344,7 +344,7 @@ extension HTTPServer {
 
             var warmDigestJob: LiveDigestJob?
             if let turn = information.turn {
-                warmDigestJob = try settleInformationTurn(
+                warmDigestJob = try settleInfoTurn(
                     turn,
                     assistantText: content,
                     completion: result.completion,
@@ -648,7 +648,7 @@ extension HTTPServer {
         )
     }
 
-    /// keepalive header commit (mirrors raw write in sendImmediateStreamingHeaders):
+    /// keepalive header commit (mirrors raw write in sendStreamingHeaders):
     /// 200 + JSON headers, no Content-Length (close-delimited body), Connection: close.
     func sendDeferredJSONHead(
         context: ConnectionContext

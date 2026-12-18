@@ -243,7 +243,7 @@ extension ContinuationSettlementFailure {
 
 /// Pure admission-stage classification: typed failure -> its terminal; any
 /// unknown error -> 500 ADMISSION_ENGINE_ERROR, never a 422 business refusal.
-func continuationAdmissionTerminal(for error: Error) -> ContinuationTerminal {
+func contAdmissionTerminal(for error: Error) -> ContinuationTerminal {
     if let failure = error as? ContinuationAdmissionFailure {
         return failure.terminal
     }
@@ -253,7 +253,7 @@ func continuationAdmissionTerminal(for error: Error) -> ContinuationTerminal {
 /// Pure settlement-stage classification. A raw `NativeResultContractError`
 /// thrown through an untyped boundary still maps to the contract refusal;
 /// everything else is a 500 engine error.
-func continuationSettlementTerminal(for error: Error) -> ContinuationTerminal {
+func contSettleTerminal(for error: Error) -> ContinuationTerminal {
     if let failure = error as? ContinuationSettlementFailure {
         return failure.terminal
     }

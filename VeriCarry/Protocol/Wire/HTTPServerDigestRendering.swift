@@ -353,7 +353,7 @@ extension HTTPServer {
                 digests.append(computed ?? "")
             }
             if changed,
-               let rewritten = TurnDigestRendering.substitutingToolCallArguments(out[index], digests: digests) {
+               let rewritten = TurnDigestRendering.substitutingToolArgs(out[index], digests: digests) {
                 out[index] = rewritten
                 replaced += 1
             }
@@ -415,7 +415,7 @@ extension HTTPServer {
 
     /// Question-less continuation: nothing anchors an interval, so the fold is the
     /// whole job. Nil when nothing changed.
-    func elementOnlySubstitutedMessages(
+    func elementOnlySubMessages(
         sessionID: String,
         original: [JSONValue], messages: [JSONValue]? = nil,
         windowTokens: Int? = nil, wire: String? = nil

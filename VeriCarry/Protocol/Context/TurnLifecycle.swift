@@ -52,8 +52,8 @@ extension HTTPServer {
             currentInput: parsed.currentInputMessages,
             tools: parsed.tools,
             toolChoice: parsed.config.toolChoice,
-            toolContinuation: Self.isToolContinuation(parsed),
-            informationScope: responsesInformationScope(
+            toolCont: Self.isToolCont(parsed),
+            informationScope: responsesInfoScope(
                 parsed: parsed, json: json, headers: headers),
             endpoint: endpoint,
             context: context,
@@ -74,7 +74,7 @@ extension HTTPServer {
         currentInput: [JSONValue],
         tools: [JSONValue]?,
         toolChoice: ToolChoiceSelection?,
-        toolContinuation: Bool,
+        toolCont: Bool,
         informationScope: String?,
         endpoint: String,
         context: ConnectionContext,
@@ -118,7 +118,7 @@ extension HTTPServer {
             // (invalidTransition / retrievalSettlementUnavailable) would leave
             // this path as the one place where a 409 killed the whole turn.
             let information = try Self.prepareInfoTurnDegrading(messages) {
-                try prepareInformationTurn(
+                try prepareInfoTurn(
                     json: json,
                     headers: headers,
                     agentId: agentId,
@@ -130,7 +130,7 @@ extension HTTPServer {
                         ?? ESISDatabase.ownerNamespace,
                     toolChoice: toolChoice,
                     tools: tools,
-                    toolContinuation: toolContinuation)
+                    toolCont: toolCont)
             }
             pendingTurn = information.turn
         } catch {
@@ -160,7 +160,7 @@ extension HTTPServer {
             },
             settle: { [weak self] text, completion, hadTools in
                 guard let self, let turn else { return }
-                _ = try? self.settleResponsesInformationTurn(
+                _ = try? self.settleResponsesInfoTurn(
                     turn,
                     assistantText: text,
                     settlementID: nil,

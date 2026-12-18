@@ -80,7 +80,7 @@ extension HTTPServer {
             messages: messages,
             tools: tools,
             toolChoice: config.toolChoice,
-            toolContinuation: ir?.conversation.continuesToolExchange ?? false,
+            toolCont: ir?.conversation.continuesToolExchange ?? false,
             config: config)
     }
 
@@ -142,12 +142,12 @@ extension HTTPServer {
         let information: (messages: [JSONValue], turn: InformationTurn?)
         do {
             information = try Self.prepareInfoTurnDegrading(messages) {
-                try prepareInformationTurn(
+                try prepareInfoTurn(
                     json: json, headers: headers, agentId: agentId, messages: messages,
                     clientIdentityID: context.clientIdentityID ?? ESISDatabase.ownerNamespace,
                     diagnosticRequestID: context.requestId,
                     toolChoice: config.toolChoice, tools: tools,
-                    toolContinuation: Self.toolContinuation(messages, ingress: ingress))
+                    toolCont: Self.toolCont(messages, ingress: ingress))
             }
         } catch {
             MessageSignatureDiagnostics.setTerminalReason("prepare_information_turn_failed")
@@ -353,7 +353,7 @@ extension HTTPServer {
                 clientRequestId
         }
 
-        guard sendImmediateStreamingHeaders(
+        guard sendStreamingHeaders(
             status: 200,
             headers: responseHeaders,
             context: context
@@ -416,7 +416,7 @@ extension HTTPServer {
 
                 { [weak self, weak context] text in
                     if let self, let context {
-                        self.stopDetachedOrphanIfContended(context)
+                        self.stopDetachedOrphanIfBusy(context)
                     }
 
                     guard
@@ -540,7 +540,7 @@ extension HTTPServer {
             // The settlement claim is atomic with ConnectionContext cancellation
             // state; manual/runtime cancellation and orphan-yield cannot pass it.
             guard !Task.isCancelled,
-                  context.claimCompletedTurnSettlement() else {
+                  context.claimTurnSettle() else {
                 return
             }
 
@@ -554,7 +554,7 @@ extension HTTPServer {
                             + " session=\(RuntimeTraceLogger.short(turn.sessionID))"
                             + " reason=client_watchdog_not_user_cancel")
                 }
-                warmDigestJob = try settleInformationTurn(
+                warmDigestJob = try settleInfoTurn(
                     turn,
                     assistantText: streamedContent.value,
                     completion: result.completion,

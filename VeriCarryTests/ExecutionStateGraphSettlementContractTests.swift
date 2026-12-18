@@ -78,7 +78,7 @@ final class ExecutionStateGraphSettlementContractTests: XCTestCase {
         XCTAssertFalse(settled.payloadDigest.isEmpty)
         XCTAssertEqual(receipts(store, stateID: state.id).count, 1)
 
-        let admitted = try store.admitContinuation(stateID: state.id, consumer: identity)
+        let admitted = try store.admitCont(stateID: state.id, consumer: identity)
         XCTAssertEqual(admitted.recoveredValue, "hello")
     }
 

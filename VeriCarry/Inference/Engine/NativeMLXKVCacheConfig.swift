@@ -12,7 +12,7 @@ extension NativeMLX {
     /// ignored KV setting would misrepresent what the session will actually do.
     /// Plan changes invalidate the official token ledger, so switching strategy
     /// or capacity costs one full prefill on the next request.
-    static nonisolated func makeKVCacheConfiguration(
+    static nonisolated func makeKVCacheConfig(
         _ settings: KVCacheSettings?
     ) throws -> KVCacheConfiguration? {
         guard let settings else { return nil }

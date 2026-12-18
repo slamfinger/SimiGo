@@ -27,12 +27,12 @@ final class ChatInformationRulesTests: XCTestCase {
     }
 
     func testConversationTranscriptRequiresBothSidesOfEnvelope() {
-        XCTAssertTrue(ChatInformationRules.carriesConversationTranscript(
+        XCTAssertTrue(ChatInformationRules.textHasTranscript(
             "User: hi\nAssistant: there"))
-        XCTAssertFalse(ChatInformationRules.carriesConversationTranscript("User: hi"))
-        XCTAssertTrue(ChatInformationRules.carriesConversationTranscript(
+        XCTAssertFalse(ChatInformationRules.textHasTranscript("User: hi"))
+        XCTAssertTrue(ChatInformationRules.textHasTranscript(
             "<conversation><user>x</user><assistant>y</assistant></conversation>"))
-        XCTAssertFalse(ChatInformationRules.carriesConversationTranscript(
+        XCTAssertFalse(ChatInformationRules.textHasTranscript(
             "<conversation><user>x</user></conversation>"))
     }
 
@@ -88,10 +88,10 @@ final class ChatInformationRulesTests: XCTestCase {
 
     func testToolContinuationFallsBackToWireAndPrefersIngress() throws {
         let wireToolTail = [msg("user", "read"), msg("tool", "result")]
-        XCTAssertTrue(ChatInformationRules.toolContinuation(wireToolTail, ingress: nil))
+        XCTAssertTrue(ChatInformationRules.toolCont(wireToolTail, ingress: nil))
 
         let wireTextTail = [msg("user", "hi"), msg("assistant", "hello")]
-        XCTAssertFalse(ChatInformationRules.toolContinuation(wireTextTail, ingress: nil))
+        XCTAssertFalse(ChatInformationRules.toolCont(wireTextTail, ingress: nil))
 
         let toolCall = JSONValue.object([
             "role": .string("user"), "content": .string("read"),
@@ -110,15 +110,15 @@ final class ChatInformationRulesTests: XCTestCase {
         ])
         let ingress = try XCTUnwrap(IRNormalization.chat(
             messages: [toolCall, assistantCall], tools: nil))
-        XCTAssertTrue(ChatInformationRules.toolContinuation(
+        XCTAssertTrue(ChatInformationRules.toolCont(
             wireTextTail, ingress: ingress))
     }
 
     func testIsCurrentToolContinuationIgnoresToolBeforeLastUser() {
-        XCTAssertTrue(ChatInformationRules.isCurrentToolContinuation([
+        XCTAssertTrue(ChatInformationRules.isCurrentToolCont([
             msg("user", "read"), msg("tool", "result"),
         ]))
-        XCTAssertFalse(ChatInformationRules.isCurrentToolContinuation([
+        XCTAssertFalse(ChatInformationRules.isCurrentToolCont([
             msg("user", "read"), msg("tool", "result"), msg("user", "next"),
             msg("assistant", "ok"),
         ]))
@@ -126,12 +126,12 @@ final class ChatInformationRulesTests: XCTestCase {
             "role": .string("assistant"),
             "tool_calls": .array([.object(["id": .string("c1")])]),
         ])
-        XCTAssertTrue(ChatInformationRules.isCurrentToolContinuation([assistantCall]))
+        XCTAssertTrue(ChatInformationRules.isCurrentToolCont([assistantCall]))
         let emptyCall = JSONValue.object([
             "role": .string("assistant"),
             "tool_calls": .array([]),
         ])
-        XCTAssertFalse(ChatInformationRules.isCurrentToolContinuation([
+        XCTAssertFalse(ChatInformationRules.isCurrentToolCont([
             msg("user", "hi"), emptyCall,
         ]))
     }

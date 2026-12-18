@@ -768,7 +768,7 @@ public struct InformationLoop {
         // is read still surfaces through the demand's sourceRevisionChanged /
         // sourceChangedWhileBeingRead retries.
         markPhase("turns")
-        let provenanceAffected = try database.provenanceMismatchAffectedSet()
+        let provenanceAffected = try database.provenanceMismatchSet()
         try database.forEachCitableSettleSummary(
             sessionID: demand.sessionID, clientIdentityID: demand.clientIdentityID) { row in
             try Self.checkCancellation()

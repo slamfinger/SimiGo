@@ -373,7 +373,7 @@ try bind(prevStmt, 1, rootID)
         let afterEnumerationHook = afterRootEnumerationForTesting
         afterRootEnumerationForTesting = nil
         afterEnumerationHook?()
-        try verifyRootDescriptorStillNamed(rootDirectoryFD, path: scanRoot.path)
+        try verifyRootDescriptorName(rootDirectoryFD, path: scanRoot.path)
 
         // Absence from an inventory cannot establish ENOENT at the consumption
         // point and cannot establish a content change. A new path is not inferred
@@ -486,7 +486,7 @@ try bind(prevStmt, 1, rootID)
                     try bind(stmt, 5, item.digest)
                     try bind(stmt, 6, now)
                 }
-                _ = try appendIndexEntryInTransaction(
+                _ = try appendIndexEntryTx(
                     identity: identity, objectID: indexObject.id)
 
             }
@@ -548,7 +548,7 @@ try bind(prevStmt, 1, rootID)
                     }
                 }
             }
-            try verifyRootDescriptorStillNamed(rootDirectoryFD, path: scanRoot.path)
+            try verifyRootDescriptorName(rootDirectoryFD, path: scanRoot.path)
 
         return ContentSettleReport(
             scanned: scanned, reused: reused, settled: pending.count,
@@ -661,23 +661,23 @@ try bind(prevStmt, 1, rootID)
         return descriptor
     }
 
-    func verifyRootDescriptorStillNamed(_ descriptor: Int32, path: String) throws {
+    func verifyRootDescriptorName(_ descriptor: Int32, path: String) throws {
         var opened = FileStat()
         guard LibC.fstat(descriptor, &opened) == 0 else {
             throw sourceFilesystemError(
-                path: path, code: LibC.lastErrorCode, operation: "verifyRootDescriptorStillNamed fstat")
+                path: path, code: LibC.lastErrorCode, operation: "verifyRootDescriptorName fstat")
         }
         var current = FileStat()
         let result = path.withCString { LibC.lstat($0, &current) }
         guard result == 0 else {
             throw sourceFilesystemError(
-                path: path, code: LibC.lastErrorCode, operation: "verifyRootDescriptorStillNamed lstat")
+                path: path, code: LibC.lastErrorCode, operation: "verifyRootDescriptorName lstat")
         }
         guard (current.st_mode & LibC.fileTypeMask) == LibC.directoryMode,
               opened.st_dev == current.st_dev,
               opened.st_ino == current.st_ino else {
             throw DatabaseError.sql(
-                "verifyRootDescriptorStillNamed: root path changed during capture")
+                "verifyRootDescriptorName: root path changed during capture")
         }
     }
 
@@ -1421,7 +1421,7 @@ try bind(prevStmt, 1, rootID)
                 try bind(stmt, 9, Self.stamp(Date()))
                 try bind(stmt, 10, objectID)
             }
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "demand:\(demandID)", objectID: objectID)
 
             return DemandRetrieval(
@@ -1633,7 +1633,7 @@ try bind(prevStmt, 1, rootID)
     /// size), then read the tail window or the bounded full file and verify the
     /// framed digest. Returns nil only under `.contentQuery` for a vanished or
     /// unlocatable source; every mismatch throws. The directory fd is opened,
-    /// re-verified (verifyRootDescriptorStillNamed) and closed inside.
+    /// re-verified (verifyRootDescriptorName) and closed inside.
     func indexOnlySourceData(
         rootID: String, relativePath: String, digest: String,
         indexedSize: Int64?, context: IndexOnlySourceContext,
@@ -1835,7 +1835,7 @@ try bind(prevStmt, 1, rootID)
                 throw stale()
             }
             do {
-                try verifyRootDescriptorStillNamed(rootDirectoryFD, path: locator)
+                try verifyRootDescriptorName(rootDirectoryFD, path: locator)
             } catch let error as DatabaseError {
                 if isContentQuery(context) {
                     switch error {
@@ -1868,7 +1868,7 @@ try bind(prevStmt, 1, rootID)
             throw stale()
         }
         do {
-            try verifyRootDescriptorStillNamed(rootDirectoryFD, path: locator)
+            try verifyRootDescriptorName(rootDirectoryFD, path: locator)
         } catch let error as DatabaseError {
             if isContentQuery(context) {
                 switch error {
@@ -2135,7 +2135,7 @@ try bind(prevStmt, 1, rootID)
                     try JSONSerialization.data(
                         withJSONObject: event,
                         options: [.sortedKeys, .withoutEscapingSlashes]))
-                _ = try appendIndexEntryInTransaction(
+                _ = try appendIndexEntryTx(
                     identity: Self.rootIdentityAdoptionIdentity(rootID: rootID),
                     objectID: objectID)
             }

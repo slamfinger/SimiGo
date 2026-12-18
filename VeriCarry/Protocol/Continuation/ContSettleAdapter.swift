@@ -9,7 +9,7 @@ import VeriCarryRuntimeContract
 #if !VERICARRY_CORE_PACKAGE
 
 // The production builders of the continuation-settlement authority. They bind
-// the contract in `ContinuationSettlement.swift` to the authoritative
+// the contract in `ContSettle.swift` to the authoritative
 // Execution State store and to the native prefix pool, so they live apart from
 // that file, which is only the handler and its values.
 
@@ -28,7 +28,7 @@ import VeriCarryRuntimeContract
 ///   or an identity borrowed from another execution — the producer identity is
 ///   re-derived from the runtime's own model snapshot, the same way the
 ///   admission side derives its consumer;
-/// * settlement runs through `ExecutionStateGraphStore.settleContinuationResult`
+/// * settlement runs through `ExecutionStateGraphStore.settleContResult`
 ///   -> native gate + ONE authoritative SQLite transaction that creates the
 ///   child ES, its settlement and the producer identity bindings;
 /// * a native result-contract refusal surfaces as
@@ -50,7 +50,7 @@ func makeContSettleHandler(
 ) -> ContinuationSettlementHandler {
     return { request in
         return try await MainActor.run {
-            try settleForNativeMLXContinuation(
+            try settleForNativeMLXCont(
                 store: ExecutionStateGraphStore(),
                 request: request,
                 modelPath: modelPath
@@ -63,7 +63,7 @@ func makeContSettleHandler(
 /// directly against an isolated authoritative store. Same authority, same
 /// native gate: it only calls the store's continuation settlement entry.
 @MainActor
-func settleForNativeMLXContinuation(
+func settleForNativeMLXCont(
     store: ExecutionStateGraphStore,
     request: ContinuationSettlementRequest,
     modelPath: String
@@ -78,7 +78,7 @@ func settleForNativeMLXContinuation(
     // Producer identity is re-derived from THIS runtime's own model snapshot —
     // never supplied by the caller, never taken from another execution.
     let producer = ProducerIdentity.identity(fromPath: modelPath)
-    let commit = try store.settleContinuationResult(
+    let commit = try store.settleContResult(
         generatedText: request.generatedText,
         parentStateID: request.parentESStateID,
         parentSettlementID: request.parentSettlementID,

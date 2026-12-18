@@ -351,7 +351,7 @@ extension ESISDatabase {
     ///
     /// Low-level entry: it performs no lifecycle check, so prefer the two
     /// internal writers (`insertInfoAdvRows` for
-    /// information-demand, `recordSettlementConsumption` for
+    /// information-demand, `recordSettleConsume` for
     /// settlement-consumption) on the paths they own. Repeating the same
     /// (from, to, kind) is a no-op, which keeps in-degree equal to the number of
     /// distinct dependencies.
@@ -405,7 +405,7 @@ extension ESISDatabase {
                 }
             }
             if let address = try settlementPayloadObject(toSettlement) {
-                _ = try appendDependencyInTransaction(
+                _ = try appendDependencyTx(
                     dependencyID: "settlement:\(fromSettlement) -> settlement:\(toSettlement)",
                     contentAddress: address,
                     reason: kind)
@@ -517,7 +517,7 @@ extension ESISDatabase {
     /// stale line and cite a settlement this very resolve invalidates.
     ///
     /// This per-settlement form is the semantic reference; resolve consults
-    /// the batch form `provenanceMismatchAffectedSet()` once per stream, and
+    /// the batch form `provenanceMismatchSet()` once per stream, and
     /// the contract anchor asserts the two agree member-for-member.
     func summaryProvenanceMatches(settlementID: String) throws -> Bool {
         let upstreams = try upstreamDependencyClosure(ofSettlement: settlementID)
@@ -560,7 +560,7 @@ extension ESISDatabase {
     /// precisely the affected settlements. `transitiveDependents` is NOT
     /// reusable here: it filters by scope/branch, which the upstream closure
     /// does not.
-    func provenanceMismatchAffectedSet() throws -> Set<String> {
+    func provenanceMismatchSet() throws -> Set<String> {
         let stmt = try prepare("""
         WITH RECURSIVE affected(id) AS (
             SELECT DISTINCT sb.settlement_id
@@ -586,7 +586,7 @@ extension ESISDatabase {
         var out: Set<String> = []
         while try stepRowOrDone(stmt) {
             guard let c = sqlite3_column_text(stmt, 0) else {
-                throw DatabaseError.sql("provenanceMismatchAffectedSet: NULL identifier")
+                throw DatabaseError.sql("provenanceMismatchSet: NULL identifier")
             }
             out.insert(String(cString: c))
         }
@@ -889,7 +889,7 @@ extension ESISDatabase {
     /// Append risk notices accepted on a settlement write. Append-only:
     /// a notice annotates the preserved result, never rewrites it. Caller owns the
     /// transaction. No-op when there are no notices.
-    func recordRiskNoticesInTransaction(
+    func recordRiskNoticesTx(
         _ notices: [SettlementRiskNotice], forSettlementID settlementID: String
     ) throws {
         guard !notices.isEmpty else { return }

@@ -10,7 +10,7 @@ import XCTest
 /// Owner acceptance for the independent ES/IS HTTP host (Item 1 of the
 /// 2026-11-03 cloud-proxy removal ruling). Every call below is a REAL HTTP
 /// request to a listener started by `InformationSpaceRuntime` — never an
-/// in-process `HTTPServer.runInformationTool` call. The suite runs only inside an
+/// in-process `HTTPServer.runInfoTool` call. The suite runs only inside an
 /// injected isolation root because the MCP handler writes
 /// `ManagedPaths.databaseURL`.
 ///

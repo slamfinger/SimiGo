@@ -25,7 +25,7 @@ extension HTTPServer {
     /// call already handled the turn (or there was nothing to commit) and the
     /// caller must stop. `wire` is the trace tag; `toolLegEchoSuffix` keeps the
     /// chat wire's existing ` echo=<n>` field on the tool-leg line.
-    func settleGateAllowsSettlement(
+    func settleGatePasses(
         wire: String,
         turn: InformationTurn,
         text: String,
@@ -112,7 +112,7 @@ extension HTTPServer {
     /// conversation line is still stored; only the claim that this text answers
     /// the demand is withheld.
     @discardableResult
-    func settleInformationTurn(
+    func settleInfoTurn(
         _ turn: InformationTurn,
         assistantText: String,
         completion: GenerationCompletion,
@@ -126,7 +126,7 @@ extension HTTPServer {
         // summary. Text that only restates the call IS the call, not an answer.
         let echoesCall = producedToolCalls
             && Self.echoesToolCall(text, toolCallArguments)
-        guard try settleGateAllowsSettlement(
+        guard try settleGatePasses(
             wire: "chat",
             turn: turn,
             text: text,

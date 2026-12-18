@@ -28,7 +28,7 @@ extension ESISDatabase {
                         auditPersisted: false, objectID: nil, failureClass: "duplicate_execution_id")
                 }
                 let objectID = try ensureObject(data)
-                _ = try appendIndexEntryInTransaction(identity: identity, objectID: objectID)
+                _ = try appendIndexEntryTx(identity: identity, objectID: objectID)
                 return FailureAudit.WriteResult(
                     auditPersisted: true, objectID: objectID, failureClass: nil)
             }
@@ -82,7 +82,7 @@ extension ESISDatabase {
     ) throws -> Int {
         var revision = 0
         try transaction {
-            revision = try appendDependencyInTransaction(
+            revision = try appendDependencyTx(
                 dependencyID: dependencyID, contentAddress: contentAddress, reason: reason)
         }
         return revision
@@ -268,7 +268,7 @@ extension ESISDatabase {
         return (objectID, true)
     }
 
-    func appendIndexEntryInTransaction(identity: String, objectID: String) throws -> Int {
+    func appendIndexEntryTx(identity: String, objectID: String) throws -> Int {
         try execBinding("""
         INSERT INTO is_index_entries(srs_identity, record_object, recorded_at)
         VALUES(?,?,?);
@@ -280,7 +280,7 @@ extension ESISDatabase {
         return Int(sqlite3_last_insert_rowid(handle))
     }
 
-    func appendDependencyInTransaction(
+    func appendDependencyTx(
         dependencyID: String, contentAddress: String, reason: String,
         sourceTime: String? = nil
     ) throws -> Int {
@@ -321,7 +321,7 @@ extension ESISDatabase {
            current.contentAddress == contentAddress {
             return (current.revision, false)
         }
-        return (try appendDependencyInTransaction(
+        return (try appendDependencyTx(
             dependencyID: dependencyID, contentAddress: contentAddress,
             reason: reason, sourceTime: sourceTime), true)
     }
@@ -388,9 +388,9 @@ extension ESISDatabase {
                 try bind(stmt, 3, file.root)
                 try bind(stmt, 4, file.path)
             }
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "file:\(file.root)/\(file.path)", objectID: objectID)
-            _ = try appendDependencyInTransaction(
+            _ = try appendDependencyTx(
                 dependencyID: "file:\(file.root)/\(file.path)",
                 contentAddress: objectID, reason: "v8-backfill")
             try execBinding("""
@@ -428,7 +428,7 @@ extension ESISDatabase {
                 try bind(stmt, 2, objectID)
                 try bind(stmt, 3, chat.id)
             }
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "chat:\(chat.session)/\(chat.id)", objectID: objectID)
         }
 
@@ -456,7 +456,7 @@ extension ESISDatabase {
                 try bind(stmt, 2, objectID)
                 try bind(stmt, 3, retrieval.demandID)
             }
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "demand:\(retrieval.demandID)", objectID: objectID)
         }
 
@@ -491,7 +491,7 @@ extension ESISDatabase {
                 try bind(stmt, 2, objectID)
                 try bind(stmt, 3, settlement.id)
             }
-            _ = try appendIndexEntryInTransaction(
+            _ = try appendIndexEntryTx(
                 identity: "settlement:\(settlement.id)", objectID: objectID)
         }
     }

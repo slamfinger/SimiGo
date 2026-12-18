@@ -277,7 +277,7 @@ nonisolated public final class OversizedRuntime: Runtime, @unchecked Sendable {
     /// A raw continuation consumes exactly one new user turn after a completed
     /// assistant turn. Empty, divergent, multi-message, or non-user extensions
     /// must bootstrap from the complete incoming transcript instead.
-    static func isValidContinuation(
+    static func isValidCont(
         incomingCount: Int,
         servedCount: Int,
         prefixMatches: Bool,
@@ -318,7 +318,7 @@ nonisolated public final class OversizedRuntime: Runtime, @unchecked Sendable {
         // committed only AFTER the turn (physical rebind + logical advance)
         // has succeeded, so a failed generation cannot desynchronize the
         // continuation judgment from the actual Execution State.
-        let isContinuation = Self.isValidContinuation(
+        let isContinuation = Self.isValidCont(
             incomingCount: incoming.count,
             servedCount: servedTranscript.count,
             prefixMatches: Array(incoming.prefix(servedTranscript.count)) == servedTranscript,

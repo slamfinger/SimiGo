@@ -145,7 +145,7 @@ extension ESISDatabase {
                 "SELECT state_id FROM execution_states "
                     + "WHERE graph_managed=1 AND client_identity_id='owner';")
             for sid in existing where !keep.contains(sid) {
-                let ref = try isReferencedBySettlement(sid)
+                let ref = try isReferencedBySettle(sid)
                 if !ref {
                     try execBinding("DELETE FROM execution_states WHERE state_id=?;") { try bind($0, 1, sid) }
                 }
@@ -336,7 +336,7 @@ extension ESISDatabase {
         return out
     }
 
-    private func isReferencedBySettlement(_ stateID: String) throws -> Bool {
+    private func isReferencedBySettle(_ stateID: String) throws -> Bool {
         let stmt = try prepare("SELECT 1 FROM settlements WHERE state_id=? LIMIT 1;")
         defer { sqlite3_finalize(stmt) }
         try bind(stmt, 1, stateID)

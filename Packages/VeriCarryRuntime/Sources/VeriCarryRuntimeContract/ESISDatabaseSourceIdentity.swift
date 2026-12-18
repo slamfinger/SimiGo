@@ -331,7 +331,7 @@ extension ESISDatabase {
     /// Insert the settlement row and the native gate's constraint-binding rows.
     /// Caller owns the transaction so this can participate in the atomic identity
     /// commit without opening a nested transaction.
-    func insertNativeSettlementRows(
+    func insertNativeSettleRows(
         _ settled: SettlementAuthority.SettledResult,
         settlementID: String,
         stateID: String?,
@@ -368,7 +368,7 @@ extension ESISDatabase {
         try recordSettleValidityEventTx(
             settlementID: settlementID, validity: "valid", cause: nil,
             at: Self.stamp(settled.settledAt))
-        _ = try appendIndexEntryInTransaction(
+        _ = try appendIndexEntryTx(
             identity: "settlement:\(settlementID)", objectID: payloadObject)
         // Settlement payload is a JSON wrapper; the same fact body has a separate
         // content-addressed object. Register it so the body can be retrieved.

@@ -137,7 +137,7 @@ final class IRNormalizationTests: XCTestCase {
             let ingress = try XCTUnwrap(IRNormalization.chat(messages: messages, tools: nil))
             XCTAssertEqual(
                 ingress.conversation.continuesToolExchange,
-                HTTPServer.isCurrentToolContinuation(messages))
+                HTTPServer.isCurrentToolCont(messages))
         }
     }
 

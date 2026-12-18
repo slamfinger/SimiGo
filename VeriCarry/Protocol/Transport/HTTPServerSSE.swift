@@ -114,7 +114,7 @@ extension HTTPServer {
 
     // MARK: - Direct SSE Transport
 
-    func sendImmediateStreamingHeaders(
+    func sendStreamingHeaders(
         status: Int,
         headers: [String: String],
         context: ConnectionContext

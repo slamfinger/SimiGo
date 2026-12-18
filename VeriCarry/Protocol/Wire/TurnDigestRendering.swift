@@ -95,7 +95,7 @@ enum TurnDigestRendering {
 
     /// Rewrites `tool_calls[].function.arguments` in place. Ids, names, types and
     /// positions stay; only the argument text shrinks, exactly like content.
-    static func substitutingToolCallArguments(
+    static func substitutingToolArgs(
         _ message: JSONValue, digests: [String]
     ) -> JSONValue? {
         guard var object = message.object,

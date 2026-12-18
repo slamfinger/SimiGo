@@ -432,7 +432,7 @@ extension ESISDatabase {
             // its digest. Recheck under the assignment transaction: digestless turns
             // are not eligible for a room, even the fallback room.
             guard try turnHasDigest(sessionID: sessionID, turnIndex: turnIndex) else {
-                try clearSpaceAssignmentArtifacts(sessionID: sessionID, turnIndex: turnIndex)
+                try clearSpaceAssignment(sessionID: sessionID, turnIndex: turnIndex)
                 return [:]
             }
             let (rules, _) = try roomRules()

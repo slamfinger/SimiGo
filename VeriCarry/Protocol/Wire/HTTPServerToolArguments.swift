@@ -248,7 +248,7 @@ extension HTTPServer {
         return object
     }
 
-    static func strictOptionalJSONObjectArray(
+    static func strictOptionalJSONArray(
         _ arguments: [String: Any], _ key: String
     ) throws -> [[String: Any]]? {
         guard let raw = arguments[key] else { return nil }

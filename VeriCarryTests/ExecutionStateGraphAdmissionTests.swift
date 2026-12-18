@@ -54,7 +54,7 @@ final class ExecutionStateGraphAdmissionTests: XCTestCase {
         let store = ExecutionStateGraphStore(storeURL: storeURL, dbURL: dbURL)
         let state = try settledState(store, value: "hello")
 
-        let admitted = try store.admitContinuation(stateID: state.id, consumer: identity)
+        let admitted = try store.admitCont(stateID: state.id, consumer: identity)
 
         XCTAssertEqual(admitted.recoveredValue, "hello")
         XCTAssertEqual(admitted.verifiedBindings["next_input"], .string("hello"))
@@ -74,7 +74,7 @@ final class ExecutionStateGraphAdmissionTests: XCTestCase {
         let other = SettlementIdentityBinding.Identity(
             model: "mlx:different", tokenizer: identity.tokenizer)
 
-        let admitted = try store.admitContinuation(stateID: state.id, consumer: other)
+        let admitted = try store.admitCont(stateID: state.id, consumer: other)
 
         XCTAssertEqual(admitted.recoveredValue, "hello")
         XCTAssertEqual(admitted.verifiedBindings["next_input"], .string("hello"))
@@ -89,7 +89,7 @@ final class ExecutionStateGraphAdmissionTests: XCTestCase {
         let root = try store.create()
         try store.continueState(root, input: "hello")   // continued but NOT settled
 
-        XCTAssertThrowsError(try store.admitContinuation(stateID: root.id, consumer: identity)) { error in
+        XCTAssertThrowsError(try store.admitCont(stateID: root.id, consumer: identity)) { error in
             guard case ISAdmission.Refusal.noSettlement = error else {
                 return XCTFail("expected noSettlement refusal, got \(error)")
             }

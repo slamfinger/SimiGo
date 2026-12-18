@@ -1719,8 +1719,8 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         // The table stores only a 200-character query excerpt, while the sealed
         // content-addressed object retains the full query. Keep the summary row
         // readable but make its object exceed SQLite's configured value limit.
-        let previousLimit = db.setSQLiteLengthLimitForTesting(1_024)
-        defer { _ = db.setSQLiteLengthLimitForTesting(previousLimit) }
+        let previousLimit = db.setSQLiteLenLimitForTesting(1_024)
+        defer { _ = db.setSQLiteLenLimitForTesting(previousLimit) }
 
         XCTAssertThrowsError(
             try db.citableSettlementSummaries(sessionID: "s-beta")
@@ -1776,7 +1776,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         """)
         // No bindings yet: the affected set is empty and every settlement's
         // provenance stands.
-        XCTAssertEqual(try db.provenanceMismatchAffectedSet(), [])
+        XCTAssertEqual(try db.provenanceMismatchSet(), [])
         for id in ids {
             XCTAssertTrue(try db.summaryProvenanceMatches(settlementID: id))
         }
@@ -1823,7 +1823,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
         // E: re-attached source is a fresh seed; also closes the cycle A→E→C→B→A.
         // D: latest event is detach, so its stale pin is not observed.
         // F: pin still matches. G: no bindings at all.
-        let affected = try db.provenanceMismatchAffectedSet()
+        let affected = try db.provenanceMismatchSet()
         XCTAssertEqual(affected, Set(["A", "B", "C", "E"]))
         for id in ids {
             XCTAssertEqual(
@@ -1993,7 +1993,7 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
     }
 
     /// A pure continuation envelope carries no information need: `envelopeStripped`
-    /// returns empty so `prepareInformationTurn` can retarget to the genuine
+    /// returns empty so `prepareInfoTurn` can retarget to the genuine
     /// question instead of fabricating a demand from the envelope. `retrievalQuery`
     /// keeps its historical fallback (unchanged); the retarget lives in the caller.
     /// See docs/decisions/ADR_IS_RENDERING_KV_DECOUPLING_20261121.md.

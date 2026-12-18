@@ -129,7 +129,7 @@ extension ESISDatabase {
             try bind(stmt, 10, derived ? "DERIVED_CONSUMPTION" : nil)
             try bind(stmt, 11, provenance)
         }
-        _ = try appendIndexEntryInTransaction(
+        _ = try appendIndexEntryTx(
             identity: "settlement-summary:\(settlementID)", objectID: objectID)
 
         return SettlementSummaryRecord(

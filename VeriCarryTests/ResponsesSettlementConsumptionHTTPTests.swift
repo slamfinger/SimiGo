@@ -15,11 +15,11 @@ import VeriCarryRuntimeContract
 ///
 ///   signed HTTPS POST /v1/responses
 ///     -> HTTPServer.route -> handleResponsesNonStreaming
-///     -> settlementConsumptionStep -> the REAL adapter
+///     -> settleConsumeStep -> the REAL adapter
 ///        (`makeSettleConsumeHandler`, the carrier-neutral factory both
 ///         MLX and llama.cpp wire ->
-///         `ProducerIdentity.consumeSettlement` ->
-///         `ExecutionStateGraphStore.consumeSettlement` ->
+///         `ProducerIdentity.consumeSettle` ->
+///         `ExecutionStateGraphStore.consumeSettle` ->
 ///         `SettlementConsumption.consume`, one BEGIN IMMEDIATE)
 ///     -> completed 200 / typed refusal
 ///
@@ -316,7 +316,7 @@ final class ResponsesSettlementConsumptionHTTPTests: XCTestCase {
         XCTAssertTrue(bindings.isEmpty)
 
         // Chainable: the derived settlement admits as a continuation anchor.
-        let chained = try store.admitContinuation(stateID: consumerES, consumer: identity)
+        let chained = try store.admitCont(stateID: consumerES, consumer: identity)
         XCTAssertEqual(chained.recoveredValue, value)
     }
 

@@ -146,7 +146,7 @@ extension ESISDatabase {
     public func appendIndexEntry(identity: String, objectID: String) throws -> Int {
         var order = 0
         try transaction {
-            order = try appendIndexEntryInTransaction(identity: identity, objectID: objectID)
+            order = try appendIndexEntryTx(identity: identity, objectID: objectID)
         }
         return order
     }

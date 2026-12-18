@@ -331,7 +331,7 @@ enum TurnDigestScheduler {
 
     /// Stops monitoring. Product code does not call it (process lifetime); tests must
     /// stop it after use, or it keeps hitting the real database at the default cadence.
-    static func stopRoomAssignmentRetryMonitor() {
+    static func stopRoomAssignMonitor() {
         roomAssignmentRetryTimer.stop()
     }
 
@@ -1307,7 +1307,7 @@ enum TurnDigestScheduler {
     /// Replays pending ownership retries at startup: retry rows persist across
     /// processes, so recovery needs no manual trigger. Ownership checks read only
     /// keywords and criterion words, never the engine, so host and model modes work.
-    static func replayRoomAssignmentsAtLaunch() {
+    static func replayRoomAssignAtLaunch() {
         Task.detached(priority: .utility) {
             do {
                 let db = try ESISDatabase(url: ManagedPaths.databaseURL,

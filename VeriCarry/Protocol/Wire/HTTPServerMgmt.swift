@@ -122,7 +122,7 @@ extension HTTPServer {
         }
         if context.clientIdentityID != nil,
            context.clientIdentityID != ESISDatabase.ownerNamespace,
-           Self.isOwnerOnlyInformationRoute(method: request.method, path: request.path) {
+           Self.isOwnerOnlyInfoRoute(method: request.method, path: request.path) {
             throw HTTPServerError.localbRouteDenied(
                 reason: "SIMGIO_ROUTE_REQUIRES_OWNER_IDENTITY")
         }
@@ -196,18 +196,18 @@ extension HTTPServer {
             try await handleVericarryNotesRequest(request, context: context)
 
         case ("GET", "/v1/vericarry/notes"):
-            try await handleVericarryNotesReadRequest(request, context: context)
+            try await handleVericarryNotesRead(request, context: context)
 
         case ("POST", "/v1/vericarry/chats/rounds"):
-            try await handleVericarryChatRoundRequest(request, context: context)
+            try await handleVericarryChatRound(request, context: context)
 
         case ("POST", "/v1/vericarry/es/settle"):
-            try await handleVericarryToolBridgeRequest(
+            try await handleVericarryToolBridge(
                 request, context: context,
                 tool: "vericarry_es_settle", errorCode: "SETTLE_FAILED")
 
         case ("POST", "/v1/vericarry/es/consume"):
-            try await handleVericarryToolBridgeRequest(
+            try await handleVericarryToolBridge(
                 request, context: context,
                 tool: "vericarry_es_consume", errorCode: "CONSUME_FAILED")
 
@@ -221,10 +221,10 @@ extension HTTPServer {
             try await handleCarrierStatusRequest(request, context: context)
 
         case ("GET", "/v1/vericarry/is/settlement"):
-            try await handleVericarrySettlementRequest(request, context: context)
+            try await handleVericarrySettle(request, context: context)
 
         case ("GET", "/v1/vericarry/is/dependency"):
-            try await handleVericarryDependencyRequest(request, context: context)
+            try await handleVericarryDependency(request, context: context)
 
         case ("GET", "/v1/vericarry/is/file"):
             try await handleVericarryFileRequest(request, context: context)
@@ -233,7 +233,7 @@ extension HTTPServer {
             try await handleVericarryObjectRequest(request, context: context)
 
         case ("POST", "/v1/vericarry/is/reconcile"):
-            try await handleVericarryReconcileRequest(request, context: context)
+            try await handleVericarryReconcile(request, context: context)
 
         case ("POST", "/v1/vericarry/is/declare-reuse"):
             try await handleDeclareReuseRequest(request, context: context)
@@ -261,7 +261,7 @@ extension HTTPServer {
             )
 
         case ("PUT", "/v1/vericarry/roots"), ("POST", "/v1/vericarry/roots"):
-            try await handleVericarryRootsPutRequest(request, context: context)
+            try await handleVericarryRootsPut(request, context: context)
 
         case ("GET", "/health"):
             let ok =
@@ -382,7 +382,7 @@ extension HTTPServer {
                 )
 
             if (json["stream"] as? Bool) == true {
-                await handleTextCompletionsStreaming(
+                await handleCompletionsStream(
                     json,
                     headers: request.headers,
                     context: context

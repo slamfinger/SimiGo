@@ -11,8 +11,8 @@ import VeriCarryRuntimeContract
 ///   real signed POST /v1/responses (previous_es_state_id)
 ///     -> HTTPServer.route -> handleResponsesNonStreaming
 ///     -> continuationGate -> HTTPServer.continuationAdmission (wired in
-///        NativeMLX) -> ProducerIdentity.recoverForContinuation
-///     -> ExecutionStateGraphStore.admitContinuation -> native IS admission over
+///        NativeMLX) -> ProducerIdentity.recoverForCont
+///     -> ExecutionStateGraphStore.admitCont -> native IS admission over
 ///        the authoritative SQLite IS
 ///     -> recovered IS value appended as generation input -> REAL MLX generate.
 ///
@@ -41,7 +41,7 @@ final class ResponsesContinuationRealModelE2ETests: XCTestCase {
     }
 
     /// Create + continue + settle a state in the product's authoritative store
-    /// (the same store `recoverForContinuation` opens via `ExecutionStateGraphStore()`),
+    /// (the same store `recoverForCont` opens via `ExecutionStateGraphStore()`),
     /// publishing a producer identity re-derived from `modelPath` so the later
     /// HTTP admission — whose consumer is minted from the SAME runtime model —
     /// verifies. Returns the ES state id to use as `previous_es_state_id`.

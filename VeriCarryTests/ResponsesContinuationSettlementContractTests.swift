@@ -190,7 +190,7 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
         let invalid = ContinuationAdmissionFailure.invalidAnchor.terminal
         let isRefusal = ContinuationAdmissionFailure.refused("identity mismatch").terminal
         let unavailable = ContinuationAdmissionFailure.unavailable.terminal
-        let unknown = continuationAdmissionTerminal(
+        let unknown = contAdmissionTerminal(
             for: NSError(domain: "engine", code: 7))
 
         XCTAssertEqual(invalid.status, 422)
@@ -306,7 +306,7 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
                        "settlement runs over the ACTUAL output")
         XCTAssertEqual(box.lastSettlement?.parentESStateID, "S-1")
 
-        let terminal = continuationSettlementTerminal(
+        let terminal = contSettleTerminal(
             for: ContinuationSettlementFailure.contractRejected(auditDetail: "value mismatch"))
         XCTAssertEqual(terminal.status, 422)
         XCTAssertEqual(terminal.errorKind, "NATIVE_RESULT_CONTRACT_REJECTED")
@@ -318,12 +318,12 @@ final class ResponsesContinuationSettlementContractTests: XCTestCase {
     //    still recognized as the contract refusal it is.
     @MainActor
     func testEngineErrorsDoNotMasquerade() {
-        let sqliteish = continuationSettlementTerminal(
+        let sqliteish = contSettleTerminal(
             for: NSError(domain: "SQLite", code: 14))
         XCTAssertEqual(sqliteish.status, 500)
         XCTAssertEqual(sqliteish.errorKind, "SETTLEMENT_ENGINE_ERROR")
 
-        let rawContract = continuationSettlementTerminal(
+        let rawContract = contSettleTerminal(
             for: NativeResultContractError(code: "equals_binding_mismatch", detail: "m"))
         XCTAssertEqual(rawContract.status, 422)
         XCTAssertEqual(rawContract.errorKind, "NATIVE_RESULT_CONTRACT_REJECTED")

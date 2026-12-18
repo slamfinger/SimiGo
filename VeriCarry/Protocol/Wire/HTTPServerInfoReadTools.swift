@@ -10,13 +10,13 @@ import Dispatch
 extension HTTPServer {
     // MARK: - Read tools: search, research, status, roots, reconcile, settlement read
 
-    static func runInformationReadTool(
+    static func runInfoReadTool(
         name: String, arguments: [String: Any],
         databaseURL: URL, clientIdentityID: String?
     ) throws -> [String: Any] {
         switch name {
         case "vericarry_is_search":
-            return try Self.runInformationSearch(
+            return try Self.runInfoSearch(
                 arguments: arguments, databaseURL: databaseURL,
                 clientIdentityID: clientIdentityID)
 
@@ -26,7 +26,7 @@ extension HTTPServer {
                 clientIdentityID: clientIdentityID)
 
         case "vericarry_is_status":
-            return try Self.runInformationStatus(
+            return try Self.runInfoStatus(
                 arguments: arguments, databaseURL: databaseURL)
 
         case "vericarry_roots_list":
@@ -163,7 +163,7 @@ extension HTTPServer {
 
     /// Canonical IS search operation and wire-independent response payload.
     /// Both HTTP and MCP call this exact implementation.
-    static func runInformationSearch(
+    static func runInfoSearch(
         arguments: [String: Any], databaseURL: URL,
         clientIdentityID: String? = ESISDatabase.ownerNamespace
     ) throws -> [String: Any] {
@@ -294,7 +294,7 @@ extension HTTPServer {
     }
 
     /// Carrier status is shallow by default; callers opt into object hashing with deep=true.
-    static func runInformationStatus(
+    static func runInfoStatus(
         arguments: [String: Any], databaseURL: URL,
         declaredSchemaVersion: Int = ESISDatabase.currentSchemaVersion
     ) throws -> [String: Any] {

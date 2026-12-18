@@ -158,7 +158,7 @@ extension HTTPServer {
 
     /// In-process/built-in MCP calls are first-party owner operations by default.
     /// Local loopback calls use owner; remote network calls supply the authenticated bearer digest.
-    static func runInformationTool(
+    static func runInfoTool(
         name: String, arguments: [String: Any],
         databaseURL: URL = ManagedPaths.databaseURL,
         clientIdentityID: String? = ESISDatabase.ownerNamespace
@@ -167,12 +167,12 @@ extension HTTPServer {
         case "vericarry_is_search", "vericarry_external_research",
             "vericarry_is_status", "vericarry_roots_list", "vericarry_root_register",
             "vericarry_is_reconcile", "vericarry_is_settlement":
-            return try Self.runInformationReadTool(
+            return try Self.runInfoReadTool(
                 name: name, arguments: arguments,
                 databaseURL: databaseURL, clientIdentityID: clientIdentityID)
 
         case "vericarry_is_declare_reuse", "vericarry_es_consume", "vericarry_es_settle":
-            return try Self.runInformationSettlementTool(
+            return try Self.runInfoSettleTool(
                 name: name, arguments: arguments,
                 databaseURL: databaseURL, clientIdentityID: clientIdentityID)
 
