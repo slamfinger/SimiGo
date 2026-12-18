@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `b0cd24a3`（2026-12-18 现树）。
+**快照**：`main` @ `dfdd0741`（2026-12-18 现树）。
 
-**口径**：产品源码 288 个 Swift 文件 / 109,794 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 288 个 Swift 文件 / 109,746 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -193,7 +193,7 @@
 - **SocketTransport.swift**（281）— 无 Network 的 socket 传输：`SocketWireListener` / `SocketWireConnection`，loopback 明文或非 Apple 平台 OpenSSL TLS。
 - **WireTransport.swift**（59）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## VeriCarry/Protocol/Wire（43 文件 / 16,574 行）— 四个 wire 面＋管理面
+## VeriCarry/Protocol/Wire（43 文件 / 16,526 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
 - **ChatInformationRules.swift**（169）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类与工具续接判断；无 HTTP/DB 依赖。
@@ -211,7 +211,7 @@
 - **HTTPServerDigestRendering.swift**（1,086）— Digest 渲染门：已结算 digest 替换、元素折叠、锚点/连续性检查与 render trace。
 - **HTTPServerExecutionStateTools.swift**（320）— IS/ES 工具分件：执行状态 es_list / es_begin / es_fail / es_discard。
 - **HTTPServerInformationReadTools.swift**（350）— IS/ES 工具分件：is_search / external_research / is_status / roots / reconcile / settlement 读取。
-- **HTTPServerInformationSettlement.swift**（372）— 信息轮结算与 Live Digest 调度：ES/IS 事务、warm digest 与 completion block。
+- **HTTPServerInformationSettlement.swift**（388）— 信息轮结算与 Live Digest 调度：chat/responses 共享结算门（compaction/tool_leg/非可结算判定与 commit）、ES/IS 事务、warm digest 与 completion block。
 - **HTTPServerInformationSettlementTools.swift**（467）— IS/ES 工具分件：declare_reuse / es_consume / es_settle。
 - **HTTPServerManagement.swift**（442）— 中央路由与 LOCALB 权限门：route() 的权限判定与唯一路由 switch；域处理在 *Routes 子件。
 - **HTTPServerManagementReadRoutes.swift**（646）— 管理读路由：search / brief / notes 读 / env / roots / carrier status / settlement / dependency / file / object 与响应 helper。
@@ -222,7 +222,7 @@
 - **HTTPServerResponsesContinuation.swift**（530）— Responses 续接准入门：previous_response_id / ES anchor 校验、refusal 与 payload。
 - **HTTPServerResponsesHistory.swift**（103）— Responses 历史包装层：保留原入口，委托 `ResponsesHistory` 纯规则。
 - **HTTPServerResponsesIdentity.swift**（231）— Responses 身份/会话优先级解析：显式 parent、thread/session、agent/branch。
-- **HTTPServerResponsesInformation.swift**（290）— Responses 信息轮：ES demand → IS 检索与注入。
+- **HTTPServerResponsesInformation.swift**（226）— Responses 信息轮：ES demand → IS 检索与注入；不结算分支经共享结算门判定。
 - **HTTPServerResponsesNonStreaming.swift**（607）— Responses 非流式端点：解析、复用/消费、生成、结算与错误。
 - **HTTPServerResponsesParameters.swift**（324）— Responses 参数解析包装：委托 `ResponsesRequestContract` 并记录浅层 trace。
 - **HTTPServerResponsesState.swift**（507）— Responses 流式状态机：事件序列、工具调用/URL 引用、取消与完成。
