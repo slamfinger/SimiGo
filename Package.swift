@@ -230,6 +230,7 @@ let package = Package(
                 "Protocol/Continuation/SettlementEntry.swift",
                 "Protocol/Continuation/SettlementEntryAdapter.swift",
                 "Protocol/Transport/HTTPServer.swift",
+                "Protocol/Transport/HTTPServerConnectionContext.swift",
                 "Protocol/Transport/HTTPServerParameterExtraction.swift",
                 "Protocol/Transport/HTTPServerParsing.swift",
                 "Protocol/Transport/HTTPServerResponseHelpers.swift",
