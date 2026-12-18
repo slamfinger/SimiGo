@@ -661,12 +661,12 @@
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDatabaseTopicChain.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISExternalTurns.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISExternalTurns.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDemandRetrieval.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISDemandRetrieval.swift"
     },
     {
-      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISIndexSearch.swift",
-      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISIndexSearch.swift"
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISExternalTurns.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISExternalTurns.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISMcpTurnLedger.swift",
@@ -679,6 +679,14 @@
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRenderingSnapshots.swift",
       "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRenderingSnapshots.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRootContentSettlement.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRootContentSettlement.swift"
+    },
+    {
+      "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRootSourceAccess.swift",
+      "output": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISRootSourceAccess.swift"
     },
     {
       "path": "Packages/VeriCarryRuntime/Sources/VeriCarryRuntimeContract/ESISTopics.swift",
