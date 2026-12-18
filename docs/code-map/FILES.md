@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `35974db2`（2026-12-19 现树）。
+**快照**：`main` @ `fe9f08d7`（2026-12-19 现树）。
 
-**口径**：产品源码 288 个 Swift 文件 / 109,746 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 293 个 Swift 文件 / 109,789 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（57 文件 / 30,385 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（62 文件 / 30,428 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -40,7 +40,12 @@
 - **ESISDatabaseSpaceAssignment.swift**（611）— 空间分配重试队列：重试报告/状态、退避延迟、pending 标记、失败记录与尝试计数、enqueueDigestsWithoutRoom、resetSpaceAssignmentRetries、retryPendingSpaceAssignments 与 assignTurnSpaces。
 - **ESISDatabaseTopicChain.swift**（875）— 主题链存储：topic_chains / genesis / alias / segment / event / delta / assignment 的 append-only 记录与读模型。
 - **ESISIndexSearch.swift**（2,153）— 索引与检索扩展：root 扫描/单脊源读（indexOnlySourceData）/searchableFileText/carriedFileContent（D1 片一）。
-- **ESISInfoSpace.swift**（4,071）— IS 记录写入扩展：project note/更正回执/撤回/依赖可见性（D1 片二）。
+- **ESISChatTurns.swift**（452）— 会话轮持久化：ChatTurnEligibility/Source/State/Terminal/Commit 类型，appendChatMessage / commitChatTurn / openRoundRow / closePendingChatTurn / recordNoReplyTurn / closeStrandedPendingTurns 与 insertChatMessage。
+- **ESISTurnDigests.swift**（937）— 轮摘要：TurnDigestRecord / recordTurnMemory / recordTurnDigest、关键词、forkRebuild、未摘要轮与缺口计数。
+- **ESISExternalTurns.swift**（917）— 外部提供方轮次（recorded → verified → retrievable）：recordExternalTurn / recordExternalResponse / verifyExternalTurn、更正与 provenance；末尾为 external-web 素材的 `ExternalMaterialSource` 与 `recordExternalMaterial`。
+- **ESISMcpTurnLedger.swift**（466）— MCP 轮次账本：turnDispositions / settleLiveTurn / recordTurnIndex / turnLedger 与导入账本回填。
+- **ESISProjectNotes.swift**（1,240）— 项目笔记：ProjectNote 记录/历史/组合、kind 归一与分期匹配、水印；同节为 chat 消息列举、搜索与索引行读取。
+- **ESISRenderingSnapshots.swift**（102）— 渲染快照持久化：schema、saveRenderSnapshot / loadRenderSnapshot / latestRenderSnapshot。
 - **ESISTopics.swift**（330）— 主题语义持久化：待打标轮查询、打标前上下文、语义结果发布、有效主题定义读取。
 - **EngineRecipe.swift**（241）— 引擎配方描述。
 - **ExecStateContract.swift**（72）— 执行状态后端契约。
