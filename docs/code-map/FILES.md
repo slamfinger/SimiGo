@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `7acb3327`（2026-12-18 现树）。
+**快照**：`main` @ `01b5e0ea`（2026-12-18 现树）。
 
-**口径**：产品源码 281 个 Swift 文件 / 109,738 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 282 个 Swift 文件 / 109,746 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -94,7 +94,7 @@
 - **ExternalBrain.swift**（77）— 外部引用与来源证明的值类型：记录网关「何时打开过该 URL」的声明，不重新抓取或校验页面。
 - **GatewayExternalSource.swift**（201）— 网关 `POST /v1/research` 的零依赖客户端（请求固定带 `X-VeriCarry-Request-Scope: internal`，外部检索不落成本产品会话轮）。
 
-## VeriCarryCollection（25 文件 / 8,751 行）— 会话采集与独立导出 target
+## VeriCarryCollection（26 文件 / 8,759 行）— 会话采集与独立导出 target
 
 - **Adapters/AIStudioSource.swift**（305）— AI Studio 会话目录适配器：定位/解析/判卷（TranscriptSource 实现）。
 - **Adapters/ChatGPTSource.swift**（226）— ChatGPT 导出目录适配器。
@@ -107,7 +107,8 @@
 - **CollectionLease.swift**（151）— 采集租约：目录级 lstat 身份＋持有判定（硬化读）。
 - **CollectionRunner.swift**（385）— 采集运行器：DispatchSourceTimer 轮询租约、调度各 adapter 扫描。
 - **CollectionTypes.swift**（321）— 采集类型与 operationKey（共享 sortedKeys 规范化）。
-- **Core/CollectionCandidateInbox.swift**（1,160）— 源中立候选存储：SQLite＋事务＋digest 校验＋quarantine 两阶段（intent→RENAME_EXCL→unlink，全 `*at()` POSIX＋目录 fsync）＋中断恢复。
+- **Core/CollectionCandidateInbox.swift**（930）— 源中立候选存储：事务＋digest 校验＋quarantine 两阶段（intent→RENAME_EXCL→unlink，全 `*at()` POSIX＋目录 fsync）＋中断恢复（作为一整条流程留在同一文件）。
+- **Core/CollectionSQLite.swift**（238）— SQLite 底层：`CollectionSQLiteConnection`（open/close/execute/prepare/事务回滚）与 `CollectionSQLiteStatement`（bind/step/列读取）。
 - **Core/CollectionTurn.swift**（147）— 采集轮次行类型（CollectionTurn/Dependency）。
 - **Core/SnapshotReimport.swift**（390）— 快照重导入：基线对账与重扫入口。
 - **Core/SnapshotSupport.swift**（237）— 快照支持：定位符/JSON/timestamp 公共管道（adapter 共享）。

@@ -34,6 +34,7 @@
 - **重构后复验**（2026-12-18，提交 `e25b0888`，`ConnectionContext` 从 `HTTPServer.swift` 搬出到 `HTTPServerConnectionContext.swift` 后）：`swift build` PASS；`swift test --filter VeriCarryHTTPServerTests` 37 tests / 1 skipped（需本机权重）/ 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `5a82d1f6`，SSE 心跳与直写 SSE 传输从 `HTTPServer.swift` 搬出到 `HTTPServerSSE.swift` 后）：`swift build` PASS；`swift test --filter VeriCarryHTTPServerTests` 37 tests / 1 skipped（需本机权重）/ 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `7acb3327`，`TranscriptTailer.swift` 按四组件拆为路径访问/游标存储/扫描/尾随主类后）：`swift test --package-path Packages/VeriCarryCollection` 227 tests / 0 failures（`TranscriptTailerTests` 62 / 0）；`swift build` PASS；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
+- **重构后复验**（2026-12-18，提交 `01b5e0ea`，`CollectionCandidateInbox.swift` 的 SQLite 连接/Statement 底层搬到 `Core/CollectionSQLite.swift`、quarantine 流程保持整块后）：`swift test --package-path Packages/VeriCarryCollection` 227 tests / 0 failures；`swift build` PASS；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`；首轮因并发运行实例写真实根目录仅 noninterference 检查为 false，复跑 `passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 
 ## 2. 本机多 Agent 客户端
 
