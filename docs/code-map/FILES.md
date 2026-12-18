@@ -2,14 +2,14 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `d9c9322e`（2026-12-18 现树）。
+**快照**：`main` @ `ccd959cc`（2026-12-18 现树）。
 
-**口径**：产品源码 276 个 Swift 文件 / 109,570 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 276 个 Swift 文件 / 109,691 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
 
-## VeriCarryRuntimeContract（57 文件 / 30,286 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
+## VeriCarryRuntimeContract（57 文件 / 30,385 行）— ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`）
 
 - **AsyncLock.swift**（52）— 异步锁：FIFO 交接，允许跨 await 持有。
 - **Bootstrap.swift**（205）— 启动预检：fail-closed 报告＋launchedAt 贯通。
@@ -18,7 +18,7 @@
 - **DeclarativeResult.swift**（770）— 原生结果契约：SettlementAuthority 验证＋NativeSHA256（canImport fallback）。
 - **DirectoryManifestExport.swift**（258）— 目录清单导出。
 - **ESISDatabase.swift**（3,304）— ES/IS 主库：只剩 schema 与迁移 v1-v69（结构、SQL、版本号与事务语义不变）；事务/绑定助手、生产者身份绑定、as-of 引用、IS 载体与依赖区间、失败审计及各领域写读已拆到独立扩展。
-- **ESISDatabaseAnswerReuse.swift**（1,080）— 信息复用与检索记录扩展：InformationReuseEvent/Error、commitReusedChatTurn、recordInformationReuse、recordInformationRetrieval、informationRetrievalPayload、recordInformationAdvancement 与 commitChatTurnWithSettle。
+- **ESISDatabaseAnswerReuse.swift**（1,140）— 信息复用与检索记录扩展：InformationReuseEvent/Error、commitReusedChatTurn、recordInformationReuse、recordInformationRetrieval、informationRetrievalPayload、recordInformationAdvancement、reinstateSupersededDemand 与 commitChatTurnWithSettle。
 - **ESISDatabaseCarrier.swift**（238）— IS 物理载体与依赖区间扩展：CarrierReport、IndexEntry/DependencyEntry、readObject、resolveIndexIdentity 及双时钟依赖区间。
 - **ESISDatabaseChatSession.swift**（351）— 会话链接与客户端身份扩展：insertChatSessionLink、currentChatStateID、latestUserQuestionText、执行状态身份查询、MCP/客户端身份注册与撤销、ClientExecutionState(s)、chatSessionIDs、结算身份查询、连续性绑定与 discardExecutionState。
 - **ESISDatabaseCoreHelpers.swift**（259）— 事务/语句/绑定助手扩展：rawExec、begin/commit/rollback、transaction/transactionResult、count、prepare/bind/execBinding/reset/stepRowOrDone、生产者身份绑定与 as-of 快照引用。
@@ -46,7 +46,7 @@
 - **ExecStateContract.swift**（72）— 执行状态后端契约。
 - **ISAdmission.swift**（259）— IS 准入（读端）：缺记录与空值才硬拒；freshness / payload 漂移以 `SettlementRiskNotice` 附着返回，不再走 Refusal（#529）。
 - **ISContextLedger.swift**（314）— IS 上下文台账：冻结渲染块 LRU（仅进程内存）＋已结算摘要内存链（FIFO 64，喂推理不走 IS 读）。
-- **InformationLoop.swift**（2,073）— 产品侧闭环：ES 定 demand → IS 对已结算索引与 chat store 解析 → 结算绑定 → 执行状态记账；检索按 digest 验证，不新增第二条校验路径。
+- **InformationLoop.swift**（2,112）— 产品侧闭环：ES 定 demand → IS 对已结算索引与 chat store 解析 → 结算绑定 → 执行状态记账；检索按 digest 验证，不新增第二条校验路径。被后续评估取代的 demand 在依据回来、且存储结果复核一致时复位为 RESOLVED。
 - **LibC.swift**（311）— 唯一的平台 C 库门：`open` / `openat` / `close` / `read` / `pread` / `lseek` / `stat` / `lstat` / `fstat` / `realpath` / `dup` 包装＋errno 分类＋`FileStat` 时间戳的 Darwin/Glibc/Windows 分支。
 - **ManagedContinuation.swift**（576）— 受管续接：pinAnchor 依赖闭包校验（TOCTOU 收口）＋sourceDependencies 声明。
 - **ManagedPaths.swift**（128）— 受管路径（databaseURL 等）。
@@ -187,7 +187,7 @@
 - **SocketTransport.swift**（281）— 无 Network 的 socket 传输：`SocketWireListener` / `SocketWireConnection`，loopback 明文或非 Apple 平台 OpenSSL TLS。
 - **WireTransport.swift**（59）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## VeriCarry/Protocol/Wire（43 文件 / 16,562 行）— 四个 wire 面＋管理面
+## VeriCarry/Protocol/Wire（43 文件 / 16,574 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
 - **ChatInformationRules.swift**（169）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类与工具续接判断；无 HTTP/DB 依赖。
@@ -197,7 +197,7 @@
 - **HTTPServerAnthropic.swift**（352）— Anthropic Messages 入口面（/v1/messages）。
 - **HTTPServerBranchRoutes.swift**（195）— 分支路由：/v1/branches 的 fork / delete / list。
 - **HTTPServerChat.swift**（204）— Chat 调度入口与共享小件（Reasoning 暴露、身份 helper、失败面）；信息轮/流式/非流式/复用/Digest 渲染已拆到独立文件。
-- **HTTPServerChatInformation.swift**（1,039）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay 与 terminal 处理。
+- **HTTPServerChatInformation.swift**（1,051）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay、降级包装（prepareInfoTurnDegrading）与 terminal 处理。
 - **HTTPServerChatNonStreaming.swift**（945）— Chat Completions 非流式端点：参数解析、keepalive、错误面与终端记账。
 - **HTTPServerChatStreaming.swift**（736）— Chat Completions 流式端点与 cloud relay 分派：SSE 事件、取消与 terminal 语义。
 - **HTTPServerChatTools.swift**（206）— IS/ES 工具分件：chat_round / chat_correct 工具入口与 provider 提示。
@@ -232,14 +232,14 @@
 - **ResponsesRequestContract.swift**（248）— 纯 Responses 请求合同：参数解析、message shape 与错误分类。
 - **StreamTokenFilter.swift**（207）— 流式 token 过滤（`NativeSHA256.hexDigest` 指纹，单流单任务）。
 - **TurnDigestRendering.swift**（190）— 纯 Digest 元素渲染规则：shape、元素键/文本替换、工具参数替换、freshness gap 与 trace 行。
-## VeriCarry/Protocol/Context（7 文件 / 1,761 行）— 规范消息层与摘要前缀压实
+## VeriCarry/Protocol/Context（7 文件 / 1,771 行）— 规范消息层与摘要前缀压实
 
 - **AgentShapeProfile.swift**（59）— 不是提问的开场白：按来源分类，供替换门判断。
 - **DigestPrefixCompaction.swift**（334）— 形态②压实生产者（纯函数）：按渲染后轮大小累计触发检查点＋关键锚（数字/单位）＋有界 brief，与渲染门/引擎/KV 解耦。
 - **IRAdapters.swift**（707）— 入口到 canonical IR 的适配；越界形状显式拒绝（fail-closed）。
 - **IRCanonical.swift**（175）— canonical context IR 的最小消息层。
 - **IRNormalization.swift**（205）— 唯一的归一化入口。
-- **TurnLifecycle.swift**（164）— 一轮生成给线适配器的接口：轮记录、字节出口、结算方式。
+- **TurnLifecycle.swift**（174）— 一轮生成给线适配器的接口：轮记录、字节出口、结算方式；IS 读失败时降级转发而不是拒绝整轮。
 - **VolatileElementSessions.swift**（117）— 易失元素会话记忆：首用户指纹＋元素键。
 
 ## VeriCarry/Protocol/Continuation（9 文件 / 1,583 行）— 准入、结算与分支
