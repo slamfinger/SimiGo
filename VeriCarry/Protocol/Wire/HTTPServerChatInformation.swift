@@ -1,0 +1,1178 @@
+import Foundation
+import VeriCarryRuntimeContract
+#if VERICARRY_CORE_PACKAGE
+import VeriCarryInferenceHost
+#endif
+#if canImport(Dispatch)
+import Dispatch
+#endif
+
+extension HTTPServer {
+
+    // MARK: - Information turn (ES demand → IS → settlement)
+
+    /// The pre-substitution rendering snapshot (IS blocks already attached),
+    /// carried so the handler can re-run the substitution gate AFTER admission
+    /// without re-rendering. See `refreshedDigestMessages`.
+    struct PresubstitutionRender {
+        let original: [JSONValue]
+        let augmented: [JSONValue]
+        let needIndex: Int
+    }
+
+    struct InformationTurn {
+        let db: ESISDatabase
+        let loop: InformationLoop
+        let sessionID: String
+        let clientIdentityID: String
+        let query: String
+        let modelID: String
+        let userMessageID: Int64
+        /// Latest retrieval candidate for this request. It may differ from the
+        /// frozen snapshot while an engine prefix must remain byte-identical.
+        let candidateResolution: InformationLoop.Resolution?
+        /// The demand represented by the exact Information-Space bytes rendered
+        /// into the model input. Reuse and settlement must bind to this demand.
+        let renderedResolution: InformationLoop.Resolution
+        let modelIdentity: String
+        let identity: SettlementIdentityBinding.Identity
+        let parentStateID: String?
+        let position: Int
+        let eligibility: ESISDatabase.ChatTurnEligibility
+        let sourceIdentity: ESISDatabase.DeclaredSourceIdentity
+        let operationKey: String?
+        /// Ledger request id pairing this turn's chat rows for the digest
+        /// scheduler's source verification. nil whenever substitution is OFF
+        /// (or the turn is internal bookkeeping), keeping the OFF path
+        /// byte-identical to the historical write shape.
+        let requestID: String?
+        let auxDeclared: Bool
+        let transcriptAuxiliary: Bool
+        /// Root scope this turn resolved against. Reuse serves an answer only
+        /// within the scope it was settled under.
+        let rootIDs: [String]
+        /// This request continues a tool exchange: the tail after the last user
+        /// message carries a tool result. Such a turn must generate; it is never
+        /// served from the settled answer of the question that led into it.
+        let toolContinuation: Bool
+        /// Fix 1: pre-substitution snapshot for the post-admission coverage
+        /// refresh. nil when substitution is OFF or there is no genuine need.
+        var presubstitution: PresubstitutionRender?
+        /// A replay freeze handed back an earlier demand, and today's retrieval
+        /// renders the same block. Settlement then binds the candidate demand so
+        /// the next exact repeat finds the answer it just produced.
+        var renderedBlockMatchesCandidate = false
+    }
+
+    /// The IS consumption contract rewrites the text of the first block:
+    /// `contract + "\n\n" + original`. The element keeps its role and index and
+    /// no message is added; an inserted message would move every following byte
+    /// and force a cold prefill. Contract first, client text behind it, so the
+    /// block still reads as a system instruction and its bytes are stable.
+    ///
+    /// Mount target: `system`/`developer` when the client sends one. qoder, zcode
+    /// and the desktop codex client send none and open with their own `user`
+    /// block (environment, AGENTS.md, first question), so the contract rides that
+    /// first block — a compatibility path, not a second ruling: the first block
+    /// is what these clients resend byte-identically every turn.
+    ///
+    /// The text is read from `contract@owner`, never hardcoded here; re-recording
+    /// the contract is the intended way to change what agents are told.
+    nonisolated static func consumingContractMessages(
+        _ messages: [JSONValue],
+        claim: String,
+        noteID: String
+    ) -> [JSONValue] {
+        let marker = "[VeriCarry IS 消费协议]"
+        guard !claim.isEmpty else { return messages }
+        guard var first = messages.first?.object,
+              let role = first["role"]?.string,
+              role == "developer" || role == "system" || role == "user",
+              let content = first["content"]
+        else {
+            let role = messages.first?.object?["role"]?.string ?? "none"
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] skipped reason=no_instruction_block role=\(role)")
+            return messages
+        }
+        let body = content.messageText
+        guard !body.contains(marker) else { return messages }
+        first["content"] = .string(
+            marker + " note_id: " + noteID + "\n" + claim + "\n\n" + body)
+        // The anchor is a position, and the log must say what sits there: a
+        // system/developer block (the client sent `instructions`), or one of the
+        // client's own user blocks — and if it is a user block, whether the
+        // classifier calls it a turn (a compaction can drop it) or a carrier.
+        let shape = Self.userBlockKinds(in: messages)
+        let anchorKind = shape.kinds[0]?.rawValue ?? "-"
+        // Where the client's own envelope blocks sit, and where the question is.
+        // A carrier is the only user block besides the question that the client
+        // keeps re-sending; whether it can serve as the anchor depends on whether
+        // its index stays put between turns.
+        let carrier = shape.kinds
+            .filter { $0.key > 0 && ($0.value == .carrierTag || $0.value == .carrierPrefix) }
+            .min { $0.key < $1.key }
+            .map { "\($0.key):\($0.value.rawValue)" } ?? "-"
+        RuntimeTraceLogger.shared.trace(
+            "[CONTRACT] applied note=\(RuntimeTraceLogger.short(noteID)) "
+                + "bytes=\(claim.utf8.count) mode=replace anchor=\(role)/\(anchorKind)"
+                + " carrier=\(carrier) question=\(shape.question.map(String.init) ?? "-")")
+        var rendered = messages
+        rendered[0] = .object(first)
+        return rendered
+    }
+
+    /// Owner policy, read the same way the MCP handshake reads it. A missing or
+    /// unreadable contract is not an error here: the turn proceeds without the
+    /// block rather than failing retrieval over a note.
+    static func ownerConsumptionContract(_ db: ESISDatabase) -> (claim: String, noteID: String)? {
+        guard let note = try? db.currentProjectNote(
+            kind: ESISDatabase.scopedKind("contract", scope: ESISDatabase.ownerNamespace)),
+              !note.claim.isEmpty
+        else { return nil }
+        return (note.claim, note.noteID)
+    }
+
+    enum ContractRelayWire {
+        case chat
+        case responses
+        case anthropic
+    }
+
+    /// A cloud route forwards the client's own body upstream, so the contract has
+    /// to be written into that body's system slot or the upstream model never sees
+    /// it: `instructions` (responses), `system` (anthropic), or the leading
+    /// `system` message (chat). The slot's text is replaced with contract +
+    /// original; the client's own request stays as it was on its side.
+    static func carryingContract(
+        _ json: [String: Any], wire: ContractRelayWire
+    ) -> [String: Any] {
+        guard let stored = Self.ownerConsumeContractFromStore() else { return json }
+        return carryingContract(json, wire: wire, claim: stored.claim, noteID: stored.noteID)
+    }
+
+    static func carryingContract(
+        _ json: [String: Any], wire: ContractRelayWire, claim: String, noteID: String
+    ) -> [String: Any] {
+        let marker = "[VeriCarry IS 消费协议]"
+        guard !claim.isEmpty else { return json }
+        let block = marker + " note_id: " + noteID + "\n" + claim
+        var body = json
+        switch wire {
+        case .responses:
+            let existing = body["instructions"] as? String ?? ""
+            guard !existing.contains(marker) else { return json }
+            body["instructions"] = existing.isEmpty ? block : block + "\n\n" + existing
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] relay wire=responses slot=instructions bytes="
+                    + "\(claim.utf8.count)")
+        case .anthropic:
+            switch body["system"] {
+            case let text as String:
+                guard !text.contains(marker) else { return json }
+                body["system"] = block + "\n\n" + text
+            case let blocks as [[String: Any]]:
+                guard !blocks.contains(where: {
+                    ($0["text"] as? String)?.contains(marker) == true
+                }) else { return json }
+                body["system"] = [["type": "text", "text": block]] + blocks
+            default:
+                body["system"] = block
+            }
+            RuntimeTraceLogger.shared.trace("[CONTRACT] relay wire=anthropic slot=system")
+        case .chat:
+            var messages = body["messages"] as? [[String: Any]] ?? []
+            var inserted = 0
+            if var first = messages.first, (first["role"] as? String) == "system" {
+                if let text = first["content"] as? String {
+                    guard !text.contains(marker) else { return json }
+                    first["content"] = block + "\n\n" + text
+                } else if let parts = first["content"] as? [[String: Any]] {
+                    first["content"] = [["type": "text", "text": block]] + parts
+                } else {
+                    first["content"] = block
+                }
+                messages[0] = first
+            } else {
+                messages.insert(["role": "system", "content": block], at: 0)
+                inserted = 1
+            }
+            body["messages"] = messages
+            RuntimeTraceLogger.shared.trace(
+                "[CONTRACT] relay wire=chat slot=messages[0] inserted=\(inserted)")
+        }
+        return body
+    }
+
+    private static func ownerConsumeContractFromStore() -> (claim: String, noteID: String)? {
+        guard let db = try? ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: false)
+        else { return nil }
+        return Self.ownerConsumptionContract(db)
+    }
+
+    /// Close only an uncompleted local user row. Successful settlement, reuse,
+    /// incomplete and tool-loop chat writes have already moved the row out of
+    /// pending, so this terminalization is intentionally idempotent.
+    func terminalizePendingInfoTurn(
+        _ turn: InformationTurn?,
+        terminal: ESISDatabase.ChatTurnTerminal?,
+        context: ConnectionContext
+    ) {
+        guard let turn else { return }
+        let reason = terminal ?? (
+            context.detachedByClient ? .detached : (context.closed ? .cancelled : .failed))
+        do {
+            guard try turn.db.closePendingChatTurn(
+                sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                terminal: reason) else { return }
+            RuntimeTraceLogger.shared.trace(
+                "[CHAT_TURN_TERMINAL] session="
+                    + RuntimeTraceLogger.short(turn.sessionID)
+                    + " state=" + reason.rawValue + " committed=0")
+            recordNoReplyTurn(turn)
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[CHAT_TURN_TERMINAL] session="
+                    + RuntimeTraceLogger.short(turn.sessionID)
+                    + " state=" + reason.rawValue + " persisted=0")
+        }
+    }
+
+    /// A closed pending row is a round the client asked for and got nothing
+    /// back from. It is recorded NOW, not whenever a retry happens to arrive:
+    /// the ledger must never lag the client's own history, or the digest
+    /// substitution is one round behind. What stands in for the round is the
+    /// empty digest — the cause is not distinguished, because a skipped retry,
+    /// a cancelled generation and a detached client all mean the same thing.
+    /// Nothing is settled, so a repeat of that question is inferred again.
+    func recordNoReplyTurn(_ turn: InformationTurn) {
+        guard Self.digestPrefixSubstitutionEnabled,
+              turn.eligibility == .ordinary,
+              let requestID = turn.requestID else { return }
+        let scope = RuntimeTraceLogger.short(turn.sessionID)
+        do {
+            guard let index = try turn.db.recordNoReplyTurn(
+                sessionID: turn.sessionID, userMessageID: turn.userMessageID,
+                requestID: requestID, question: turn.query, model: turn.modelID)
+            else { return }
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_NOREPLY] session=\(scope) turn=\(index) digest=empty")
+        } catch {
+            RuntimeTraceLogger.shared.trace(
+                "[DIGEST_NOREPLY] session=\(scope) recorded=0 error=\"\(error)\"")
+        }
+    }
+
+    /// Preserve the terminal distinction for a detached generation that is later
+    /// cancelled by orphan-yield. Runtime shutdown and ordinary/manual cancellation
+    /// still take the cancelled standing.
+    static func chatTurnTerminalOnCancel(
+        _ context: ConnectionContext
+    ) -> ESISDatabase.ChatTurnTerminal {
+        context.cancellationFailureReason() == "detached_by_client" ? .detached : .cancelled
+    }
+
+    /// Cross-path source identity: every wire accepts the same declaration, so
+    /// a result submitted through the model API and the same result submitted
+    /// through MCP resolve to one settlement. A partial declaration is passed
+    /// through unchanged and refused by the common settlement entrance — the
+    /// protocol layer never decides on its own which fields it has.
+    static func auxiliaryDeclared(
+        json: [String: Any], headers: [String: String]
+    ) throws -> Bool {
+        let header = headers.first { $0.key.lowercased() == "x-vericarry-aux" }?.value
+        let candidates: [Any?] = [
+            header,
+            (json["metadata"] as? [String: Any])?["vericarry_aux"],
+            (json["client_metadata"] as? [String: Any])?["vericarry_aux"],
+        ]
+        for candidate in candidates {
+            guard let candidate else { continue }
+            if let value = candidate as? Bool { return value }
+            if let value = candidate as? String {
+                switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                case "1", "true", "yes": return true
+                case "0", "false", "no": return false
+                default:
+                    throw InformationToolError.invalidArguments("x-vericarry-aux must be a boolean")
+                }
+            }
+            throw InformationToolError.invalidArguments("x-vericarry-aux must be a boolean")
+        }
+        return false
+    }
+
+    /// True when the assistant text is one of the tool calls' arguments, so it answers
+    /// nothing on its own. Compared as JSON, not bytes: the same object can be rendered
+    /// with different whitespace or key order.
+    static func echoesToolCall(_ text: String, _ arguments: [String]) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let field = trimmed.data(using: .utf8),
+              let echoed = try? JSONDecoder().decode(JSONValue.self, from: field)
+        else { return false }
+        for raw in arguments {
+            let call = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if call == trimmed { return true }
+            guard !call.isEmpty, let data = call.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(JSONValue.self, from: data)
+            else { continue }
+            if decoded == echoed { return true }
+        }
+        return false
+    }
+
+    static func embeddedPrimaryQuestion(_ text: String) -> String? {
+        let lines = text.components(separatedBy: .newlines)
+        var question: [String] = []
+        var collecting = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "Assistant:" || trimmed.hasPrefix("Assistant: ") {
+                if collecting { break }
+            } else if trimmed.hasPrefix("User:") {
+                if collecting { break }
+                collecting = true
+                question.append(String(trimmed.dropFirst("User:".count)))
+            } else if collecting {
+                question.append(line)
+            }
+        }
+        let value = question.joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return collecting && !value.isEmpty ? value : nil
+    }
+
+    /// Does this user block carry a conversation instead of asking one question?
+    /// A title/suggestion call hands over the history it wants summarised inside
+    /// a single user message. Two envelopes are in use: `User:`/`Assistant:`
+    /// lines (the shape `embeddedPrimaryQuestion` already reads) and a
+    /// `<conversation>` block with `<user>`/`<assistant>` tags (minimax
+    /// 2026-12-11 17:28:25). This is a shape reading, not a keyword match: the
+    /// tags only count when both ends of the envelope are present, and a lone
+    /// `User:` line is a user speaking ("User: 你好" as a first question), not a
+    /// transcript.
+    nonisolated static func carriesConversationTranscript(_ text: String) -> Bool {
+        if embeddedPrimaryQuestion(text) != nil {
+            let hasAnswerLine = text.components(separatedBy: .newlines).contains {
+                let line = $0.trimmingCharacters(in: .whitespaces)
+                return line == "Assistant:" || line.hasPrefix("Assistant: ")
+            }
+            if hasAnswerLine { return true }
+        }
+        let lowered = text.lowercased()
+        return lowered.contains("<conversation>")
+            && lowered.contains("</conversation>")
+            && lowered.contains("<user>")
+            && lowered.contains("<assistant>")
+    }
+
+    static func settlementDeclaration(
+        from json: [String: Any], headers: [String: String]
+    ) -> (identity: ESISDatabase.DeclaredSourceIdentity, key: String?) {
+        let metadata = json["metadata"] as? [String: Any]
+        let clientMetadata = json["client_metadata"] as? [String: Any]
+        func declared(_ field: String) -> String? {
+            let header = headers["x-vericarry-" + field.replacingOccurrences(of: "_", with: "-")]
+            let candidates: [Any?] = [
+                metadata?["vericarry_" + field], clientMetadata?["vericarry_" + field], header,
+            ]
+            for candidate in candidates {
+                if let text = candidate as? String {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                } else if let number = candidate as? NSNumber {
+                    return number.stringValue
+                }
+            }
+            return nil
+        }
+        let identity = ESISDatabase.DeclaredSourceIdentity(
+            sourceType: declared("source_type"),
+            sourceSessionID: declared("source_session_id"),
+            sourceTurnID: declared("source_turn_id"),
+            sourceMessageID: declared("source_message_id"),
+            sourceRevision: declared("source_revision"))
+        return (identity, declared("idempotency_key"))
+    }
+
+    /// Semantic eligibility is declared by the client, never inferred from the
+    /// wire, the session, or the content. `metadata.vericarry_request_scope` (or
+    /// the `X-VeriCarry-Request-Scope` header) set to `internal` marks a client
+    /// bookkeeping call — rollout analysis, title generation, memory extraction
+    /// — which never becomes ordinary conversation memory or a settled result.
+    /// Such a call is not recorded as a turn at all: it is not a conversation,
+    /// and storing it produced fake question/answer pairs in the space.
+    /// Anything else stays an ordinary turn.
+    static func turnEligibility(
+        from json: [String: Any], headers: [String: String]
+    ) -> ESISDatabase.ChatTurnEligibility {
+        // Not inferred from the output cap: a short answer is still an answer, and
+        // a client that wants a one-word reply sets a small cap for it. Reading the
+        // cap as "this must be a label" silently deleted every such turn from
+        // memory (no ledger row, no settlement, no reuse) — reproduced 2026-12-09
+        // by the capped-turn E2E, whose 12-token answer never reached the IS path.
+        let declared = [
+            (json["metadata"] as? [String: Any])?["vericarry_request_scope"] as? String,
+            (json["client_metadata"] as? [String: Any])?["vericarry_request_scope"] as? String,
+            headers["x-vericarry-request-scope"],
+        ]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .first { !$0.isEmpty }
+        switch declared {
+        case "internal", "internal_operation", "internal-op":
+            return .internalOperation
+        default:
+            return .ordinary
+        }
+    }
+
+    /// Env-gated provenance capture for a client's per-request declaration
+    /// channel. Default off. Header names are safe to record; values are
+    /// limited to a non-sensitive allowlist and never include credentials,
+    /// cookies, or arbitrary client metadata.
+    static func traceClientProvenance(headers: [String: String]) {
+        guard ProcessInfo.processInfo.environment["VERICARRY_TRACE_CLIENT_HEADERS"] == "1"
+        else { return }
+        func clean(_ raw: String) -> String {
+            let flattened = raw
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\"", with: "'")
+            return flattened.count <= 160
+                ? flattened : String(flattened.prefix(160)) + "…"
+        }
+        let names = headers.keys.sorted().joined(separator: ",")
+        let picked = ["originator", "user-agent", "x-codex-turn-metadata",
+                      "x-vericarry-request-scope"]
+            .compactMap { name -> String? in
+                guard let value = headers[name] else { return nil }
+                return "\(name)=\"\(clean(value))\""
+            }
+            .joined(separator: " ")
+        RuntimeTraceLogger.shared.trace(
+            "[CLIENT] headers=\(names)" + (picked.isEmpty ? "" : " " + picked))
+    }
+
+    func recordReuseStageGaps(
+        requestID: String,
+        turn: InformationTurn,
+        admissionCompleted: Bool
+    ) {
+        guard MessageSignatureDiagnostics.enabled else { return }
+        let diagnosticSessionID = MessageSignatureDiagnostics.diagnosticSessionID(turn.sessionID)
+        if !admissionCompleted {
+            MessageSignatureDiagnostics.recordMissing(
+                stage: "B4", requestID: requestID,
+                sessionID: diagnosticSessionID, reason: "answer_reuse", previousStage: "B3")
+        }
+        MessageSignatureDiagnostics.recordMissing(
+            stage: "B5", requestID: requestID,
+            sessionID: diagnosticSessionID, reason: "answer_reuse", previousStage: "B4")
+        MessageSignatureDiagnostics.recordMissing(
+            stage: "B6", requestID: requestID,
+            sessionID: diagnosticSessionID, reason: "answer_reuse", previousStage: "B5")
+    }
+
+    static func isCurrentToolContinuation(_ messages: [JSONValue]) -> Bool {
+        let tail: ArraySlice<JSONValue>
+        if let lastUser = messages.lastIndex(where: { $0.object?["role"]?.string == "user" }) {
+            tail = messages[(lastUser + 1)...]
+        } else {
+            tail = messages[...]
+        }
+        return tail.contains(where: { message in
+            let object = message.object
+            if object?["role"]?.string == "tool" { return true }
+            if case .array(let calls)? = object?["tool_calls"] {
+                return !calls.isEmpty
+            }
+            return false
+        })
+    }
+
+    /// Tool continuation check prefers ingress-normalized semantic surface (shared by
+    /// all three); falls back to wire only when outside the IR (`ingress == nil`).
+    static func toolContinuation(
+        _ messages: [JSONValue], ingress: IRNormalization?
+    ) -> Bool {
+        ingress?.conversation.continuesToolExchange ?? isCurrentToolContinuation(messages)
+    }
+
+    /// Resolve the turn's information demand BEFORE generation and persist the
+    /// user message. The returned messages may carry a bounded, digest-verified
+    /// Information-Space context block. A stable information scope is used when
+    /// the client supplies no session: it groups stored chat only and never
+    /// changes the protocol execution session feeding the model runtime.
+    /// A failed pre-generation IS read does not reject the turn.
+    ///
+    /// Nothing readable means nothing to inject: fall back to the client's array
+    /// and generate with full context. Swallow only carrier/requirement errors; invalid
+    /// root_ids and other argument errors still throw because the client must fix them.
+    ///
+    /// detail uses `String(describing:)`, not `localizedDescription`: it compresses
+    /// `.sql("FOREIGN KEY constraint failed")` into `DatabaseError error 2`, leaving only
+    /// an error number at the 503 site with no way to identify the failing statement.
+    nonisolated static func prepareInfoTurnDegrading(
+        _ fallback: [JSONValue],
+        _ prepare: () throws -> (messages: [JSONValue], turn: InformationTurn?)
+    ) throws -> (messages: [JSONValue], turn: InformationTurn?) {
+        do {
+            return try prepare()
+        } catch let error as ESISDatabase.DatabaseError {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_DEGRADED] reason=carrier detail=\(String(describing: error))"
+                    + " action=forward_without_block")
+            return (fallback, nil)
+        } catch let error as ESISDatabase.InformationDemandError {
+            RuntimeTraceLogger.shared.trace(
+                "[IS_DEGRADED] reason=demand detail=\(String(describing: error))"
+                    + " action=forward_without_block")
+            return (fallback, nil)
+        }
+    }
+
+    /// An empty resolution for a turn that can only be served from an answered
+    /// demand. The fallback is taken only when the reuse gate would accept this
+    /// exact question; every guard stays in `InformationLoop.reusableAnswer`.
+    private static func reuseOnlyResolution(
+        loop: InformationLoop,
+        after error: Error,
+        sessionID: String,
+        query: String,
+        rootIDs: [String],
+        identity: SettlementIdentityBinding.Identity
+    ) throws -> InformationLoop.Resolution {
+        guard (try? loop.reusableAnswer(
+            sessionID: sessionID, query: query, rootIDs: rootIDs,
+            identity: identity)) != nil
+        else { throw error }
+        RuntimeTraceLogger.shared.trace(
+            "[IS_REUSE_FALLBACK] reason=resolve_failed"
+                + " session=\(RuntimeTraceLogger.short(sessionID))"
+                + " detail=\(String(describing: error))")
+        return InformationLoop.Resolution(
+            demandID: "", stateID: nil, reused: false, hits: [],
+            inputDigest: "", resultSHA256: "", retrievalSettlementID: "",
+            itemIDs: [])
+    }
+
+    func prepareInformationTurn(
+        json: [String: Any],
+        headers: [String: String],
+        agentId: String?,
+        messages: [JSONValue],
+        sessionID: String? = nil,
+        queryOverride: String? = nil,
+        clientIdentityID: String = ESISDatabase.ownerNamespace,
+        diagnosticRequestID: String? = nil,
+        toolChoice: ToolChoiceSelection? = nil,
+        tools: [JSONValue]? = nil,
+        toolContinuation: Bool = false
+    ) throws -> (messages: [JSONValue], turn: InformationTurn?) {
+        // Stage timing for the pre-generation half of a turn. Without it a slow
+        // turn is indistinguishable from slow inference: the trace only records
+        // the moment the context is finally injected.
+        let perfT0 = DispatchTime.now()
+        var perfMarks: [String] = []
+        func perfMark(_ label: String) {
+            let ms = DispatchTime.now().uptimeNanoseconds &- perfT0.uptimeNanoseconds
+            perfMarks.append("\(label)=\(ms / 1_000_000)ms")
+        }
+        // The wire the client spoke, carried into the shape reading: the same array
+        // arrives as chat, Responses or Anthropic messages, and the report has to
+        // say which one it read.
+        let wire = Self.wireName(json: json)
+        if json["turn_index"] != nil {
+            throw InformationToolError.invalidArguments(
+                "turn_index is server-owned and must not be supplied by the client")
+        }
+        let selectedModelID = requestedModelID(from: json) ?? modelId
+        // The information need is the genuine user question, never a continuation
+        // envelope. A trailing user message that is pure envelope (system-reminder
+        // / user_info / environment_context with no question left after stripping)
+        // is a tool-loop continuation: it carries no new demand and must not be
+        // rendered into the KV prefix at the advancing tail. Retarget retrieval and
+        // injection to the last genuine question, whose frozen block replays
+        // byte-identical at a stable mid-chain index; the envelope stays
+        // un-augmented and the prefix holds.
+        // See docs/decisions/ADR_IS_RENDERING_KV_DECOUPLING_20261121.md.
+        // The client's compaction summary is appended AFTER the in-flight
+        // question, so it is the last user message but it is not a demand: it
+        // carries the history the client just dropped. Settling onto it would
+        // record the summary as this turn's question (and the next turn's
+        // question too), while the real question one slot earlier loses its
+        // answer. The genuine question is the last user message that is neither
+        // an envelope nor that summary.
+        let needIndex = Self.lastGenuineQuestionIndex(in: messages)
+        let lastUser = needIndex.flatMap {
+            messages[$0].object?["content"]?.questionText
+        }
+        let querySource = queryOverride ?? lastUser
+        let rawQuery = querySource?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if MessageSignatureDiagnostics.enabled, let diagnosticRequestID, rawQuery.isEmpty {
+            MessageSignatureDiagnostics.record(
+                stage: "B1", requestID: diagnosticRequestID,
+                sessionID: MessageSignatureDiagnostics.diagnosticSessionID(sessionID), messages: messages, previousMessages: messages,
+                fields: [
+                    "applied": false,
+                    "reason": "no_genuine_question",
+                    "need_index": needIndex.map { $0 as Any } ?? NSNull(),
+                ])
+        }
+        // Session identity is question-independent, and the question-less exit below needs it.
+        let requestedInfoSession = sessionID
+            ?? resolveExplicitSession(from: json, headers: headers)
+            ?? resolveThreadId(from: json, headers: headers).map { "codex-thread:\($0)" }
+            ?? Self.informationScope(agentId: agentId, messages: messages)
+        let infoSession = Self.scopedClientSessionID(
+            requestedInfoSession, clientIdentityID: clientIdentityID)
+        // Fingerprint the leading system/developer block against the session's
+        // first-seen one. A client's side call (qoder title/suggestion)
+        // re-sends the question with a different system prompt; the
+        // conversation turn keeps it byte-identical. The reading is also the
+        // side-call classifier below.
+        var sideCallSurface: (matches: Bool, firstSighting: Bool, fingerprint: String)?
+        if !rawQuery.isEmpty, let needIndex {
+            let surface = Self.leadingSurfaceFingerprint(messages, before: needIndex)
+            if surface.roles > 0 {
+                // Read the baseline, do not write it here: this request may turn
+                // out to be a side call, and a side call opens no occurrence —
+                // not the session surface, not a turn, not the block or index.
+                let baseline = ISContextLedger.shared.surfaceBaseline(scope: infoSession)
+                let firstSighting = baseline == nil
+                let matches = baseline.map { $0 == surface.fingerprint } ?? true
+                sideCallSurface = (matches, firstSighting, surface.fingerprint)
+                RuntimeTraceLogger.shared.trace(
+                    "[PREFIX_SHAPE] session=\(RuntimeTraceLogger.short(infoSession))"
+                        + " base=" + String((baseline ?? "").prefix(8))
+                        + " fp=" + String(surface.fingerprint.prefix(8))
+                        + " match=\(matches ? 1 : 0)"
+                        + " roles=\(surface.roles)"
+                        + " tools=\(tools?.count ?? 0)")
+            }
+        }
+        // No question = tool-loop continuation: nothing anchors an interval, but the legs carry the bytes.
+        guard !rawQuery.isEmpty else {
+            guard let db = try? ESISDatabase(
+                url: ManagedPaths.databaseURL, createIfNeeded: true),
+                  (try? db.runMigrations()) != nil
+            else { return (messages, nil) }
+            // The continuation request resends the same instruction block as the
+            // turn that started the loop: the contract must ride both, or the
+            // first tool leg lands on a prefix that lost ~700 bytes at index 0.
+            var contracted = messages
+            if let contract = Self.ownerConsumptionContract(db) {
+                contracted = Self.consumingContractMessages(
+                    messages, claim: contract.claim, noteID: contract.noteID)
+            }
+            guard Self.digestPrefixSubstitutionEnabled else { return (contracted, nil) }
+            let folded = elementOnlySubstitutedMessages(
+                sessionID: infoSession, original: messages, messages: contracted,
+                windowTokens: ModelContextWindow.tokens(for: selectedModelID),
+                wire: wire)
+            return (folded ?? contracted, nil)
+        }
+        // Retrieval, the demand row and the reuse key are keyed on the question,
+        // not the client's per-turn envelope: envelope terms pollute the
+        // extracted terms with greetings and code, so the answer ignores the
+        // information space it just searched.
+        let embeddedQuestion = Self.embeddedPrimaryQuestion(rawQuery)
+        let query = InformationLoop.retrievalQuery(from: embeddedQuestion ?? rawQuery)
+        let auxDeclared = try Self.auxiliaryDeclared(json: json, headers: headers)
+        let db = try ESISDatabase(
+            url: ManagedPaths.databaseURL, createIfNeeded: true)
+        try db.runMigrations()
+        perfMark("db")
+
+        // A side call is the client asking one question beside the conversation.
+        // Three structural readings decide it: no tool list, no assistant/tool
+        // element, and a leading surface that differs from the session's. The
+        // question text is not one of them — a client that changes its system
+        // prompt and asks something new is still a side call when the request
+        // has no real-turn shape (ruling 2026-12-12).
+        //
+        // It returns here, before the IS block and before the digest baseline:
+        // the pass-through is the whole treatment. Booking it would leave an
+        // empty-answer turn whose text anchors nothing (qoder 2026-12-11
+        // 16:53:51 / 16:54:54; the same event at 21:12:12 booked turn 254 and
+        // wedged the session on anchor_order for 1,420 requests).
+        if let surface = sideCallSurface {
+            // The supplements are read only where the structural readings cannot
+            // decide on their own: a first sighting has no baseline to compare.
+            let repeats = surface.firstSighting
+                && ((try? db.latestUserQuestionText(sessionID: infoSession)) ?? nil) == query
+            if Self.isSideCall(
+                messages: messages, tools: tools, surfaceMatches: surface.matches,
+                firstSighting: surface.firstSighting,
+                carriesTranscript: Self.carriesConversationTranscript(rawQuery),
+                repeatsStoredQuestion: repeats) {
+                RuntimeTraceLogger.shared.trace(
+                    "[SIDE_CALL] session=\(RuntimeTraceLogger.short(infoSession))"
+                        + " fp=" + String(surface.fingerprint.prefix(8))
+                        + " tools=\(tools?.count ?? 0)"
+                        + " action=pass_without_block_or_turn")
+                return (messages, nil)
+            }
+            if surface.firstSighting || !surface.matches {
+                RuntimeTraceLogger.shared.trace(
+                    "[PREFIX_SHAPE] session=\(RuntimeTraceLogger.short(infoSession))"
+                        + " action=keep_turn reason="
+                        + (surface.firstSighting ? "first_sighting" : "surface_changed"))
+                // A kept turn establishes or moves the session's surface (a
+                // model switch, an edited system prompt); the side call may not.
+                // Re-baselining here is what keeps the next comparison honest
+                // instead of reporting the same mismatch for the rest of the
+                // session (gpt-6 audit 2026-12-11).
+                ISContextLedger.shared.adoptSurface(
+                    scope: infoSession, fingerprint: surface.fingerprint)
+            }
+        }
+
+        let eligibility = Self.turnEligibility(from: json, headers: headers)
+        if MessageSignatureDiagnostics.enabled, let diagnosticRequestID {
+            let envelopeIndices = messages.indices.filter { index in
+                messages[index].object?["role"]?.string == "user"
+                    &&
+                InformationLoop.envelopeStripped(
+                    messages[index].object?["content"]?.messageText ?? "").isEmpty
+            }
+            MessageSignatureDiagnostics.record(
+                stage: "B1", requestID: diagnosticRequestID,
+                sessionID: MessageSignatureDiagnostics.diagnosticSessionID(infoSession), messages: messages, previousMessages: messages,
+                fields: [
+                    "applied": !eligibility.skipsContextAssembly,
+                    "eligibility": String(describing: eligibility),
+                    "information_session_fingerprint": MessageSignatureDiagnostics.fingerprint(infoSession) ?? "none",
+                    "need_index": needIndex.map { $0 as Any } ?? NSNull(),
+                    "envelope_indices": envelopeIndices,
+                    "query_bytes": query.utf8.count,
+                ])
+        }
+        // Internal actions do not retrieve and do not become sessions.
+        //
+        // Turn summaries, titles, and memory extraction ask not "what is in the space"
+        // but "what does this text say". Injecting 7,550 B of context (~2,500 tokens,
+        // about 7 s cold prefill) plus 2 s retrieval adds nothing to a summary;
+        // recording it as a session would also leave a fake Q&A pair per summary
+        // (394 lines of info-* sessions).
+        //
+        // The decision lives in `ChatTurnEligibility.skipsContextAssembly`; do not
+        // infer it here. On the import path, standing is audit-only.
+        if eligibility.skipsContextAssembly { return (messages, nil) }
+        let declaration = Self.settlementDeclaration(from: json, headers: headers)
+        Self.traceClientProvenance(headers: headers)
+        // Timing: one `[IS_PHASE]` line attributes the turn's resolve time to a source.
+        let phaseMarks = ISPhaseMarks()
+        let loop = InformationLoop(database: db) { phase, ms in
+            phaseMarks.items.append("\(phase)=\(ms)ms")
+        }
+        let producer = selectedModelID == modelId ? informationTurnProducer?() : nil
+        let rootIDs: [String]
+        if let rawRootIDs = json["root_ids"] {
+            guard clientIdentityID == ESISDatabase.ownerNamespace,
+                  let values = rawRootIDs as? [String],
+                  values.allSatisfy({ !$0.isEmpty }),
+                  Set(values).count == values.count else {
+                throw InformationToolError.invalidArguments(
+                    "root_ids must be a unique string array in the owner IS namespace")
+            }
+            rootIDs = values
+        } else if let rawRootID = json["root_id"] {
+            guard clientIdentityID == ESISDatabase.ownerNamespace,
+                  let value = rawRootID as? String, !value.isEmpty else {
+                throw InformationToolError.invalidArguments(
+                    "root_id must be a non-empty string in the owner IS namespace")
+            }
+            rootIDs = [value]
+        } else {
+            rootIDs = []
+        }
+        // The turn this block is attached to: the genuine information need, never the
+        // trailing block. A client that appends its own compaction summary after the
+        // question leaves the summary as the last `user` message; attaching there
+        // writes the IS context into the very block the client is about to replace.
+        // The need index is also the stable mid-chain position the engine already
+        // committed, so the frozen block replays byte-identical and the prefix holds.
+        // Falling back to the trailing user covers only an array with no question.
+        let target = needIndex
+            ?? messages.lastIndex(where: { $0.object?["role"]?.string == "user" })
+        let turnText = target.flatMap { messages[$0].object?["content"]?.messageText } ?? query
+        // The occurrence the block is rendered into. A nil target appends a new
+        // message at the end, so its index is the original message count.
+        let contextIndex = target ?? messages.count
+        // The bytes this occurrence already committed, if any. Retrieval still
+        // runs: a repeated question must reach generation when the space moved on
+        // (ResponsesAnswerReuseHTTPTests pins that). What must NOT happen is this
+        // resolve retiring the demand those committed bytes settle against.
+        let held = Self.contextFreezingEnabled
+            ? ISContextLedger.shared.frozenSnapshot(
+                scope: infoSession, userText: turnText, index: contextIndex)
+            : nil
+        // A freeze may only be replayed while its demand can still be advanced.
+        // A row another request retired (or one the durable store handed back
+        // after it was superseded) would replay bytes that can never settle, so
+        // it is dropped here and the occurrence re-earned below.
+        let retained = held.flatMap { frozen -> String? in
+            guard let row = try? db.informationDemand(demandID: frozen.resolution.demandID),
+                  row.state == "RESOLVED" || row.state == "ADVANCED"
+            else { return nil }
+            return frozen.resolution.demandID
+        }
+        // A settled answer is served from the IS, not from this retrieval. If
+        // the resolve fails while the exact question already has a valid
+        // answered demand, keep the turn so the reuse gate can still serve it.
+        // Degrading to turn=nil here used to skip the gate and regenerate on a
+        // loaded runner (#506); the fallback reads only the answer's own
+        // settlement chain and never relaxes a reuse guard.
+        var reuseOnlyFallback = false
+        let candidateResolution: InformationLoop.Resolution
+        do {
+            // Exclude this demand's own footprint from the freshness snapshot:
+            // its answered settlement summaries plus its own question rows and
+            // the assistant output under them, answered or not (a tool loop's
+            // narration is its own output, not new knowledge). New information
+            // in any other session, file, or settlement remains part of the
+            // demand, so the reuse gate still sees a genuinely changed scope.
+            let reuseExclusions = try loop.answerReuseExclusions(
+                sessionID: infoSession, query: query)
+            perfMark("excl")
+            candidateResolution = try loop.resolve(.init(
+                sessionID: infoSession, clientIdentityID: clientIdentityID,
+                query: query, rootIDs: rootIDs,
+                includeRoots: clientIdentityID == ESISDatabase.ownerNamespace,
+                includeChat: true,
+                chatSessionIDs: [], excludeItemIDs: reuseExclusions,
+                excludedChatSessionIDs: [infoSession], limit: 30,
+                retainingDemandID: retained))
+        } catch let error as ESISDatabase.DatabaseError {
+            candidateResolution = try Self.reuseOnlyResolution(
+                loop: loop, after: error, sessionID: infoSession, query: query,
+                rootIDs: rootIDs, identity: producer?.identity ?? .absent)
+            reuseOnlyFallback = true
+        } catch let error as ESISDatabase.InformationDemandError {
+            candidateResolution = try Self.reuseOnlyResolution(
+                loop: loop, after: error, sessionID: infoSession, query: query,
+                rootIDs: rootIDs, identity: producer?.identity ?? .absent)
+            reuseOnlyFallback = true
+        }
+        perfMark("resolve")
+        RuntimeTraceLogger.shared.trace(
+            "[IS_PHASE] scope=\(RuntimeTraceLogger.short(infoSession)) "
+                + phaseMarks.items.joined(separator: " "))
+        let candidate = loop.contextBlock(candidateResolution)
+        // The prompt carries the consumption contract and this turn's retrieval,
+        // nothing else from the IS. The project brief is a retrieval source — one
+        // of the layers keyword search reads (brief paragraph, digest, full text,
+        // keys) — not a preamble every request has to pay for. An index of it here
+        // is IS content the model cannot use without asking anyway, and it shifts
+        // the prefix whenever the brief is re-recorded.
+        perfMark("render")
+        var snapshot = reuseOnlyFallback
+            ? ISContextLedger.Snapshot(
+                block: "", resolution: candidateResolution,
+                isReplay: false, candidateChanged: false)
+            : (Self.contextFreezingEnabled
+                ? ISContextLedger.shared.stabilize(
+                    scope: infoSession, userText: turnText, index: contextIndex,
+                    block: candidate, resolution: candidateResolution)
+                : ISContextLedger.Snapshot(
+                    block: candidate, resolution: candidateResolution,
+                    isReplay: false, candidateChanged: false))
+        var refreshedFrozen = false
+        // Owner ruling 2026-12-11: a frozen block is replaced at a question
+        // boundary, never mid-loop. A new question is a new occurrence (new key),
+        // so it freezes from today's retrieval anyway; the same question replays
+        // the bytes it was rendered with even when the space has moved, because
+        // the model already read them and the demand they settle against is the
+        // one they were rendered for. Rewriting there re-prefills every message
+        // after the question — 82 of 93 in a live zcode loop (lcp=10) for a
+        // +362 B edit. The one remaining reason to refresh is a demand that can
+        // no longer settle: those bytes would bind a settlement to a dead demand.
+        if !reuseOnlyFallback, held != nil, retained == nil {
+            snapshot = ISContextLedger.shared.refresh(
+                scope: infoSession, userText: turnText, index: contextIndex,
+                block: candidate, resolution: candidateResolution)
+            refreshedFrozen = true
+        }
+        perfMark("freeze")
+        let context = snapshot.block
+        // One readable line per turn: the landed index is the fact that decides
+        // whether the committed prefix drifts — a mid-chain index sits inside
+        // what the engine already rendered, `tail` does not.
+        let targetIndex = target.map { String($0) } ?? "tail"
+        let candidateDemandID = candidateResolution.demandID.isEmpty ? "none" : candidateResolution.demandID
+        let renderedDemandID = snapshot.resolution.demandID.isEmpty
+            ? "none" : snapshot.resolution.demandID
+        let demandOrigin = Self.contextFreezingEnabled
+            ? "rendered_snapshot" : "current_candidate"
+        // Six-character compression: scope and demand are 32/64-bit hex, so the
+        // full form only lengthens the line; when equal, keep one copy.
+        let shortRenderedDemand = RuntimeTraceLogger.short(renderedDemandID)
+        let shortCandidateDemand = RuntimeTraceLogger.short(candidateDemandID)
+        var traceFields = [
+            "[IS] contextInject scope=\(RuntimeTraceLogger.short(infoSession))",
+            "index=\(targetIndex)",
+            "block_index=\(contextIndex)",
+            "bytes=\(context.utf8.count)",
+            "candidateBytes=\(candidate.utf8.count)",
+            "replay=\(snapshot.isReplay ? 1 : 0)",
+            "demand=\(shortRenderedDemand)",
+            "demand_origin=\(demandOrigin)"
+        ]
+        if refreshedFrozen { traceFields.append("frozenRefresh=1") }
+        if shortCandidateDemand != shortRenderedDemand {
+            traceFields.append("candidate_demand=\(shortCandidateDemand)")
+        }
+        if snapshot.candidateChanged { traceFields.append("frozenStale=1") }
+        if eligibility == .internalOperation { traceFields.append("eligibility=internal") }
+        RuntimeTraceLogger.shared.trace(traceFields.joined(separator: " "))
+        RuntimeTraceLogger.shared.trace("[PERF] prepare " + perfMarks.joined(separator: " "))
+
+        // Persist only this turn's user text, not the whole request envelope:
+        // re-storing the accumulated history would make every later retrieval
+        // return the same duplicated block. The row starts ineligible and is
+        // promoted only when this turn's reply is committed; a declared
+        // internal operation never becomes eligible at all.
+        // Resolve lineage before creating the pending chat row. A failed
+        // state/position read must not silently fork a new root or strand a row.
+        let parent = try db.currentChatStateID(sessionID: infoSession)
+        let position: Int
+        if let parent {
+            guard let parentPosition = try db.executionStatePosition(parent) else {
+                throw ESISDatabase.DatabaseError.sql(
+                    "prepareInformationTurn: parent state has no position")
+            }
+            let (nextPosition, overflow) = parentPosition.addingReportingOverflow(1)
+            guard !overflow else {
+                throw ESISDatabase.DatabaseError.sql(
+                    "prepareInformationTurn: parent position overflow")
+            }
+            position = nextPosition
+        } else {
+            position = 0
+        }
+
+        // Every turn gets its own row, except when the round is still open: a leg
+        // re-sends the round's question, and a client that does not mark its leg
+        // as a continuation re-sends it too. Both adopt that round's row and
+        // request id instead of appending a second question. One round keeps one
+        // question/answer pair, which is what the digest ledger counts.
+        //
+        // A live turn that may later be digested needs its user and assistant
+        // rows joined by the ledger's request_id — the scheduler's source
+        // verification refuses unpaired rows. Only ordinary turns can reach the
+        // ledger, so internal bookkeeping keeps request_id NULL.
+        var adopted: (userMessageID: Int64, requestID: String?)?
+        if eligibility == .ordinary {
+            adopted = try db.openRoundRow(sessionID: infoSession, question: query)
+        }
+        let liveRequestID: String? = adopted?.requestID ?? (
+            Self.digestPrefixSubstitutionEnabled && eligibility == .ordinary
+                ? "live-\(UUID().uuidString.lowercased())" : nil)
+        let userMessageID: Int64
+        if let adopted {
+            userMessageID = adopted.userMessageID
+            RuntimeTraceLogger.shared.trace(
+                "[ROUND_ADOPT] session=\(RuntimeTraceLogger.short(infoSession)) "
+                    + "user_row=\(adopted.userMessageID) action=same_pair")
+        } else {
+            userMessageID = try db.appendChatMessage(
+                sessionID: infoSession, role: "user", content: query,
+                model: selectedModelID, createdAt: Date(), eligibility: eligibility,
+                requestID: liveRequestID)
+        }
+        guard userMessageID > 0 else {
+            throw ESISDatabase.DatabaseError.sql(
+                "prepareInformationTurn: appendChatMessage returned an invalid row ID")
+        }
+        // The producer fingerprint can be absent while the turn still runs
+        // (e.g. an MLX snapshot whose weight identity cannot be resolved).
+        // `producer?.modelIdentity ?? modelId` then recorded an EMPTY model,
+        // which is why chat settlements and failed begins described the same
+        // engine with different identities. Fall back to the protocol model id.
+        let producerModelIdentity = producer?.modelIdentity ?? ""
+        var turn = InformationTurn(
+            db: db, loop: loop, sessionID: infoSession,
+            clientIdentityID: clientIdentityID, query: query,
+            modelID: selectedModelID,
+            userMessageID: userMessageID,
+            candidateResolution: candidateResolution,
+            renderedResolution: snapshot.resolution,
+            modelIdentity: producerModelIdentity.isEmpty ? selectedModelID : producerModelIdentity,
+            identity: producer?.identity ?? .absent,
+            parentStateID: parent, position: position,
+            eligibility: eligibility,
+            sourceIdentity: declaration.identity,
+            operationKey: declaration.key,
+            requestID: liveRequestID,
+            auxDeclared: auxDeclared,
+            transcriptAuxiliary: embeddedQuestion != nil,
+            rootIDs: rootIDs,
+            toolContinuation: toolContinuation)
+        turn.renderedBlockMatchesCandidate = !snapshot.candidateChanged
+        // Rendering array only: `original` keeps the client bytes for anchoring,
+        // `augmented` is what the engine sees. The contract is attached before the
+        // pre-substitution snapshot so a post-admission re-render reproduces it.
+        var augmented = messages
+        if let contract = Self.ownerConsumptionContract(db) {
+            augmented = Self.consumingContractMessages(
+                messages, claim: contract.claim, noteID: contract.noteID)
+        }
+        func attach(_ block: String, at index: Int) {
+            guard !block.isEmpty, var object = augmented[index].object,
+                let content = object["content"]
+            else { return }
+            // Write back canonical .string: both sides of the injection point must
+            // agree on one form (IS frozen key / engine prefix); multipart converges.
+            //
+            // The block goes IN FRONT of the question, not behind it. Behind it, the
+            // last bytes the model reads are protocol prose rather than a request:
+            // a 35B with thinking forced off answered exactly that way — "No response
+            // requested." after an 82 s prefill (01a25630, 2026-12-08 23:05), while
+            // the same prompt shape produced 24 tool calls two hours earlier. The
+            // ledger key is the raw user text (`turnText`), so this is composition
+            // only: the frozen block, its replay and the prefix stay as they were.
+            object["content"] = .string(block + "\n\n" + content.messageText)
+            augmented[index] = .object(object)
+        }
+        // The block must not be re-retrieved per turn into a committed message:
+        // the engine reuses its prefix only while every rendered message stays
+        // byte-identical, and a fresh block forces a full cold prefill
+        // (mode=cold, cacheHitTokens=0). Older user turns already carry their
+        // frozen block in the engine's ledger, so replay exactly what was
+        // committed for them.
+        if Self.contextFreezingEnabled {
+            let ledger = ISContextLedger.shared
+            for index in augmented.indices {
+                guard index != target,
+                    augmented[index].object?["role"]?.string == "user",
+                    let text = augmented[index].object?["content"]?.messageText,
+                    let replay = ledger.frozenBlock(
+                        scope: infoSession, userText: text, index: index)
+                else { continue }
+                attach(replay, at: index)
+            }
+        }
+        if let target {
+            attach(context, at: target)
+        } else if !context.isEmpty {
+            augmented.append(
+                .object(["role": .string("user"), "content": .string(context)]))
+        }
+        if MessageSignatureDiagnostics.enabled, let diagnosticRequestID {
+            MessageSignatureDiagnostics.record(
+                stage: "B2", requestID: diagnosticRequestID,
+                sessionID: MessageSignatureDiagnostics.diagnosticSessionID(infoSession), messages: augmented, previousMessages: messages,
+                fields: [
+                    "information_session_fingerprint": MessageSignatureDiagnostics.fingerprint(infoSession) ?? "none",
+                    "applied": !context.isEmpty,
+                    "target_index": target.map { $0 as Any } ?? NSNull(),
+                    "context_index": contextIndex,
+                    "context_bytes": context.utf8.count,
+                    "replay": snapshot.isReplay,
+                    "frozen_refresh": refreshedFrozen,
+                    "demand_fingerprint": MessageSignatureDiagnostics.fingerprint(
+                        snapshot.resolution.demandID) ?? "none",
+                    "candidate_demand_fingerprint": MessageSignatureDiagnostics.fingerprint(
+                        candidateResolution.demandID) ?? "none",
+                ])
+        }
+        // The digest chain replaces the settled history only after the ordinary
+        // rendering is complete, so every existing attachment (frozen replay,
+        // current context block) is either kept in the frontier slice or
+        // deliberately discarded with the history it belonged to.
+        let diagnosticsEnabled = MessageSignatureDiagnostics.enabled
+            && diagnosticRequestID != nil
+        let diagnosticPreSubstitution = diagnosticsEnabled ? augmented : nil
+        var substitutionAttempted = false
+        var substitutionReturned = false
+        var substitutionChanged = false
+        var substitutionFailed = false
+        if Self.digestPrefixSubstitutionEnabled, let needIndex {
+            // Carry the pre-substitution snapshot so the handler can refresh
+            // coverage after admission (the previous turn's warm digest lands
+            // while this request waits for the permit).
+            turn.presubstitution = PresubstitutionRender(
+                original: messages, augmented: augmented, needIndex: needIndex)
+            if diagnosticsEnabled { substitutionAttempted = true }
+            do {
+                let rendered = try digestSubstitutedMessages(
+                    db: db, sessionID: infoSession,
+                    original: messages, messages: augmented, needIndex: needIndex,
+                    declaredDefaultKeep: selectedModelID == modelId
+                        ? digestCompactionDefaultKeep : 2,
+                    windowTokens: ModelContextWindow.tokens(for: selectedModelID),
+                    wire: wire)
+                if let substituted = rendered {
+                    RuntimeTraceLogger.shared.trace(
+                        "[DIGEST_PREFIX] session=\(RuntimeTraceLogger.short(infoSession)) "
+                            + "substituted=1 messages=\(substituted.count)")
+                    Self.traceRenderedShape(
+                        sessionID: infoSession, rendered: substituted, emit: true)
+                    if diagnosticsEnabled {
+                        substitutionReturned = true
+                        substitutionChanged = substituted != augmented
+                    }
+                    augmented = substituted
+                }
+            } catch {
+                if diagnosticsEnabled { substitutionFailed = true }
+            }
+        }
+        if diagnosticsEnabled, let diagnosticRequestID,
+           let diagnosticPreSubstitution {
+            MessageSignatureDiagnostics.record(
+                stage: "B3", requestID: diagnosticRequestID,
+                sessionID: MessageSignatureDiagnostics.diagnosticSessionID(infoSession), messages: augmented,
+                previousMessages: diagnosticPreSubstitution,
+                fields: [
+                    "enabled": Self.digestPrefixSubstitutionEnabled,
+                    "attempted": substitutionAttempted,
+                    "render_returned": substitutionReturned,
+                    "applied": substitutionChanged,
+                    "render_error": substitutionFailed,
+                    "need_index": needIndex.map { $0 as Any } ?? NSNull(),
+                ])
+        }
+        return (augmented, turn)
+    }
+
+    /// Does the array carry a conversation element — an assistant or tool message
+    /// with text? A title/suggestion request is system + question only; a real
+    /// turn (including a tool-loop continuation) always carries one.
+    nonisolated static func carriesConversation(_ messages: [JSONValue]) -> Bool {
+        messages.contains { message in
+            guard let role = message.object?["role"]?.string,
+                  role == "assistant" || role == "tool" else { return false }
+            return !(message.object?["content"]?.messageText ?? "").isEmpty
+        }
+    }
+
+    /// A one-shot question asked beside the conversation: the client's title or
+    /// suggestion call. Three structural readings decide it on their own — no
+    /// tool list, no conversation element, and a leading surface that differs
+    /// from the session's. The tool list and the conversation element are what
+    /// separate it from a real turn that follows a client-side compaction: the
+    /// compacted prompt also has a different surface and few messages, but an
+    /// agent's turn still carries one of the two.
+    ///
+    /// A session's first request has no surface to compare against, so a
+    /// suggestion call that opens its own session matches its own baseline. The
+    /// transcript it carries — or a repeat of the question the session just
+    /// stored, when a bounded baseline was evicted — is the supplement there: a
+    /// message that hands over the history (`User:`/`Assistant:` lines or a
+    /// `<conversation>` block) is not a user question, and it keeps neither the
+    /// IS block nor a turn (minimax 2026-12-11 17:28:25 booked one as turn 1).
+    /// Neither supplement is an entry on its own, and the question text is never
+    /// a substitute for the structural readings.
+    nonisolated static func isSideCall(
+        messages: [JSONValue], tools: [JSONValue]?, surfaceMatches: Bool,
+        firstSighting: Bool = false, carriesTranscript: Bool = false,
+        repeatsStoredQuestion: Bool = false
+    ) -> Bool {
+        guard tools?.isEmpty ?? true, !carriesConversation(messages) else { return false }
+        if !surfaceMatches { return true }
+        return firstSighting && (carriesTranscript || repeatsStoredQuestion)
+    }
+}

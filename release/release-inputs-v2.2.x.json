@@ -1513,12 +1513,28 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerChat.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerChatInformation.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerChatInformation.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerChatNonStreaming.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerChatNonStreaming.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerChatStreaming.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerChatStreaming.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerCompletions.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerDigestRendering.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerDigestRendering.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlement.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerInformationSettlement.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerManagement.swift",

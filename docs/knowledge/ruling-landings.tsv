@@ -16,11 +16,11 @@ R-25	docs/decisions/ADR_TOKEN_PREFIX_REUSE_20261122.md	该门的证据基础已�
 R-25	docs/knowledge/open-problems/README.md	Digest 的来源充分性无自动检查	充分性无自动检查，扩样预注册作废
 R-33	docs/knowledge/invariants/INVARIANT_RENDER_IS_A_PURE_FUNCTION.md	易失层不落表	易失表退役：工具腿不落表，渲染是纯函数，IS 只落问答全文
 R-34	docs/AGENT-ACCESS.md	冻结块的刷新边界	冻结块只在提问边界刷新，工具循环中途不刷新
-R-34	VeriCarry/Protocol/Wire/HTTPServerChat.swift	held != nil, retained == nil	实现锚点：中途唯一刷新理由
+R-34	VeriCarry/Protocol/Wire/HTTPServerChatInformation.swift	held != nil, retained == nil	实现锚点：中途唯一刷新理由
 R-35	docs/knowledge/open-problems/README.md	R-35	语义结果复用不以 demand identity 为门
 R-35	docs/AGENT-ACCESS.md	语义复用也**不以本轮 resolve 的 demand identity 为门**	对外合同口径
 R-36	docs/AGENT-ACCESS.md	旁路请求只读不落账	旁路只读不落账；冻结槽按 occurrence 计
-R-36	VeriCarry/Protocol/Wire/HTTPServerChat.swift	isSideCall	实现锚点
+R-36	VeriCarry/Protocol/Wire/HTTPServerChatInformation.swift	isSideCall	实现锚点
 R-37	README.md	**完整性**是硬条件	完整性是硬条件：记录缺失、迁移旧数据、内容为空都不复用
 R-37	docs/AGENT-ACCESS.md	两个硬拒 + 一组风险提示	对外合同口径
 R-38	docs/decisions/ADR_CONTRACT_OWNERSHIP_20261212.md	不按客户端适配	契约归属与技能条款：唯一副本在 contract@owner，产品只读不改写
