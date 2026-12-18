@@ -1569,12 +1569,20 @@
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesInformation.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesNonStreaming.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesNonStreaming.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesParameters.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesParameters.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesState.swift",
       "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesState.swift"
+    },
+    {
+      "path": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift",
+      "output": "VeriCarry/Protocol/Wire/HTTPServerResponsesStreaming.swift"
     },
     {
       "path": "VeriCarry/Protocol/Wire/HTTPServerTools.swift",
