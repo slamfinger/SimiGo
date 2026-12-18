@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `5a82d1f6`（2026-12-18 现树）。
+**快照**：`main` @ `7acb3327`（2026-12-18 现树）。
 
-**口径**：产品源码 278 个 Swift 文件 / 109,721 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 281 个 Swift 文件 / 109,738 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -94,7 +94,7 @@
 - **ExternalBrain.swift**（77）— 外部引用与来源证明的值类型：记录网关「何时打开过该 URL」的声明，不重新抓取或校验页面。
 - **GatewayExternalSource.swift**（201）— 网关 `POST /v1/research` 的零依赖客户端（请求固定带 `X-VeriCarry-Request-Scope: internal`，外部检索不落成本产品会话轮）。
 
-## VeriCarryCollection（22 文件 / 8,734 行）— 会话采集与独立导出 target
+## VeriCarryCollection（25 文件 / 8,751 行）— 会话采集与独立导出 target
 
 - **Adapters/AIStudioSource.swift**（305）— AI Studio 会话目录适配器：定位/解析/判卷（TranscriptSource 实现）。
 - **Adapters/ChatGPTSource.swift**（226）— ChatGPT 导出目录适配器。
@@ -116,7 +116,10 @@
 - **Transcript.swift**（182）— 会话/轮次/消息解析类型（ContentBlock 等）。
 - **TranscriptClassifier.swift**（154）— 转写行分类器（会话边界判定）。
 - **TranscriptSourceAdapter.swift**（83）— 适配器统一入口（源类型→adapter 绑定）。
-- **TranscriptTailer.swift**（1,857）— 尾随采集机：TranscriptPathAccess 硬化读（O_NOFOLLOW/openat/inode）＋OversizedScan 大文件窗口＋游标 save-verify。
+- **TranscriptCursorStore.swift**（278）— FileCursor / TranscriptScanRootIdentity / CursorState 与 `FileCursorStore` 游标持久化（save-verify 不变）。
+- **TranscriptPathAccess.swift**（190）— 安全文件访问：`TranscriptPathAccess` 硬化读（O_NOFOLLOW/openat/inode 身份校验）。
+- **TranscriptScanner.swift**（499）— 目录扫描：`TranscriptFile` / `TranscriptScanResult` / `TranscriptScanner`。
+- **TranscriptTailer.swift**（907）— 尾随采集机：`PollReport` / `BaselinePolicy` / `TranscriptTailer`（增量读取、OversizedScan 大文件窗口、轮次交付）。
 - **TurnAccumulator.swift**（724）— 增量轮重建：6 项 fail-closed RetentionLimits＋compaction 断链降级。
 
 ## QoderTurns（1 文件 / 164 行）— 单文件轮次重建工具（vericarry-qoder-turns）

@@ -1,7 +1,7 @@
 # VeriCarry 代码骨架入口（CODE_MAP）
 
-**快照**：`main` @ `5a82d1f6`，2026-12-18 现树。
-**范围**：产品源码 278 个 Swift 文件 / 109,721 行（排除测试、`tools/` 与 `Package.swift`）。
+**快照**：`main` @ `7acb3327`，2026-12-18 现树。
+**范围**：产品源码 281 个 Swift 文件 / 109,738 行（排除测试、`tools/` 与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 **移植**：Windows / Linux 的目标与缺口见 [PORTABILITY.md](PORTABILITY.md)。
@@ -13,7 +13,7 @@
 | VeriCarryRuntimeContract | 57 | 30,385 | ES/IS 语义核心（MLX-free，SQLite；libc 只经 `LibC.swift`） |
 | VeriCarry2Experimental | 17 | 2,704 | MLX 载体（执行状态、分段引擎、内存前缀身份） |
 | ExternalBrain | 2 | 278 | 网关后的可选外部网页来源 |
-| VeriCarryCollection | 22 | 8,734 | 会话采集与独立导出 target |
+| VeriCarryCollection | 25 | 8,751 | 会话采集与独立导出 target |
 | QoderTurns | 1 | 164 | 单文件轮次重建工具（`vericarry-qoder-turns`） |
 | LOCALBCore | 9 | 6,441 | 局域网信任域（vendored，swift-crypto） |
 | VeriCarryHeadless | 4 | 400 | 无头 OpenAI 兼容中继（loopback，零第三方依赖） |
@@ -36,7 +36,7 @@
 | VeriCarry/Model | 11 | 3,502 | 模型身份、目录发现、配置与类型 |
 | VeriCarry/Lifecycle | 2 | 1,276 | 运行时生命周期 |
 | VeriCarry/Observability | 3 | 484 | 运行状态与 trace |
-| **合计** | **278** | **109,721** | |
+| **合计** | **281** | **109,738** | |
 
 ## 2. 模块依赖
 
@@ -82,7 +82,7 @@ ES/IS 核心文件公共前缀：`Packages/VeriCarryRuntime/Sources/VeriCarryRun
 | 摘要前缀替换 / 压实 | `VeriCarry/Protocol/Context/DigestPrefixCompaction.swift`（334） | `ISContextLedger.swift`（314，内存摘要链＋进程内冻结渲染块）/ `HTTPServerDigestRendering.swift`（1,086，替换门）/ `VeriCarry/App/TurnDigestScheduler.swift`（1,502） |
 | 推理 | `VeriCarry/Inference/Engine/NativeMLX.swift`（3,823） | `MLXSessionOps.swift`（459）/ `NativeMLXPrefixPool.swift`（124）/ `PrefixMemoryPool.swift`（329）/ `LifecycleGates.swift`（676） |
 | GGUF | `ManagedGGUFRuntime.swift`（315） | `GGUFEngineClient.swift`（292） |
-| 采集 | `CollectionRunner.swift`（385） | `TranscriptSourceAdapter.swift`（83）→ `Adapters/*` → `TranscriptTailer.swift`（1,857）/ `TurnAccumulator.swift`（724）→ `CandidateInbox.swift`（263）/ `Core/CollectionCandidateInbox.swift`（1,160） |
+| 采集 | `CollectionRunner.swift`（385） | `TranscriptSourceAdapter.swift`（83）→ `Adapters/*` → `TranscriptTailer.swift`（907，路径访问 `TranscriptPathAccess.swift` 190 / 游标 `TranscriptCursorStore.swift` 278 / 扫描 `TranscriptScanner.swift` 499）/ `TurnAccumulator.swift`（724）→ `CandidateInbox.swift`（263）/ `Core/CollectionCandidateInbox.swift`（1,160） |
 | Apple 侧无头 | `VeriCarry/Headless/EnvBootstrapEntry.swift`（144） | `LocalBManagementEntry.swift`（686）/ `EngineInstaller.swift`（266）/ `ModelInstaller.swift`（226）/ `PortableCollection.swift`（25） |
 | 便携托盘 | `Packages/VeriCarryTrayEntry/Sources/VeriCarryTrayEntry/main.swift`（27） | `TrayPlan.swift`（54）→ `Win32Tray.swift`（307）/ `LinuxTray.swift`（263）→ `Win32SettingsWindow.swift`（746）/ `LinuxSettingsWindow.swift`（833）→ `HostLauncher.swift`（156） |
 
@@ -111,6 +111,6 @@ ES/IS 核心文件公共前缀：`Packages/VeriCarryRuntime/Sources/VeriCarryRun
 
 ## 6. 更新
 
-本页与 [逐文件字典](FILES.md) 随 `main` @ `5a82d1f6`（2026-12-18）现树重算（278 文件 / 109,721 行）。
+本页与 [逐文件字典](FILES.md) 随 `main` @ `7acb3327`（2026-12-18）现树重算（281 文件 / 109,738 行）。
 计数口径：`git ls-files` 中 `VeriCarry/` 与 `Packages/*/Sources/` 下的产品 Swift 文件，排除 `*Tests*`、`tools/` 与所有 `Package.swift`；
 行数按 `wc -l`；`VeriCarryTests/` 不计入。代码变动后同步重算模块计数并重新生成 FILES.md，不要只改单条数字。
