@@ -1365,6 +1365,10 @@
       "output": "VeriCarry/Inference/Engine/NativeMLX.swift"
     },
     {
+      "path": "VeriCarry/Inference/Engine/NativeMLXContinuity.swift",
+      "output": "VeriCarry/Inference/Engine/NativeMLXContinuity.swift"
+    },
+    {
       "path": "VeriCarry/Inference/Engine/NativeMLXResidency.swift",
       "output": "VeriCarry/Inference/Engine/NativeMLXResidency.swift"
     },
