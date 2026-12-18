@@ -32,6 +32,7 @@
 - **重构后复验**（2026-12-18，提交 `d9c9322e`，HTTPServer 请求解析/参数提取/响应助手从 `HTTPServer.swift` 搬出后）：`swift build` PASS；`swift test --filter VeriCarryHTTPServerTests` 37 tests / 1 skipped（需本机权重）/ 0 failures；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **修复复验**（2026-12-18，提交 `ccd959cc`，`information_demand_conflict` 409 修复：被取代的 demand 在依据回来时复位；relay 路径 IS 读失败降级）：`swift test --filter VeriCarryRuntimeContractTests` 753 tests / 0 failures（含新增 2 例）；12 组 app-hosted 套件（10 组基线＋`InformationPreparationDegradeTests`＋`ResponsesPassthroughTests`）79 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 - **重构后复验**（2026-12-18，提交 `e25b0888`，`ConnectionContext` 从 `HTTPServer.swift` 搬出到 `HTTPServerConnectionContext.swift` 后）：`swift build` PASS；`swift test --filter VeriCarryHTTPServerTests` 37 tests / 1 skipped（需本机权重）/ 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
+- **重构后复验**（2026-12-18，提交 `5a82d1f6`，SSE 心跳与直写 SSE 传输从 `HTTPServer.swift` 搬出到 `HTTPServerSSE.swift` 后）：`swift build` PASS；`swift test --filter VeriCarryHTTPServerTests` 37 tests / 1 skipped（需本机权重）/ 0 failures；10 组 app-hosted 套件 69 tests / 2 skipped / 0 failures（隔离跑，`passed=true`）；`release_manifest.py check` 与 `ruling_landings.py` PASS。
 
 ## 2. 本机多 Agent 客户端
 
