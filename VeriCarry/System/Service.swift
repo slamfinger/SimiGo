@@ -739,8 +739,9 @@ public final class Service: ObservableObject {
 
     private func startCloudAPI() async {
         guard !isStarting, !isRestarting else { return }
-        refreshCloudAPIProvider()
         if isRunning {
+            // Refresh the live table in place; no listener changes.
+            refreshCloudAPIProvider()
             if hostMode == .model {
                 status = "● 运行中 (本地模型 + Cloud API)"
                 return
@@ -755,6 +756,8 @@ public final class Service: ObservableObject {
 
         isStarting = true
         defer { isStarting = false }
+        // internalStartCloudAPI refreshes exactly once; calling it here too
+        // issued two concurrent /models probes against the same provider.
         await internalStartCloudAPI()
     }
 

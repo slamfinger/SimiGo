@@ -134,28 +134,63 @@ extension HTTPServer {
             && ModelRouteID.isCloud(normalized)
     }
 
+    struct ModelResolutionRefusal: Sendable, Equatable {
+        let message: String
+        let status: Int
+    }
+
     /// A request may name a model this host has never seen: a provider's list can
     /// change after startup, or the name may belong to a profile whose probe ran
     /// before that provider was configured. Before parsing, ask every configured
     /// provider whether it lists the id; only a provider's own list turns an
     /// unknown name into a route. A name nobody lists is refused — never served
     /// under the local model's name.
-    func resolveRequestedModel(_ json: [String: Any]) async -> String? {
+    ///
+    /// The distinction between a completed list that omits the name (404) and a
+    /// provider that could not be asked (503) is kept, so a transient network
+    /// failure does not tell the client its model name is wrong.
+    func resolveRequestedModelRefusal(
+        _ json: [String: Any]
+    ) async -> ModelResolutionRefusal? {
         guard json.keys.contains("model") else { return nil }
         guard let raw = json["model"] as? String else {
-            return "model must be a string"
+            return ModelResolutionRefusal(
+                message: "model must be a string", status: 400)
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return "model must be a non-empty string"
+            return ModelResolutionRefusal(
+                message: "model must be a non-empty string", status: 400)
         }
         let normalized = ModelRouteID.normalize(trimmed)
         if servableModelID(normalized) { return nil }
-        if let probe = unknownModelProbe, await probe(normalized) {
-            return nil
+        if let probe = unknownModelProbe {
+            switch await probe(normalized) {
+            case .listed:
+                return nil
+            case .notListed:
+                break
+            case .unavailable(let reason):
+                RuntimeTraceLogger.shared.trace(
+                    "[PROTOCOL] unknown_model name=\(trimmed) outcome=unavailable")
+                return ModelResolutionRefusal(
+                    message: "Cloud model \"\(trimmed)\" could not be verified: "
+                        + "provider probe failed (\(reason)); retry shortly",
+                    status: 503)
+            }
+        } else {
+            RuntimeTraceLogger.shared.trace(
+                "[PROTOCOL] unknown_model name=\(trimmed) outcome=no_probe")
         }
-        return "Unknown model \"\(trimmed)\": not a local model, and no "
-            + "configured cloud provider lists it"
+        return ModelResolutionRefusal(
+            message: "Unknown model \"\(trimmed)\": not a local model, and no "
+                + "configured cloud provider lists it",
+            status: 404)
+    }
+
+    /// String-only view kept for callers and tests that do not need the status.
+    func resolveRequestedModel(_ json: [String: Any]) async -> String? {
+        await resolveRequestedModelRefusal(json)?.message
     }
 
     /// These fields rely on a local runtime's branch/KV authority. A request

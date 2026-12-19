@@ -110,7 +110,7 @@ final class HTTPChatParamsTests: XCTestCase {
     /// A name this host never routed is not answered under the serving model's
     /// name: the caller probes providers, and a name nobody lists is refused.
     func testUnknownModelIsProbedWithItsNormalizedName() async {
-        let recorder = ProbeRecorder(answers: ["probe-me": true])
+        let recorder = ProbeRecorder(answers: ["probe-me": .listed])
         let server = makeServer(unknownModelProbe: { await recorder.probe($0) })
 
         let refusal = await server.resolveRequestedModel(
@@ -123,7 +123,7 @@ final class HTTPChatParamsTests: XCTestCase {
     func testUnknownModelNoProviderListsIsRefusedUnderItsOwnName() async {
         ModelArbitration.settle(loaded: "org/serving", engine: "mlx")
         defer { ModelArbitration.forget() }
-        let server = makeServer(unknownModelProbe: { _ in false })
+        let server = makeServer(unknownModelProbe: { _ in .notListed })
 
         let refusal = await server.resolveRequestedModel(
             ["model": "gpt-unknown", "messages": []])
@@ -141,6 +141,20 @@ final class HTTPChatParamsTests: XCTestCase {
         let server = makeServer()
         let refusal = await server.resolveRequestedModel(["model": "not-registered"])
         XCTAssertNotNil(refusal)
+    }
+
+    /// A provider that could not be reached is not evidence that the model name
+    /// is wrong: it must be a retryable 503, not a stable 404.
+    func testUnavailableProviderProbeIsRetryableRefusal() async {
+        let server = makeServer(unknownModelProbe: {
+            _ in .unavailable(reason: "Provider A: offline")
+        })
+        let refusal = await server.resolveRequestedModelRefusal(
+            ["model": "deepseek-v4.1-flash-1214", "messages": []])
+        XCTAssertEqual(refusal?.status, 503)
+        XCTAssertTrue(refusal?.message.contains("deepseek-v4.1-flash-1214") == true)
+        XCTAssertFalse(
+            refusal?.message.contains("no configured cloud provider lists it") == true)
     }
 
     /// Known ids and the `local` alias never reach the provider list.
@@ -1227,7 +1241,7 @@ final class HTTPChatParamsTests: XCTestCase {
     private func makeServer(
         port: Int = 0,
         additionalModels: @escaping @Sendable () -> [[String: Any]] = { [] },
-        unknownModelProbe: (@Sendable (String) async -> Bool)? = nil,
+        unknownModelProbe: (@Sendable (String) async -> CloudModelProbeOutcome)? = nil,
         baseConfigProvider: @escaping () -> ModelConfig = { ModelConfig() },
         onGenerate: @escaping @Sendable () -> Void = {}
     ) -> HTTPServer {
@@ -1262,10 +1276,10 @@ final class HTTPChatParamsTests: XCTestCase {
 /// Records the ids a probe was asked about, and answers from a fixed table.
 private final class ProbeRecorder: @unchecked Sendable {
     private let lock = NSLock()
-    private let answers: [String: Bool]
+    private let answers: [String: CloudModelProbeOutcome]
     private var ids: [String] = []
 
-    init(answers: [String: Bool]) {
+    init(answers: [String: CloudModelProbeOutcome]) {
         self.answers = answers
     }
 
@@ -1275,10 +1289,10 @@ private final class ProbeRecorder: @unchecked Sendable {
         return ids
     }
 
-    func probe(_ modelID: String) async -> Bool {
+    func probe(_ modelID: String) async -> CloudModelProbeOutcome {
         lock.lock()
         ids.append(modelID)
         lock.unlock()
-        return answers[modelID] ?? false
+        return answers[modelID] ?? .notListed
     }
 }

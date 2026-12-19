@@ -8,6 +8,17 @@ import VeriCarryInferenceHost
 import FoundationNetworking
 #endif
 
+/// Outcome of asking the configured cloud providers about an unlisted model id.
+///
+/// A request may only distinguish "nobody called this name" from "the provider
+/// could not be asked". The first is a stable 404; the second is transient and
+/// must stay retryable instead of being remembered as a refusal.
+nonisolated public enum CloudModelProbeOutcome: Sendable, Equatable {
+    case listed
+    case notListed
+    case unavailable(reason: String)
+}
+
 /// One entry in the provider's `/models` list: `id` is the provider's own name,
 /// and every other fact is only what the provider itself reports.
 /// Absent means empty: a missing context length is not 128k, it is "unknown".
@@ -256,12 +267,28 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     /// added since then has no route until it is probed again.
     var configuredProfiles: @Sendable () -> [CloudAPIProfile] = { [] }
 
-    private let probes = Mutex<[String: Task<Bool, Never>]>([:])
+    private let probes = Mutex<[String: Task<CloudModelProbeOutcome, Never>]>([:])
 
     /// A name nobody listed is remembered briefly: a client retrying a typo must
     /// not turn every turn into a fresh round of provider probes.
     private let refused = Mutex<[String: Date]>([:])
     private let refusalLifetime: TimeInterval = 60
+
+    /// Seams for tests: the real provider list fetch and Keychain read are
+    /// network / OS calls, while the admission rules above are pure. Replacing
+    /// only the two I/O edges keeps the cached-refusal and retry semantics
+    /// under test without a live provider.
+    var profileModelLoader:
+        @Sendable (CloudAPIProfile, String) async throws -> [ProbedCloudModel] = {
+        profile, apiKey in
+        try await OpenAICompatibleClient.probeModels(
+            profile: profile, apiKey: apiKey)
+    }
+
+    var credentialReader:
+        @Sendable (String) throws -> String? = { credentialID in
+        try CloudAPIKeychainStore.shared.read(credentialID: credentialID)
+    }
 
     public init() {}
 
@@ -277,6 +304,9 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
             table[provider.routeModelID] = provider
         }
         state.withLock { $0.providers = table }
+        // A refresh is a new statement of what the host can reach; an earlier
+        // "not listed" observation must not outlive it.
+        refused.withLock { $0.removeAll() }
     }
 
     var modelEntries: [[String: Any]] {
@@ -309,47 +339,99 @@ nonisolated public final class CloudAPIRouteRegistry: @unchecked Sendable {
     /// `/models` answer turns it into a route: a name nobody lists stays unknown,
     /// so a typo is refused rather than answered under another model's name.
     /// Concurrent requests for the same new name share one probe.
-    func probe(modelID: String) async -> Bool {
-        if contains(modelID: modelID) { return true }
+    ///
+    /// Only a completed list that does not contain the id is negative-cached.
+    /// A failed connection, HTTP error, missing Key or invalid profile is
+    /// `.unavailable`: it is not evidence about the model's existence, and
+    /// caching it turned one transient probe failure into a minute of 404s.
+    func probe(modelID: String) async -> CloudModelProbeOutcome {
+        if contains(modelID: modelID) { return .listed }
         let recentlyRefused = refused.withLock { table -> Bool in
             guard let at = table[modelID] else { return false }
             if Date().timeIntervalSince(at) < refusalLifetime { return true }
             table[modelID] = nil
             return false
         }
-        if recentlyRefused { return false }
-        let task = probes.withLock { table -> Task<Bool, Never> in
+        if recentlyRefused { return .notListed }
+        let task = probes.withLock { table -> Task<CloudModelProbeOutcome, Never> in
             if let running = table[modelID] { return running }
             let task = Task { [self] in await probeAndInstall(modelID) }
             table[modelID] = task
             return task
         }
-        let found = await task.value
+        let outcome = await task.value
         probes.withLock { $0[modelID] = nil }
-        // Remember the miss for a while; after the window the next request probes
-        // again, so a provider that was temporarily unreachable recovers on its own.
-        if !found { refused.withLock { $0[modelID] = Date() } }
-        return found
+        switch outcome {
+        case .listed:
+            refused.withLock { $0[modelID] = nil }
+        case .notListed:
+            // After the window the next request probes again, so a provider
+            // that added the model later recovers on its own.
+            refused.withLock { $0[modelID] = Date() }
+        case .unavailable:
+            // Never negative-cache an unanswered question; the next request
+            // retries the provider immediately.
+            break
+        }
+        return outcome
     }
 
-    private func probeAndInstall(_ modelID: String) async -> Bool {
-        for profile in configuredProfiles() {
-            guard (try? profile.validate()) != nil,
-                  let apiKey = try? CloudAPIKeychainStore.shared.read(
-                      credentialID: profile.credentialID),
-                  let listed = try? await OpenAICompatibleClient.probeModels(
-                      profile: profile, apiKey: apiKey),
-                  let model = listed.first(where: { $0.id == modelID }),
-                  let provider = try? CloudAPIGenerationProvider(
-                      profile: profile, apiKey: apiKey, model: model.id,
-                      contextWindow: model.contextWindow)
-            else { continue }
-            state.withLock { $0.providers[modelID] = provider }
-            RuntimeTraceLogger.shared.trace(
-                "[CLOUD_ROUTE] probed id=\(modelID) provider=\(profile.name)")
-            return true
+    private func probeAndInstall(_ modelID: String) async -> CloudModelProbeOutcome {
+        let profiles = configuredProfiles()
+        guard !profiles.isEmpty else { return .notListed }
+        var failures: [String] = []
+        var probedEveryProfile = true
+        for profile in profiles {
+            do {
+                try profile.validate()
+            } catch {
+                probedEveryProfile = false
+                failures.append("\(profile.name): \(error.localizedDescription)")
+                continue
+            }
+            let apiKey: String
+            do {
+                guard let stored = try credentialReader(profile.credentialID) else {
+                    probedEveryProfile = false
+                    failures.append("\(profile.name): missing credential")
+                    continue
+                }
+                apiKey = stored
+            } catch {
+                probedEveryProfile = false
+                failures.append("\(profile.name): \(error.localizedDescription)")
+                continue
+            }
+            let listed: [ProbedCloudModel]
+            do {
+                listed = try await profileModelLoader(profile, apiKey)
+            } catch {
+                probedEveryProfile = false
+                failures.append("\(profile.name): \(error.localizedDescription)")
+                continue
+            }
+            guard let model = listed.first(where: { $0.id == modelID }) else {
+                continue
+            }
+            do {
+                let provider = try CloudAPIGenerationProvider(
+                    profile: profile, apiKey: apiKey, model: model.id,
+                    contextWindow: model.contextWindow)
+                state.withLock { $0.providers[modelID] = provider }
+                RuntimeTraceLogger.shared.trace(
+                    "[CLOUD_ROUTE] probed id=\(modelID) provider=\(profile.name)")
+                return .listed
+            } catch {
+                probedEveryProfile = false
+                failures.append("\(profile.name): \(error.localizedDescription)")
+            }
         }
-        return false
+        if probedEveryProfile { return .notListed }
+        let reason = failures.isEmpty
+            ? "provider probe failed" : failures.joined(separator: "; ")
+        RuntimeTraceLogger.shared.trace(
+            "[CLOUD_ROUTE] probe_unavailable id=\(modelID) reason=\(reason)")
+        return .unavailable(reason: reason)
     }
 
     /// A same-wire upstream: the provider declared a protocol VeriCarry can forward

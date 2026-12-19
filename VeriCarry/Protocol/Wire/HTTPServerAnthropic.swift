@@ -16,9 +16,15 @@ extension HTTPServer {
         headers: [String: String],
         context: ConnectionContext
     ) async {
-        if let refusal = await resolveRequestedModel(json) {
+        if let refusal = await resolveRequestedModelRefusal(json) {
+            let kind: String
+            switch refusal.status {
+            case 404: kind = "not_found_error"
+            case 400: kind = "invalid_request_error"
+            default: kind = "api_error"
+            }
             sendAnthropicError(
-                "not_found_error", refusal, status: 404, context: context)
+                kind, refusal.message, status: refusal.status, context: context)
             return
         }
         guard json["messages"] is [Any] else {

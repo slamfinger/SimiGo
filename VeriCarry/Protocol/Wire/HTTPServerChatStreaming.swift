@@ -90,9 +90,9 @@ extension HTTPServer {
         context: ConnectionContext,
         resolvedIdentity: ResolvedExecutionIdentity? = nil
     ) async {
-        if let refusal = await resolveRequestedModel(json) {
+        if let refusal = await resolveRequestedModelRefusal(json) {
             sendError(
-                refusal, status: 404,
+                refusal.message, status: refusal.status,
                 on: context.connection, context: context)
             return
         }

@@ -339,9 +339,10 @@ public final class HTTPServer: @unchecked Sendable {
         /// local engine), so the request keeps the translating path.
         var passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)?
         /// Asked only for a model id this host has never seen: a configured
-        /// provider may list it. True means a route was installed, so the normal
-        /// dispatch can find it; false means nobody serves that name.
-        var unknownModelProbe: (@Sendable (String) async -> Bool)?
+        /// provider may list it. `.listed` means a route was installed, so the
+        /// normal dispatch can find it; `.notListed` means no provider lists it;
+        /// `.unavailable` means the provider could not be asked (retryable).
+        var unknownModelProbe: (@Sendable (String) async -> CloudModelProbeOutcome)?
 
         /// Availability is read off the wiring, not declared separately: a nil
         /// handler IS the absence of that authority on this backend.
@@ -392,7 +393,7 @@ public final class HTTPServer: @unchecked Sendable {
         backendBox.get().passthroughProfileProvider
     }
 
-    var unknownModelProbe: (@Sendable (String) async -> Bool)? {
+    var unknownModelProbe: (@Sendable (String) async -> CloudModelProbeOutcome)? {
         backendBox.get().unknownModelProbe
     }
     private var cancelGenerationHandler: CancelGenerationHandler? {
@@ -613,7 +614,7 @@ public final class HTTPServer: @unchecked Sendable {
         requestBudget: RequestBudgetHandler? = nil,
         requestAdmission: RequestAdmissionScheduler? = nil,
         passthroughProfileProvider: (@Sendable (String) -> PassthroughRoute?)? = nil,
-        unknownModelProbe: (@Sendable (String) async -> Bool)? = nil,
+        unknownModelProbe: (@Sendable (String) async -> CloudModelProbeOutcome)? = nil,
         requestLimits: RequestLimits = .production
     ) {
         self.port = port
