@@ -1625,6 +1625,10 @@
       "output": "VeriCarry/Protocol/Transport/HTTPServerConnectionContext.swift"
     },
     {
+      "path": "VeriCarry/Protocol/Transport/HTTPServerLOCBAuthorization.swift",
+      "output": "VeriCarry/Protocol/Transport/HTTPServerLOCBAuthorization.swift"
+    },
+    {
       "path": "VeriCarry/Protocol/Transport/HTTPServerParamExtract.swift",
       "output": "VeriCarry/Protocol/Transport/HTTPServerParamExtract.swift"
     },
