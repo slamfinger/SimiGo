@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `44d77c48`（2026-12-19 现树）。
+**快照**：`main` @ `2363ecf9`（2026-12-19 现树）。
 
-**口径**：产品源码 296 个 Swift 文件 / 109,886 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 296 个 Swift 文件 / 110,013 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -186,12 +186,12 @@
 
 - **main.swift**（27）— 便携托盘 @main：Windows 消息循环 / Linux StatusNotifier 运行。
 
-## VeriCarry/Protocol/Transport（12 文件 / 5,430 行）— 传输接缝：socket 唯一持有层
+## VeriCarry/Protocol/Transport（12 文件 / 5,466 行）— 传输接缝：socket 唯一持有层
 
-- **HTTPServer.swift**（2,082）— HTTP 服务器主件（双监听器/就绪门/连接生命周期/连接与请求准入/执行身份/请求预算）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **HTTPServer.swift**（2,083）— HTTP 服务器主件（双监听器/就绪门/连接生命周期/连接与请求准入/执行身份/请求预算）；只听 `WireListener` / `WireConnection`，不 import Network。
 - **HTTPServerLOCBAuthorization.swift**（359）— LOCALB B3 路由权限表与请求证明验证的唯一权威入口：`LOCALBRoutePolicy` / `localbRoutePolicy` / 身份头边界 / dispatch 头白名单 / `verifyLOCALBProtectedRequest`。
 - **HTTPServerConnectionContext.swift**（571）— 嵌套 `ConnectionContext`（连接句柄、sendQueue、身份/会话/续接绑定、断开与取消状态、`TransportSecurity`）；`extension HTTPServer` 里保持 `HTTPServer.ConnectionContext` 名字。
-- **HTTPServerParamExtract.swift**（285）— 请求参数提取：从 JSON 体/查询串取值的纯读取助手。
+- **HTTPServerParamExtract.swift**（320）— 请求参数提取：从 JSON 体/查询串取值的纯读取助手。
 - **HTTPServerParsing.swift**（426）— 纯请求解析：JSON 体解码、请求头解析与 `readRequest`（请求行/头/长度守卫/分块读）。
 - **HTTPServerResponseHelpers.swift**（261）— 响应写出助手（状态行、头、JSON/错误体与发送小件）。
 - **HTTPServerSSE.swift**（224）— SSE 心跳（`startSSEHeartbeat`）与直写 SSE 传输（`sendStreamingHeaders` / `serializeHead` / `sendImmediateSSEChunk` / `sendImmediateSSERaw`）。
@@ -201,14 +201,14 @@
 - **SocketTransport.swift**（281）— 无 Network 的 socket 传输：`SocketWireListener` / `SocketWireConnection`，loopback 明文或非 Apple 平台 OpenSSL TLS。
 - **WireTransport.swift**（59）— `WireConnection` / `WireListener` 协议与状态枚举：传输层对 `HTTPServer` 暴露的唯一接缝。
 
-## VeriCarry/Protocol/Wire（43 文件 / 16,584 行）— 四个 wire 面＋管理面
+## VeriCarry/Protocol/Wire（43 文件 / 16,590 行）— 四个 wire 面＋管理面
 
 - **AnthropicMessagesStream.swift**（190）— 把本地答案写成 Anthropic Messages SSE 词表。
 - **ChatInfoRules.swift**（198）— 纯 Chat 信息规则：助手回显、主问题提取、会话转写/结算声明分类、工具续接判断与 owner 根的 `root_id(s)` 校验；无 HTTP/DB 依赖。
 - **ConsumeContractRenderer.swift**（85）— 纯云端 relay 合同注入：Responses `instructions` / Anthropic `system` / Chat 首条 system 槽位写入与 trace 文本。
 - **ExternalResearch.swift**（121）— 外部信息来源（#389）的产品接线：没有网关配置就不列这个工具。
 - **HTTPServerAnswerReuse.swift**（582）— Chat 自动答案复用：zero-model 消费、commit-first 四路与随结果返回的风险提示。
-- **HTTPServerAnthropic.swift**（352）— Anthropic Messages 入口面（/v1/messages）。
+- **HTTPServerAnthropic.swift**（358）— Anthropic Messages 入口面（/v1/messages）。
 - **HTTPServerBranchRoutes.swift**（195）— 分支路由：/v1/branches 的 fork / delete / list。
 - **HTTPServerChat.swift**（204）— Chat 调度入口与共享小件（Reasoning 暴露、身份 helper、失败面）；信息轮/流式/非流式/复用/Digest 渲染已拆到独立文件。
 - **HTTPServerChatInfo.swift**（1,050）— Chat 信息轮编排：ES demand → IS 检索 → 结算/复用；含 turn eligibility、契约 relay、IS 块挂载/冻结回放（`injectingContextBlock`）、降级包装（prepareInfoTurnDegrading）与 terminal 处理。
@@ -268,9 +268,9 @@
 - **SettleEntry.swift**（319）— 结算消费入口（handler 与值类型；生产接线在 `SettlementEntryAdapter`；allow_recompute 严格 CFBoolean）。
 - **SettleEntryAdapter.swift**（19）— 结算消费的生产适配器：唯一原生消费事务（`ProducerIdentity.consumeSettle`），载体中立。
 
-## VeriCarry/Inference/Engine（15 文件 / 6,324 行）— 推理载体（MLX / llama.cpp / 云端）
+## VeriCarry/Inference/Engine（15 文件 / 6,406 行）— 推理载体（MLX / llama.cpp / 云端）
 
-- **CloudAPIRuntime.swift**（437）— 云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度。
+- **CloudAPIRuntime.swift**（519）— 云端 /models 目录与云路由运行时；缺失即未知，不补默认上下文长度。
 - **GGUFEngineClient.swift**（292）— GGUF 引擎客户端（llama-server 交互）。
 - **MLXCompileCache.swift**（58）— MLX 线程本地编译缓存清理：卸载后释放 traced graph 的 `ArrayDesc` 节点，压低闲置足迹。
 - **MLXSessionOps.swift**（459）— 会话操作扩展（ES 投影/内存分支 fork）。
@@ -342,7 +342,7 @@
 - **PortableHost.swift**（469）— 非 Apple 宿主：socket 监听＋可选平台 TLS＋可选 llama.cpp 子进程＋云端模型；读取 config.json 的便携键，无路由或无引擎即拒绝。
 - **PortableLocalEngine.swift**（72）— 无头宿主的 llama.cpp 子进程：loopback、单模型单槽；不做孤进程清扫与健康重启（归 App 壳）。
 
-## VeriCarry/System（12 文件 / 4,652 行）— 系统集成、进程与端口共用层
+## VeriCarry/System（12 文件 / 4,655 行）— 系统集成、进程与端口共用层
 
 - **BackendConfig.swift**（60）— 本地引擎启动配置（可移植）：可执行文件四级解析（custom/shell/managed bin）＋解析来源，供 `ProcessRuntime` 与引擎身份账本使用。
 - **Detector.swift**（340）— 探测器。
@@ -355,7 +355,7 @@
 - **ProcessInspection.swift**（174）— 进程表读取（`ps` / Windows 快照）与端口归属查询。
 - **ProcessRunner.swift**（78）— 进程小件（仅 env/hfEndpoint 存活）。
 - **ProcessTermination.swift**（126）— 单进程与进程树终止共用层（含 Linux 僵尸态判定）。
-- **Service.swift**（1,192）— macOS 装配壳（启动路径/端口/清理）；宿主接缝已移到 RuntimeHost.swift。
+- **Service.swift**（1,195）— macOS 装配壳（启动路径/端口/清理）；宿主接缝已移到 RuntimeHost.swift。
 
 ## VeriCarry/Model（11 文件 / 3,502 行）— 模型身份、目录发现、配置与类型
 
