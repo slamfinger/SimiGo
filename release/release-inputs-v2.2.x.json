@@ -365,6 +365,10 @@
       "output": "Packages/VeriCarryCollection/Tests/VeriCarryCollectionTests/TurnAccumulatorTests.swift"
     },
     {
+      "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/CloudModelProbeOutcomeTests.swift",
+      "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/CloudModelProbeOutcomeTests.swift"
+    },
+    {
       "path": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/EngineInstallerTests.swift",
       "output": "Packages/VeriCarryHTTPServer/Tests/VeriCarryHTTPServerTests/EngineInstallerTests.swift"
     },
@@ -2619,6 +2623,10 @@
     {
       "path": "docs/releases/PACK_v2.2.8-build44_20261219.md",
       "output": "docs/releases/PACK_v2.2.8-build44_20261219.md"
+    },
+    {
+      "path": "docs/releases/PACK_v2.2.8-build45_20261219.md",
+      "output": "docs/releases/PACK_v2.2.8-build45_20261219.md"
     },
     {
       "path": "docs/releases/README.md",
