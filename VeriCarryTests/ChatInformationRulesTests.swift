@@ -152,6 +152,42 @@ final class ChatInformationRulesTests: XCTestCase {
         XCTAssertTrue(ChatInformationRules.carriesConversation([multipart]))
     }
 
+    func testRequestedRootIDsValidatesOwnerScopeAndShape() throws {
+        let owner = ESISDatabase.ownerNamespace
+        XCTAssertEqual(
+            try ChatInformationRules.requestedRootIDs(
+                from: [:], clientIdentityID: owner),
+            [])
+        XCTAssertEqual(
+            try ChatInformationRules.requestedRootIDs(
+                from: ["root_id": "r1"], clientIdentityID: owner),
+            ["r1"])
+        XCTAssertEqual(
+            try ChatInformationRules.requestedRootIDs(
+                from: ["root_ids": ["r1", "r2"]], clientIdentityID: owner),
+            ["r1", "r2"])
+        XCTAssertEqual(
+            try ChatInformationRules.requestedRootIDs(
+                from: ["root_ids": [String]()], clientIdentityID: owner),
+            [])
+        for json: [String: Any] in [
+            ["root_ids": ["r1", "r1"]],
+            ["root_ids": [1]],
+            ["root_ids": [""]],
+            ["root_id": ""],
+            ["root_id": 7],
+        ] {
+            XCTAssertThrowsError(try ChatInformationRules.requestedRootIDs(
+                from: json, clientIdentityID: owner))
+        }
+        XCTAssertThrowsError(try ChatInformationRules.requestedRootIDs(
+            from: ["root_id": "r1"], clientIdentityID: "client-other"))
+        XCTAssertEqual(
+            try ChatInformationRules.requestedRootIDs(
+                from: [:], clientIdentityID: "client-other"),
+            [])
+    }
+
     func testSideCallStructuralReadingsDecide() {
         let question = [msg("user", "hi")]
         XCTAssertTrue(ChatInformationRules.isSideCall(

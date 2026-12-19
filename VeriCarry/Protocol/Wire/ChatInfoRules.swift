@@ -154,6 +154,35 @@ enum ChatInformationRules {
         }
     }
 
+    /// Root scope requested by the client. Only the owner IS namespace may
+    /// name roots; a malformed, duplicated or empty entry is refused rather
+    /// than ignored, and a non-owner identity may not narrow the scope.
+    static func requestedRootIDs(
+        from json: [String: Any],
+        clientIdentityID: String,
+        ownerNamespace: String = ESISDatabase.ownerNamespace
+    ) throws -> [String] {
+        if let rawRootIDs = json["root_ids"] {
+            guard clientIdentityID == ownerNamespace,
+                  let values = rawRootIDs as? [String],
+                  values.allSatisfy({ !$0.isEmpty }),
+                  Set(values).count == values.count else {
+                throw HTTPServer.InformationToolError.invalidArguments(
+                    "root_ids must be a unique string array in the owner IS namespace")
+            }
+            return values
+        }
+        if let rawRootID = json["root_id"] {
+            guard clientIdentityID == ownerNamespace,
+                  let value = rawRootID as? String, !value.isEmpty else {
+                throw HTTPServer.InformationToolError.invalidArguments(
+                    "root_id must be a non-empty string in the owner IS namespace")
+            }
+            return [value]
+        }
+        return []
+    }
+
     /// Structural side-call verdict: no tools, no conversation element, and
     /// either a different surface or a first-sighting transcript/repeat
     /// supplement. The question text itself never decides.

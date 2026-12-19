@@ -629,26 +629,8 @@ extension HTTPServer {
             phaseMarks.items.append("\(phase)=\(ms)ms")
         }
         let producer = selectedModelID == modelId ? informationTurnProducer?() : nil
-        let rootIDs: [String]
-        if let rawRootIDs = json["root_ids"] {
-            guard clientIdentityID == ESISDatabase.ownerNamespace,
-                  let values = rawRootIDs as? [String],
-                  values.allSatisfy({ !$0.isEmpty }),
-                  Set(values).count == values.count else {
-                throw InformationToolError.invalidArguments(
-                    "root_ids must be a unique string array in the owner IS namespace")
-            }
-            rootIDs = values
-        } else if let rawRootID = json["root_id"] {
-            guard clientIdentityID == ESISDatabase.ownerNamespace,
-                  let value = rawRootID as? String, !value.isEmpty else {
-                throw InformationToolError.invalidArguments(
-                    "root_id must be a non-empty string in the owner IS namespace")
-            }
-            rootIDs = [value]
-        } else {
-            rootIDs = []
-        }
+        let rootIDs = try ChatInformationRules.requestedRootIDs(
+            from: json, clientIdentityID: clientIdentityID)
         // The turn this block is attached to: the genuine information need, never the
         // trailing block. A client that appends its own compaction summary after the
         // question leaves the summary as the last `user` message; attaching there
@@ -887,52 +869,12 @@ extension HTTPServer {
         // Rendering array only: `original` keeps the client bytes for anchoring,
         // `augmented` is what the engine sees. The contract is attached before the
         // pre-substitution snapshot so a post-admission re-render reproduces it.
-        var augmented = messages
-        if let contract = Self.ownerConsumeContract(db) {
-            augmented = Self.consumingContractMessages(
-                messages, claim: contract.claim, noteID: contract.noteID)
-        }
-        func attach(_ block: String, at index: Int) {
-            guard !block.isEmpty, var object = augmented[index].object,
-                let content = object["content"]
-            else { return }
-            // Write back canonical .string: both sides of the injection point must
-            // agree on one form (IS frozen key / engine prefix); multipart converges.
-            //
-            // The block goes IN FRONT of the question, not behind it. Behind it, the
-            // last bytes the model reads are protocol prose rather than a request:
-            // a 35B with thinking forced off answered exactly that way — "No response
-            // requested." after an 82 s prefill (01a25630, 2026-12-08 23:05), while
-            // the same prompt shape produced 24 tool calls two hours earlier. The
-            // ledger key is the raw user text (`turnText`), so this is composition
-            // only: the frozen block, its replay and the prefix stay as they were.
-            object["content"] = .string(block + "\n\n" + content.messageText)
-            augmented[index] = .object(object)
-        }
-        // The block must not be re-retrieved per turn into a committed message:
-        // the engine reuses its prefix only while every rendered message stays
-        // byte-identical, and a fresh block forces a full cold prefill
-        // (mode=cold, cacheHitTokens=0). Older user turns already carry their
-        // frozen block in the engine's ledger, so replay exactly what was
-        // committed for them.
-        if Self.contextFreezingEnabled {
-            let ledger = ISContextLedger.shared
-            for index in augmented.indices {
-                guard index != target,
-                    augmented[index].object?["role"]?.string == "user",
-                    let text = augmented[index].object?["content"]?.messageText,
-                    let replay = ledger.frozenBlock(
-                        scope: infoSession, userText: text, index: index)
-                else { continue }
-                attach(replay, at: index)
-            }
-        }
-        if let target {
-            attach(context, at: target)
-        } else if !context.isEmpty {
-            augmented.append(
-                .object(["role": .string("user"), "content": .string(context)]))
-        }
+        let contracted = Self.ownerConsumeContract(db).map {
+            Self.consumingContractMessages(
+                messages, claim: $0.claim, noteID: $0.noteID)
+        } ?? messages
+        var augmented = Self.injectingContextBlock(
+            context, at: target, into: contracted, sessionID: infoSession)
         if MessageSignatureDiagnostics.enabled, let diagnosticRequestID {
             MessageSignatureDiagnostics.record(
                 stage: "B2", requestID: diagnosticRequestID,
@@ -1009,6 +951,63 @@ extension HTTPServer {
                 ])
         }
         return (augmented, turn)
+    }
+
+
+    /// Mounts the rendered IS block at the turn's target index and replays every
+    /// other committed frozen block byte-identically. Composition only: the
+    /// element count changes only when there is no target and the block is
+    /// non-empty (append), exactly as before.
+    ///
+    /// The block goes IN FRONT of the question, not behind it. Behind it, the
+    /// last bytes the model reads are protocol prose rather than a request:
+    /// a 35B with thinking forced off answered exactly that way — "No response
+    /// requested." after an 82 s prefill (01a25630, 2026-12-08 23:05), while
+    /// the same prompt shape produced 24 tool calls two hours earlier. The
+    /// ledger key is the raw user text, so this is composition only: the frozen
+    /// block, its replay and the prefix stay as they were.
+    ///
+    /// The block must not be re-retrieved per turn into a committed message:
+    /// the engine reuses its prefix only while every rendered message stays
+    /// byte-identical, and a fresh block forces a full cold prefill
+    /// (mode=cold, cacheHitTokens=0). Older user turns already carry their
+    /// frozen block in the engine's ledger, so replay exactly what was
+    /// committed for them.
+    static func injectingContextBlock(
+        _ block: String,
+        at target: Int?,
+        into messages: [JSONValue],
+        sessionID: String
+    ) -> [JSONValue] {
+        var augmented = messages
+        func attach(_ text: String, at index: Int) {
+            guard !text.isEmpty, var object = augmented[index].object,
+                let content = object["content"]
+            else { return }
+            // Write back canonical .string: both sides of the injection point must
+            // agree on one form (IS frozen key / engine prefix); multipart converges.
+            object["content"] = .string(text + "\n\n" + content.messageText)
+            augmented[index] = .object(object)
+        }
+        if contextFreezingEnabled {
+            let ledger = ISContextLedger.shared
+            for index in augmented.indices {
+                guard index != target,
+                    augmented[index].object?["role"]?.string == "user",
+                    let text = augmented[index].object?["content"]?.messageText,
+                    let replay = ledger.frozenBlock(
+                        scope: sessionID, userText: text, index: index)
+                else { continue }
+                attach(replay, at: index)
+            }
+        }
+        if let target {
+            attach(block, at: target)
+        } else if !block.isEmpty {
+            augmented.append(
+                .object(["role": .string("user"), "content": .string(block)]))
+        }
+        return augmented
     }
 
     /// Does the array carry a conversation element — an assistant or tool message
