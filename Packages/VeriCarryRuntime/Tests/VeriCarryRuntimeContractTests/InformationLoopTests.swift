@@ -2314,9 +2314,13 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
                 defer { group.leave() }
                 do {
                     // Atomic replace: a reader sees the old or the new file,
-                    // never a truncated one.
-                    try Data("omega revision \(round)".utf8).write(
-                        to: root.appendingPathComponent("a.md"), options: .atomic)
+                    // never a truncated one. The helper picks the platform
+                    // primitive: Windows refuses MoveFileExW onto a file another
+                    // thread holds open (Win32 5) and needs ReplaceFileW, so
+                    // Data.write(.atomic) is not a safe stand-in there.
+                    try TestFileSystem.replace(
+                        root.appendingPathComponent("a.md"),
+                        with: Data("omega revision \(round)".utf8))
                     _ = try dbWrite.settleWorkRootContents(
                         rootID: "work", rootURL: root, carryText: false)
                 } catch {
@@ -2329,8 +2333,9 @@ func testResolveOfAdvancedDemandReusesImmutableRetrieval() throws {
 
         // One more revision after both lanes stopped: anything that cited the
         // file before this point must have been invalidated by it.
-        try Data("omega final revision".utf8).write(
-            to: root.appendingPathComponent("a.md"), options: .atomic)
+        try TestFileSystem.replace(
+            root.appendingPathComponent("a.md"),
+            with: Data("omega final revision".utf8))
         _ = try dbWrite.settleWorkRootContents(
             rootID: "work", rootURL: root, carryText: false)
 
