@@ -2,9 +2,9 @@
 
 **性质**：产品源码文件的逐文件说明（每条一行「这是什么」）。只描述当前快照，不含过程记录或变更建议。
 
-**快照**：`main` @ `5da50b27`（2026-12-19 现树）。
+**快照**：`main` @ `ba770805`（2026-12-19 现树）。
 
-**口径**：产品源码 295 个 Swift 文件 / 109,817 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
+**口径**：产品源码 296 个 Swift 文件 / 109,828 行（排除 `*Tests*`、`tools/` 与 `Package.swift`）；行数按 `wc -l` 实测。按模块分节。
 
 **范围**：`VeriCarry/` 与 `Packages/*/Sources`；`Packages/VeriCarryCollection/Sources/QoderTurns/main.swift` 单独成节。
 
@@ -186,9 +186,10 @@
 
 - **main.swift**（27）— 便携托盘 @main：Windows 消息循环 / Linux StatusNotifier 运行。
 
-## VeriCarry/Protocol/Transport（11 文件 / 5,419 行）— 传输接缝：socket 唯一持有层
+## VeriCarry/Protocol/Transport（12 文件 / 5,430 行）— 传输接缝：socket 唯一持有层
 
-- **HTTPServer.swift**（2,430）— HTTP 服务器主件（双监听器/就绪门/LOCALB 路由表）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **HTTPServer.swift**（2,082）— HTTP 服务器主件（双监听器/就绪门/连接生命周期/连接与请求准入/执行身份/请求预算）；只听 `WireListener` / `WireConnection`，不 import Network。
+- **HTTPServerLOCBAuthorization.swift**（359）— LOCALB B3 路由权限表与请求证明验证的唯一权威入口：`LOCALBRoutePolicy` / `localbRoutePolicy` / 身份头边界 / dispatch 头白名单 / `verifyLOCALBProtectedRequest`。
 - **HTTPServerConnectionContext.swift**（571）— 嵌套 `ConnectionContext`（连接句柄、sendQueue、身份/会话/续接绑定、断开与取消状态、`TransportSecurity`）；`extension HTTPServer` 里保持 `HTTPServer.ConnectionContext` 名字。
 - **HTTPServerParamExtract.swift**（285）— 请求参数提取：从 JSON 体/查询串取值的纯读取助手。
 - **HTTPServerParsing.swift**（426）— 纯请求解析：JSON 体解码、请求头解析与 `readRequest`（请求行/头/长度守卫/分块读）。
