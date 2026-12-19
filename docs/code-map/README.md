@@ -1,7 +1,7 @@
 # VeriCarry 代码骨架入口（CODE_MAP）
 
-**快照**：`main` @ `3cae7aba`，2026-12-19 现树。
-**范围**：产品源码 296 个 Swift 文件 / 109,856 行（排除测试、`tools/` 与 `Package.swift`）。
+**快照**：`main` @ `44d77c48`，2026-12-19 现树。
+**范围**：产品源码 296 个 Swift 文件 / 109,886 行（排除测试、`tools/` 与 `Package.swift`）。
 **用法**：先读本页建立模块与入口地图，再按任务进入 [逐文件字典](FILES.md)。
 **边界**：本页是导航，不替代源码与测试；行为以当前源码为准。
 **移植**：Windows / Linux 的目标与缺口见 [PORTABILITY.md](PORTABILITY.md)。
@@ -22,7 +22,7 @@
 | VeriCarryTray | 18 | 5,085 | Windows / Linux 便携托盘与原生设置窗 |
 | VeriCarryTrayEntry | 1 | 27 | `vericarry-tray` 入口 |
 | VeriCarry/Protocol/Transport | 12 | 5,430 | 传输接缝：socket 唯一持有层 |
-| VeriCarry/Protocol/Wire | 43 | 16,554 | 四个 wire 面＋管理面 |
+| VeriCarry/Protocol/Wire | 43 | 16,584 | 四个 wire 面＋管理面 |
 | VeriCarry/Protocol/Context | 7 | 1,771 | 规范消息层与摘要前缀压实 |
 | VeriCarry/Protocol/Continuation | 9 | 1,583 | 准入、结算与分支 |
 | VeriCarry/Inference/Engine | 15 | 6,324 | 推理载体（MLX / llama.cpp / 云端） |
@@ -36,7 +36,7 @@
 | VeriCarry/Model | 11 | 3,502 | 模型身份、目录发现、配置与类型 |
 | VeriCarry/Lifecycle | 2 | 1,276 | 运行时生命周期 |
 | VeriCarry/Observability | 3 | 484 | 运行状态与 trace |
-| **合计** | **296** | **109,856** | |
+| **合计** | **296** | **109,886** | |
 
 ## 2. 模块依赖
 
@@ -111,6 +111,6 @@ ES/IS 核心文件公共前缀：`Packages/VeriCarryRuntime/Sources/VeriCarryRun
 
 ## 6. 更新
 
-本页与 [逐文件字典](FILES.md) 随 `main` @ `3cae7aba`（2026-12-19）现树重算（296 文件 / 109,856 行；`prepareInfoTurn` 的根范围校验与 IS 块挂载搬出后 Wire 模块 +28 行）。
+本页与 [逐文件字典](FILES.md) 随 `main` @ `44d77c48`（2026-12-19）现树重算（296 文件 / 109,886 行；`handleResponsesStreaming` 的 200 头前拒绝门搬入 `streamingResponsesGate` 后 Wire 模块 +30 行）。
 计数口径：`git ls-files` 中 `VeriCarry/` 与 `Packages/*/Sources/` 下的产品 Swift 文件，排除 `*Tests*`、`tools/` 与所有 `Package.swift`；
 行数按 `wc -l`；`VeriCarryTests/` 不计入。代码变动后同步重算模块计数并重新生成 FILES.md，不要只改单条数字。
